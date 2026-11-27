@@ -276,6 +276,7 @@ nav:
       - decisions/0080-the-registration-endpoint.md
       - decisions/0081-the-frames-of-the-signed-out-page.md
       - decisions/0082-ext-authz-checks-the-signature.md
+      - decisions/0083-the-mark-for-access-tokens-through-the-browser.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md
