@@ -210,6 +210,7 @@ describe("the certification script, as plans.json stands", () => {
   it("has the plans built on develop ready, and nothing else", () => {
     const eachType = (plan) => PLANS.allResponseTypes.map((type) => `${plan} ${type}`);
     assert.deepEqual(printed.plans.map(runName).sort(), [
+      "oidcc-3rdparty-init-login-certification-test-plan",
       ...eachType("oidcc-backchannel-rp-initiated-logout-certification-test-plan"),
       "oidcc-basic-certification-test-plan",
       "oidcc-config-certification-test-plan",
@@ -275,7 +276,10 @@ describe("the certification script, as plans.json stands", () => {
 
   it("makes no tenant, client or option for a feature not built", () => {
     const hodor = stand.hodor();
-    assert.deepEqual(Object.keys(hodor.tenants), ["certification"]);
+    // The tenant of registration, for the 3rd Party-Init plan, which needs
+    // only the registration endpoint and managing a registration.
+    assert.deepEqual(Object.keys(hodor.tenants).sort(), ["certification", "certification-dynamic"]);
+    assert.deepEqual(Object.keys(hodor.tenants["certification-dynamic"].clients), []);
     const names = Object.values(hodor.tenants.certification.clients).map((client) => client.name).sort();
     assert.deepEqual(names, [
       "Client that sends its secret in the form", "Client that signs out", "Client told through the back channel",
@@ -305,11 +309,12 @@ describe("the certification script, as plans.json stands", () => {
     const retired = await run("retire", stand.environment);
     assert.equal(retired.status, 0, retired.stderr);
     const report = JSON.parse(retired.stdout);
-    assert.deepEqual(report.retired, ["certification"]);
+    assert.deepEqual(report.retired.sort(), ["certification", "certification-dynamic"]);
     assert.ok(report.checks.length > 0);
     assert.ok(report.checks.every((check) => check.held), JSON.stringify(report.checks));
 
     const hodor = stand.hodor();
+    assert.equal(hodor.tenants["certification-dynamic"].registration, "off");
     const tenant = hodor.tenants.certification;
     assert.equal(tenant.status, "suspended");
     assert.ok(Object.values(tenant.clients).every((client) => !client.enabled));

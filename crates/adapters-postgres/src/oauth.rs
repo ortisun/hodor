@@ -9,9 +9,10 @@ use hodor_oauth::api::{
     ApplicationType, Audience, AuthenticationMethod, BrowserAccessTokens, Client, ClientId,
     ClientKey, ClientSecret, ClientSecretHash, ClientSecretId, ClientSettings, ClientSnapshot,
     ClientStore, ClientType, ExchangeRule, GrantType, IdTokenAlgorithm, LinkerdIdentity,
-    RequestObjectAlgorithm, ResourceServer, ResourceServerId, ResourceServerSettings,
-    ResourceServerSnapshot, ResourceServerStore, ResponseType, ScopeDefinition, SelfRegistration,
-    SpiffeId, Status, SubjectType, TokenPolicy, WorkloadIdentity,
+    RegistrationAccessTokenHash, RequestObjectAlgorithm, ResourceServer, ResourceServerId,
+    ResourceServerSettings, ResourceServerSnapshot, ResourceServerStore, ResponseType,
+    ScopeDefinition, SelfRegistration, SpiffeId, Status, SubjectType, TokenPolicy,
+    WorkloadIdentity,
 };
 use sqlx::PgConnection;
 use sqlx::Row as _;
@@ -285,7 +286,8 @@ const CLIENT_COLUMNS: &str = "id, application_id, name, client_type, authenticat
      userinfo_signed_response_alg, require_pushed_authorization_requests, \
      request_uris, jwks_uri, response_types, application_type, client_uri, logo_uri, policy_uri, \
      tos_uri, registered, registered_from, \
-     frontchannel_logout_uri, frontchannel_logout_session_required, browser_access_tokens";
+     frontchannel_logout_uri, frontchannel_logout_session_required, browser_access_tokens, \
+     initiate_login_uri, registration_token_hash";
 
 /// A client's default max age, as the column holds it.
 fn default_max_age_of(settings: &ClientSettings) -> Result<Option<i32>, DomainError> {
@@ -466,6 +468,7 @@ async fn load_client(
                         .map_err(|_| corrupted("mark for access tokens through the browser"))
                 })
                 .transpose()?,
+            initiate_login_uri: row.try_get("initiate_login_uri").map_err(get)?,
         },
         secrets,
         keys,
@@ -489,7 +492,29 @@ fn self_registration_of(row: &PgRow) -> Result<Option<SelfRegistration>, DomainE
             <[u8; 32]>::try_from(hash).map_err(|_| corrupted("registered address is not 32 bytes"))
         })
         .transpose()?;
-    Ok(Some(SelfRegistration { address_hash }))
+    let token_hash = row
+        .try_get::<Option<Vec<u8>>, _>("registration_token_hash")
+        .map_err(get)?
+        .map(|hash| {
+            <[u8; 32]>::try_from(hash)
+                .map(RegistrationAccessTokenHash::from_stored)
+                .map_err(|_| corrupted("registration access token hash is not 32 bytes"))
+        })
+        .transpose()?;
+    Ok(Some(SelfRegistration {
+        address_hash,
+        token_hash,
+    }))
+}
+
+/// The hash of a registered client's registration access token, as the
+/// column holds it.
+fn token_hash_of(client: &Client) -> Option<Vec<u8>> {
+    client
+        .snapshot()
+        .self_registration
+        .and_then(|registered| registered.token_hash)
+        .map(|hash| hash.as_bytes().to_vec())
 }
 
 /// Writes the secrets and keys of a client, which has none stored.
@@ -583,11 +608,11 @@ impl ClientStore for PgClientStore {
                   require_pushed_authorization_requests, request_uris, jwks_uri, response_types,
                   application_type, client_uri, logo_uri, policy_uri, tos_uri, registered,
                   registered_from, frontchannel_logout_uri, frontchannel_logout_session_required,
-                  browser_access_tokens, version)
+                  browser_access_tokens, initiate_login_uri, registration_token_hash, version)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
                      $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
                      $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42,
-                     $43, $44, $45, $46, $47, $48, 0)",
+                     $43, $44, $45, $46, $47, $48, $49, $50, 0)",
         )
         .bind(tenant)
         .bind(state.id.as_uuid())
@@ -651,6 +676,8 @@ impl ClientStore for PgClientStore {
         .bind(settings.frontchannel_logout_uri.as_deref())
         .bind(settings.frontchannel_logout_session_required)
         .bind(mark_of(settings))
+        .bind(settings.initiate_login_uri.as_deref())
+        .bind(token_hash_of(client))
         .execute(&mut *connection)
         .await;
         match inserted {
@@ -695,6 +722,7 @@ impl ClientStore for PgClientStore {
                  tos_uri = $41,
                  frontchannel_logout_uri = $42, frontchannel_logout_session_required = $43,
                  browser_access_tokens = $44,
+                 initiate_login_uri = $45, registration_token_hash = $46,
                  version = version + 1
              WHERE tenant_id = $1 AND id = $2 AND version = $17",
         )
@@ -751,6 +779,8 @@ impl ClientStore for PgClientStore {
         .bind(settings.frontchannel_logout_uri.as_deref())
         .bind(settings.frontchannel_logout_session_required)
         .bind(mark_of(settings))
+        .bind(settings.initiate_login_uri.as_deref())
+        .bind(token_hash_of(client))
         .execute(&mut *connection)
         .await
         .map_err(get)?;
@@ -904,6 +934,41 @@ impl ClientStore for PgClientStore {
         .await
         .map_err(get)?;
         usize::try_from(count).map_err(|_| corrupted("registration count"))
+    }
+
+    async fn lock(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: ClientId,
+    ) -> Result<Option<Client>, DomainError> {
+        let tenant = uow.tenant().tenant_id().as_uuid();
+        let connection = connection(uow)?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {CLIENT_COLUMNS} FROM oauth.client WHERE tenant_id = $1 AND id = $2 FOR UPDATE"
+        )))
+        .bind(tenant)
+        .bind(id.as_uuid())
+        .fetch_optional(&mut *connection)
+        .await
+        .map_err(get)?;
+        match row {
+            Some(row) => Ok(Some(load_client(connection, tenant, &row).await?)),
+            None => Ok(None),
+        }
+    }
+
+    async fn delete(&self, uow: &mut dyn UnitOfWork, id: ClientId) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id().as_uuid();
+        let connection = connection(uow)?;
+        // Every table that names the client references it with
+        // `ON DELETE CASCADE`, so its rows go with it.
+        let deleted = sqlx::query("DELETE FROM oauth.client WHERE tenant_id = $1 AND id = $2")
+            .bind(tenant)
+            .bind(id.as_uuid())
+            .execute(&mut *connection)
+            .await
+            .map_err(get)?;
+        Ok(deleted.rows_affected() == 1)
     }
 }
 
