@@ -65,7 +65,8 @@ async fn an_operator_turns_registration_on_and_hands_out_initial_access_tokens()
         said(&shown),
         "registration off\napplication -\nways initial_access_token\nmost-clients 100\n\
          grants authorization_code\nresponse-types code\nscopes openid,profile,email\n\
-         methods client_secret_basic,private_key_jwt\nsubject-types public\nhosts any"
+         methods client_secret_basic,private_key_jwt\nsubject-types public\nhosts any\n\
+         pkce every-client"
     );
     refused(
         &run(
@@ -175,6 +176,7 @@ async fn an_operator_turns_registration_on_and_hands_out_initial_access_tokens()
             "none",
             "--host",
             "partner.example.com",
+            "--confidential-clients-without-pkce",
         ],
     );
     assert_eq!(
@@ -183,7 +185,7 @@ async fn an_operator_turns_registration_on_and_hands_out_initial_access_tokens()
             "registration on\napplication {partners}\nways initial_access_token,open\n\
              most-clients 250\ngrants authorization_code,refresh_token\n\
              response-types code\nscopes openid\nmethods none\n\
-             subject-types public\nhosts partner.example.com"
+             subject-types public\nhosts partner.example.com\npkce public-clients-only"
         )
     );
 

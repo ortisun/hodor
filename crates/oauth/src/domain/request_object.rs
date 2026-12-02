@@ -118,7 +118,10 @@ fn check_signature(
         .ok_or(invalid("the request object names no algorithm"))?;
     let chosen = client.snapshot().settings.request_object_algorithm;
     if named == "none" {
-        if chosen != Some(RequestObjectAlgorithm::None) {
+        // A client that chose no algorithm may use any the provider offers,
+        // `none` among them (OpenID Connect Registration, section 2;
+        // Decision 0091).
+        if chosen.is_some_and(|chosen| chosen != RequestObjectAlgorithm::None) {
             return Err(invalid("this client's request objects must be signed"));
         }
         if !signature_part.is_empty() {

@@ -132,8 +132,8 @@ memberships, verifier, digest, random, clock })`:
   client that must push, or an address that does not start with one of
   the client's `request_uris`), the `DestinationCheck`, a `GET` through the
   `HttpClient` with `REQUEST_OBJECT_ACCEPT` within
-  `REQUEST_OBJECT_TIME_LIMIT`, `fetched_object` (2xx, 16 kibibytes, the
-  fragment's hash, text), then `check_request` on `with_fetched_object`,
+  `REQUEST_OBJECT_TIME_LIMIT`, `fetched_object` (2xx, 16 kibibytes,
+  text), then `check_request` on `with_fetched_object`,
   with the client's keys from `keys_of` for the object fetched;
   every failure before the content is read is `invalid_request_uri`
   (`refused_fetch`). Without the outbound client an address is answered

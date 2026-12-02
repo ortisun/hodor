@@ -739,6 +739,25 @@ async fn a_client_of_private_key_jwt_registers_with_its_keys_checked_as_an_admin
         AuthenticationMethod::PrivateKeyJwt
     );
     assert_eq!(client.snapshot().keys.len(), 2);
+    // A key without a `kid` is kept by its thumbprint, and kept as it was
+    // given, without one (Decision 0091).
+    let mut nameless = key("unused");
+    nameless.as_object_mut().expect("object").remove("kid");
+    let (client, _) = world
+        .register(
+            &acme,
+            None,
+            json!({
+                "redirect_uris": [CALLBACK],
+                "token_endpoint_auth_method": "private_key_jwt",
+                "jwks": { "keys": [nameless] }
+            }),
+        )
+        .await
+        .expect("registered without a kid");
+    let kept = &client.snapshot().keys[0];
+    assert!(!kept.key_id.is_empty());
+    assert!(!kept.jwk.contains("kid"), "{}", kept.jwk);
     for (keys, code) in [
         (vec![key("one"), key("one")], "oauth.client_key_taken"),
         (

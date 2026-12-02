@@ -227,7 +227,7 @@ impl ApplicationService {
         )?;
         let mut events = client.created_events();
         for jwk in &metadata.keys {
-            let key = ClientKey::parse(jwk, now)?;
+            let key = ClientKey::registered(jwk, now, self.digest.as_ref())?;
             events.push(client.add_key(key, now)?);
         }
         let mut client = client.registered_from(SelfRegistration {

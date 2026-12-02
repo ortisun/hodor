@@ -338,7 +338,19 @@ pub fn read_client_metadata(
     };
     settings.sector_identifier_uri = members.text("sector_identifier_uri")?;
     settings.jwks_uri = jwks_uri;
-    settings.request_uris = members.texts("request_uris")?.unwrap_or_default();
+    // OpenID Connect lets a client put in an address's fragment the hash
+    // of what it keeps there, or any value that changes with it. The
+    // address is kept without it, and a request's fragment is never read,
+    // as Hodor keeps nothing it fetched (Decision 0091).
+    settings.request_uris = members
+        .texts("request_uris")?
+        .unwrap_or_default()
+        .into_iter()
+        .map(|address| match address.split_once('#') {
+            Some((kept, _)) => kept.to_owned(),
+            None => address,
+        })
+        .collect();
     settings.require_pushed_requests = members.boolean("require_pushed_authorization_requests")?;
     // OpenID Connect Registration's default, where an administrator's
     // client gets Hodor's.
@@ -371,9 +383,11 @@ pub fn read_client_metadata(
     if let Some(response_types) = response_types {
         settings.response_types = response_types;
     }
-    // A registered client always uses PKCE; nothing of a registration says
-    // otherwise.
-    settings.require_pkce = true;
+    // A registered client uses PKCE unless it is confidential and the
+    // tenant's policy lets such clients go without; nothing of the
+    // registration itself says otherwise (Decision 0089).
+    settings.require_pkce =
+        !(client_type == ClientType::Confidential && policy.confidential_clients_without_pkce);
 
     Ok(ClientMetadata {
         client_type,

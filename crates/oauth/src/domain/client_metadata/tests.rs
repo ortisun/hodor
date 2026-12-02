@@ -67,6 +67,48 @@ fn a_member_left_out_takes_the_default_of_its_specification() {
 }
 
 #[test]
+fn a_confidential_client_goes_without_pkce_only_where_the_policy_lets_it() {
+    let lenient = RegistrationPolicy {
+        authentication_methods: vec![
+            AuthenticationMethod::ClientSecretBasic,
+            AuthenticationMethod::None,
+        ],
+        confidential_clients_without_pkce: true,
+        ..RegistrationPolicy::default()
+    };
+    let confidential = read_client_metadata(&minimal(), &lenient).expect("read");
+    assert_eq!(confidential.client_type, ClientType::Confidential);
+    assert!(!confidential.settings.require_pkce);
+    // A public client always uses PKCE, whatever the policy says.
+    let public = read_client_metadata(&with("token_endpoint_auth_method", json!("none")), &lenient)
+        .expect("read");
+    assert_eq!(public.client_type, ClientType::Public);
+    assert!(public.settings.require_pkce);
+    // Nothing of the registration itself turns PKCE off.
+    let asked = read(with("require_pkce", json!(false))).expect("an unknown member is left out");
+    assert!(asked.settings.require_pkce);
+}
+
+#[test]
+fn a_request_object_address_is_kept_without_the_hash_in_its_fragment() {
+    let read = read(with(
+        "request_uris",
+        json!([
+            "https://portal.partner.example/requests/one#sQaZPRQMfB5bRDS2ySpJt1jbpWVfDIGx8C7rZ6_ugpE",
+            "https://portal.partner.example/requests/two"
+        ]),
+    ))
+    .expect("read");
+    assert_eq!(
+        read.settings.request_uris,
+        vec![
+            "https://portal.partner.example/requests/one".to_owned(),
+            "https://portal.partner.example/requests/two".to_owned(),
+        ]
+    );
+}
+
+#[test]
 fn every_member_hodor_keeps_becomes_a_setting() {
     let read = read(json!({
         "redirect_uris": ["https://portal.partner.example/callback"],

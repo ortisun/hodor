@@ -40,10 +40,10 @@
       "what": "managing a registration and third-party initiated login"
     },
     "dynamic-plan": {
-      "built": false,
+      "built": true,
       "issue": "Issue-137",
       "what": "what the Dynamic plan needs of a tenant, such as registered clients without PKCE",
-      "$comment": "When built, tenantCommands takes what Issue-137 names.",
+      "$comment": "The command of the tenant certification-dynamic lets its confidential registered clients go without PKCE, as the suite sends no code challenge (Decision 0089); nothing more is needed.",
       "tenantCommands": []
     }
   },
@@ -73,13 +73,15 @@
       "commands": [
         [
           "client-registration", "on", "--tenant", "{tenant}", "--application", "{application}",
-          "--way", "open", "--host", "{suiteHost}", "--most-clients", "200",
+          "--way", "open", "--host", "{suiteHost}", "--host", "example.org", "--host", "openid.net",
+          "--most-clients", "200",
           "--grant", "authorization_code", "--grant", "refresh_token",
           "--response-type", "code", "--response-type", "id_token", "--response-type", "code id_token",
           "--method", "client_secret_basic", "--method", "client_secret_post", "--method", "private_key_jwt",
           "--subject-type", "public", "--subject-type", "pairwise",
           "--scope", "openid", "--scope", "profile", "--scope", "email", "--scope", "address",
-          "--scope", "phone", "--scope", "offline_access"
+          "--scope", "phone", "--scope", "offline_access",
+          "--confidential-clients-without-pkce"
         ]
       ],
       "retireCommands": [

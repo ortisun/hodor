@@ -9345,3 +9345,105 @@ async fn one_tenant_s_dpop_nonce_means_nothing_at_another() {
     .await;
     assert_eq!(status, StatusCode::OK, "{tokens}");
 }
+
+/// An authorization request of a registered client with no code challenge,
+/// from a browser nobody signed in to: where it is sent.
+async fn without_a_challenge(world: &World, tenant: &Tenant, client_id: &str) -> String {
+    let path = format!(
+        "/t/{}/oauth2/authorize?{}",
+        tenant.slug,
+        form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("response_type", "code"),
+                ("client_id", client_id),
+                ("redirect_uri", REDIRECT),
+                ("scope", "openid"),
+                ("state", "the state"),
+                ("nonce", "the nonce"),
+            ])
+            .finish()
+    );
+    let mut browser = Browser::not_following(&world.server);
+    let (status, location, page) = browser.navigate(Method::GET, &path, None).await;
+    assert_eq!(status, StatusCode::FOUND, "{page}");
+    location.expect("a redirect")
+}
+
+#[tokio::test]
+async fn a_tenant_that_lets_registered_clients_go_without_pkce_speaks_for_no_other() {
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    // Acme lets a confidential client that registers itself go without
+    // PKCE (Decision 0089); Globex keeps the default.
+    for (tenant, without_pkce) in [(acme, true), (globex, false)] {
+        let application = partners_application(&world, tenant).await;
+        let (status, body) = world
+            .admin(
+                tenant,
+                &tenant.administrator_token,
+                Method::PUT,
+                "/client-registration",
+                Some(serde_json::json!({
+                    "enabled": true,
+                    "application_id": application,
+                    "policy": { "confidential_clients_without_pkce": without_pkce },
+                })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            body["policy"]["confidential_clients_without_pkce"],
+            without_pkce
+        );
+    }
+
+    // The same registration in each tenant, with each tenant's token.
+    let mut registered = Vec::new();
+    for tenant in [acme, globex] {
+        let (token, _) = initial_access_token(&world, tenant, 1).await;
+        let (status, body) = register(
+            &world,
+            tenant,
+            Some(&token),
+            serde_json::json!({ "redirect_uris": [REDIRECT], "scope": "openid" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        registered.push(body["client_id"].as_str().expect("id").to_owned());
+    }
+    let (acme_client, globex_client) = (&registered[0], &registered[1]);
+    for (tenant, client_id, required) in [(acme, acme_client, false), (globex, globex_client, true)]
+    {
+        let (status, body) = world
+            .admin(
+                tenant,
+                &tenant.administrator_token,
+                Method::GET,
+                &format!("/clients/{client_id}"),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["require_pkce"], required, "{}", tenant.slug);
+    }
+
+    // Without a challenge, Acme's client is taken on to sign the person in;
+    // Globex's is sent back to the client with `invalid_request`, Acme's
+    // policy notwithstanding.
+    let at_acme = without_a_challenge(&world, acme, acme_client).await;
+    assert!(!at_acme.starts_with(REDIRECT), "{at_acme}");
+    let at_globex = without_a_challenge(&world, globex, globex_client).await;
+    assert!(at_globex.starts_with(REDIRECT), "{at_globex}");
+    assert!(at_globex.contains("error=invalid_request"), "{at_globex}");
+    // Acme's client is no client of Globex, without a challenge or with
+    // one: Hodor's own page, never a redirect.
+    let mut stranger = Browser::not_following(&world.server);
+    let (status, location, page) = stranger
+        .navigate(Method::GET, &authorize_path(globex.slug, acme_client), None)
+        .await;
+    assert_eq!((status, location), (StatusCode::BAD_REQUEST, None));
+    assert!(
+        page.contains("oauth.authorization_client_unknown"),
+        "{page}"
+    );
+}

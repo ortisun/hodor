@@ -344,6 +344,7 @@ fn a_policy_reads_back_what_it_writes_and_takes_defaults_for_what_is_left_out() 
         authentication_methods: vec![AuthenticationMethod::None],
         subject_types: vec![SubjectType::Pairwise, SubjectType::Public],
         hosts: Some(texts(&["app.example.com"])),
+        confidential_clients_without_pkce: true,
     };
     let written = policy.to_json();
     assert_eq!(
@@ -355,6 +356,7 @@ fn a_policy_reads_back_what_it_writes_and_takes_defaults_for_what_is_left_out() 
             "token_endpoint_auth_methods": ["none"],
             "subject_types": ["pairwise", "public"],
             "hosts": ["app.example.com"],
+            "confidential_clients_without_pkce": true,
         })
     );
     assert_eq!(
@@ -380,6 +382,8 @@ fn a_policy_reads_back_what_it_writes_and_takes_defaults_for_what_is_left_out() 
         serde_json::json!({ "subject_types": ["ephemeral"] }),
         serde_json::json!({ "scopes": [1] }),
         serde_json::json!({ "hosts": "example.com" }),
+        serde_json::json!({ "confidential_clients_without_pkce": "yes" }),
+        serde_json::json!({ "confidential_clients_without_pkce": null }),
     ] {
         assert_eq!(
             RegistrationPolicy::from_json(&bad)

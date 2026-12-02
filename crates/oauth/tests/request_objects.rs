@@ -281,7 +281,7 @@ async fn an_object_signed_by_another_client_s_key_is_refused() {
 }
 
 #[tokio::test]
-async fn an_unsigned_object_is_read_only_from_a_client_that_chose_none() {
+async fn an_unsigned_object_is_refused_only_for_a_client_that_chose_an_algorithm() {
     let world = world();
     let tenant = TenantContext::assume(TenantId::generate());
     let (signs, _) = signing_client(&world, &tenant, 3, None).await;
@@ -289,8 +289,26 @@ async fn an_unsigned_object_is_read_only_from_a_client_that_chose_none() {
         signing_client(&world, &tenant, 4, Some(RequestObjectAlgorithm::Es256)).await;
     let (signs_nothing, _) =
         signing_client(&world, &tenant, 5, Some(RequestObjectAlgorithm::None)).await;
-    for client in [signs, names_one] {
-        let answer = world
+    let answer = world
+        .service
+        .check(
+            &tenant,
+            ISSUER,
+            &request(names_one, &unsigned(&claims(&world, names_one))),
+            &hodor_oauth::api::PushedRequestPolicy::default(),
+        )
+        .await
+        .expect("storage");
+    assert_eq!(
+        answer,
+        Err(refused_object(
+            "this client's request objects must be signed"
+        ))
+    );
+    // A client that chose no algorithm may use any Hodor offers, `none`
+    // among them (Decision 0091), as may one that chose `none`.
+    for client in [signs, signs_nothing] {
+        world
             .service
             .check(
                 &tenant,
@@ -299,25 +317,9 @@ async fn an_unsigned_object_is_read_only_from_a_client_that_chose_none() {
                 &hodor_oauth::api::PushedRequestPolicy::default(),
             )
             .await
-            .expect("storage");
-        assert_eq!(
-            answer,
-            Err(refused_object(
-                "this client's request objects must be signed"
-            ))
-        );
+            .expect("storage")
+            .expect("accepted");
     }
-    world
-        .service
-        .check(
-            &tenant,
-            ISSUER,
-            &request(signs_nothing, &unsigned(&claims(&world, signs_nothing))),
-            &hodor_oauth::api::PushedRequestPolicy::default(),
-        )
-        .await
-        .expect("storage")
-        .expect("accepted");
 }
 
 #[tokio::test]

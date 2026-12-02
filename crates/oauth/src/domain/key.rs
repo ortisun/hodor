@@ -3,7 +3,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use hodor_kernel::{DomainError, PublicKey, SignatureAlgorithm, Timestamp};
+use hodor_kernel::{Digest, DomainError, PublicKey, SignatureAlgorithm, Timestamp};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -88,6 +88,60 @@ impl ClientKey {
             return Err(key_invalid("the key is not a JSON object"));
         };
         Self::checked(key, true, now)
+    }
+
+    /// Reads a key of the `jwks` a client registers itself with: checked as
+    /// an administrator's key is, but a key without a `kid` is kept with its
+    /// JSON Web Key thumbprint (RFC 7638) as its `key_id`, and left without
+    /// a `kid` as it was given. A client that sends one key needs no `kid`,
+    /// and signs with it what names none (Decision 0091).
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_key_invalid`, as [`ClientKey::parse`] does, but
+    /// for a missing `kid`.
+    pub fn registered(
+        text: &str,
+        now: Timestamp,
+        digest: &dyn Digest,
+    ) -> Result<Self, DomainError> {
+        if text.len() > MAX_KEY_BYTES {
+            return Err(key_invalid("the key is too long"));
+        }
+        let value: Value =
+            serde_json::from_str(text).map_err(|_| key_invalid("the key is not JSON"))?;
+        let Value::Object(key) = value else {
+            return Err(key_invalid("the key is not a JSON object"));
+        };
+        let mut read = Self::checked(key, false, now)?;
+        if read.key_id.is_empty() {
+            read.key_id = thumbprint(&read.jwk, digest)?;
+        }
+        Ok(read)
+    }
+
+    /// Reads a key as it was stored, under the name it was stored by: its
+    /// `kid`, or, for a key a client registered without one, its thumbprint
+    /// (Decision 0091).
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_key_invalid` for a key that breaks the rules
+    /// it was stored under, or whose `kid` is not the name it was stored by.
+    pub fn stored(key_id: String, text: &str, added_at: Timestamp) -> Result<Self, DomainError> {
+        let value: Value =
+            serde_json::from_str(text).map_err(|_| key_invalid("the key is not JSON"))?;
+        let Value::Object(key) = value else {
+            return Err(key_invalid("the key is not a JSON object"));
+        };
+        let read = Self::checked(key, false, added_at)?;
+        if !read.key_id.is_empty() && read.key_id != key_id {
+            return Err(key_invalid("the `kid` is not the name the key was kept by"));
+        }
+        if key_id.is_empty() {
+            return Err(key_invalid("the `kid` is missing or unusable"));
+        }
+        Ok(Self { key_id, ..read })
     }
 
     /// Reads a key of a set a client publishes at its address: checked as
@@ -185,6 +239,27 @@ impl ClientKey {
     }
 }
 
+/// The JSON Web Key thumbprint of `jwk`, a key already checked (RFC 7638):
+/// the SHA-256 of its required members, written in order without spaces,
+/// in base64url.
+fn thumbprint(jwk: &str, digest: &dyn Digest) -> Result<String, DomainError> {
+    let key: Map<String, Value> =
+        serde_json::from_str(jwk).map_err(|_| key_invalid("the key is not JSON"))?;
+    let required: &[&str] = match key.get("kty").and_then(Value::as_str) {
+        Some("EC") => &["crv", "kty", "x", "y"],
+        Some("RSA") => &["e", "kty", "n"],
+        Some("OKP") => &["crv", "kty", "x"],
+        _ => return Err(key_invalid("the kind of key is not accepted")),
+    };
+    let members: BTreeMap<&str, &Value> = required
+        .iter()
+        .filter_map(|name| key.get(*name).map(|value| (*name, value)))
+        .collect();
+    let written = serde_json::to_string(&members)
+        .map_err(|_| key_invalid("the key cannot be written as JSON"))?;
+    Ok(URL_SAFE_NO_PAD.encode(digest.sha256(written.as_bytes())))
+}
+
 impl ClientKey {
     /// The key, as the kernel's signature checking reads it, when it can
     /// have made a signature of `algorithm`: of the kind the algorithm
@@ -245,6 +320,62 @@ mod tests {
     use serde_json::json;
 
     const NOW: Timestamp = Timestamp::UNIX_EPOCH;
+
+    /// The modulus of the key of RFC 7638, section 3.1.
+    const RFC_7638_MODULUS: &str = "0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw";
+
+    /// SHA-256 of the one text RFC 7638 hashes, and of nothing else.
+    struct Rfc7638;
+
+    impl Digest for Rfc7638 {
+        fn sha256(&self, data: &[u8]) -> [u8; 32] {
+            assert_eq!(
+                std::str::from_utf8(data).expect("text"),
+                format!(r#"{{"e":"AQAB","kty":"RSA","n":"{RFC_7638_MODULUS}"}}"#)
+            );
+            [
+                55, 54, 203, 177, 120, 124, 184, 48, 156, 119, 238, 140, 55, 5, 197, 225, 111, 251,
+                158, 133, 151, 21, 144, 31, 30, 76, 89, 177, 17, 130, 245, 123,
+            ]
+        }
+        fn sha512(&self, _data: &[u8]) -> [u8; 64] {
+            unreachable!("a thumbprint is SHA-256")
+        }
+    }
+
+    #[test]
+    fn a_registered_key_without_a_kid_is_kept_by_its_thumbprint() {
+        let given =
+            json!({"kty": "RSA", "e": "AQAB", "n": RFC_7638_MODULUS, "alg": "RS256", "use": "sig"});
+        let key = ClientKey::registered(&given.to_string(), NOW, &Rfc7638).expect("kept");
+        assert_eq!(key.key_id, "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs");
+        // Kept as it was given, without a `kid`, so that it signs what
+        // names none.
+        assert!(!key.jwk.contains("kid"), "{}", key.jwk);
+        // A `kid` given is kept, and one that is unusable still refused.
+        let mut named = given.clone();
+        named["kid"] = json!("mine");
+        assert_eq!(
+            ClientKey::registered(&named.to_string(), NOW, &Rfc7638)
+                .expect("kept")
+                .key_id,
+            "mine"
+        );
+        named["kid"] = json!("");
+        assert!(ClientKey::registered(&named.to_string(), NOW, &Rfc7638).is_err());
+        // An administrator's key still needs one.
+        assert!(ClientKey::parse(&given.to_string(), NOW).is_err());
+        // Read back as it was stored, by the name it was kept by.
+        let back = ClientKey::stored(key.key_id.clone(), &key.jwk, NOW).expect("read back");
+        assert_eq!(back, key);
+        let named = ClientKey::parse(
+            &json!({"kty": "RSA", "e": "AQAB", "n": RFC_7638_MODULUS, "kid": "mine"}).to_string(),
+            NOW,
+        )
+        .expect("named");
+        assert!(ClientKey::stored("other".to_owned(), &named.jwk, NOW).is_err());
+        assert!(ClientKey::stored(String::new(), &key.jwk, NOW).is_err());
+    }
 
     fn encoded(bytes: &[u8]) -> String {
         URL_SAFE_NO_PAD.encode(bytes)

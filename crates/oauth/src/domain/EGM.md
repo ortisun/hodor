@@ -85,7 +85,9 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   algorithm)`, which a trust domain's bundle is read with too;
   crate-visible `ClientKey::published(value, now)`, a key of a set at a
   client's address, checked alike but kept without a `kid` (an empty
-  `key_id`), `None` for anything refused.
+  `key_id`), `None` for anything refused; `ClientKey::registered(text,
+  now, digest)`, a key of a registration's `jwks`, checked alike, a key
+  without a `kid` named by its RFC 7638 thumbprint (Decision 0091).
 - `key_set.rs`: a client's keys at its address (Issue-136, Decision 0079).
   `check_jwks_uri` (the form of a back-channel logout address,
   `oauth.client_jwks_uri_invalid`), `MAX_JWKS_URI_LENGTH`,
@@ -283,8 +285,8 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   and RFC 9101). `check_request_object(object, client, outside, check)`:
   `request_uri` beside it, the size (`MAX_REQUEST_OBJECT_BYTES`, 16
   kibibytes) and shape, the algorithm the client's
-  `request_object_algorithm` accepts (`none` only for a client that chose
-  it, with an empty signature), the key by `client_key_for` among the
+  `request_object_algorithm` accepts (`none` for a client that chose it
+  or chose nothing, Decision 0091, with an empty signature), the key by `client_key_for` among the
   `keys` of `RequestObjectCheck` and the
   signature, then `iss` (required when signed), `client_id`, `aud` (the
   issuer of `RequestObjectCheck`), `exp` and `nbf` with the clock
@@ -305,11 +307,11 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `authorization_code`; `is_registered(reference, client)` (the reference
   before `#`, at most 2000 printable characters, starts with a registered
   address); `address_to_fetch(outside, client, pushed_only)`, an
-  `AddressToFetch { url, fragment }` or the refusal (`invalid_request` for
+  `AddressToFetch { url }`, the address without its fragment, which is
+  never read (Decision 0091), or the refusal (`invalid_request` for
   `request` beside it or a client that must push, `invalid_request_uri`
-  for an unregistered address); `fetched_object(status, body, address,
-  digest)` (2xx, at most `MAX_REQUEST_OBJECT_BYTES`, the base64url SHA-256
-  of the body equal to the fragment, UTF-8 text without the spaces around
+  for an unregistered address); `fetched_object(status, body)` (2xx, at most
+  `MAX_REQUEST_OBJECT_BYTES`, UTF-8 text without the spaces around
   it) or a `FetchRefusal`; `refused_fetch`, `invalid_request_uri` where a
   refused reference is answered (`pushed::refused_reference`); and
   `with_fetched_object`, the parameters with the content as `request` in
@@ -553,7 +555,10 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   nor `jwks_uri`; keeps `response_types`, `request_uris`, `jwks_uri`,
   `initiate_login_uri` and `require_pushed_authorization_requests`; reads
   the grant `implicit` as `authorization_code`; ignores `jwks` for any
-  method but `private_key_jwt` (Decision 0084);
+  method but `private_key_jwt` (Decision 0084); sets `require_pkce`
+  unless the client is confidential and the policy's
+  `confidential_clients_without_pkce` is on (Decision 0089);
+  keeps each of `request_uris` without its fragment (Decision 0091);
   ignores every other member. `read_change(body, client_id)` reads what a
   change of a registration says beside its members: its own `client_id`
   (`oauth.registration_client_id_mismatch`) and the `client_secret` it
@@ -588,7 +593,8 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   among `authorization_code` and `refresh_token`, response types among
   the `ResponseType`s Hodor answers, 1 to 50 scopes, the methods of
   `REGISTERABLE_METHODS`, subject types, any host or 1 to 50 hosts by
-  `is_policy_host`, each value once; `to_json`, `from_json`, left-out
+  `is_policy_host`, each value once; `confidential_clients_without_pkce`,
+  `false` by default, Decision 0089; `to_json`, `from_json`, left-out
   members at their defaults; `allows_address` by `host_of`);
   `check_registration`, the check of Issue-133, refusing with
   `oauth.registration_*_not_allowed`; `RegistrationSettings` (`checked`,
