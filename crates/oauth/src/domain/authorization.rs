@@ -9,6 +9,7 @@ use crate::domain::application::Application;
 use crate::domain::claims_parameter::{ClaimsRequest, GrantClaims, read_claims};
 use crate::domain::client::{Client, ClientId, GrantType};
 use crate::domain::consent::ConsentWait;
+use crate::domain::dpop::KeyThumbprint;
 use crate::domain::event::OauthEvent;
 use crate::domain::logout::IdTokenHint;
 use crate::domain::openid::asks_for_openid;
@@ -241,6 +242,10 @@ pub struct AuthorizationRequest {
     /// existed reads as `code`.
     #[serde(default)]
     pub response_type: ResponseType,
+    /// The key the code is bound to: by `dpop_jkt`, or by the proof of
+    /// the pushed request. The code is redeemed only with a proof of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dpop_key: Option<KeyThumbprint>,
 }
 
 /// An error that may be sent back to the client at its redirect address.
@@ -596,6 +601,18 @@ fn check_parameters(
         }
         (Some(challenge), _) => Some(challenge.to_owned()),
     };
+    // The key the code will be bound to, read only for a type that returns
+    // a code (RFC 9449, section 10).
+    let dpop_key = match parameters
+        .once("dpop_jkt")
+        .filter(|_| response_type.returns_code())
+    {
+        None => None,
+        Some(given) => Some(
+            KeyThumbprint::from_jkt(given)
+                .ok_or_else(|| invalid("dpop_jkt is not the thumbprint of a key"))?,
+        ),
+    };
 
     if parameters
         .once("state")
@@ -785,6 +802,7 @@ fn check_parameters(
             .map(|server| server.snapshot().audience.as_str().to_owned())
             .collect(),
         code_challenge,
+        dpop_key,
         state,
         nonce,
         prompt,
@@ -1261,6 +1279,9 @@ pub struct AuthorizationCode {
     pub audiences: Vec<String>,
     /// The S256 challenge the verifier must meet, if there was one.
     pub code_challenge: Option<String>,
+    /// The key a proof must be of for the code to be redeemed, if it is
+    /// bound to one.
+    pub dpop_key: Option<KeyThumbprint>,
     /// For the ID token.
     pub nonce: Option<String>,
     /// The session the person was signed in with.
@@ -1291,6 +1312,8 @@ pub struct CodePresentation<'a> {
     pub redirect_uri: Option<&'a str>,
     /// The `code_verifier` it sent.
     pub verifier: Option<&'a str>,
+    /// The key the request's DPoP proof proved, if it came with one.
+    pub key: Option<&'a KeyThumbprint>,
 }
 
 /// Why a code cannot be redeemed. The client is told `invalid_grant`
@@ -1313,6 +1336,8 @@ pub enum CodeRefusal {
     VerifierWrong,
     /// A verifier came for a code without a challenge.
     VerifierWithoutChallenge,
+    /// The code is bound to a key, and the request proved another or none.
+    OtherKey,
 }
 
 impl CodeRefusal {
@@ -1328,6 +1353,7 @@ impl CodeRefusal {
             Self::VerifierMalformed => "verifier_malformed",
             Self::VerifierWrong => "verifier_wrong",
             Self::VerifierWithoutChallenge => "verifier_without_challenge",
+            Self::OtherKey => "other_key",
         }
     }
 }
@@ -1359,6 +1385,7 @@ impl AuthorizationCode {
             scopes: request.scopes.clone(),
             audiences: request.audiences.clone(),
             code_challenge: request.code_challenge.clone(),
+            dpop_key: request.dpop_key,
             nonce: request.nonce.clone(),
             session_id: person.session_id,
             user_id: person.user_id,
@@ -1395,6 +1422,13 @@ impl AuthorizationCode {
         }
         if presented.redirect_uri != Some(self.redirect_uri.as_str()) {
             return Err(CodeRefusal::OtherRedirectUri);
+        }
+        if self
+            .dpop_key
+            .as_ref()
+            .is_some_and(|bound| presented.key != Some(bound))
+        {
+            return Err(CodeRefusal::OtherKey);
         }
         match (&self.code_challenge, presented.verifier) {
             (None, None) => Ok(()),

@@ -28,6 +28,7 @@ fn code(scopes: &[&str]) -> AuthorizationCode {
         issued_at: now(),
         expires_at: now() + Duration::seconds(60),
         redeemed_at: Some(now()),
+        dpop_key: None,
     }
 }
 

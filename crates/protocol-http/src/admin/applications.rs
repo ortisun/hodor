@@ -445,6 +445,9 @@ struct ClientBody {
     linkerd_identity: Option<String>,
     /// Whether its access tokens are bound to its certificate (RFC 8705).
     tls_client_certificate_bound_access_tokens: bool,
+    /// Whether every token request must come with a DPoP proof, binding
+    /// its tokens to the proof's key (RFC 9449).
+    dpop_bound_access_tokens: bool,
     /// `web` or `native`, as a registration named it, or `null`.
     application_type: Option<&'static str>,
     /// The addresses a person is shown, as a registration named them.
@@ -525,6 +528,7 @@ impl From<&Client> for ClientBody {
                 .as_ref()
                 .map(|identity| identity.as_str().to_owned()),
             tls_client_certificate_bound_access_tokens: settings.certificate_bound_access_tokens,
+            dpop_bound_access_tokens: settings.dpop_bound_access_tokens,
             application_type: settings.application_type.map(ApplicationType::as_str),
             client_uri: settings.client_uri.clone(),
             logo_uri: settings.logo_uri.clone(),
@@ -614,6 +618,7 @@ struct NewClientBody {
     spiffe_id: Option<String>,
     linkerd_identity: Option<String>,
     tls_client_certificate_bound_access_tokens: Option<bool>,
+    dpop_bound_access_tokens: Option<bool>,
     browser_access_tokens: Option<MarkBody>,
 }
 
@@ -708,6 +713,7 @@ struct ClientChangesBody {
     #[serde(default, deserialize_with = "present")]
     linkerd_identity: Option<Option<String>>,
     tls_client_certificate_bound_access_tokens: Option<bool>,
+    dpop_bound_access_tokens: Option<bool>,
     /// Left out: unchanged, unless the change takes `authorization_code`
     /// away; `null`: removed; a mark: replaced, keeping who set it when
     /// its scopes are the same.
@@ -940,6 +946,7 @@ async fn create_client(
             settings.certificate_bound_access_tokens = new
                 .tls_client_certificate_bound_access_tokens
                 .unwrap_or_default();
+            settings.dpop_bound_access_tokens = new.dpop_bound_access_tokens.unwrap_or_default();
             settings.browser_access_tokens = new.browser_access_tokens.map(Into::into);
             if let Some(principal) = &new.principal {
                 settings.principal = Some(
@@ -1139,6 +1146,9 @@ async fn change_client(
                 certificate_bound_access_tokens: changes
                     .tls_client_certificate_bound_access_tokens
                     .unwrap_or(now.certificate_bound_access_tokens),
+                dpop_bound_access_tokens: changes
+                    .dpop_bound_access_tokens
+                    .unwrap_or(now.dpop_bound_access_tokens),
                 // Set by a registration only: a change made here keeps them.
                 application_type: now.application_type,
                 client_uri: now.client_uri,

@@ -500,6 +500,26 @@ pub trait ClientAssertionStore: Send + Sync {
     ) -> Result<bool, DomainError>;
 }
 
+/// Remembers the DPoP proofs that passed, so that each is used once.
+#[async_trait::async_trait]
+pub trait DpopProofStore: Send + Sync {
+    /// Remembers the proof `proof_id` of the key `key` until
+    /// `expires_at`. Returns whether this call was the first to remember
+    /// it, so that of two requests with the same proof at the same moment
+    /// exactly one goes on.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn remember(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        key: &crate::domain::dpop::KeyThumbprint,
+        proof_id: &str,
+        expires_at: Timestamp,
+    ) -> Result<bool, DomainError>;
+}
+
 /// Stores refresh token families and every token they have had, by the
 /// hash of the token.
 #[async_trait::async_trait]

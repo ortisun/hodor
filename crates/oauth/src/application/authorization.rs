@@ -15,6 +15,7 @@ use crate::domain::authorization::{
 };
 use crate::domain::client::Client;
 use crate::domain::consent::ConsentWait;
+use crate::domain::dpop::KeyThumbprint;
 use crate::domain::event::OauthEvent;
 use crate::domain::logout::check_id_token_hint;
 use crate::domain::pushed::{
@@ -476,6 +477,7 @@ impl AuthorizationCodeService {
         issuer: &str,
         client: &Client,
         parameters: AuthorizationParameters,
+        proved: Option<KeyThumbprint>,
         policy: &PushedRequestPolicy,
     ) -> Result<Result<PushedAnswer, TokenError>, DomainError> {
         let now = self.ports.clock.now();
@@ -524,6 +526,20 @@ impl AuthorizationCodeService {
                     reason,
                 }));
             }
+        };
+        // The key of the pushed request's proof binds the code, and must be
+        // the one `dpop_jkt` names when both are given.
+        let request = match (proved, request.dpop_key) {
+            (Some(proved), Some(named)) if proved != named => {
+                return Ok(Err(TokenError::invalid_dpop_proof(
+                    "the proof is of another key than dpop_jkt names",
+                )));
+            }
+            (Some(proved), _) => AuthorizationRequest {
+                dpop_key: Some(proved),
+                ..request
+            },
+            (None, _) => request,
         };
         let mut uow = self.ports.units_of_work.begin(tenant).await?;
         let lifetime = pushed_lifetime(policy);

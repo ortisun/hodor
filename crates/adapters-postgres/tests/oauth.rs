@@ -362,6 +362,7 @@ async fn of_two_moves_of_one_family_at_the_same_moment_exactly_one_moves_it() {
         issued_at: now,
         expires_at: now + Duration::seconds(60),
         redeemed_at: Some(now),
+        dpop_key: None,
     };
     let (family, _) = RefreshFamily::start(
         &code,
@@ -734,6 +735,7 @@ async fn of_two_redemptions_at_the_same_moment_one_wins_and_the_grant_is_revoked
         client_id: client.id(),
         redirect_uri: Some("com.example.payroll:/callback"),
         verifier: Some(verifier),
+        key: None,
     };
     let (first, second) = tokio::join!(
         service.redeem_code(&tenant, code.expose(), presentation, Caller::system()),
@@ -1875,6 +1877,7 @@ async fn a_pushed_request_brought_twice_at_the_same_moment_is_used_once() {
             "https://hodor.example.com/t/acme",
             &client,
             pushed(),
+            None,
             &policy,
         )
         .await
@@ -1924,6 +1927,7 @@ async fn a_pushed_request_brought_twice_at_the_same_moment_is_used_once() {
                     "https://hodor.example.com/t/acme",
                     &client,
                     pushed(),
+                    None,
                     &policy,
                 )
                 .await

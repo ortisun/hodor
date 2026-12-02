@@ -18,6 +18,7 @@ mod authorization;
 mod backchannel;
 mod claim_mapper;
 mod consent;
+mod dpop;
 mod frontchannel;
 mod pairwise;
 mod refresh;
@@ -38,6 +39,7 @@ pub use claim_mapper::{
     ClaimMapperStorePorts, ClaimSourcesOf, InMemoryClaimMappers, run_claim_mapper_contract,
 };
 pub use consent::{ConsentStorePorts, InMemoryConsents, consent_service, run_consent_contract};
+pub use dpop::{DpopProofStorePorts, InMemoryDpopProofs, TestDpopKey, run_dpop_proof_contract};
 pub use frontchannel::{
     FrontChannelLogoutStorePorts, InMemoryFrontChannelLogouts, run_frontchannel_logout_contract,
 };

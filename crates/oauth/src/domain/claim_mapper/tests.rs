@@ -108,6 +108,7 @@ fn every_claim_hodor_writes_is_reserved() {
         issued_at: now(),
         expires_at: now() + Duration::seconds(60),
         redeemed_at: Some(now()),
+        dpop_key: None,
     };
     let id_token = id_token_claims(
         ISSUER,

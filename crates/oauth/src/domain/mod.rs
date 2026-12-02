@@ -10,6 +10,7 @@ pub(crate) mod claims_parameter;
 pub(crate) mod client;
 pub(crate) mod client_metadata;
 pub(crate) mod consent;
+pub(crate) mod dpop;
 pub(crate) mod event;
 pub(crate) mod exchange;
 pub(crate) mod forwarded;

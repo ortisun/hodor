@@ -956,6 +956,7 @@ fn a_code_is_redeemed_only_by_its_client_with_its_address_and_verifier() {
         client_id,
         redirect_uri: Some(REDIRECT),
         verifier: Some(&issued.verifier),
+        key: None,
     };
     let at = MOMENT + Duration::seconds(10);
     assert_eq!(code.check_redemption(right, at, &FakeDigest), Ok(()));
@@ -1029,6 +1030,7 @@ fn a_verifier_for_a_code_without_a_challenge_is_refused() {
         client_id: issued.code.client_id,
         redirect_uri: Some(REDIRECT),
         verifier: Some(&issued.verifier),
+        key: None,
     };
     assert_eq!(
         issued

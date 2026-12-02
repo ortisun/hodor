@@ -9077,3 +9077,161 @@ async fn an_issuer_of_software_statements_one_tenant_trusts_means_nothing_in_ano
     );
     assert_eq!(registered["client_name"], "Partner portal");
 }
+
+/// A form to a tenant's OAuth endpoint from a client of a secret, with a
+/// DPoP proof of `key` made for `address`.
+async fn with_proof(
+    world: &World,
+    tenant: &Tenant,
+    client: (&str, &str),
+    pairs: &[(&str, &str)],
+    key: &support::DpopKey,
+    address: &str,
+) -> (StatusCode, serde_json::Value) {
+    let response = Client::new()
+        .post(format!(
+            "{}/t/{}/oauth2/token",
+            world.server.base, tenant.slug
+        ))
+        .basic_auth(client.0, Some(client.1))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("dpop", key.proof("POST", address, None))
+        .body(
+            form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(pairs)
+                .finish(),
+        )
+        .send()
+        .await
+        .expect("response");
+    let status = response.status();
+    (
+        status,
+        response.json().await.unwrap_or(serde_json::Value::Null),
+    )
+}
+
+/// A tenant's UserInfo with `token` as DPoP and a proof of `key` made for
+/// `address`.
+async fn userinfo_as_dpop(
+    world: &World,
+    tenant: &Tenant,
+    token: &str,
+    key: &support::DpopKey,
+    address: &str,
+) -> StatusCode {
+    Client::new()
+        .get(format!(
+            "{}/t/{}/oauth2/userinfo",
+            world.server.base, tenant.slug
+        ))
+        .header("authorization", format!("DPoP {token}"))
+        .header("dpop", key.proof("GET", address, Some(token)))
+        .send()
+        .await
+        .expect("response")
+        .status()
+}
+
+#[tokio::test]
+async fn a_dpop_bound_token_of_one_tenant_is_refused_by_another_with_a_proof_of_its_key() {
+    // The addresses a proof names are built from the public address.
+    const PUBLIC_URL: &str = "http://localhost:8080";
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let (acme_id, acme_secret) = first_party_client(&world, acme).await;
+    let (globex_id, globex_secret) = first_party_client(&world, globex).await;
+    let key = support::DpopKey::generate();
+
+    // In Acme, the person signs in and the code is redeemed with a proof.
+    let mut browser = Browser::not_following(&world.server);
+    let (_, body) = browser.sign_in(acme.slug, EMAIL, PASSWORD).await;
+    assert_eq!(body["status"], "completed", "{body}");
+    let (status, location, _) = browser
+        .navigate(Method::GET, &authorize_path(acme.slug, &acme_id), None)
+        .await;
+    assert_eq!(status, StatusCode::FOUND);
+    let location = location.expect("a redirect");
+    let (_, query) = location.split_once('?').expect("a query");
+    let code = form_urlencoded::parse(query.as_bytes())
+        .find(|(name, _)| name == "code")
+        .expect("a code")
+        .1
+        .into_owned();
+    let (status, tokens) = with_proof(
+        &world,
+        acme,
+        (&acme_id, &acme_secret),
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", code.as_str()),
+            ("redirect_uri", REDIRECT),
+            ("code_verifier", VERIFIER),
+        ],
+        &key,
+        &format!("{PUBLIC_URL}/t/acme/oauth2/token"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    assert_eq!(tokens["token_type"], "DPoP");
+    let access = tokens["access_token"].as_str().expect("a token");
+
+    // Globex's UserInfo refuses it with a fresh proof of its key, made for
+    // Globex's address or for Acme's.
+    for address in ["globex", "acme"] {
+        assert_eq!(
+            userinfo_as_dpop(
+                &world,
+                globex,
+                access,
+                &key,
+                &format!("{PUBLIC_URL}/t/{address}/oauth2/userinfo"),
+            )
+            .await,
+            StatusCode::UNAUTHORIZED,
+            "a proof made for {address}"
+        );
+    }
+
+    // A proof made for Acme's token endpoint is refused at Globex's; one
+    // made for Globex's binds Globex's own client's token to the key.
+    let asked = [
+        ("grant_type", "client_credentials"),
+        ("scope", "invoices:read"),
+    ];
+    let (status, refused) = with_proof(
+        &world,
+        globex,
+        (&globex_id, &globex_secret),
+        &asked,
+        &key,
+        &format!("{PUBLIC_URL}/t/acme/oauth2/token"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["error"], "invalid_dpop_proof");
+    let (status, own) = with_proof(
+        &world,
+        globex,
+        (&globex_id, &globex_secret),
+        &asked,
+        &key,
+        &format!("{PUBLIC_URL}/t/globex/oauth2/token"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    assert_eq!(own["token_type"], "DPoP");
+
+    // Where it belongs, the first token still reads UserInfo.
+    assert_eq!(
+        userinfo_as_dpop(
+            &world,
+            acme,
+            access,
+            &key,
+            &format!("{PUBLIC_URL}/t/acme/oauth2/userinfo"),
+        )
+        .await,
+        StatusCode::OK
+    );
+}

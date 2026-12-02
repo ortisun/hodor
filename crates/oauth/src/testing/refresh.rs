@@ -373,6 +373,7 @@ fn family_of(grant: &Grant, client: ClientId) -> (RefreshFamily, RefreshTokenHas
         issued_at: moment(),
         expires_at: moment() + Duration::seconds(60),
         redeemed_at: Some(moment()),
+        dpop_key: None,
     };
     let (family, _) = RefreshFamily::start(
         &code,
@@ -382,11 +383,14 @@ fn family_of(grant: &Grant, client: ClientId) -> (RefreshFamily, RefreshTokenHas
         &super::DistinctRandom,
         &FakeDigest,
     );
-    // A public client's family, bound to its certificate: stored and read
-    // back with it.
-    let family = family.bound_to(Some(
-        crate::domain::binding::CertificateThumbprint::from_bytes([6; 32]),
-    ));
+    // A public client's family, bound to its certificate and to a key:
+    // stored and read back with both.
+    let family = family.bound_to(crate::domain::binding::Binding {
+        certificate: Some(crate::domain::binding::CertificateThumbprint::from_bytes(
+            [6; 32],
+        )),
+        key: Some(crate::domain::dpop::KeyThumbprint::from_bytes([8; 32])),
+    });
     let hash = family.current_hash;
     (family, hash)
 }

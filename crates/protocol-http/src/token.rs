@@ -7,6 +7,7 @@
 //! These handlers translate between HTTP and the OAuth context; the rules
 //! are the context's.
 
+use crate::bearer::dpop_proof;
 use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::State;
@@ -271,8 +272,17 @@ async fn token(
         Ok(form) => form,
         Err((error, used_basic)) => return refused(error, used_basic, &issuer),
     };
+    let Ok(proof) = dpop_proof(&headers) else {
+        return refused(
+            TokenError::invalid_dpop_proof("the DPoP header is repeated, too large or not text"),
+            used_basic,
+            &issuer,
+        );
+    };
     let request = match TokenRequest::parse(basic, form_urlencoded::parse(&body).into_owned()) {
-        Ok(request) => request.with_forwarded(forwarded.map(|Extension(found)| found)),
+        Ok(request) => request
+            .with_forwarded(forwarded.map(|Extension(found)| found))
+            .with_proof(proof.map(str::to_owned)),
         Err(error) => return refused(error, used_basic, &issuer),
     };
     let correlation_id = CorrelationId::generate();
@@ -330,11 +340,19 @@ async fn push(
         Ok(form) => form,
         Err((error, used_basic)) => return refused(error, used_basic, &issuer),
     };
+    let Ok(proof) = dpop_proof(&headers) else {
+        return refused(
+            TokenError::invalid_dpop_proof("the DPoP header is repeated, too large or not text"),
+            used_basic,
+            &issuer,
+        );
+    };
     let mut request = match PushedRequest::parse(basic, form_urlencoded::parse(&body).into_owned())
     {
         Ok(request) => request,
         Err(error) => return refused(error, used_basic, &issuer),
     };
+    request.proof = proof.map(str::to_owned);
     request.client = request
         .client
         .with_forwarded(forwarded.map(|Extension(found)| found));

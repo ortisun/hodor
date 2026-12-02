@@ -17,18 +17,18 @@ use hodor_adapters_postgres::{
     PgApplicationStore, PgAttemptStore, PgAuditLog, PgAuthorityStore, PgAuthorizationCodeStore,
     PgAuthorizationRequestStore, PgBundleStore, PgClaimMapperStore, PgClientAssertionStore,
     PgClientRegistrationStore, PgClientStore, PgConsentStore, PgDecisionLogStore, PgDeliveryStore,
-    PgDeprovisioningPolicy, PgEmailSignInStore, PgEndpointStore, PgEngineBindingStore,
-    PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy, PgGroupRepository,
-    PgInitialAccessTokenStore, PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore,
-    PgInvitationRepository, PgKeyStore, PgLinkStore, PgMessageQueue, PgNativeRoleStore,
-    PgOrganizationRepository, PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore,
-    PgPolicyVersionStore, PgProviderStore, PgProvisionedGroupRepository,
-    PgProvisionedUserRepository, PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore,
-    PgResourceServerStore, PgRoleAssignmentStore, PgSealingStateStore, PgSessionClients,
-    PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore, PgTenantDirectory,
-    PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
-    PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgWebAuthnStore,
-    PgWorkloadRepository,
+    PgDeprovisioningPolicy, PgDpopProofStore, PgEmailSignInStore, PgEndpointStore,
+    PgEngineBindingStore, PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy,
+    PgGroupRepository, PgInitialAccessTokenStore, PgInstanceStatusStore, PgInstanceStore,
+    PgIntermediateStore, PgInvitationRepository, PgKeyStore, PgLinkStore, PgMessageQueue,
+    PgNativeRoleStore, PgOrganizationRepository, PgPairwiseSecretStore, PgPasswordStore,
+    PgPendingAuthorizationStore, PgPolicyVersionStore, PgProviderStore,
+    PgProvisionedGroupRepository, PgProvisionedUserRepository, PgPublicationStore,
+    PgRecoveryCodeStore, PgRefreshTokenStore, PgResourceServerStore, PgRoleAssignmentStore,
+    PgSealingStateStore, PgSessionClients, PgSessionStore, PgSimulationStore,
+    PgSoftwareStatementIssuerStore, PgTenantDirectory, PgTenantRepository, PgTotpStore,
+    PgTransactionStore, PgTrustDomainStore, PgUploadedDecisionStore, PgUserRepository,
+    PgVerificationTokenStore, PgWebAuthnStore, PgWorkloadRepository,
 };
 use hodor_audit::api::AuditService;
 use hodor_authentication::api::{
@@ -65,9 +65,10 @@ use hodor_oauth::api::{
     AccessTokenRegister, ApplicationPorts, ApplicationService, AuthorizationCodePorts,
     AuthorizationCodeService, ClaimMapperPorts, ClaimMapperService, ClaimMapping, ClientKeySets,
     ClientRegistrationPorts, ClientRegistrationService, ConsentPorts, ConsentService,
-    FrontChannelLogoutPorts, FrontChannelLogoutService, LogoutPorts, LogoutService, PairwisePorts,
-    PairwiseSubjects, ResourceAccessPorts, ResourceAccessService, SoftwareStatementPorts,
-    TokenPorts, TokenService, UserInfoPorts, UserInfoService, WorkloadIdentity, WorkloadTokens,
+    DpopProofPorts, DpopProofs, FrontChannelLogoutPorts, FrontChannelLogoutService, LogoutPorts,
+    LogoutService, PairwisePorts, PairwiseSubjects, ResourceAccessPorts, ResourceAccessService,
+    SoftwareStatementPorts, TokenPorts, TokenService, UserInfoPorts, UserInfoService,
+    WorkloadIdentity, WorkloadTokens,
 };
 use hodor_observability::{LogFormat, Telemetry};
 use hodor_protocol_http::{
@@ -989,6 +990,9 @@ fn token(
         random,
         clock,
     })
+    // DPoP proofs at the token and pushed request endpoints bind what the
+    // request is given to the proof's key.
+    .with_dpop_proofs(dpop_proofs(database))
     .with_retry_window(time::Duration::seconds(config.refresh_retry_seconds))?
     .with_pairwise_subjects(pairwise)
     // JWT-SVIDs, and the certificates and identities trusted proxies
@@ -1031,6 +1035,18 @@ fn pairwise_subjects(database: &Database, secrets: Arc<dyn SecretBox>) -> Pairwi
     })
 }
 
+/// Checks DPoP proofs and remembers those that pass in PostgreSQL, so that
+/// each is used once.
+fn dpop_proofs(database: &Database) -> DpopProofs {
+    DpopProofs::new(DpopProofPorts {
+        units_of_work: Arc::new(database.clone()),
+        proofs: Arc::new(PgDpopProofStore),
+        verifier: Arc::new(AwsLcVerifier),
+        digest: Arc::new(Sha256Digest),
+        clock: Arc::new(SystemClock),
+    })
+}
+
 /// Builds everything UserInfo needs. It checks access tokens against the
 /// tenants' keys, so there is no UserInfo without them.
 fn userinfo(config: &Config, database: &Database, keys: KeyService) -> UserInfoState {
@@ -1059,7 +1075,9 @@ fn userinfo(config: &Config, database: &Database, keys: KeyService) -> UserInfoS
             mapping: claim_mapping(database, clock.clone()),
             digest: Arc::new(Sha256Digest),
             clock,
-        }),
+        })
+        // A token presented as DPoP comes with a proof of its key.
+        .with_dpop_proofs(dpop_proofs(database)),
         public_url: config.public_url.clone(),
     }
 }

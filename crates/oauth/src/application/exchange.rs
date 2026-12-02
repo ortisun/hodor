@@ -5,7 +5,7 @@
 
 use crate::application::token::{IssuedTokens, Issuer, TokenService};
 use crate::application::userinfo::published_keys;
-use crate::domain::binding::CertificateThumbprint;
+use crate::domain::binding::{Binding, CertificateThumbprint};
 use crate::domain::client::{Client, GrantType};
 use crate::domain::event::OauthEvent;
 use crate::domain::exchange::{MAX_ACTORS, act_claim, actors, chain_length, exchanged_scopes};
@@ -29,9 +29,10 @@ pub(crate) struct Exchange<'a> {
     /// The certificate the request came with, which a bound subject or
     /// actor token must name.
     pub(crate) presented: Option<&'a CertificateThumbprint>,
-    /// The certificate the new token is bound to, for an agent's client
-    /// that asks for bound tokens.
-    pub(crate) bound: Option<CertificateThumbprint>,
+    /// What the new token is bound to: the certificate, for an agent's
+    /// client that asks for certificate-bound tokens, and the key of the
+    /// request's proof.
+    pub(crate) bound: Binding,
 }
 
 /// Every refusal of a token presented in an exchange is this one answer,
@@ -293,7 +294,7 @@ impl TokenService {
         uow.commit().await?;
         Ok(Ok(IssuedTokens {
             access_token: Secret::from(signed.token),
-            token_type: "Bearer",
+            token_type: asked.bound.token_type(),
             expires_in: signed.lifetime.whole_seconds(),
             scope: token_subject.scopes.join(" "),
             refresh_token: None,

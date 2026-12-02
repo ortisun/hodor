@@ -553,6 +553,26 @@ grants, clients, applications, resource_servers, digest, random, clock })`:
 `AuthorizationCodeService::resume` also returns `ResumedRequest::consent`,
 whom a request waited for and their answer.
 
+### DPoP proofs (`dpop.rs`)
+
+`DpopProofs::new(DpopProofPorts { units_of_work, proofs, verifier, digest,
+clock })`; `check(tenant, proof, ProofRequest { method, address,
+access_token })` runs `check_proof`, then remembers the proof through
+`DpopProofStore::remember` in one unit of work of the tenant, and answers
+the key's thumbprint only to the first. Given to `TokenService` and
+`UserInfoService` with `with_dpop_proofs`; without it a proof is refused
+(`PROOFS_NOT_CHECKED`). `TokenService::token` binds every grant's tokens to
+`Binding { certificate, key }` and refuses a client with
+`dpop_bound_access_tokens` without a proof (`invalid_request`); `push`
+passes the proved key to `AuthorizationCodeService::push`, which binds the
+code to it, or refuses one that differs from `dpop_jkt`
+(`invalid_dpop_proof`). A public client's refresh family keeps the key
+(`RefreshFamily::bound_to`, `accepts_key`); a code keeps it as `dpop_key`,
+checked by `check_redemption` (`CodeRefusal::OtherKey`).
+`UserInfoService::answer_presented(tenant, issuer, token, Some(DpopPresentation
+{ proof, method, address }), forwarded)` checks the proof with `ath` before
+the token, then `check_presented_access_token`.
+
 ### UserInfo (`userinfo.rs`)
 
 `UserInfoService::new(UserInfoPorts { units_of_work, clients, keys,

@@ -287,7 +287,7 @@ const CLIENT_COLUMNS: &str = "id, application_id, name, client_type, authenticat
      request_uris, jwks_uri, response_types, application_type, client_uri, logo_uri, policy_uri, \
      tos_uri, registered, registered_from, \
      frontchannel_logout_uri, frontchannel_logout_session_required, browser_access_tokens, \
-     initiate_login_uri, registration_token_hash";
+     initiate_login_uri, registration_token_hash, dpop_bound_access_tokens";
 
 /// A client's default max age, as the column holds it.
 fn default_max_age_of(settings: &ClientSettings) -> Result<Option<i32>, DomainError> {
@@ -449,6 +449,7 @@ async fn load_client(
             certificate_bound_access_tokens: row
                 .try_get("certificate_bound_access_tokens")
                 .map_err(get)?,
+            dpop_bound_access_tokens: row.try_get("dpop_bound_access_tokens").map_err(get)?,
             application_type: row
                 .try_get::<Option<String>, _>("application_type")
                 .map_err(get)?
@@ -608,11 +609,12 @@ impl ClientStore for PgClientStore {
                   require_pushed_authorization_requests, request_uris, jwks_uri, response_types,
                   application_type, client_uri, logo_uri, policy_uri, tos_uri, registered,
                   registered_from, frontchannel_logout_uri, frontchannel_logout_session_required,
-                  browser_access_tokens, initiate_login_uri, registration_token_hash, version)
+                  browser_access_tokens, initiate_login_uri, registration_token_hash,
+                  dpop_bound_access_tokens, version)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
                      $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
                      $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42,
-                     $43, $44, $45, $46, $47, $48, $49, $50, 0)",
+                     $43, $44, $45, $46, $47, $48, $49, $50, $51, 0)",
         )
         .bind(tenant)
         .bind(state.id.as_uuid())
@@ -678,6 +680,7 @@ impl ClientStore for PgClientStore {
         .bind(mark_of(settings))
         .bind(settings.initiate_login_uri.as_deref())
         .bind(token_hash_of(client))
+        .bind(settings.dpop_bound_access_tokens)
         .execute(&mut *connection)
         .await;
         match inserted {
@@ -723,6 +726,7 @@ impl ClientStore for PgClientStore {
                  frontchannel_logout_uri = $42, frontchannel_logout_session_required = $43,
                  browser_access_tokens = $44,
                  initiate_login_uri = $45, registration_token_hash = $46,
+                 dpop_bound_access_tokens = $47,
                  version = version + 1
              WHERE tenant_id = $1 AND id = $2 AND version = $17",
         )
@@ -781,6 +785,7 @@ impl ClientStore for PgClientStore {
         .bind(mark_of(settings))
         .bind(settings.initiate_login_uri.as_deref())
         .bind(token_hash_of(client))
+        .bind(settings.dpop_bound_access_tokens)
         .execute(&mut *connection)
         .await
         .map_err(get)?;

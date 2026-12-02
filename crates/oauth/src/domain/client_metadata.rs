@@ -365,6 +365,7 @@ pub fn read_client_metadata(
         members.boolean("frontchannel_logout_session_required")?;
     settings.certificate_bound_access_tokens =
         members.boolean("tls_client_certificate_bound_access_tokens")?;
+    settings.dpop_bound_access_tokens = members.boolean("dpop_bound_access_tokens")?;
     // `code` unless named, as for every client of the code grant; checked
     // by the rules of every client.
     if let Some(response_types) = response_types {
@@ -523,6 +524,10 @@ pub fn registration_answer(
     put(
         "tls_client_certificate_bound_access_tokens",
         json!(settings.certificate_bound_access_tokens),
+    );
+    put(
+        "dpop_bound_access_tokens",
+        json!(settings.dpop_bound_access_tokens),
     );
     for (member, uri) in settings.display_uris() {
         put(member, json!(uri));

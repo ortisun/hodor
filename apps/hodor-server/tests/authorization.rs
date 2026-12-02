@@ -296,6 +296,7 @@ async fn an_application_gets_a_code_after_the_person_signs_in() {
         client_id,
         redirect_uri: Some(REDIRECT),
         verifier: Some(VERIFIER),
+        key: None,
     };
     let redeemed = codes
         .redeem_code(&tenant, &code, presentation, Caller::system())
@@ -790,6 +791,7 @@ async fn a_code_is_posted_by_a_page_of_hodor_s_own_and_nothing_else_is() {
                 client_id,
                 redirect_uri: Some(REDIRECT),
                 verifier: Some(VERIFIER),
+                key: None,
             },
             Caller::system(),
         )
