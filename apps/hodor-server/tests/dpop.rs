@@ -5,10 +5,12 @@
 //! pushed request endpoint; UserInfo taking a key-bound token only as
 //! `DPoP` with a proof of its key, and so do the SCIM server and the
 //! Authorization API; a client that requires proofs; discovery; nonces in
-//! a tenant that asks for them.
+//! a tenant that asks for them; and a client held to the FAPI 2.0 Security
+//! Profile, whose refresh token, bound to its key, is the same after a
+//! refresh.
 //!
-//! Specified in `docs/architecture/contexts/oauth.md`, "DPoP", Decision
-//! 0086 and Decision 0090.
+//! Specified in `docs/architecture/contexts/oauth.md`, "DPoP" and
+//! "Security profiles", Decision 0086, Decision 0090 and Decision 0092.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -1184,4 +1186,218 @@ async fn a_tenant_that_asks_for_nonces_gives_one_with_each_refusal_and_takes_pro
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{tokens}");
+}
+
+/// A client held to the FAPI 2.0 Security Profile, which proves who it is
+/// with `signer`, the key the administrator registered for it.
+struct ProfileClient {
+    id: String,
+    signer: DpopKey,
+}
+
+impl ProfileClient {
+    /// The form fields of a fresh assertion of the client for `aud`.
+    fn proving(&self, aud: &Value) -> Vec<(&'static str, String)> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_secs();
+        let assertion = self.signer.signed(
+            &json!({ "alg": "ES256", "kid": "bank-1" }),
+            &json!({
+                "iss": self.id, "sub": self.id, "aud": aud,
+                "iat": now, "exp": now + 60,
+                "jti": DpopKey::generate().thumbprint(),
+            }),
+        );
+        vec![
+            (
+                "client_assertion_type",
+                "urn:ietf:params:oauth:client-assertion-type:jwt-bearer".to_owned(),
+            ),
+            ("client_assertion", assertion),
+        ]
+    }
+}
+
+impl World {
+    /// A client of Shop held to the FAPI 2.0 Security Profile, bound by
+    /// DPoP, with a key of its own.
+    async fn profile_client(&self) -> ProfileClient {
+        let (id, _) = self
+            .client(json!({
+                "name": "Open banking",
+                "type": "confidential",
+                "grant_types": ["authorization_code", "refresh_token"],
+                "redirect_uris": [REDIRECT],
+                "allowed_scopes": ["openid", "offline_access", "read"],
+                "authentication_method": "private_key_jwt",
+                "require_pushed_authorization_requests": true,
+                "dpop_bound_access_tokens": true,
+                "security_profile": "fapi2_security",
+            }))
+            .await;
+        let signer = DpopKey::generate();
+        let mut jwk = signer.jwk().clone();
+        jwk["kid"] = json!("bank-1");
+        self.admin(
+            Method::POST,
+            &format!("/clients/{id}/keys"),
+            Some(json!({ "jwk": jwk })),
+        )
+        .await;
+        ProfileClient { id, signer }
+    }
+
+    /// A request of `client` to an OAuth endpoint, proved with an assertion
+    /// for the issuer and a fresh proof of `holder`, if any.
+    async fn profile_request(
+        &self,
+        endpoint: &str,
+        client: &ProfileClient,
+        pairs: &[(&str, &str)],
+        holder: Option<&DpopKey>,
+    ) -> (StatusCode, Value) {
+        let issuer = json!(format!("{PUBLIC_URL}/t/acme"));
+        let proving = client.proving(&issuer);
+        let mut all: Vec<(&str, &str)> = pairs.to_vec();
+        all.extend(proving.iter().map(|(name, value)| (*name, value.as_str())));
+        let proofs = holder
+            .map(|key| vec![key.proof("POST", &self.address(endpoint), None)])
+            .unwrap_or_default();
+        self.oauth(
+            endpoint,
+            &client.id,
+            &all,
+            Sent {
+                proofs,
+                secret: None,
+            },
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn a_client_held_to_the_fapi_2_0_security_profile_keeps_its_refresh_token() {
+    let world = world(&[]).await;
+    let client = world.profile_client().await;
+    let holder = DpopKey::generate();
+    let mut browser = Browser::not_following(&world.server);
+    let (status, answer) = browser.sign_in("acme", "root@example.com", PASSWORD).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let challenge = s256_challenge(VERIFIER, &Sha256Digest);
+    let request = [
+        ("response_type", "code"),
+        ("redirect_uri", REDIRECT),
+        ("scope", "openid offline_access read"),
+        ("resource", SHOP),
+        ("code_challenge", challenge.as_str()),
+        ("code_challenge_method", "S256"),
+    ];
+
+    // Not pushed: refused at the redirect address.
+    let query = form_urlencoded::Serializer::new(String::new())
+        .append_pair("client_id", &client.id)
+        .extend_pairs(request)
+        .finish();
+    let (status, location, body) = browser
+        .navigate(
+            Method::GET,
+            &format!("/t/acme/oauth2/authorize?{query}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::FOUND, "{body}");
+    assert!(
+        location
+            .as_deref()
+            .is_some_and(|to| to.starts_with(REDIRECT) && to.contains("error=invalid_request")),
+        "{location:?}"
+    );
+
+    // An assertion for the token endpoint's address is refused.
+    let token_endpoint = json!(world.address("token"));
+    let mut wrong: Vec<(&str, String)> = request
+        .iter()
+        .map(|(name, value)| (*name, (*value).to_owned()))
+        .collect();
+    wrong.push(("client_id", client.id.clone()));
+    wrong.extend(client.proving(&token_endpoint));
+    let wrong: Vec<(&str, &str)> = wrong.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    let mut form = form_urlencoded::Serializer::new(String::new());
+    form.extend_pairs(&wrong);
+    let refused = Client::new()
+        .post(format!("{}/t/acme/oauth2/par", world.server.base))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(form.finish())
+        .send()
+        .await
+        .expect("response");
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+
+    // Pushed with a proof, brought by its reference, redeemed with a proof
+    // of the same key.
+    let (status, pushed) = world
+        .profile_request("par", &client, &request, Some(&holder))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{pushed}");
+    let reference = pushed["request_uri"].as_str().expect("a reference");
+    let query = form_urlencoded::Serializer::new(String::new())
+        .append_pair("client_id", &client.id)
+        .append_pair("request_uri", reference)
+        .finish();
+    let code = world.authorized(&mut browser, &query).await;
+    let (status, tokens) = world
+        .profile_request("token", &client, &redeeming(&code), Some(&holder))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    assert_eq!(tokens["token_type"], "DPoP");
+    let token = tokens["refresh_token"].as_str().expect("a refresh token");
+
+    // Refreshed twice, the same refresh token comes back.
+    let refreshing = [("grant_type", "refresh_token"), ("refresh_token", token)];
+    for _ in 0..2 {
+        let (status, refreshed) = world
+            .profile_request("token", &client, &refreshing, Some(&holder))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{refreshed}");
+        assert_eq!(refreshed["refresh_token"], token);
+        assert_ne!(refreshed["access_token"], tokens["access_token"]);
+    }
+
+    // Without a proof, or with a proof of another key: refused, and the
+    // token still works.
+    refused_with(
+        &world
+            .profile_request("token", &client, &refreshing, None)
+            .await,
+        "invalid_request",
+    );
+    refused_with(
+        &world
+            .profile_request("token", &client, &refreshing, Some(&DpopKey::generate()))
+            .await,
+        "invalid_grant",
+    );
+    let (status, refreshed) = world
+        .profile_request("token", &client, &refreshing, Some(&holder))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{refreshed}");
+
+    // Another client of the tenant held to the profile, with the same key:
+    // the token has leaked, and its family ends.
+    let other = world.profile_client().await;
+    refused_with(
+        &world
+            .profile_request("token", &other, &refreshing, Some(&holder))
+            .await,
+        "invalid_grant",
+    );
+    refused_with(
+        &world
+            .profile_request("token", &client, &refreshing, Some(&holder))
+            .await,
+        "invalid_grant",
+    );
 }

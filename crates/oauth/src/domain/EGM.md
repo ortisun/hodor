@@ -222,7 +222,9 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   (only a request with its identifier alone becomes `Forwarded`) and
   `forwarded()`; `TokenError` with `error`,
   `description` and a `reason` for logs only; `check_assertion`, the checks
-  of RFC 7523 in the specification's order; `assertion_issuer`, the `iss`
+  of RFC 7523 in the specification's order, and for a client held to a
+  security profile an algorithm the profile accepts and `aud` the issuer
+  alone, as a string; `assertion_issuer`, the `iss`
   read before the signature only to find the client; inside the crate,
   `client_key_for(keys, header, algorithm)`, the one of the client's keys
   (kept by Hodor or at its address; one without a `kid` is never the one a
@@ -237,12 +239,26 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `SUPPORTED_GRANT_TYPES`, the grants the discovery document names; and,
   inside the crate, `access_token_header`, `decode_json`, `signing_input`
   and `compact`. Its cases are in `token/tests.rs`.
+- `profile.rs`: security profiles (Decision 0092). `SecurityProfile`, only
+  `Fapi2Security` (`fapi2_security`), with `parse`
+  (`oauth.client_security_profile_invalid`), `breach(client_type,
+  settings)`, the first rule of the profile the settings break as a
+  sentence naming it, which `ClientSettings::checked` turns into
+  `profile_unkept` (`oauth.client_security_profile_unkept`) and
+  `Client::profile_breach` reads at every request,
+  `accepts_client_signature` (never `RS256`) for assertions and request
+  objects, and `pushed_lifetime`, at most
+  `LONGEST_PROFILE_PUSHED_LIFETIME` (599 seconds). Its cases are in
+  `profile/tests.rs`.
 - `pushed.rs`: pushed authorization requests (RFC 9126).
   `PushedRequestPolicy { lifetime, required }` (the tenant's, read by the
   HTTP layer; `requires(client)` adds the client's
-  `require_pushed_requests`); `pushed_lifetime` keeps it within
+  `require_pushed_requests` and its security profile); `pushed_lifetime`
+  keeps it within
   `SHORTEST_PUSHED_LIFETIME` and `LONGEST_PUSHED_LIFETIME` (10 and 600
-  seconds, `DEFAULT_PUSHED_LIFETIME` 60); `ReferenceHash` (`of_presented`
+  seconds, `DEFAULT_PUSHED_LIFETIME` 60), and `client_pushed_lifetime`
+  shortens it further for a client whose security profile asks;
+  `ReferenceHash` (`of_presented`
   only for `REFERENCE_PREFIX` followed by 43 base64url characters);
   `RequestReference`, redacted; `PushedAuthorization` with `push(request,
   lifetime, now, random, digest)` and `is_live_at`;

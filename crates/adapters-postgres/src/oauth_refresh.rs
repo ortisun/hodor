@@ -270,6 +270,30 @@ impl RefreshTokenStore for PgRefreshTokenStore {
         Ok(true)
     }
 
+    async fn touch(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        family: RefreshFamilyId,
+        generation: i32,
+        at: Timestamp,
+    ) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        // The generation in the condition keeps a kept family from being
+        // used past a revocation or a move made meanwhile.
+        let touched = sqlx::query(
+            "UPDATE oauth.refresh_token_family SET last_used_at = $4
+             WHERE tenant_id = $1 AND id = $2 AND generation = $3 AND status = 'active'",
+        )
+        .bind(tenant.as_uuid())
+        .bind(family.as_uuid())
+        .bind(generation)
+        .bind(at)
+        .execute(connection(uow)?)
+        .await
+        .map_err(get)?;
+        Ok(touched.rows_affected() == 1)
+    }
+
     async fn revoke(
         &self,
         uow: &mut dyn UnitOfWork,

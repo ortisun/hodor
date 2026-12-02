@@ -1166,3 +1166,85 @@ async fn a_client_may_require_dpop_proofs() {
             .expect("client");
     assert!(required);
 }
+
+#[tokio::test]
+async fn a_client_may_be_held_to_the_fapi_2_0_security_profile() {
+    let database = TestDatabase::start().await;
+    let created = run(
+        &database,
+        &["tenant", "create", "--slug", "acme", "--name", "Acme"],
+    );
+    assert!(created.status.success(), "{created:?}");
+    let added = run(
+        &database,
+        &[
+            "application",
+            "add",
+            "--tenant",
+            "acme",
+            "--name",
+            "Bank",
+            "--first-party",
+        ],
+    );
+    let application = value(&added, "application");
+    let client = |more: &[&str]| {
+        let mut arguments = vec![
+            "client",
+            "add",
+            "--tenant",
+            "acme",
+            "--application",
+            &application,
+            "--name",
+            "Open banking",
+            "--type",
+            "confidential",
+            "--grant",
+            "authorization_code",
+            "--redirect-uri",
+            "https://bank.example.com/callback",
+            "--method",
+            "private_key_jwt",
+            "--id-token-algorithm",
+            "PS256",
+            "--require-pushed-authorization-requests",
+        ];
+        arguments.extend_from_slice(more);
+        run(&database, &arguments)
+    };
+
+    // A client that would break a rule is not made, and the rule is named.
+    let unbound = client(&["--security-profile", "fapi2_security"]);
+    assert!(!unbound.status.success());
+    let said = text(&unbound.stderr);
+    assert!(
+        said.contains("oauth.client_security_profile_unkept") && said.contains("binds its tokens"),
+        "{unbound:?}"
+    );
+    let unknown = client(&[
+        "--dpop-bound-tokens",
+        "--security-profile",
+        "fapi1_advanced",
+    ]);
+    assert!(!unknown.status.success());
+    assert!(
+        text(&unknown.stderr).contains("oauth.client_security_profile_invalid"),
+        "{unknown:?}"
+    );
+
+    let held = client(&[
+        "--dpop-bound-tokens",
+        "--security-profile",
+        "fapi2_security",
+    ]);
+    assert!(held.status.success(), "{held:?}");
+    let id = value(&held, "client");
+    let profile: Option<String> =
+        sqlx::query_scalar("SELECT security_profile FROM oauth.client WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(database.owner())
+            .await
+            .expect("client");
+    assert_eq!(profile.as_deref(), Some("fapi2_security"));
+}

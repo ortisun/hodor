@@ -20,7 +20,7 @@ use crate::domain::event::OauthEvent;
 use crate::domain::logout::check_id_token_hint;
 use crate::domain::pushed::{
     MAX_PUSHED_PER_CLIENT, PushedAnswer, PushedAuthorization, PushedRequestPolicy, Reference,
-    ReferenceHash, check_pushed_request, check_reference, pushed_lifetime,
+    ReferenceHash, check_pushed_request, check_reference, client_pushed_lifetime,
 };
 use crate::domain::request_object::RequestObjectCheck;
 use crate::domain::request_uri::{
@@ -542,7 +542,7 @@ impl AuthorizationCodeService {
             (None, _) => request,
         };
         let mut uow = self.ports.units_of_work.begin(tenant).await?;
-        let lifetime = pushed_lifetime(policy);
+        let lifetime = client_pushed_lifetime(policy, client);
         let (pushed, reference) = PushedAuthorization::push(
             request,
             lifetime,

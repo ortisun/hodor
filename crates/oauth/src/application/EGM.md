@@ -144,7 +144,7 @@ memberships, verifier, digest, random, clock })`:
   application and the tenant's resource servers and `check_hint` on what
   it gives (a refused hint is `invalid_request`), then keeps the request,
   its response mode and the hint's `sub` with it,
-  with `PushedAuthorization::push` for `pushed_lifetime(policy)` and
+  with `PushedAuthorization::push` for `client_pushed_lifetime(policy, client)` and
   `AuthorizationRequestStore::push` with `MAX_PUSHED_PER_CLIENT`; answers a
   `PushedAnswer` (the reference, once, and `expires_in`), or the
   `TokenError` to answer as JSON.
@@ -378,7 +378,9 @@ certificates; without them every JWT-SVID, and every client of
     through `TrustDomainService::withdrawn_keys` at every such check, and
     only a trust domain of source
     `mesh` believes names or a Linkerd identity without one. Every failure
-    is `invalid_client`.
+    is `invalid_client`. Once it has proved who it is, a client held to a
+    security profile that `Client::profile_breach` finds breaking a rule is
+    `unauthorized_client`, the rule as the reason.
   - `authorization_code`: `unauthorized_client` without that grant;
     `AuthorizationCodeService::redeem_code` (any `oauth.code_refused` is
     `invalid_grant`); the grant must still be `active`. With the
@@ -396,7 +398,10 @@ certificates; without them every JWT-SVID, and every client of
     `session_is_active`. The family's secret is
     opened and the next token derived. A move is `RefreshTokenStore::advance`
     from the family's generation, with `oauth.refresh_token_rotated`; a move
-    lost to another refresh looks the token up again, at most twice. A retry
+    lost to another refresh looks the token up again, at most twice. A
+    bound family of a client held to a security profile is kept instead:
+    `RefreshTokenStore::touch` at its generation, no event, and the answer
+    carries the presented token (Decision 0092). A retry
     answers the derived token only if `RefreshFamily::is_newest`, otherwise
     it is reuse. Records `oauth.access_token_issued` with the user as actor.
   - `client_credentials`: `unauthorized_client` without that grant; a

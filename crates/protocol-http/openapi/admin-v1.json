@@ -14359,6 +14359,7 @@
           "linkerd_identity",
           "tls_client_certificate_bound_access_tokens",
           "dpop_bound_access_tokens",
+          "security_profile",
           "application_type",
           "client_uri",
           "logo_uri",
@@ -14680,6 +14681,17 @@
           "dpop_bound_access_tokens": {
             "type": "boolean",
             "description": "Whether every token request of the client must come with a DPoP proof (RFC 9449), so that its access tokens are always bound to the proof's key (`cnf` with `jkt`). `false` unless set; never with `browser_access_tokens`."
+          },
+          "security_profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "fapi2_security",
+              null
+            ],
+            "description": "The security profile the client is held to, `fapi2_security` for the FAPI 2.0 Security Profile, or `null`. Its rules are checked when the client is saved and at every request."
           },
           "application_type": {
             "type": [
@@ -15005,6 +15017,17 @@
             "type": "boolean",
             "description": "`true` requires a DPoP proof (RFC 9449) with every token request of the client, which is refused with `invalid_request` without one, so that its access tokens are always bound to the proof's key. `false` unless given. Refused with `browser_access_tokens`: `oauth.client_browser_access_tokens_invalid`."
           },
+          "security_profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "fapi2_security",
+              null
+            ],
+            "description": "Holds the client to a security profile: `fapi2_security`, the FAPI 2.0 Security Profile. `null` unless given. Another value is refused with `oauth.client_security_profile_invalid`, and a client that would break a rule of the profile with `oauth.client_security_profile_unkept`, whose detail names the rule."
+          },
           "browser_access_tokens": {
             "$ref": "#/components/schemas/BrowserAccessTokensInput"
           }
@@ -15246,6 +15269,17 @@
           "dpop_bound_access_tokens": {
             "type": "boolean",
             "description": "Whether every token request of the client must come with a DPoP proof (RFC 9449). Refused with `browser_access_tokens`: `oauth.client_browser_access_tokens_invalid`."
+          },
+          "security_profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "fapi2_security",
+              null
+            ],
+            "description": "Left out: unchanged; `null`: held to none; `fapi2_security`: held to the FAPI 2.0 Security Profile. The client as changed must keep every rule of the profile, otherwise `oauth.client_security_profile_unkept`, whose detail names the rule."
           },
           "browser_access_tokens": {
             "oneOf": [

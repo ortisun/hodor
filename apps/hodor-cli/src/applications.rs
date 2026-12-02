@@ -21,7 +21,7 @@ use hodor_oauth::api::{
     ClaimMapperService, ClaimMapperSettings, ClaimSource, ClaimTarget, Client, ClientId,
     ClientSettings, ClientType, CreateClient, CreateResourceServer, ExchangeRule, GrantType,
     IdTokenAlgorithm, LinkerdIdentity, RequestObjectAlgorithm, ResourceServerSettings,
-    ResponseType, RotateSecret, ScopeDefinition, SpiffeId, Status, SubjectType,
+    ResponseType, RotateSecret, ScopeDefinition, SecurityProfile, SpiffeId, Status, SubjectType,
 };
 use hodor_tenant::api::TenantService;
 use std::fmt::Write as _;
@@ -210,6 +210,11 @@ pub(crate) enum ClientCommand {
         /// `dpop_bound_access_tokens` of RFC 9449.
         #[arg(long)]
         dpop_bound_tokens: bool,
+        /// Hold it to a security profile, whose rules it must keep when it
+        /// is saved and at every request: `fapi2_security`, the FAPI 2.0
+        /// Security Profile.
+        #[arg(long)]
+        security_profile: Option<String>,
         /// Mark it for access tokens through the browser, which the
         /// response types that return one need; recorded as set by Hodor
         /// and shown on the tenant's security posture.
@@ -559,6 +564,7 @@ pub(crate) async fn run_client(
             linkerd_identity,
             bound_tokens,
             dpop_bound_tokens,
+            security_profile,
             browser_access_tokens,
             browser_access_token_scopes,
         } => {
@@ -630,6 +636,10 @@ pub(crate) async fn run_client(
                 .transpose()?;
             settings.certificate_bound_access_tokens = bound_tokens;
             settings.dpop_bound_access_tokens = dpop_bound_tokens;
+            settings.security_profile = security_profile
+                .as_deref()
+                .map(SecurityProfile::parse)
+                .transpose()?;
             settings.browser_access_tokens = browser_access_tokens
                 .then(|| BrowserAccessTokens::asked(browser_access_token_scopes));
             if let Some(principal) = principal {

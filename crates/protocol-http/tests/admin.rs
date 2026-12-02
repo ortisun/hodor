@@ -7574,3 +7574,134 @@ async fn an_administrator_marks_a_client_for_access_tokens_through_the_browser_a
     assert_eq!(theirs.status, StatusCode::OK, "{}", theirs.body);
     assert_eq!(theirs.body["items"], serde_json::json!([]));
 }
+
+#[tokio::test]
+async fn an_administrator_holds_a_client_to_the_fapi_2_0_security_profile_and_it_must_keep_it() {
+    let world = world().await;
+    let application = new_application(&world, "Bank", true).await;
+    let path = format!("/applications/{application}/clients");
+    let held = || {
+        let mut body = web_client();
+        body["authentication_method"] = serde_json::json!("private_key_jwt");
+        body["require_pushed_authorization_requests"] = serde_json::json!(true);
+        body["dpop_bound_access_tokens"] = serde_json::json!(true);
+        body["id_token_signed_response_alg"] = serde_json::json!("PS256");
+        body["security_profile"] = serde_json::json!("fapi2_security");
+        body
+    };
+
+    // Each rule refuses the client that breaks it, and the detail names it.
+    let breaking = |field: &str, value: serde_json::Value| {
+        let mut body = held();
+        body[field] = value;
+        body
+    };
+    for (body, rule) in [
+        (
+            breaking(
+                "authentication_method",
+                serde_json::json!("client_secret_basic"),
+            ),
+            "`private_key_jwt` or `tls_client_auth`",
+        ),
+        (
+            breaking(
+                "require_pushed_authorization_requests",
+                serde_json::json!(false),
+            ),
+            "pushes its requests",
+        ),
+        (
+            breaking("dpop_bound_access_tokens", serde_json::json!(false)),
+            "binds its tokens",
+        ),
+        (
+            breaking("id_token_signed_response_alg", serde_json::json!("RS256")),
+            "`PS256`, `ES256` or `EdDSA`",
+        ),
+        (
+            breaking("request_object_signing_alg", serde_json::json!("RS256")),
+            "request objects",
+        ),
+        (
+            breaking(
+                "response_types",
+                serde_json::json!(["code", "code id_token"]),
+            ),
+            "`code` only",
+        ),
+        (breaking("require_pkce", serde_json::json!(false)), "PKCE"),
+    ] {
+        let refused = world
+            .as_administrator(Method::POST, &path, Some(body))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{rule}");
+        assert_eq!(
+            refused.code(),
+            "oauth.client_security_profile_unkept",
+            "{rule}"
+        );
+        let detail = refused.body["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains(rule), "{rule}: {detail}");
+    }
+    let unknown = world
+        .as_administrator(
+            Method::POST,
+            &path,
+            Some(breaking(
+                "security_profile",
+                serde_json::json!("fapi1_advanced"),
+            )),
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(unknown.code(), "oauth.client_security_profile_invalid");
+
+    let created = world
+        .as_administrator(Method::POST, &path, Some(held()))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(created.body["security_profile"], "fapi2_security");
+    let client = created.body["id"].as_str().expect("id").to_owned();
+
+    // A change that would break a rule is refused, and nothing changes.
+    let unbound = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({ "dpop_bound_access_tokens": false })),
+        )
+        .await;
+    assert_eq!(unbound.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(unbound.code(), "oauth.client_security_profile_unkept");
+    let marked = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({
+                "dpop_bound_access_tokens": false,
+                "browser_access_tokens": { "scopes": [] }
+            })),
+        )
+        .await;
+    assert_eq!(marked.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(marked.code(), "oauth.client_security_profile_unkept");
+    let read = world
+        .as_administrator(Method::GET, &format!("/clients/{client}"), None)
+        .await;
+    assert_eq!(read.body["dpop_bound_access_tokens"], true);
+
+    // Released from the profile, the same change is accepted.
+    let released = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({
+                "security_profile": null,
+                "dpop_bound_access_tokens": false
+            })),
+        )
+        .await;
+    assert_eq!(released.status, StatusCode::OK, "{}", released.body);
+    assert_eq!(released.body["security_profile"], serde_json::Value::Null);
+}

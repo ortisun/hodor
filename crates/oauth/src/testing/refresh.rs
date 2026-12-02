@@ -134,6 +134,25 @@ impl RefreshTokenStore for InMemoryRefreshTokens {
         Ok(true)
     }
 
+    async fn touch(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        family: RefreshFamilyId,
+        generation: i32,
+        at: Timestamp,
+    ) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut rows = lock(&self.rows);
+        let Some(stored) = rows.families.get_mut(&(tenant, family)) else {
+            return Ok(false);
+        };
+        if stored.status != FamilyStatus::Active || stored.generation != generation {
+            return Ok(false);
+        }
+        stored.last_used_at = at;
+        Ok(true)
+    }
+
     async fn revoke(
         &self,
         uow: &mut dyn UnitOfWork,
@@ -407,6 +426,81 @@ pub async fn run_refresh_token_contract(ports: RefreshStorePorts<'_>) {
     a_revocation_is_kept_and_stops_moving(ports).await;
     families_belong_to_their_own_tenant(ports).await;
     a_family_is_found_by_its_identifier(ports).await;
+    a_kept_family_records_its_use_and_never_moves(ports).await;
+}
+
+async fn a_kept_family_records_its_use_and_never_moves(ports: RefreshStorePorts<'_>) {
+    let acme = tenant();
+    let globex = tenant();
+    let grant = a_grant(ports, &acme).await;
+    let (mut family, hash) = family_of(&grant, grant.client_id);
+    let mut uow = ports.units_of_work.begin(&acme).await.expect("begin");
+    ports
+        .refresh_tokens
+        .start(uow.as_mut(), &family)
+        .await
+        .expect("start");
+    uow.commit().await.expect("commit");
+    let later = moment() + Duration::minutes(7);
+
+    // Not from another tenant, nor from another generation.
+    let mut uow = ports.units_of_work.begin(&globex).await.expect("begin");
+    assert!(
+        !ports
+            .refresh_tokens
+            .touch(uow.as_mut(), family.id, 1, later)
+            .await
+            .expect("touch"),
+        "another tenant's family is not touched"
+    );
+    drop(uow);
+    let mut uow = ports.units_of_work.begin(&acme).await.expect("begin");
+    assert!(
+        !ports
+            .refresh_tokens
+            .touch(uow.as_mut(), family.id, 2, later)
+            .await
+            .expect("touch"),
+        "not at that generation"
+    );
+    assert!(
+        ports
+            .refresh_tokens
+            .touch(uow.as_mut(), family.id, 1, later)
+            .await
+            .expect("touch")
+    );
+    uow.commit().await.expect("commit");
+
+    let mut uow = ports.units_of_work.begin(&acme).await.expect("begin");
+    let (found, record) = ports
+        .refresh_tokens
+        .find(uow.as_mut(), &hash)
+        .await
+        .expect("find")
+        .expect("the same token");
+    assert_eq!(found.generation, 1, "never moved");
+    assert_eq!(record.generation, 1);
+    assert_eq!(found.current_hash, hash);
+    assert_eq!(found.last_used_at, later);
+    assert_eq!(found.moved_at, None);
+    family
+        .revoke("refresh_token_reused", later)
+        .expect("revoked");
+    ports
+        .refresh_tokens
+        .revoke(uow.as_mut(), &family)
+        .await
+        .expect("revoke");
+    assert!(
+        !ports
+            .refresh_tokens
+            .touch(uow.as_mut(), family.id, 1, later)
+            .await
+            .expect("touch"),
+        "a revoked family is not touched"
+    );
+    uow.commit().await.expect("commit");
 }
 
 async fn a_family_is_found_by_its_identifier(ports: RefreshStorePorts<'_>) {

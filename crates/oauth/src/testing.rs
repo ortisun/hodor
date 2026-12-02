@@ -661,6 +661,7 @@ pub async fn run_contract(ports: Ports<'_>) {
     a_stale_application_is_not_stored(ports).await;
     a_client_is_stored_with_its_secrets_and_keys(ports).await;
     a_marked_client_is_stored_with_its_mark_and_found_in_its_tenant(ports).await;
+    a_client_is_stored_with_its_security_profile(ports).await;
     a_client_change_replaces_its_secrets_and_keys(ports).await;
     a_client_belongs_to_an_application_of_its_tenant(ports).await;
     a_stale_client_is_not_stored(ports).await;
@@ -809,6 +810,42 @@ async fn a_client_is_stored_with_its_secrets_and_keys(ports: Ports<'_>) {
             .code(),
         "oauth.client_modified_concurrently"
     );
+}
+
+async fn a_client_is_stored_with_its_security_profile(ports: Ports<'_>) {
+    use crate::api::{AuthenticationMethod, IdTokenAlgorithm, SecurityProfile};
+    let tenant = tenant();
+    let owner = application("Payroll", MOMENT);
+    store_application(ports, &tenant, &owner).await;
+    let mut held = client(owner.id(), MOMENT);
+    let mut settings = held.snapshot().settings.clone();
+    settings.authentication_method = AuthenticationMethod::PrivateKeyJwt;
+    settings.require_pushed_requests = true;
+    settings.id_token_algorithm = IdTokenAlgorithm::Ps256;
+    settings.security_profile = Some(SecurityProfile::Fapi2Security);
+    held.change(settings, MOMENT).expect("held to the profile");
+    store_client(ports, &tenant, &held).await;
+    assert_eq!(
+        load_client(ports, &tenant, held.id()).await,
+        Some(held.clone()),
+        "the profile reads back"
+    );
+
+    let mut released = held.clone();
+    let mut settings = released.snapshot().settings.clone();
+    settings.security_profile = None;
+    released
+        .change(settings, MOMENT + Duration::minutes(1))
+        .expect("held to none");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    ports
+        .clients
+        .update(uow.as_mut(), &released)
+        .await
+        .expect("update");
+    uow.commit().await.expect("commit");
+    let found = load_client(ports, &tenant, held.id()).await.expect("there");
+    assert_eq!(found.security_profile(), None, "the profile is removed");
 }
 
 async fn a_marked_client_is_stored_with_its_mark_and_found_in_its_tenant(ports: Ports<'_>) {

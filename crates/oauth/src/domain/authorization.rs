@@ -534,6 +534,12 @@ fn check_parameters(
     };
     let invalid = |description: &'static str| refuse("invalid_request", description);
 
+    // A client held to a security profile that no longer keeps it, saved
+    // under an older rule or changed in storage, is refused before its
+    // request is read.
+    if let Some(rule) = client.profile_breach() {
+        return Err(refuse("unauthorized_client", rule));
+    }
     if pushed_only {
         return Err(invalid("this client must push its authorization requests"));
     }

@@ -577,6 +577,21 @@ pub trait RefreshTokenStore: Send + Sync {
         at: Timestamp,
     ) -> Result<bool, DomainError>;
 
+    /// Records a use of the family at `at`, without moving it, only if it
+    /// is still active and at `generation`: a refresh of a family that is
+    /// kept. Returns whether it did.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn touch(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        family: RefreshFamilyId,
+        generation: i32,
+        at: Timestamp,
+    ) -> Result<bool, DomainError>;
+
     /// Stores a family's revocation.
     ///
     /// # Errors

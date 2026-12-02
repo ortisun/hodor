@@ -784,6 +784,12 @@ pub fn check_assertion(
         .and_then(Value::as_str)
         .and_then(SignatureAlgorithm::from_name)
         .ok_or("the assertion names an algorithm that is not accepted")?;
+    let profile = client.security_profile();
+    if profile.is_some_and(|profile| !profile.accepts_client_signature(algorithm)) {
+        return Err(
+            "the assertion is signed with an algorithm the client's security profile refuses",
+        );
+    }
     let key = client_key_for(keys, &header, algorithm).map_err(KeyChoice::assertion)?;
     let signed = format!("{header_part}.{claims_part}");
     if !verifier.verify(algorithm, &key, signed.as_bytes(), &signature) {
@@ -796,6 +802,13 @@ pub fn check_assertion(
     let text = |name: &str| claims.get(name).and_then(Value::as_str);
     if text("iss") != Some(client_id.as_str()) || text("sub") != Some(client_id.as_str()) {
         return Err("the assertion is not from this client");
+    }
+    // The FAPI 2.0 Security Profile accepts the issuer alone, as a string:
+    // never another address of the server, nor a list.
+    if profile.is_some() && claims.get("aud").and_then(Value::as_str) != Some(audience.issuer) {
+        return Err(
+            "the assertion's audience is not the issuer alone, as its security profile asks",
+        );
     }
     let audiences: Vec<&str> = match claims.get("aud") {
         Some(Value::String(one)) => vec![one.as_str()],
