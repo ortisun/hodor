@@ -4341,6 +4341,116 @@
         }
       }
     },
+    "/dpop": {
+      "get": {
+        "operationId": "readDpop",
+        "summary": "Read whether every DPoP proof sent to the tenant must carry a nonce",
+        "x-hodor-permission": "applications:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy in force, `false` when none was set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dpop"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setDpop",
+        "summary": "Set whether every DPoP proof sent to the tenant must carry a nonce",
+        "x-hodor-permission": "applications:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Dpop"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy now in force.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dpop"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A body that is not this document (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/assurance-levels": {
       "get": {
         "operationId": "readAssuranceLevels",
@@ -16721,6 +16831,19 @@
           "required": {
             "type": "boolean",
             "description": "Whether every client of the tenant must push its requests; a request that was not pushed is then refused. Discovery says it as `require_pushed_authorization_requests`."
+          }
+        }
+      },
+      "Dpop": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "nonces_required"
+        ],
+        "properties": {
+          "nonces_required": {
+            "type": "boolean",
+            "description": "Whether every DPoP proof sent to the tenant must carry a nonce Hodor gave; a proof without one in force is then refused with `use_dpop_nonce` and the current nonce in the `DPoP-Nonce` header. `false` unless set."
           }
         }
       },

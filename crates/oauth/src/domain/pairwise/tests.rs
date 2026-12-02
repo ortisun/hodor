@@ -86,6 +86,29 @@ fn a_session_and_a_person_with_the_same_bytes_get_different_identifiers() {
 }
 
 #[test]
+fn a_dpop_nonce_is_of_its_tenant_and_window_and_never_an_identifier() {
+    let tenant = TenantId::generate();
+    let secret = secret();
+    let nonce = secret.dpop_nonce(&FakeHmac, tenant, 6_000_000);
+    assert_eq!(nonce, secret.dpop_nonce(&FakeHmac, tenant, 6_000_000));
+    assert_eq!(nonce.len(), 43);
+    // Another window, another tenant with the same secret, another secret.
+    assert_ne!(nonce, secret.dpop_nonce(&FakeHmac, tenant, 6_000_001));
+    assert_ne!(
+        nonce,
+        secret.dpop_nonce(&FakeHmac, TenantId::generate(), 6_000_000)
+    );
+    let another = PairwiseSecret::from_opened(Secret::new(vec![9; 32])).expect("secret");
+    assert_ne!(nonce, another.dpop_nonce(&FakeHmac, tenant, 6_000_000));
+    // Its label keeps it apart from the identifiers the secret makes.
+    let window = 6_000_000_i64.to_be_bytes();
+    let mut as_id = [0_u8; 16];
+    as_id[..8].copy_from_slice(&window);
+    assert_ne!(nonce, secret.subject(&FakeHmac, tenant, "", &as_id));
+    assert_ne!(nonce, secret.session(&FakeHmac, tenant, "", &as_id));
+}
+
+#[test]
 fn a_secret_that_is_not_32_bytes_does_not_open() {
     let error = PairwiseSecret::from_opened(Secret::new(vec![1; 31])).expect_err("short");
     assert_eq!(error.code(), "secret.unreadable");

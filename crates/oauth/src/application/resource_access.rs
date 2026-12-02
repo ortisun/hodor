@@ -2,14 +2,18 @@
 //! Authorization API, with an access token of the tenant.
 //!
 //! Specified in `docs/architecture/contexts/authorization.md`, "Who may
-//! ask". The token is checked as UserInfo checks one; what the caller may
-//! then do is the resource server's to decide.
+//! ask". The token is checked as UserInfo checks one, with the DPoP proof
+//! of a token bound to a key (Decision 0090); what the caller may then do
+//! is the resource server's to decide.
 
+use crate::application::dpop::{DpopProofs, PROOFS_NOT_CHECKED, ProofRequest};
 use crate::application::introspection::AccessTokenRegister;
 use crate::application::service::ApplicationService;
-use crate::application::userinfo::published_keys;
+use crate::application::userinfo::{DpopPresentation, published_keys};
 use crate::domain::application::ApplicationId;
+use crate::domain::binding::Presented;
 use crate::domain::client::ClientId;
+use crate::domain::dpop::ProofRefusal;
 use crate::domain::forwarded::{ForwardedIdentity, presented_thumbprint};
 use crate::domain::openid::{BearerRefusal, read_access_token};
 use crate::domain::resource_server::ResourceServer;
@@ -74,6 +78,7 @@ impl ResourceCaller {
 #[derive(Clone)]
 pub struct ResourceAccessService {
     ports: ResourceAccessPorts,
+    dpop: Option<DpopProofs>,
 }
 
 impl fmt::Debug for ResourceAccessService {
@@ -87,7 +92,30 @@ impl ResourceAccessService {
     /// Wires the use case to its ports.
     #[must_use]
     pub const fn new(ports: ResourceAccessPorts) -> Self {
-        Self { ports }
+        Self { ports, dpop: None }
+    }
+
+    /// The same, checking the DPoP proof of a token presented as `DPoP`.
+    /// Without it, every token presented as `DPoP` is refused.
+    #[must_use]
+    pub fn with_dpop_proofs(mut self, proofs: DpopProofs) -> Self {
+        self.dpop = Some(proofs);
+        self
+    }
+
+    /// The nonce a refusal of a proof for its nonce is answered with, in
+    /// the `DPoP-Nonce` header: the current one, when `tenant` asks for
+    /// nonces.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the tenant's settings or its pairwise secret
+    /// cannot be read.
+    pub async fn dpop_nonce(&self, tenant: &TenantContext) -> Result<Option<String>, DomainError> {
+        match &self.dpop {
+            Some(proofs) => proofs.current_nonce(tenant).await,
+            None => Ok(None),
+        }
     }
 
     /// The caller `token` names, if it is a token of the tenant whose
@@ -107,9 +135,63 @@ impl ResourceAccessService {
         token: Option<&str>,
         forwarded: Option<&ForwardedIdentity>,
     ) -> Result<Result<ResourceCaller, BearerRefusal>, DomainError> {
+        self.caller_presented(tenant, issuer, audience, token, None, forwarded)
+            .await
+    }
+
+    /// The same for a token presented with the `DPoP` scheme when `dpop`
+    /// is given: its proof is checked first, for the request's method and
+    /// address and with `ath` the token's hash, and the token must then be
+    /// bound to the proof's key. A token bound to a key is refused without
+    /// one.
+    ///
+    /// # Errors
+    ///
+    /// The outer error is a failure of storage; the inner one is why the
+    /// token is refused. No scope is checked here.
+    pub async fn caller_presented(
+        &self,
+        tenant: &TenantContext,
+        issuer: &str,
+        audience: &str,
+        token: Option<&str>,
+        dpop: Option<DpopPresentation<'_>>,
+        forwarded: Option<&ForwardedIdentity>,
+    ) -> Result<Result<ResourceCaller, BearerRefusal>, DomainError> {
         use BearerRefusal::InvalidToken;
         let Some(token) = token else {
             return Ok(Err(BearerRefusal::Missing));
+        };
+        let key = match dpop {
+            None => None,
+            Some(presentation) => {
+                let Some(proof) = presentation.proof else {
+                    return Ok(Err(BearerRefusal::InvalidDpopProof(
+                        "the token came as DPoP without a proof",
+                    )));
+                };
+                let Some(proofs) = &self.dpop else {
+                    return Ok(Err(BearerRefusal::InvalidDpopProof(PROOFS_NOT_CHECKED)));
+                };
+                match proofs
+                    .check(
+                        tenant,
+                        proof,
+                        ProofRequest {
+                            method: presentation.method,
+                            address: presentation.address,
+                            access_token: Some(token),
+                        },
+                    )
+                    .await?
+                {
+                    Ok(key) => Some(key),
+                    Err(ProofRefusal::Invalid(reason)) => {
+                        return Ok(Err(BearerRefusal::InvalidDpopProof(reason)));
+                    }
+                    Err(ProofRefusal::UseNonce) => return Ok(Err(BearerRefusal::UseDpopNonce)),
+                }
+            }
         };
         let keys = published_keys(&self.ports.keys, tenant).await?;
         let read = match read_access_token(
@@ -122,8 +204,11 @@ impl ResourceAccessService {
             Ok(read) => read,
             Err(reason) => return Ok(Err(InvalidToken(reason))),
         };
-        let presented = presented_thumbprint(forwarded, self.ports.digest.as_ref());
-        if let Err(reason) = read.check_certificate(presented.as_ref()) {
+        let certificate = presented_thumbprint(forwarded, self.ports.digest.as_ref());
+        if let Err(reason) = read.check_presented(Presented {
+            certificate: certificate.as_ref(),
+            key: key.as_ref(),
+        }) {
             return Ok(Err(InvalidToken(reason)));
         }
         if !read.audiences.iter().any(|given| given == audience) {

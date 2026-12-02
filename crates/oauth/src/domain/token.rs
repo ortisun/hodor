@@ -124,6 +124,33 @@ impl TokenError {
         )
     }
 
+    /// The request's DPoP proof carries no nonce in force, in a tenant
+    /// that asks for one (RFC 9449, section 8): the answer carries the
+    /// nonce to use.
+    #[must_use]
+    pub const fn use_dpop_nonce() -> Self {
+        Self::new(
+            "use_dpop_nonce",
+            "the DPoP proof must carry the nonce of the DPoP-Nonce header",
+            "the proof carries no nonce in force",
+        )
+    }
+
+    /// Whether the answer must carry the nonce to use.
+    #[must_use]
+    pub fn is_use_dpop_nonce(&self) -> bool {
+        self.error == "use_dpop_nonce"
+    }
+
+    /// The refusal of a request's DPoP proof.
+    #[must_use]
+    pub const fn of_proof(refusal: crate::domain::dpop::ProofRefusal) -> Self {
+        match refusal {
+            crate::domain::dpop::ProofRefusal::Invalid(reason) => Self::invalid_dpop_proof(reason),
+            crate::domain::dpop::ProofRefusal::UseNonce => Self::use_dpop_nonce(),
+        }
+    }
+
     /// The grant is not one this endpoint answers.
     #[must_use]
     pub const fn unsupported_grant_type(reason: &'static str) -> Self {

@@ -9,11 +9,11 @@
 //! groups is the provisioning context's. Every change, alone or in a bulk
 //! request, goes through [`perform`], so the two answer alike.
 
-use crate::bearer::{bearer, challenge, not_cached};
+use crate::bearer::{challenge_for, credentials, not_cached, reached, with_dpop_nonce};
 use crate::request::current_request_id;
 use crate::tenant::TenantSlug;
 use axum::body::Bytes;
-use axum::extract::{RawPathParams, RawQuery, State};
+use axum::extract::{OriginalUri, RawPathParams, RawQuery, State};
 use axum::http::header::{self, HeaderMap, HeaderValue};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -189,18 +189,36 @@ fn scim(status: StatusCode, body: &Value) -> Response {
     not_cached(response)
 }
 
-/// A refused token: `401` or `403` with the challenge, and a SCIM error.
-fn refused(refusal: BearerRefusal) -> Response {
+/// A refused token: `401` or `403` with the challenge, `DPoP` for a token
+/// presented as `DPoP`, and a SCIM error; with the current nonce when its
+/// proof carried none in force.
+async fn refused(
+    state: &ScimState,
+    tenant: &TenantContext,
+    dpop: bool,
+    refusal: BearerRefusal,
+) -> Response {
     let detail = match refusal {
         BearerRefusal::InsufficientScope => "the access token does not hold the scope scim",
         _ => "an access token of this tenant for urn:hodor:scim is required",
     };
-    let (status, challenge) = challenge(refusal, SCIM_SCOPE, SURFACE);
+    let (status, challenge) = challenge_for(dpop, refusal, SCIM_SCOPE, SURFACE);
     let mut response = Failure::new(status, None, detail).response();
     if let Ok(value) = HeaderValue::from_str(&challenge) {
         response
             .headers_mut()
             .insert(header::WWW_AUTHENTICATE, value);
+    }
+    if refusal == BearerRefusal::UseDpopNonce {
+        let nonce = state
+            .access
+            .dpop_nonce(tenant)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::error!(%error, "the current DPoP nonce could not be made");
+                None
+            });
+        response = with_dpop_nonce(response, nonce);
     }
     response
 }
@@ -212,37 +230,52 @@ fn base(public_url: &str, slug: &str) -> String {
 
 /// The calling client, as the actor of what it changes, or the answer
 /// refusing its token. A bound token must come with the certificate a
-/// trusted proxy `forwarded`.
+/// trusted proxy `forwarded`, or as `DPoP` with a proof of its key made for
+/// the request's method at the address it reached.
 async fn caller(
     state: &ScimState,
     tenant: &TenantContext,
     slug: &str,
+    (method, uri): (&Method, &OriginalUri),
     headers: &HeaderMap,
     forwarded: Option<&Extension<ForwardedIdentity>>,
 ) -> Result<Caller, Box<Response>> {
-    let Ok(token) = bearer(headers) else {
-        return Err(Box::new(refused(BearerRefusal::InvalidToken(
-            "the Authorization header is not a bearer token",
-        ))));
+    let presented = match credentials(headers) {
+        Ok(presented) => presented,
+        Err((refusal, dpop)) => return Err(Box::new(refused(state, tenant, dpop, refusal).await)),
     };
     let issuer = format!("{}/t/{slug}", state.public_url.trim_end_matches('/'));
+    let address = reached(&state.public_url, uri.path());
     let caller = match state
         .access
-        .caller(
+        .caller_presented(
             tenant,
             &issuer,
             SCIM_AUDIENCE,
-            token,
+            presented.token,
+            presented.presentation(method.as_str(), &address),
             forwarded.map(|Extension(found)| found),
         )
         .await
     {
         Ok(Ok(caller)) => caller,
-        Ok(Err(refusal)) => return Err(Box::new(refused(refusal))),
+        Ok(Err(refusal)) => {
+            return Err(Box::new(
+                refused(state, tenant, presented.dpop, refusal).await,
+            ));
+        }
         Err(error) => return Err(Box::new(failure(&error).response())),
     };
     if !caller.has_scope(SCIM_SCOPE) {
-        return Err(Box::new(refused(BearerRefusal::InsufficientScope)));
+        return Err(Box::new(
+            refused(
+                state,
+                tenant,
+                presented.dpop,
+                BearerRefusal::InsufficientScope,
+            )
+            .await,
+        ));
     }
     Ok(Caller {
         actor: Actor::Client(ClientActorId::from_uuid(caller.client_id.as_uuid())),
@@ -315,17 +348,28 @@ fn parameter(parameters: &RawPathParams, name: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The tenant, its slug and what a trusted proxy forwarded about the
-/// caller, for every handler.
+/// The tenant, its slug, what a trusted proxy forwarded about the caller,
+/// and the request's method and address, for every handler.
 type Context = (
     Extension<TenantContext>,
     Extension<TenantSlug>,
     Option<Extension<ForwardedIdentity>>,
+    Method,
+    OriginalUri,
 );
 
 macro_rules! authenticated {
-    ($state:expr, $tenant:expr, $slug:expr, $headers:expr, $forwarded:expr) => {
-        match caller(&$state, &$tenant, &$slug, &$headers, $forwarded.as_ref()).await {
+    ($state:expr, $tenant:expr, $slug:expr, $method:expr, $uri:expr, $headers:expr, $forwarded:expr) => {
+        match caller(
+            &$state,
+            &$tenant,
+            &$slug,
+            (&$method, &$uri),
+            &$headers,
+            $forwarded.as_ref(),
+        )
+        .await
+        {
             Ok(caller) => caller,
             Err(response) => return *response,
         }
@@ -334,10 +378,18 @@ macro_rules! authenticated {
 
 async fn service_provider(
     State(state): State<ScimState>,
-    (Extension(tenant), Extension(TenantSlug(slug)), forwarded): Context,
+    (Extension(tenant), Extension(TenantSlug(slug)), forwarded, asked_method, asked_uri): Context,
     headers: HeaderMap,
 ) -> Response {
-    authenticated!(state, tenant, slug, headers, forwarded);
+    authenticated!(
+        state,
+        tenant,
+        slug,
+        asked_method,
+        asked_uri,
+        headers,
+        forwarded
+    );
     scim(
         StatusCode::OK,
         &service_provider_config(&base(&state.public_url, &slug)),
@@ -346,10 +398,18 @@ async fn service_provider(
 
 async fn list_resource_types(
     State(state): State<ScimState>,
-    (Extension(tenant), Extension(TenantSlug(slug)), forwarded): Context,
+    (Extension(tenant), Extension(TenantSlug(slug)), forwarded, asked_method, asked_uri): Context,
     headers: HeaderMap,
 ) -> Response {
-    authenticated!(state, tenant, slug, headers, forwarded);
+    authenticated!(
+        state,
+        tenant,
+        slug,
+        asked_method,
+        asked_uri,
+        headers,
+        forwarded
+    );
     let listed = resource_types(&base(&state.public_url, &slug));
     scim(
         StatusCode::OK,
@@ -359,11 +419,19 @@ async fn list_resource_types(
 
 async fn one_resource_type(
     State(state): State<ScimState>,
-    (Extension(tenant), Extension(TenantSlug(slug)), forwarded): Context,
+    (Extension(tenant), Extension(TenantSlug(slug)), forwarded, asked_method, asked_uri): Context,
     parameters: RawPathParams,
     headers: HeaderMap,
 ) -> Response {
-    authenticated!(state, tenant, slug, headers, forwarded);
+    authenticated!(
+        state,
+        tenant,
+        slug,
+        asked_method,
+        asked_uri,
+        headers,
+        forwarded
+    );
     let name = parameter(&parameters, "name");
     resource_type(&name, &base(&state.public_url, &slug)).map_or_else(
         || Failure::not_found().response(),
@@ -373,10 +441,18 @@ async fn one_resource_type(
 
 async fn list_schemas(
     State(state): State<ScimState>,
-    (Extension(tenant), Extension(TenantSlug(slug)), forwarded): Context,
+    (Extension(tenant), Extension(TenantSlug(slug)), forwarded, asked_method, asked_uri): Context,
     headers: HeaderMap,
 ) -> Response {
-    authenticated!(state, tenant, slug, headers, forwarded);
+    authenticated!(
+        state,
+        tenant,
+        slug,
+        asked_method,
+        asked_uri,
+        headers,
+        forwarded
+    );
     let listed = schemas(&base(&state.public_url, &slug));
     scim(
         StatusCode::OK,
@@ -386,11 +462,19 @@ async fn list_schemas(
 
 async fn one_schema(
     State(state): State<ScimState>,
-    (Extension(tenant), Extension(TenantSlug(slug)), forwarded): Context,
+    (Extension(tenant), Extension(TenantSlug(slug)), forwarded, asked_method, asked_uri): Context,
     parameters: RawPathParams,
     headers: HeaderMap,
 ) -> Response {
-    authenticated!(state, tenant, slug, headers, forwarded);
+    authenticated!(
+        state,
+        tenant,
+        slug,
+        asked_method,
+        asked_uri,
+        headers,
+        forwarded
+    );
     let uri = parameter(&parameters, "uri");
     schema_named(&uri, &base(&state.public_url, &slug)).map_or_else(
         || Failure::not_found().response(),
@@ -624,12 +708,20 @@ fn bulk_method(method: &Method) -> Option<BulkMethod> {
 /// `POST /Users` and `POST /Groups`.
 async fn change_collection(
     State(state): State<ScimState>,
-    (Extension(tenant), Extension(TenantSlug(slug)), forwarded): Context,
+    (Extension(tenant), Extension(TenantSlug(slug)), forwarded, asked_method, asked_uri): Context,
     uri: axum::http::Uri,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
-    let caller = authenticated!(state, tenant, slug, headers, forwarded);
+    let caller = authenticated!(
+        state,
+        tenant,
+        slug,
+        asked_method,
+        asked_uri,
+        headers,
+        forwarded
+    );
     let target = if uri.path().ends_with("/Groups") {
         Target::Groups
     } else {
@@ -662,14 +754,22 @@ async fn change_collection(
 /// `PUT`, `PATCH` and `DELETE` of one user or group, with `If-Match`.
 async fn change_one(
     State(state): State<ScimState>,
-    (Extension(tenant), Extension(TenantSlug(slug)), forwarded): Context,
+    (Extension(tenant), Extension(TenantSlug(slug)), forwarded, asked_method, asked_uri): Context,
     method: Method,
     uri: axum::http::Uri,
     parameters: RawPathParams,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
-    let caller = authenticated!(state, tenant, slug, headers, forwarded);
+    let caller = authenticated!(
+        state,
+        tenant,
+        slug,
+        asked_method,
+        asked_uri,
+        headers,
+        forwarded
+    );
     let Some(method) = bulk_method(&method) else {
         return Failure::not_found().response();
     };
@@ -733,11 +833,19 @@ fn read_one(headers: &HeaderMap, document: Value) -> Response {
 
 async fn list_users(
     State(state): State<ScimState>,
-    (Extension(tenant), Extension(TenantSlug(slug)), forwarded): Context,
+    (Extension(tenant), Extension(TenantSlug(slug)), forwarded, asked_method, asked_uri): Context,
     RawQuery(query): RawQuery,
     headers: HeaderMap,
 ) -> Response {
-    authenticated!(state, tenant, slug, headers, forwarded);
+    authenticated!(
+        state,
+        tenant,
+        slug,
+        asked_method,
+        asked_uri,
+        headers,
+        forwarded
+    );
     let asked = match list_query::<UserAttribute>(query.as_deref()) {
         Ok(asked) => asked,
         Err(error) => return failure(&error).response(),
@@ -761,11 +869,19 @@ async fn list_users(
 
 async fn get_user(
     State(state): State<ScimState>,
-    (Extension(tenant), Extension(TenantSlug(slug)), forwarded): Context,
+    (Extension(tenant), Extension(TenantSlug(slug)), forwarded, asked_method, asked_uri): Context,
     parameters: RawPathParams,
     headers: HeaderMap,
 ) -> Response {
-    authenticated!(state, tenant, slug, headers, forwarded);
+    authenticated!(
+        state,
+        tenant,
+        slug,
+        asked_method,
+        asked_uri,
+        headers,
+        forwarded
+    );
     let Ok(id) = parameter(&parameters, "id").parse::<UserId>() else {
         return Failure::not_found().response();
     };
@@ -777,11 +893,19 @@ async fn get_user(
 
 async fn list_groups(
     State(state): State<ScimState>,
-    (Extension(tenant), Extension(TenantSlug(slug)), forwarded): Context,
+    (Extension(tenant), Extension(TenantSlug(slug)), forwarded, asked_method, asked_uri): Context,
     RawQuery(query): RawQuery,
     headers: HeaderMap,
 ) -> Response {
-    authenticated!(state, tenant, slug, headers, forwarded);
+    authenticated!(
+        state,
+        tenant,
+        slug,
+        asked_method,
+        asked_uri,
+        headers,
+        forwarded
+    );
     let asked = match list_query::<GroupAttribute>(query.as_deref()) {
         Ok(asked) => asked,
         Err(error) => return failure(&error).response(),
@@ -805,11 +929,19 @@ async fn list_groups(
 
 async fn get_group(
     State(state): State<ScimState>,
-    (Extension(tenant), Extension(TenantSlug(slug)), forwarded): Context,
+    (Extension(tenant), Extension(TenantSlug(slug)), forwarded, asked_method, asked_uri): Context,
     parameters: RawPathParams,
     headers: HeaderMap,
 ) -> Response {
-    authenticated!(state, tenant, slug, headers, forwarded);
+    authenticated!(
+        state,
+        tenant,
+        slug,
+        asked_method,
+        asked_uri,
+        headers,
+        forwarded
+    );
     let Ok(id) = parameter(&parameters, "id").parse::<GroupId>() else {
         return Failure::not_found().response();
     };
@@ -847,11 +979,19 @@ fn bulk_result(method: &str, bulk_id: Option<&String>, result: &Result<Outcome, 
 /// between them by `bulkId`.
 async fn bulk(
     State(state): State<ScimState>,
-    (Extension(tenant), Extension(TenantSlug(slug)), forwarded): Context,
+    (Extension(tenant), Extension(TenantSlug(slug)), forwarded, asked_method, asked_uri): Context,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
-    let caller = authenticated!(state, tenant, slug, headers, forwarded);
+    let caller = authenticated!(
+        state,
+        tenant,
+        slug,
+        asked_method,
+        asked_uri,
+        headers,
+        forwarded
+    );
     let too_large = || {
         Failure::new(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -976,11 +1116,19 @@ async fn bulk(
 /// Searching with `POST`: not built yet.
 async fn not_supported(
     State(state): State<ScimState>,
-    (Extension(tenant), Extension(TenantSlug(slug)), forwarded): Context,
+    (Extension(tenant), Extension(TenantSlug(slug)), forwarded, asked_method, asked_uri): Context,
     method: Method,
     headers: HeaderMap,
 ) -> Response {
-    authenticated!(state, tenant, slug, headers, forwarded);
+    authenticated!(
+        state,
+        tenant,
+        slug,
+        asked_method,
+        asked_uri,
+        headers,
+        forwarded
+    );
     Failure::new(
         StatusCode::NOT_IMPLEMENTED,
         None,

@@ -326,7 +326,22 @@ impl TokenService {
             )
             .await?
             .map(Some)
-            .map_err(TokenError::invalid_dpop_proof))
+            .map_err(TokenError::of_proof))
+    }
+
+    /// The nonce a request refused with `use_dpop_nonce` is answered
+    /// with, in the `DPoP-Nonce` header: the current one, when `tenant`
+    /// asks for nonces.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the tenant's settings or its pairwise secret
+    /// cannot be read.
+    pub async fn dpop_nonce(&self, tenant: &TenantContext) -> Result<Option<String>, DomainError> {
+        match &self.dpop {
+            Some(proofs) => proofs.current_nonce(tenant).await,
+            None => Ok(None),
+        }
     }
 
     /// The same, with another retry window for refresh tokens.

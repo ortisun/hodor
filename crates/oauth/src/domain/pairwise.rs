@@ -32,6 +32,9 @@ const SUBJECT_USE: &[u8] = b"hodor.pairwise.sub";
 /// What the message of a `sid` starts with.
 const SESSION_USE: &[u8] = b"hodor.pairwise.sid";
 
+/// What the message of a DPoP nonce starts with.
+const DPOP_NONCE_USE: &[u8] = b"hodor.dpop.nonce";
+
 /// HMAC-SHA-256.
 ///
 /// A port, because Hodor implements no cryptography of its own; the
@@ -269,6 +272,20 @@ impl PairwiseSecret {
         session: &[u8; 16],
     ) -> String {
         self.identifier(mac, SESSION_USE, tenant, sector, session)
+    }
+
+    /// The DPoP nonce of `tenant` for the nonce window `window`: the HMAC
+    /// of its own label, the tenant and the window as eight bytes,
+    /// big-endian; 43 characters of base64url. Decision 0090.
+    #[must_use]
+    pub fn dpop_nonce(&self, mac: &dyn HmacSha256, tenant: TenantId, window: i64) -> String {
+        let mut message = Vec::with_capacity(DPOP_NONCE_USE.len() + 26);
+        message.extend_from_slice(DPOP_NONCE_USE);
+        message.push(0);
+        message.extend_from_slice(tenant.as_uuid().as_bytes());
+        message.push(0);
+        message.extend_from_slice(&window.to_be_bytes());
+        URL_SAFE_NO_PAD.encode(mac.mac(self.0.expose(), &message))
     }
 }
 

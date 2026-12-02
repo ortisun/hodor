@@ -500,6 +500,18 @@ pub trait ClientAssertionStore: Send + Sync {
     ) -> Result<bool, DomainError>;
 }
 
+/// Whether a tenant asks every DPoP proof for a nonce: its DPoP policy, of
+/// the tenant context. Decision 0090.
+#[async_trait::async_trait]
+pub trait DpopNoncePolicy: Send + Sync {
+    /// Whether every proof sent to `tenant` must carry a nonce in force.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the tenant's settings cannot be read.
+    async fn nonces_required(&self, tenant: &TenantContext) -> Result<bool, DomainError>;
+}
+
 /// Remembers the DPoP proofs that passed, so that each is used once.
 #[async_trait::async_trait]
 pub trait DpopProofStore: Send + Sync {

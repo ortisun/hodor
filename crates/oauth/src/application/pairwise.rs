@@ -8,6 +8,7 @@
 
 use crate::application::ports::PairwiseSecretStore;
 use crate::domain::client::Client;
+use crate::domain::dpop::nonce_window;
 use crate::domain::pairwise::{HmacSha256, PAIRWISE_SECRET_PURPOSE, PairwiseSecret, SubjectType};
 use hodor_kernel::{
     Clock, DomainError, RandomSource, SecretBox, TenantContext, UnitOfWorkFactory, UserId,
@@ -118,6 +119,27 @@ impl PairwiseSubjects {
             &sector,
             session.as_uuid().as_bytes(),
         ))
+    }
+
+    /// The DPoP nonces in force in `tenant` at `now`: the current window's
+    /// first, then the one before. Decision 0090.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the tenant's pairwise secret cannot be read or
+    /// made.
+    pub async fn dpop_nonces(
+        &self,
+        tenant: &TenantContext,
+        now: hodor_kernel::Timestamp,
+    ) -> Result<[String; 2], DomainError> {
+        let secret = self.secret(tenant).await?;
+        let mac = self.ports.mac.as_ref();
+        let window = nonce_window(now);
+        Ok([
+            secret.dpop_nonce(mac, tenant.tenant_id(), window),
+            secret.dpop_nonce(mac, tenant.tenant_id(), window - 1),
+        ])
     }
 
     /// The tenant's pairwise secret, made and stored the first time it is

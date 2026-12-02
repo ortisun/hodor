@@ -6,14 +6,15 @@
 //! "Intermediates".
 
 use super::{
-    PageBody, Shared, authorize, bearer, body, failed, forbidden, not_authenticated, page_request,
+    PageBody, Shared, authorize, body, failed, forbidden, not_authenticated, page_request,
     parameter, problem, respond, written,
 };
+use crate::bearer::{Credentials, credentials, reached, with_dpop_nonce};
 use crate::problem::Problem;
 use crate::tenant::TenantSlug;
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{RawPathParams, RawQuery, State};
+use axum::extract::{OriginalUri, RawPathParams, RawQuery, State};
 use axum::http::StatusCode;
 use axum::http::header::HeaderMap;
 use axum::response::{IntoResponse, Response};
@@ -27,7 +28,7 @@ use hodor_keys::api::{
     AuthorityId, AuthorityService, CertificateAuthority, IntermediateConstraints, IntermediateId,
     NameConstraints, NewAuthority, SignedIntermediate, to_pem,
 };
-use hodor_oauth::api::{ForwardedIdentity, ResourceAccessService, ResourceCaller};
+use hodor_oauth::api::{BearerRefusal, ForwardedIdentity, ResourceAccessService, ResourceCaller};
 use serde::{Deserialize, Serialize};
 
 /// A refusal of the authority's operations. When it is about what the
@@ -423,31 +424,50 @@ fn is_access_token_of_the_token_endpoint(token: &str) -> bool {
     token.split('.').count() == 3
 }
 
+/// An access token of the token endpoint, as it was presented: as
+/// `Bearer`, or as `DPoP` with the proof that came with it.
+fn signing_token(headers: &HeaderMap) -> Option<Credentials<'_>> {
+    credentials(headers).ok().filter(|presented| {
+        presented
+            .token
+            .is_some_and(is_access_token_of_the_token_endpoint)
+    })
+}
+
 /// Who signs with an access token of the token endpoint: checked through
 /// the resource access use case for the audience of the certificate
-/// authority, of a service account's client, with the signing scope, the
-/// service account active and holding `certificate-authority:sign`.
+/// authority, with the DPoP proof of a token bound to a key, made for the
+/// address the request `reached`; of a service account's client, with the
+/// signing scope, the service account active and holding
+/// `certificate-authority:sign`.
 async fn authorize_signing_token(
     state: &Shared,
     access: &ResourceAccessService,
     tenant: &TenantContext,
     slug: &str,
-    token: &str,
+    (presented, reached_at): (Credentials<'_>, &str),
     forwarded: Option<&ForwardedIdentity>,
 ) -> Result<Caller, Box<Response>> {
     let issuer = format!("{}/t/{slug}", state.public_url.trim_end_matches('/'));
     let found = access
-        .caller(
+        .caller_presented(
             tenant,
             &issuer,
             CERTIFICATE_AUTHORITY_AUDIENCE,
-            Some(token),
+            presented.token,
+            presented.presentation("POST", reached_at),
             forwarded,
         )
         .await
         .map_err(refused)?;
-    let Ok(found) = found else {
-        return Err(not_authenticated());
+    let found = match found {
+        Ok(found) => found,
+        // The proof carried no nonce in force: the answer gives it.
+        Err(BearerRefusal::UseDpopNonce) => {
+            let nonce = access.dpop_nonce(tenant).await.map_err(refused)?;
+            return Err(Box::new(with_dpop_nonce(*not_authenticated(), nonce)));
+        }
+        Err(_) => return Err(not_authenticated()),
     };
     let workload = signing_workload(&found).map_err(|refusal| match refusal {
         SigningRefusal::NotAuthenticated => not_authenticated(),
@@ -482,6 +502,7 @@ async fn sign_intermediate(
     Extension(tenant): Extension<TenantContext>,
     Extension(TenantSlug(slug)): Extension<TenantSlug>,
     forwarded: Option<Extension<ForwardedIdentity>>,
+    uri: OriginalUri,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
@@ -494,15 +515,16 @@ async fn sign_intermediate(
                 .certificate_signing
                 .as_ref()
                 .filter(|_| state.by_session.is_none())
-                .zip(bearer(&headers).filter(|token| is_access_token_of_the_token_endpoint(token)));
+                .zip(signing_token(&headers));
             let caller = match signing_token {
-                Some((access, token)) => {
+                Some((access, presented)) => {
+                    let address = reached(&state.public_url, uri.path());
                     authorize_signing_token(
                         &state,
                         access,
                         &tenant,
                         &slug,
-                        token,
+                        (presented, &address),
                         forwarded.as_ref().map(|Extension(found)| found),
                     )
                     .await?

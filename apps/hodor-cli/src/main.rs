@@ -1035,6 +1035,16 @@ enum TenantCommand {
         #[arg(long, value_enum)]
         required: Option<OnOffArg>,
     },
+    /// Set whether every DPoP proof sent to the tenant must carry a nonce
+    /// Hodor gave.
+    Dpop {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Whether proofs must carry a nonce.
+        #[arg(long, value_enum)]
+        nonces: OnOffArg,
+    },
     /// Set what deprovisioning a person through SCIM does: `DELETE` of a
     /// user or `active: false`. Either way their sessions and grants end.
     ScimDeprovisioning {
@@ -1225,6 +1235,18 @@ async fn run_tenant(
                 entry.slug,
                 policy.lifetime_seconds,
                 on_off(policy.required)
+            ))
+        }
+        TenantCommand::Dpop { slug, nonces } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            settings.dpop.nonces_required = nonces.is_on();
+            let changed = service.change_settings(&tenant, settings, caller()).await?;
+            Ok(format!(
+                "{} dpop nonces {}",
+                entry.slug,
+                on_off(changed.snapshot().settings.dpop.nonces_required)
             ))
         }
         TenantCommand::ScimDeprovisioning { slug, policy } => {

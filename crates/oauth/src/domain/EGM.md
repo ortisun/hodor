@@ -44,7 +44,8 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   or both, `token_type`, `DPoP` for a key); `Presented { certificate, key }`
   is what a request showed, and `check_binding(cnf, presented)` asks every
   member to be shown and refuses a proof for a token bound to no key;
-  `check_confirmation` is it without a proof, so it refuses `jkt`.
+  `check_confirmation` is it without a proof, so it refuses `jkt`;
+  `ReadAccessToken::check_presented` is `check_binding` for a token read.
 - `dpop.rs`: DPoP (RFC 9449). `KeyThumbprint` (RFC 7638 `of_key` through a
   `Digest`, `from_jkt`, `as_jkt`, serialized as `jkt`), `check_proof(proof,
   ProofExpectation { method, address, access_token, now }, digest,
@@ -53,7 +54,10 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `htu` without query and fragment, `iat` within `PROOF_WINDOW`, `jti` of 1
   to `MAX_PROOF_ID_LENGTH` characters and `ath`
   (`proof_access_token_hash`); answers a `CheckedProof` with the key, the
-  `jti` and `remember_until`.
+  `jti`, `remember_until` and the `nonce` when it is text of 1 to
+  `MAX_NONCE_LENGTH` characters. `ProofRefusal` (`Invalid(reason)`,
+  `UseNonce`), `nonce_window(at)` (whole `NONCE_WINDOW`s, five minutes,
+  since the epoch) and `NONCE_HEADER`, `DPoP-Nonce`.
 - `forwarded.rs`: `LinkerdIdentity` (`parse`, `as_str`, `trust_domain`,
   what follows the control plane's namespace;
   `oauth.client_linkerd_identity_invalid` otherwise); `WorkloadIdentity`
@@ -436,7 +440,8 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   32 bytes or `secret.unreadable`; `subject` and `session`, the base64url
   of the HMAC-SHA-256 of `hodor.pairwise.sub` or `hodor.pairwise.sid`, the
   tenant, the sector in lowercase and the identifier, each part separated
-  by a zero byte). Its cases are in `pairwise/tests.rs`; the value of one
+  by a zero byte; `dpop_nonce`, of `hodor.dpop.nonce`, the tenant and the
+  window as eight bytes, big-endian, Decision 0090). Its cases are in `pairwise/tests.rs`; the value of one
   identifier is pinned in the crypto adapter.
 - `openid.rs` also has `IdTokenNames`, the `sub` and `sid` an ID token
   gives, and `CheckedAccessToken::subject`, the token's `sub` as text.

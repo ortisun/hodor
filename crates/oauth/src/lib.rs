@@ -37,7 +37,7 @@ pub mod api {
     pub use crate::application::consent::{
         AskedScope, ConsentPorts, ConsentQuestion, ConsentService, ListedConsent, SelfDescription,
     };
-    pub use crate::application::dpop::{DpopProofPorts, DpopProofs, ProofRequest};
+    pub use crate::application::dpop::{DpopNonces, DpopProofPorts, DpopProofs, ProofRequest};
     pub use crate::application::frontchannel::{
         FrontChannelLogoutPorts, FrontChannelLogoutService, FrontChannelLogoutStore,
     };
@@ -47,9 +47,9 @@ pub mod api {
     pub use crate::application::ports::{
         AccessTokenRecordStore, ApplicationStore, AuthorizationCodeStore,
         AuthorizationRequestStore, CertificateCheck, ClaimMapperStore, ClientAssertionStore,
-        ClientRegistrationStore, ClientStore, ConsentStore, DpopProofStore, GrantStore,
-        InitialAccessTokenStore, PairwiseSecretStore, PersonClaimSources, PersonMemberships,
-        PersonStanding, RefreshTokenStore, ResourceServerStore,
+        ClientRegistrationStore, ClientStore, ConsentStore, DpopNoncePolicy, DpopProofStore,
+        GrantStore, InitialAccessTokenStore, PairwiseSecretStore, PersonClaimSources,
+        PersonMemberships, PersonStanding, RefreshTokenStore, ResourceServerStore,
     };
     pub use crate::application::registration::{
         Admission, AllowedBy, ClientRegistrationPorts, ClientRegistrationService,
@@ -120,8 +120,9 @@ pub mod api {
         consented_scopes, must_ask,
     };
     pub use crate::domain::dpop::{
-        CheckedProof, DPOP_HEADER, KEY_THUMBPRINT_MEMBER, KeyThumbprint, MAX_PROOF_BYTES,
-        MAX_PROOF_ID_LENGTH, PROOF_ALGORITHMS, PROOF_WINDOW, ProofExpectation, check_proof,
+        CheckedProof, DPOP_HEADER, KEY_THUMBPRINT_MEMBER, KeyThumbprint, MAX_NONCE_LENGTH,
+        MAX_PROOF_BYTES, MAX_PROOF_ID_LENGTH, NONCE_HEADER, NONCE_WINDOW, PROOF_ALGORITHMS,
+        PROOF_WINDOW, ProofExpectation, ProofRefusal, check_proof, nonce_window,
         proof_access_token_hash,
     };
     pub use crate::domain::event::OauthEvent;

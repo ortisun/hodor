@@ -257,6 +257,43 @@ async fn the_life_and_the_requirement_of_pushed_requests_are_set_within_their_bo
 }
 
 #[tokio::test]
+async fn a_tenant_asks_for_dpop_nonces_or_does_not() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+    let read = || async {
+        let (policy,): (Option<String>,) =
+            sqlx::query_as("SELECT (settings -> 'dpop')::text FROM tenant.tenant")
+                .fetch_one(database.owner())
+                .await
+                .expect("the setting");
+        policy
+    };
+    assert_eq!(
+        read().await.as_deref(),
+        Some(r#"{"nonces_required": false}"#),
+        "a new tenant does not ask for nonces"
+    );
+    let set = cli(&database, &["dpop", "--slug", "acme", "--nonces", "on"]);
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(stdout(&set), "acme dpop nonces on");
+    assert_eq!(
+        read().await.as_deref(),
+        Some(r#"{"nonces_required": true}"#)
+    );
+    let set = cli(&database, &["dpop", "--slug", "acme", "--nonces", "off"]);
+    assert_eq!(stdout(&set), "acme dpop nonces off");
+    assert_eq!(
+        read().await.as_deref(),
+        Some(r#"{"nonces_required": false}"#)
+    );
+    let refused = cli(&database, &["dpop", "--slug", "acme", "--nonces", "yes"]);
+    assert!(!refused.status.success(), "an unknown value was accepted");
+    let unknown = cli(&database, &["dpop", "--slug", "nowhere", "--nonces", "on"]);
+    assert!(!unknown.status.success(), "an unknown tenant was accepted");
+}
+
+#[tokio::test]
 async fn the_scim_deprovisioning_policy_is_set_by_name() {
     let database = TestDatabase::start().await;
     let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);

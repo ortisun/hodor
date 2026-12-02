@@ -462,6 +462,16 @@ impl Default for PushedRequestPolicy {
     }
 }
 
+/// Whether every DPoP proof sent to the tenant must carry a nonce Hodor
+/// gave. Specified in `docs/architecture/contexts/tenant.md`, "DPoP
+/// policy", and Decision 0090.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct DpopPolicy {
+    /// Whether a proof without a nonce in force is refused with
+    /// `use_dpop_nonce`.
+    pub nonces_required: bool,
+}
+
 /// All the policies of one tenant.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct TenantSettings {
@@ -490,6 +500,10 @@ pub struct TenantSettings {
     /// default.
     #[serde(default)]
     pub pushed_requests: PushedRequestPolicy,
+    /// Whether DPoP proofs must carry a nonce. Settings stored before this
+    /// policy existed read as the default.
+    #[serde(default)]
+    pub dpop: DpopPolicy,
 }
 
 impl TenantSettings {
@@ -592,6 +606,24 @@ mod tests {
             settings.pushed_requests.lifetime_seconds = seconds;
             settings.validate().expect("valid");
         }
+    }
+
+    #[test]
+    fn nonces_are_not_required_unless_the_tenant_asks() {
+        let settings = TenantSettings::default();
+        assert!(!settings.dpop.nonces_required);
+        let mut stored = serde_json::to_value(&settings).expect("serializes");
+        assert_eq!(
+            stored["dpop"],
+            serde_json::json!({ "nonces_required": false })
+        );
+        stored.as_object_mut().expect("an object").remove("dpop");
+        let read: TenantSettings = serde_json::from_value(stored).expect("older settings read");
+        assert_eq!(
+            read.dpop,
+            DpopPolicy::default(),
+            "settings stored before the policy read as the default"
+        );
     }
 
     #[test]

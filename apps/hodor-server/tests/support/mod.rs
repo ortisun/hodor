@@ -520,6 +520,17 @@ impl DpopKey {
     /// A fresh proof for `method` at `address`, and for `access_token`
     /// when one is given.
     pub(crate) fn proof(&self, method: &str, address: &str, access_token: Option<&str>) -> String {
+        self.proof_with_nonce(method, address, access_token, None)
+    }
+
+    /// The same, carrying `nonce` when one is given.
+    pub(crate) fn proof_with_nonce(
+        &self,
+        method: &str,
+        address: &str,
+        access_token: Option<&str>,
+        nonce: Option<&str>,
+    ) -> String {
         use aws_lc_rs::digest::{SHA256, digest};
         use base64::Engine as _;
         let now = std::time::SystemTime::now()
@@ -539,6 +550,9 @@ impl DpopKey {
                 base64::engine::general_purpose::URL_SAFE_NO_PAD
                     .encode(digest(&SHA256, token.as_bytes()).as_ref())
             );
+        }
+        if let Some(nonce) = nonce {
+            claims["nonce"] = serde_json::json!(nonce);
         }
         self.signed(
             &serde_json::json!({ "typ": "dpop+jwt", "alg": "ES256", "jwk": self.jwk }),

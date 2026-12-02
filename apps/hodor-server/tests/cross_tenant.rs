@@ -491,7 +491,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 168, "every documented operation was tried");
+    assert_eq!(tried, 170, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -9234,4 +9234,114 @@ async fn a_dpop_bound_token_of_one_tenant_is_refused_by_another_with_a_proof_of_
         .await,
         StatusCode::OK
     );
+}
+
+/// A client credentials request to a tenant's token endpoint with
+/// `proof`, answered with the nonce of its `DPoP-Nonce` header.
+async fn with_proof_for_nonce(
+    world: &World,
+    tenant: &Tenant,
+    client: (&str, &str),
+    proof: String,
+) -> (StatusCode, serde_json::Value, Option<String>) {
+    let response = Client::new()
+        .post(format!(
+            "{}/t/{}/oauth2/token",
+            world.server.base, tenant.slug
+        ))
+        .basic_auth(client.0, Some(client.1))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("dpop", proof)
+        .body("grant_type=client_credentials&scope=invoices%3Aread")
+        .send()
+        .await
+        .expect("response");
+    let status = response.status();
+    let nonce = response
+        .headers()
+        .get("dpop-nonce")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    (
+        status,
+        response.json().await.unwrap_or(serde_json::Value::Null),
+        nonce,
+    )
+}
+
+#[tokio::test]
+async fn one_tenant_s_dpop_nonce_means_nothing_at_another() {
+    const PUBLIC_URL: &str = "http://localhost:8080";
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    for tenant in [acme, globex] {
+        let (status, answer) = world
+            .admin(
+                tenant,
+                &tenant.administrator_token,
+                Method::PUT,
+                "/dpop",
+                Some(serde_json::json!({ "nonces_required": true })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    // Acme's administrator cannot change Globex's policy.
+    let (status, _) = world
+        .admin(
+            globex,
+            &acme.administrator_token,
+            Method::PUT,
+            "/dpop",
+            Some(serde_json::json!({ "nonces_required": false })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (acme_id, acme_secret) = first_party_client(&world, acme).await;
+    let (globex_id, globex_secret) = first_party_client(&world, globex).await;
+    let key = support::DpopKey::generate();
+    let acme_token = format!("{PUBLIC_URL}/t/acme/oauth2/token");
+    let globex_token = format!("{PUBLIC_URL}/t/globex/oauth2/token");
+
+    let (status, _, at_acme) = with_proof_for_nonce(
+        &world,
+        acme,
+        (&acme_id, &acme_secret),
+        key.proof("POST", &acme_token, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let at_acme = at_acme.expect("Acme's nonce");
+
+    // Acme's nonce in a proof made for Globex is refused there, which gives
+    // its own.
+    let (status, refused, at_globex) = with_proof_for_nonce(
+        &world,
+        globex,
+        (&globex_id, &globex_secret),
+        key.proof_with_nonce("POST", &globex_token, None, Some(&at_acme)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["error"], "use_dpop_nonce");
+    let at_globex = at_globex.expect("Globex's nonce");
+    assert_ne!(at_acme, at_globex);
+
+    // Each tenant's own nonce is good there.
+    let (status, tokens, _) = with_proof_for_nonce(
+        &world,
+        globex,
+        (&globex_id, &globex_secret),
+        key.proof_with_nonce("POST", &globex_token, None, Some(&at_globex)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    let (status, tokens, _) = with_proof_for_nonce(
+        &world,
+        acme,
+        (&acme_id, &acme_secret),
+        key.proof_with_nonce("POST", &acme_token, None, Some(&at_acme)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
 }

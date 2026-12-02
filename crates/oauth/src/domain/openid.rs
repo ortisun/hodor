@@ -331,6 +331,9 @@ pub enum BearerRefusal {
     /// The token came with the `DPoP` scheme, and its proof is missing or
     /// refused (RFC 9449, section 7.1); the reason is for the logs.
     InvalidDpopProof(&'static str),
+    /// The token came with the `DPoP` scheme, and its proof carries no
+    /// nonce in force in a tenant that asks for one (RFC 9449, section 9).
+    UseDpopNonce,
 }
 
 /// An access token whose every check passed.
@@ -402,6 +405,17 @@ impl ReadAccessToken {
         presented: Option<&CertificateThumbprint>,
     ) -> Result<(), &'static str> {
         check_confirmation(self.confirmation.as_ref(), presented)
+    }
+
+    /// Whether the request may use the token, by what it showed: the
+    /// certificate and the key of a proof, each compared with the member
+    /// of `cnf` that names it.
+    ///
+    /// # Errors
+    ///
+    /// The reason it may not, for Hodor's log.
+    pub fn check_presented(&self, presented: Presented<'_>) -> Result<(), &'static str> {
+        crate::domain::binding::check_binding(self.confirmation.as_ref(), presented)
     }
 }
 

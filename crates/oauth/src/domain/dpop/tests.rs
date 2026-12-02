@@ -323,3 +323,44 @@ fn a_proof_too_large_or_malformed_is_refused() {
         );
     }
 }
+
+#[test]
+fn a_nonce_is_read_only_when_it_is_text_of_at_most_64_characters() {
+    let with = |nonce: Value| {
+        let mut claims = claims();
+        claims["nonce"] = nonce;
+        check(
+            &signed(&header(&p256_key(1)), &claims),
+            &at_token_endpoint(),
+        )
+        .expect("checked")
+        .nonce
+    };
+    assert_eq!(with(json!("n-1")), Some("n-1".to_owned()));
+    let longest = "n".repeat(MAX_NONCE_LENGTH);
+    assert_eq!(with(json!(longest)), Some(longest.clone()));
+    assert_eq!(with(json!(format!("{longest}n"))), None);
+    assert_eq!(with(json!("")), None);
+    assert_eq!(with(json!(7)), None);
+    assert_eq!(
+        check(
+            &signed(&header(&p256_key(1)), &claims()),
+            &at_token_endpoint()
+        )
+        .expect("checked")
+        .nonce,
+        None
+    );
+}
+
+#[test]
+fn the_nonce_window_is_five_minutes_since_the_epoch() {
+    assert_eq!(nonce_window(Timestamp::UNIX_EPOCH), 0);
+    let at = |seconds: i64| {
+        nonce_window(Timestamp::UNIX_EPOCH.saturating_add(Duration::seconds(seconds)))
+    };
+    assert_eq!(at(299), 0);
+    assert_eq!(at(300), 1);
+    assert_eq!(at(-1), -1);
+    assert_eq!(nonce_window(NOW), 1_796_205_600 / 300);
+}
