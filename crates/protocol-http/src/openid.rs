@@ -5,7 +5,9 @@
 //! These handlers translate between HTTP and the OAuth context; the rules
 //! are the context's.
 
-use crate::bearer::{Scheme, dpop_proof, not_cached, presented, refused, refused_dpop};
+use crate::bearer::{
+    Scheme, dpop_proof, not_cached, presented, refused, refused_dpop, with_dpop_nonce,
+};
 use crate::forwarded_identity::IdentityHeader;
 use crate::tenant::TenantSlug;
 use axum::body::Bytes;
@@ -254,6 +256,17 @@ async fn userinfo(
             )
                 .into_response(),
         ),
+        Ok(Err(BearerRefusal::UseDpopNonce)) => {
+            let nonce = state
+                .userinfo
+                .dpop_nonce(&tenant)
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::error!(%error, "the current DPoP nonce could not be made");
+                    None
+                });
+            with_dpop_nonce(refuse(BearerRefusal::UseDpopNonce), nonce)
+        }
         Ok(Err(refusal)) => refuse(refusal),
         Err(error) => {
             tracing::error!(%error, "UserInfo could not answer");

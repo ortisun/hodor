@@ -65,10 +65,10 @@ use hodor_oauth::api::{
     AccessTokenRegister, ApplicationPorts, ApplicationService, AuthorizationCodePorts,
     AuthorizationCodeService, ClaimMapperPorts, ClaimMapperService, ClaimMapping, ClientKeySets,
     ClientRegistrationPorts, ClientRegistrationService, ConsentPorts, ConsentService,
-    DpopProofPorts, DpopProofs, FrontChannelLogoutPorts, FrontChannelLogoutService, LogoutPorts,
-    LogoutService, PairwisePorts, PairwiseSubjects, ResourceAccessPorts, ResourceAccessService,
-    SoftwareStatementPorts, TokenPorts, TokenService, UserInfoPorts, UserInfoService,
-    WorkloadIdentity, WorkloadTokens,
+    DpopNoncePolicy, DpopNonces, DpopProofPorts, DpopProofs, FrontChannelLogoutPorts,
+    FrontChannelLogoutService, LogoutPorts, LogoutService, PairwisePorts, PairwiseSubjects,
+    ResourceAccessPorts, ResourceAccessService, SoftwareStatementPorts, TokenPorts, TokenService,
+    UserInfoPorts, UserInfoService, WorkloadIdentity, WorkloadTokens,
 };
 use hodor_observability::{LogFormat, Telemetry};
 use hodor_protocol_http::{
@@ -992,7 +992,7 @@ fn token(
     })
     // DPoP proofs at the token and pushed request endpoints bind what the
     // request is given to the proof's key.
-    .with_dpop_proofs(dpop_proofs(database))
+    .with_dpop_proofs(dpop_proofs(config, database))
     .with_retry_window(time::Duration::seconds(config.refresh_retry_seconds))?
     .with_pairwise_subjects(pairwise)
     // JWT-SVIDs, and the certificates and identities trusted proxies
@@ -1036,8 +1036,16 @@ fn pairwise_subjects(database: &Database, secrets: Arc<dyn SecretBox>) -> Pairwi
 }
 
 /// Checks DPoP proofs and remembers those that pass in PostgreSQL, so that
-/// each is used once.
-fn dpop_proofs(database: &Database) -> DpopProofs {
+/// each is used once. A tenant that asks for nonces has them derived from
+/// its pairwise secret, kept with `HODOR_SECRET_KEYS`; the setting was read
+/// at startup, so it reads here. Without it, such a tenant's proofs are
+/// answered with an error, never accepted without a nonce.
+fn dpop_proofs(config: &Config, database: &Database) -> DpopProofs {
+    let secrets = config
+        .secret_keys
+        .as_ref()
+        .and_then(|setting| secret_box(setting, database).ok())
+        .map(|secrets| pairwise_subjects(database, secrets));
     DpopProofs::new(DpopProofPorts {
         units_of_work: Arc::new(database.clone()),
         proofs: Arc::new(PgDpopProofStore),
@@ -1045,6 +1053,28 @@ fn dpop_proofs(database: &Database) -> DpopProofs {
         digest: Arc::new(Sha256Digest),
         clock: Arc::new(SystemClock),
     })
+    .with_nonces(DpopNonces {
+        policy: Arc::new(TenantDpopNonces(tenant_service(database))),
+        secrets,
+    })
+}
+
+/// Whether a tenant asks for DPoP nonces, read from its settings in the
+/// tenant context.
+struct TenantDpopNonces(TenantService);
+
+#[async_trait::async_trait]
+impl DpopNoncePolicy for TenantDpopNonces {
+    async fn nonces_required(&self, tenant: &TenantContext) -> Result<bool, DomainError> {
+        Ok(self
+            .0
+            .get(tenant)
+            .await?
+            .snapshot()
+            .settings
+            .dpop
+            .nonces_required)
+    }
 }
 
 /// Builds everything UserInfo needs. It checks access tokens against the
@@ -1077,7 +1107,7 @@ fn userinfo(config: &Config, database: &Database, keys: KeyService) -> UserInfoS
             clock,
         })
         // A token presented as DPoP comes with a proof of its key.
-        .with_dpop_proofs(dpop_proofs(database)),
+        .with_dpop_proofs(dpop_proofs(config, database)),
         public_url: config.public_url.clone(),
     }
 }
@@ -1114,7 +1144,7 @@ fn authorization_api(
         clock: clock.clone(),
     });
     AuthorizationApiState {
-        access: resource_access(database, keys, applications.clone()),
+        access: resource_access(config, database, keys, applications.clone()),
         keys: ApiKeyAccess {
             keys: api_keys(database),
             identity: IdentityService::new(units(), Arc::new(PgUserRepository), clock.clone()),
@@ -1157,6 +1187,7 @@ fn authorization_api(
 /// Authorization API and the SCIM server, against the tenants' keys and
 /// the register of access tokens.
 fn resource_access(
+    config: &Config,
     database: &Database,
     keys: KeyService,
     applications: ApplicationService,
@@ -1176,6 +1207,8 @@ fn resource_access(
         digest: Arc::new(Sha256Digest),
         clock: Arc::new(SystemClock),
     })
+    // A token presented as DPoP comes with a proof of its key.
+    .with_dpop_proofs(dpop_proofs(config, database))
 }
 
 /// Builds everything the SCIM server needs. Like the Authorization API, it
@@ -1198,7 +1231,7 @@ fn scim(
         clock: clock.clone(),
     });
     ScimState {
-        access: resource_access(database, keys, applications),
+        access: resource_access(config, database, keys, applications),
         provisioning: ProvisioningService::new(ProvisioningPorts {
             units_of_work: units(),
             identity: IdentityService::new(units(), Arc::new(PgUserRepository), clock.clone())
@@ -1800,6 +1833,7 @@ fn administration(
     // authority's audience, checked against the tenant's keys.
     let certificate_signing = match (&authority, &keys) {
         (Some(_), Some(keys)) => Some(resource_access(
+            config,
             database,
             keys.clone(),
             applications.clone(),

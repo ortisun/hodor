@@ -9,6 +9,7 @@ use crate::application::token::signed_with_active_key;
 use crate::domain::binding::Presented;
 use crate::domain::claim_mapper::{ClaimTarget, add_mapped_claims};
 use crate::domain::client::{ClientId, IdTokenAlgorithm};
+use crate::domain::dpop::ProofRefusal;
 use crate::domain::forwarded::{ForwardedIdentity, presented_thumbprint};
 use crate::domain::openid::{
     BearerRefusal, PersonClaims, PublishedKey, check_presented_access_token,
@@ -100,7 +101,7 @@ pub struct DpopPresentation<'a> {
     pub proof: Option<&'a str>,
     /// The request's method.
     pub method: &'a str,
-    /// The address of UserInfo, built from the public address.
+    /// The address the request reached, built from the public address.
     pub address: &'a str,
 }
 
@@ -130,6 +131,21 @@ impl UserInfoService {
     pub fn with_dpop_proofs(mut self, proofs: DpopProofs) -> Self {
         self.dpop = Some(proofs);
         self
+    }
+
+    /// The nonce a refusal of a proof for its nonce is answered with, in
+    /// the `DPoP-Nonce` header: the current one, when `tenant` asks for
+    /// nonces.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the tenant's settings or its pairwise secret
+    /// cannot be read.
+    pub async fn dpop_nonce(&self, tenant: &TenantContext) -> Result<Option<String>, DomainError> {
+        match &self.dpop {
+            Some(proofs) => proofs.current_nonce(tenant).await,
+            None => Ok(None),
+        }
     }
 
     /// The answer for the person `token` was issued for: the claims of its
@@ -197,7 +213,10 @@ impl UserInfoService {
                     .await?
                 {
                     Ok(key) => Some(key),
-                    Err(reason) => return Ok(Err(BearerRefusal::InvalidDpopProof(reason))),
+                    Err(ProofRefusal::Invalid(reason)) => {
+                        return Ok(Err(BearerRefusal::InvalidDpopProof(reason)));
+                    }
+                    Err(ProofRefusal::UseNonce) => return Ok(Err(BearerRefusal::UseDpopNonce)),
                 }
             }
         };

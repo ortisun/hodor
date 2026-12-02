@@ -3,7 +3,7 @@
 //! meet before anything it says is used.
 //!
 //! Specified in `docs/architecture/contexts/oauth.md`, "DPoP", Decision
-//! 0053 and Decision 0086.
+//! 0053, Decision 0086 and Decision 0090.
 
 use crate::domain::key::{ClientKey, verifying_key_of};
 use crate::domain::token::decode_json;
@@ -28,6 +28,14 @@ pub const MAX_PROOF_BYTES: usize = 4096;
 pub const PROOF_WINDOW: Duration = Duration::seconds(60);
 /// The longest `jti` of a proof.
 pub const MAX_PROOF_ID_LENGTH: usize = 64;
+/// The longest `nonce` of a proof read. Hodor's nonces have 43
+/// characters; a longer one is no nonce of Hodor's.
+pub const MAX_NONCE_LENGTH: usize = 64;
+/// How long one nonce is the current one: a nonce is of a five-minute
+/// window, and the one before the current is accepted too.
+pub const NONCE_WINDOW: Duration = Duration::minutes(5);
+/// The header that carries the nonce a refused proof must use.
+pub const NONCE_HEADER: &str = "DPoP-Nonce";
 /// The algorithms of a proof Hodor checks, as discovery names them.
 pub const PROOF_ALGORITHMS: [&str; 3] = ["ES256", "PS256", "RS256"];
 
@@ -135,6 +143,39 @@ pub struct CheckedProof {
     /// Until when it must be remembered: the last moment its `iat` is
     /// accepted.
     pub remember_until: Timestamp,
+    /// Its `nonce`, when it carries one of at most [`MAX_NONCE_LENGTH`]
+    /// characters. Read only once the signature held; whether it is one in
+    /// force is the tenant's to say.
+    pub nonce: Option<String>,
+}
+
+/// Why a proof is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProofRefusal {
+    /// It fails a check: `invalid_dpop_proof`. The reason is for Hodor's
+    /// log.
+    Invalid(&'static str),
+    /// It passed every check but carries no nonce in force, in a tenant
+    /// that asks for one: `use_dpop_nonce`, with the current nonce.
+    UseNonce,
+}
+
+impl ProofRefusal {
+    /// Why, for Hodor's log.
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::Invalid(reason) => reason,
+            Self::UseNonce => "the proof carries no nonce in force",
+        }
+    }
+}
+
+/// The number of the nonce window `at` falls in: whole windows since the
+/// Unix epoch.
+#[must_use]
+pub fn nonce_window(at: Timestamp) -> i64 {
+    at.unix_timestamp().div_euclid(NONCE_WINDOW.whole_seconds())
 }
 
 /// The hash a proof's `ath` must be for `access_token`: its SHA-256, in
@@ -233,10 +274,16 @@ pub fn check_proof(
             return Err("the proof names another access token");
         }
     }
+    let nonce = claims
+        .get("nonce")
+        .and_then(Value::as_str)
+        .filter(|nonce| !nonce.is_empty() && nonce.len() <= MAX_NONCE_LENGTH)
+        .map(str::to_owned);
     Ok(CheckedProof {
         key: thumbprint,
         proof_id: proof_id.to_owned(),
         remember_until: issued_at + PROOF_WINDOW,
+        nonce,
     })
 }
 

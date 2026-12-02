@@ -204,8 +204,8 @@ pub fn question(
 }
 
 /// The subject named by claims that hold: the tenant's issuer, the
-/// audience of the application's resource server, not expired, and a
-/// `sub`.
+/// audience of the application's resource server, not expired, not bound
+/// to a key, and a `sub`.
 fn subject_of(
     settings: &Settings,
     application: &Application,
@@ -229,6 +229,17 @@ fn subject_of(
                 return Err(Denial("the token has expired"));
             }
         }
+    }
+    // A token bound to a key with DPoP is good only with a proof of the
+    // key, which this service does not check (Decision 0090).
+    if claims
+        .get("cnf")
+        .and_then(Value::as_object)
+        .is_some_and(|confirmation| confirmation.contains_key("jkt"))
+    {
+        return Err(Denial(
+            "the token is bound to a key, whose proof is not checked here",
+        ));
     }
     let subject = claims
         .get("sub")
@@ -494,6 +505,16 @@ mod tests {
             .body["subject"],
             json!({ "type": "client", "id": "app" })
         );
+        // A certificate binding is the proxy's to check, as before.
+        assert_eq!(
+            asked_about(
+                &settings,
+                &json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE, "sub": "user-1", "cnf": { "x5t#S256": "c" } }),
+            )
+            .expect("asked")
+            .body["subject"],
+            json!({ "type": "user", "id": "user-1" })
+        );
         // No token: the caller's identity.
         assert_eq!(
             question(&settings, &check("GET", "/orders/1"), None)
@@ -513,6 +534,9 @@ mod tests {
             json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE, "sub": "user-1", "exp": "later" }),
             json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE }),
             json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE, "sub": "" }),
+            // Bound to a key with DPoP, alone or beside a certificate.
+            json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE, "sub": "user-1", "cnf": { "jkt": "k" } }),
+            json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE, "sub": "user-1", "cnf": { "x5t#S256": "c", "jkt": "k" } }),
         ] {
             assert!(asked_about(&settings, &claims).is_err(), "{claims}");
         }

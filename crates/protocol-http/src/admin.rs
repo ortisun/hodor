@@ -45,8 +45,8 @@ use hodor_keys::api::{KeyAlgorithm, KeyService, KeyUse, KeyVersion, KeyVersionId
 use hodor_oauth::api::{ApplicationService, ClientId, ConsentActor, ConsentService};
 use hodor_session::api::{Session, SessionId, SessionService};
 use hodor_tenant::api::{
-    AssuranceLevel, AssuranceLevels, AssuranceRequirement, Deprovisioning, EmailSignInPolicy,
-    PushedRequestPolicy, TenantService,
+    AssuranceLevel, AssuranceLevels, AssuranceRequirement, Deprovisioning, DpopPolicy,
+    EmailSignInPolicy, PushedRequestPolicy, TenantService,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -377,6 +377,8 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/pushed-authorization-requests",
         Permission::ApplicationsWrite,
     ),
+    ("GET", "/dpop", Permission::ApplicationsRead),
+    ("PUT", "/dpop", Permission::ApplicationsWrite),
     ("GET", "/assurance-levels", Permission::AssuranceLevelsRead),
     ("PUT", "/assurance-levels", Permission::AssuranceLevelsWrite),
     ("GET", "/decision-log", Permission::DecisionsRead),
@@ -872,6 +874,7 @@ fn shared_routes() -> Router<Shared> {
             "/pushed-authorization-requests",
             get(read_pushed_requests).put(set_pushed_requests),
         )
+        .route("/dpop", get(read_dpop).put(set_dpop))
         .merge(applications::routes())
         .merge(claim_mappers::routes())
         .merge(client_registration::routes())
@@ -1162,6 +1165,60 @@ async fn set_pushed_requests(
             Ok(Json(PushedRequestsBody::from(
                 changed.snapshot().settings.pushed_requests,
             ))
+            .into_response())
+        }
+        .await,
+    )
+}
+
+/// The tenant's DPoP policy, as the interface writes it: the field, always.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DpopBody {
+    nonces_required: bool,
+}
+
+async fn read_dpop(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        async {
+            authorize(&state, &tenant, &headers, "GET", "/dpop").await?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            Ok(Json(DpopBody {
+                nonces_required: found.snapshot().settings.dpop.nonces_required,
+            })
+            .into_response())
+        }
+        .await,
+    )
+}
+
+async fn set_dpop(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(&state, &tenant, &headers, "PUT", "/dpop").await?;
+            let asked: DpopBody = body(&bytes)?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            let mut settings = found.snapshot().settings.clone();
+            settings.dpop = DpopPolicy {
+                nonces_required: asked.nonces_required,
+            };
+            let changed = state
+                .tenants
+                .change_settings(&tenant, settings, caller)
+                .await
+                .map_err(failed)?;
+            Ok(Json(DpopBody {
+                nonces_required: changed.snapshot().settings.dpop.nonces_required,
+            })
             .into_response())
         }
         .await,

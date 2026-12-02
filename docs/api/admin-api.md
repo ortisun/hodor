@@ -144,6 +144,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /email-sign-in` | `users:write` | Set it |
 | `GET /pushed-authorization-requests` | `applications:read` | Read how long a pushed authorization request lives and whether every client must push its requests |
 | `PUT /pushed-authorization-requests` | `applications:write` | Set it |
+| `GET /dpop` | `applications:read` | Read whether every DPoP proof sent to the tenant must carry a nonce |
+| `PUT /dpop` | `applications:write` | Set it |
 | `GET /assurance-levels` | `assurance-levels:read` | Read the tenant's assurance levels |
 | `PUT /assurance-levels` | `assurance-levels:write` | Replace the tenant's assurance levels |
 | `GET /decision-log` | `decisions:read` | Read the settings of the record of decisions |
@@ -1041,6 +1043,16 @@ The tenant's [pushed authorization request policy](../architecture/contexts/tena
 ```
 
 `GET /pushed-authorization-requests` answers the policy in force, `60` and `false` when none was set. `PUT /pushed-authorization-requests` takes the same document, both fields required, and answers it as it is now; a change applies to requests pushed or sent after it, and is recorded as `tenant.settings_changed`. A life outside 10 to 600 seconds is `422` with `tenant.settings_invalid`; another body is `422` with `request.body_invalid`.
+
+### DPoP
+
+The tenant's [DPoP policy](../architecture/contexts/tenant.md#dpop-policy): whether every [DPoP](../architecture/contexts/oauth.md#dpop) proof sent to the tenant must carry a [nonce](../architecture/contexts/oauth.md#dpop) Hodor gave.
+
+```json
+{ "nonces_required": false }
+```
+
+`GET /dpop` answers the policy in force, `false` when none was set. `PUT /dpop` takes the same document, the field required, and answers it as it is now; a change applies to requests that arrive after it, and is recorded as `tenant.settings_changed`. Another body is `422` with `request.body_invalid`.
 
 ### The record of decisions
 

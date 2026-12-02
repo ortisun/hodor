@@ -7,7 +7,7 @@
 //! These handlers translate between HTTP and the OAuth context; the rules
 //! are the context's.
 
-use crate::bearer::dpop_proof;
+use crate::bearer::{dpop_proof, with_dpop_nonce};
 use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::State;
@@ -130,6 +130,28 @@ fn refused(error: TokenError, used_basic: bool, issuer: &str) -> Response {
             .insert(header::WWW_AUTHENTICATE, challenge);
     }
     not_cached(response)
+}
+
+/// The refusal of a request the use case answered: with the current
+/// nonce in the `DPoP-Nonce` header when its proof carried none in force.
+async fn refused_by(
+    state: &TokenState,
+    tenant: &TenantContext,
+    error: TokenError,
+    used_basic: bool,
+    issuer: &str,
+) -> Response {
+    let response = refused(error, used_basic, issuer);
+    if !error.is_use_dpop_nonce() {
+        return response;
+    }
+    match state.tokens.dpop_nonce(tenant).await {
+        Ok(nonce) => with_dpop_nonce(response, nonce),
+        Err(error) => {
+            tracing::error!(%error, "the current DPoP nonce could not be made");
+            response
+        }
+    }
 }
 
 fn answered(tokens: &IssuedTokens) -> Response {
@@ -300,7 +322,7 @@ async fn token(
         .await;
     match answer {
         Ok(Ok(tokens)) => answered(&tokens),
-        Ok(Err(error)) => refused(error, used_basic, &issuer),
+        Ok(Err(error)) => refused_by(&state, &tenant, error, used_basic, &issuer).await,
         Err(error) => {
             tracing::error!(%error, "the token endpoint could not answer");
             refused(
@@ -382,7 +404,7 @@ async fn push(
         .await;
     match answer {
         Ok(Ok(answer)) => pushed(&answer),
-        Ok(Err(error)) => refused(error, used_basic, &issuer),
+        Ok(Err(error)) => refused_by(&state, &tenant, error, used_basic, &issuer).await,
         Err(error) => {
             tracing::error!(%error, "the pushed request endpoint could not answer");
             refused(

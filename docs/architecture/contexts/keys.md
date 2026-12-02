@@ -595,7 +595,7 @@ The signing operation takes such a token, and no other operation of the administ
 
 | Check | Refused with |
 |---|---|
-| It is good: signed by a published key of the tenant, from the tenant's issuer, not expired, presented with its certificate when it is [bound to one](oauth.md#certificate-bound-access-tokens), in force in the register of access tokens, its client and the client's application enabled. A token of another tenant fails here | `401` `admin.not_authenticated` |
+| It is good: signed by a published key of the tenant, from the tenant's issuer, not expired, presented with its certificate when it is [bound to one](oauth.md#certificate-bound-access-tokens), and as `DPoP` with a proof of its key when it is bound to a key with [DPoP](oauth.md#dpop), in force in the register of access tokens, its client and the client's application enabled. A token of another tenant fails here. A proof refused for its nonce adds the `DPoP-Nonce` header | `401` `admin.not_authenticated` |
 | Its audience includes `urn:hodor:certificate-authority` | `401` `admin.not_authenticated` |
 | Its client acts as a service account: its `principal_kind` is `service_account`. A token about a person, an agent or the client itself is not good here | `401` `admin.not_authenticated` |
 | It holds the scope `certificate-authority:sign` | `403` `admin.forbidden` |

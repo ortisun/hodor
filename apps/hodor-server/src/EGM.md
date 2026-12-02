@@ -84,9 +84,13 @@ Routers, as assembled in `run`:
   `with_client_key_sets`, so that both endpoints share the keys kept from
   clients' addresses (Issue-136, Decision 0079).
 - `dpop_proofs` builds `DpopProofs` over `PgDpopProofStore`, the
-  `AwsLcVerifier`, SHA-256 and the system clock, given to the `TokenService`
-  of `token` and to the `UserInfoService` of `userinfo` with
-  `with_dpop_proofs` (Issue-144, Decision 0086).
+  `AwsLcVerifier`, SHA-256 and the system clock, with `with_nonces`:
+  `TenantDpopNonces`, the tenant's `dpop.nonces_required` read through the
+  `TenantService`, and the tenants' pairwise secrets when
+  `HODOR_SECRET_KEYS` is set. It is given to the `TokenService` of `token`,
+  the `UserInfoService` of `userinfo` and the `ResourceAccessService` of
+  `resource_access` with `with_dpop_proofs` (Issue-144, Decisions 0086 and
+  0090).
 - `/console/api` nests `hodor_protocol_http::console_routes`.
 - `/api/v1/authorization` nests `hodor_protocol_http::authorization_api_routes`
   with the `AuthorizationApiState` built by `authorization_api`, only when

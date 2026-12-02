@@ -3,11 +3,12 @@
 //! are replayed or do not fit their request; a public client's refresh
 //! tokens bound to the key; codes bound by `dpop_jkt` or by a proof at the
 //! pushed request endpoint; UserInfo taking a key-bound token only as
-//! `DPoP` with a proof of its key; the SCIM server, which reads no proof
-//! yet, refusing it; a client that requires proofs; discovery.
+//! `DPoP` with a proof of its key, and so do the SCIM server and the
+//! Authorization API; a client that requires proofs; discovery; nonces in
+//! a tenant that asks for them.
 //!
-//! Specified in `docs/architecture/contexts/oauth.md`, "DPoP", and
-//! Decision 0086.
+//! Specified in `docs/architecture/contexts/oauth.md`, "DPoP", Decision
+//! 0086 and Decision 0090.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -264,6 +265,18 @@ impl World {
         pairs: &[(&str, &str)],
         sent: Sent<'_>,
     ) -> (StatusCode, Value) {
+        let (status, answer, _) = self.oauth_with_nonce(endpoint, client, pairs, sent).await;
+        (status, answer)
+    }
+
+    /// The same, with the nonce of the answer's `DPoP-Nonce` header.
+    async fn oauth_with_nonce(
+        &self,
+        endpoint: &str,
+        client: &str,
+        pairs: &[(&str, &str)],
+        sent: Sent<'_>,
+    ) -> (StatusCode, Value, Option<String>) {
         let mut form = form_urlencoded::Serializer::new(String::new());
         form.extend_pairs(pairs);
         let mut request = Client::new()
@@ -285,7 +298,8 @@ impl World {
         }
         let response = request.body(form.finish()).send().await.expect("response");
         let status = response.status();
-        (status, response.json().await.unwrap_or(Value::Null))
+        let nonce = nonce_of(response.headers());
+        (status, response.json().await.unwrap_or(Value::Null), nonce)
     }
 
     /// A token request with one fresh proof of `key`, or none.
@@ -311,9 +325,27 @@ impl World {
         authorization: &str,
         proofs: &[String],
     ) -> (StatusCode, String) {
+        let (status, challenge, _) = self
+            .resource_with_nonce(Method::GET, path, authorization, proofs)
+            .await;
+        (status, challenge)
+    }
+
+    /// The same with `method`, a JSON body for a `POST`, and the nonce of
+    /// the answer's `DPoP-Nonce` header.
+    async fn resource_with_nonce(
+        &self,
+        method: Method,
+        path: &str,
+        authorization: &str,
+        proofs: &[String],
+    ) -> (StatusCode, String, Option<String>) {
         let mut request = Client::new()
-            .get(format!("{}/t/acme{path}", self.server.base))
+            .request(method.clone(), format!("{}/t/acme{path}", self.server.base))
             .header("authorization", authorization);
+        if method == Method::POST {
+            request = request.json(&json!({}));
+        }
         for proof in proofs {
             request = request.header("dpop", proof);
         }
@@ -324,7 +356,7 @@ impl World {
             .and_then(|value| value.to_str().ok())
             .unwrap_or_default()
             .to_owned();
-        (response.status(), challenge)
+        (response.status(), challenge, nonce_of(response.headers()))
     }
 
     /// UserInfo with `token` as `DPoP` and a fresh proof of `key` for it.
@@ -403,6 +435,14 @@ impl World {
         assert_eq!(status, StatusCode::OK, "{answer}");
         (public, browser)
     }
+}
+
+/// The nonce of a `DPoP-Nonce` header.
+fn nonce_of(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    headers
+        .get("dpop-nonce")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
 }
 
 /// The claims of a JSON Web Token, unchecked.
@@ -637,22 +677,54 @@ async fn a_proof_is_refused_when_it_does_not_fit_its_request_or_comes_again() {
         "invalid_dpop_proof",
     );
 
-    // The SCIM server reads no proof yet: it refuses the token, as DPoP and
-    // as a bearer token.
-    let scim_proof = key.proof(
+    // The SCIM server takes it as DPoP with a fresh proof of its key made
+    // for the address the request reached, and never as a bearer token.
+    let users = format!("{PUBLIC_URL}/t/acme/scim/v2/Users");
+    let as_dpop = format!("DPoP {access}");
+    let scim_proof = key.proof("GET", &users, Some(&access));
+    let (status, challenge) = world
+        .resource(
+            "/scim/v2/Users",
+            &as_dpop,
+            std::slice::from_ref(&scim_proof),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{challenge}");
+    challenged(
+        &world
+            .resource("/scim/v2/Users", &as_dpop, &[scim_proof])
+            .await,
+        "invalid_dpop_proof",
+    );
+    let groups = key.proof(
         "GET",
-        &format!("{PUBLIC_URL}/t/acme/scim/v2/Users"),
+        &format!("{PUBLIC_URL}/t/acme/scim/v2/Groups"),
         Some(&access),
     );
-    for (authorization, proofs) in [
-        (format!("DPoP {access}"), vec![scim_proof]),
-        (format!("Bearer {access}"), Vec::new()),
-    ] {
-        let (status, challenge) = world
-            .resource("/scim/v2/Users", &authorization, &proofs)
-            .await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED, "{challenge}");
-    }
+    challenged(
+        &world.resource("/scim/v2/Users", &as_dpop, &[groups]).await,
+        "invalid_dpop_proof",
+    );
+    challenged(
+        &world.resource("/scim/v2/Users", &as_dpop, &[]).await,
+        "invalid_dpop_proof",
+    );
+    let thief = DpopKey::generate();
+    challenged(
+        &world
+            .resource(
+                "/scim/v2/Users",
+                &as_dpop,
+                &[thief.proof("GET", &users, Some(&access))],
+            )
+            .await,
+        "invalid_token",
+    );
+    let (status, challenge) = world
+        .resource("/scim/v2/Users", &format!("Bearer {access}"), &[])
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{challenge}");
+    assert!(challenge.contains("invalid_token"), "{challenge}");
 
     // Introspection answers the binding, for a resource server to check.
     let (status, answer) = world
@@ -858,4 +930,258 @@ async fn a_code_bound_to_a_key_is_redeemed_only_with_a_proof_of_it() {
         claims_of(access)["cnf"],
         json!({ "jkt": mine.thumbprint() })
     );
+}
+
+#[tokio::test]
+async fn a_tenant_that_asks_for_nonces_gives_one_with_each_refusal_and_takes_proofs_that_carry_it()
+{
+    let world = world(&[]).await;
+    assert_eq!(
+        world.admin(Method::GET, "/dpop", None).await,
+        json!({ "nonces_required": false })
+    );
+    let (status, _) = world
+        .admin_answer(
+            Method::PUT,
+            "/dpop",
+            Some(json!({ "nonces_required": "yes" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        world
+            .admin(
+                Method::PUT,
+                "/dpop",
+                Some(json!({ "nonces_required": true }))
+            )
+            .await,
+        json!({ "nonces_required": true })
+    );
+
+    let (id, secret) = world
+        .client(json!({
+            "name": "Shop back end",
+            "type": "confidential",
+            "grant_types": ["client_credentials"],
+            "allowed_scopes": ["scim", "authz:evaluate"],
+        }))
+        .await;
+    let secret = secret.expect("a secret");
+    let key = DpopKey::generate();
+    let token_endpoint = world.address("token");
+    let sent = |proof: String| Sent {
+        proofs: vec![proof],
+        secret: Some(&secret),
+    };
+    let tokens_for = |scope: &'static str| [("grant_type", "client_credentials"), ("scope", scope)];
+
+    // The token endpoint: a proof without the nonce, or with another, is
+    // refused with use_dpop_nonce and the nonce to use.
+    let (status, answer, nonce) = world
+        .oauth_with_nonce(
+            "token",
+            &id,
+            &tokens_for("scim"),
+            sent(key.proof("POST", &token_endpoint, None)),
+        )
+        .await;
+    refused_with(&(status, answer), "use_dpop_nonce");
+    let nonce = nonce.expect("the nonce to use");
+    assert_eq!(nonce.len(), 43);
+    let (status, answer, again) = world
+        .oauth_with_nonce(
+            "token",
+            &id,
+            &tokens_for("scim"),
+            sent(key.proof_with_nonce("POST", &token_endpoint, None, Some("another"))),
+        )
+        .await;
+    refused_with(&(status, answer), "use_dpop_nonce");
+    assert_eq!(again.as_deref(), Some(nonce.as_str()));
+    // A proof that fails another check is refused for that check.
+    let (status, answer, none) = world
+        .oauth_with_nonce(
+            "token",
+            &id,
+            &tokens_for("scim"),
+            sent(key.proof_with_nonce("POST", &world.address("par"), None, Some(&nonce))),
+        )
+        .await;
+    refused_with(&(status, answer), "invalid_dpop_proof");
+    assert_eq!(none, None);
+    // With the nonce, the token is bound to the key, and the answer gives
+    // no nonce.
+    let (status, tokens, none) = world
+        .oauth_with_nonce(
+            "token",
+            &id,
+            &tokens_for("scim"),
+            sent(key.proof_with_nonce("POST", &token_endpoint, None, Some(&nonce))),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    assert_eq!(none, None);
+    assert_eq!(tokens["token_type"], "DPoP");
+    let access = tokens["access_token"].as_str().expect("a token").to_owned();
+
+    // The SCIM server.
+    let users = format!("{PUBLIC_URL}/t/acme/scim/v2/Users");
+    let as_dpop = format!("DPoP {access}");
+    let (status, challenge, given) = world
+        .resource_with_nonce(
+            Method::GET,
+            "/scim/v2/Users",
+            &as_dpop,
+            &[key.proof("GET", &users, Some(&access))],
+        )
+        .await;
+    challenged(&(status, challenge), "use_dpop_nonce");
+    assert_eq!(given.as_deref(), Some(nonce.as_str()));
+    let (status, challenge, _) = world
+        .resource_with_nonce(
+            Method::GET,
+            "/scim/v2/Users",
+            &as_dpop,
+            &[key.proof_with_nonce("GET", &users, Some(&access), Some(&nonce))],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{challenge}");
+
+    // The Authorization API, which takes the key-bound token as DPoP only.
+    let (status, tokens) = world
+        .oauth(
+            "token",
+            &id,
+            &tokens_for("authz:evaluate"),
+            sent(key.proof_with_nonce("POST", &token_endpoint, None, Some(&nonce))),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    let asking = tokens["access_token"].as_str().expect("a token").to_owned();
+    let evaluate = format!("{PUBLIC_URL}/t/acme/api/v1/authorization/evaluate");
+    let as_dpop = format!("DPoP {asking}");
+    let (status, challenge, given) = world
+        .resource_with_nonce(
+            Method::POST,
+            "/api/v1/authorization/evaluate",
+            &as_dpop,
+            &[key.proof("POST", &evaluate, Some(&asking))],
+        )
+        .await;
+    challenged(&(status, challenge), "use_dpop_nonce");
+    assert_eq!(given.as_deref(), Some(nonce.as_str()));
+    let (status, challenge, _) = world
+        .resource_with_nonce(
+            Method::POST,
+            "/api/v1/authorization/evaluate",
+            &as_dpop,
+            &[key.proof_with_nonce("POST", &evaluate, Some(&asking), Some(&nonce))],
+        )
+        .await;
+    // Past the token: the empty question is the API's to refuse.
+    assert_ne!(status, StatusCode::UNAUTHORIZED, "{challenge}");
+    assert_ne!(status, StatusCode::FORBIDDEN, "{challenge}");
+    let (status, challenge, _) = world
+        .resource_with_nonce(
+            Method::POST,
+            "/api/v1/authorization/evaluate",
+            &format!("Bearer {asking}"),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{challenge}");
+    assert!(challenge.contains("invalid_token"), "{challenge}");
+
+    // The pushed request endpoint and UserInfo, for a public client.
+    let (public, mut browser) = world.public_client().await;
+    let challenge = s256_challenge(VERIFIER, &Sha256Digest);
+    let pushed = [
+        ("response_type", "code"),
+        ("redirect_uri", REDIRECT),
+        ("scope", "openid read"),
+        ("resource", SHOP),
+        ("code_challenge", challenge.as_str()),
+        ("code_challenge_method", "S256"),
+    ];
+    let par = world.address("par");
+    let (status, answer, given) = world
+        .oauth_with_nonce(
+            "par",
+            &public,
+            &pushed,
+            Sent {
+                proofs: vec![key.proof("POST", &par, None)],
+                secret: None,
+            },
+        )
+        .await;
+    refused_with(&(status, answer), "use_dpop_nonce");
+    assert_eq!(given.as_deref(), Some(nonce.as_str()));
+    let (status, answer) = world
+        .oauth(
+            "par",
+            &public,
+            &pushed,
+            Sent {
+                proofs: vec![key.proof_with_nonce("POST", &par, None, Some(&nonce))],
+                secret: None,
+            },
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+
+    let code = world.code(&mut browser, &public, &[]).await;
+    let (status, tokens) = world
+        .oauth(
+            "token",
+            &public,
+            &redeeming(&code),
+            Sent {
+                proofs: vec![key.proof_with_nonce("POST", &token_endpoint, None, Some(&nonce))],
+                secret: None,
+            },
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    let signed_in = tokens["access_token"].as_str().expect("a token").to_owned();
+    let userinfo = world.address("userinfo");
+    let as_dpop = format!("DPoP {signed_in}");
+    let (status, challenge, given) = world
+        .resource_with_nonce(
+            Method::GET,
+            "/oauth2/userinfo",
+            &as_dpop,
+            &[key.proof("GET", &userinfo, Some(&signed_in))],
+        )
+        .await;
+    challenged(&(status, challenge), "use_dpop_nonce");
+    assert_eq!(given.as_deref(), Some(nonce.as_str()));
+    let (status, challenge, _) = world
+        .resource_with_nonce(
+            Method::GET,
+            "/oauth2/userinfo",
+            &as_dpop,
+            &[key.proof_with_nonce("GET", &userinfo, Some(&signed_in), Some(&nonce))],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{challenge}");
+
+    // Turned off, a proof without a nonce is taken again.
+    world
+        .admin(
+            Method::PUT,
+            "/dpop",
+            Some(json!({ "nonces_required": false })),
+        )
+        .await;
+    let (status, tokens) = world
+        .oauth(
+            "token",
+            &id,
+            &tokens_for("scim"),
+            sent(key.proof("POST", &token_endpoint, None)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
 }

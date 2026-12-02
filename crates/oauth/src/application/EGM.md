@@ -557,11 +557,21 @@ whom a request waited for and their answer.
 
 `DpopProofs::new(DpopProofPorts { units_of_work, proofs, verifier, digest,
 clock })`; `check(tenant, proof, ProofRequest { method, address,
-access_token })` runs `check_proof`, then remembers the proof through
-`DpopProofStore::remember` in one unit of work of the tenant, and answers
-the key's thumbprint only to the first. Given to `TokenService` and
-`UserInfoService` with `with_dpop_proofs`; without it a proof is refused
-(`PROOFS_NOT_CHECKED`). `TokenService::token` binds every grant's tokens to
+access_token })` runs `check_proof`, then, with `with_nonces(DpopNonces {
+policy, secrets })` and a tenant whose `DpopNoncePolicy::nonces_required`
+says so, asks the proof's `nonce` to be one of
+`PairwiseSubjects::dpop_nonces` (the current window's and the previous
+one), else `ProofRefusal::UseNonce` without remembering it (a tenant that
+asks without `secrets` is `oauth.dpop_nonces_unavailable`); then
+remembers the proof through `DpopProofStore::remember` in one unit of work
+of the tenant, and answers the key's thumbprint only to the first; other
+refusals are `ProofRefusal::Invalid`. `current_nonce(tenant)` is the
+nonce a refusal gives, `None` where none is asked. Given to
+`TokenService`, `UserInfoService` and `ResourceAccessService` with
+`with_dpop_proofs`, each with `dpop_nonce(tenant)`; without it a proof is
+refused (`PROOFS_NOT_CHECKED`). `TokenError::of_proof` maps a refusal to
+`invalid_dpop_proof` or `use_dpop_nonce`; `BearerRefusal::UseDpopNonce` is
+the latter at a resource. `TokenService::token` binds every grant's tokens to
 `Binding { certificate, key }` and refuses a client with
 `dpop_bound_access_tokens` without a proof (`invalid_request`); `push`
 passes the proved key to `AuthorizationCodeService::push`, which binds the
@@ -610,11 +620,16 @@ verifier, identity, register, memberships, mapping, digest, clock })`:
 `ResourceAccessService::new(ResourceAccessPorts { keys, verifier, register,
 applications, digest, clock })`:
 
-- `caller(tenant, issuer, audience, token, forwarded)`: the outer `Result`
-  is storage; the inner one a `BearerRefusal`. Reads the token with
+- `caller(tenant, issuer, audience, token, forwarded)` is
+  `caller_presented` with no `DpopPresentation`.
+- `caller_presented(tenant, issuer, audience, token, dpop, forwarded)`: the
+  outer `Result` is storage; the inner one a `BearerRefusal`. For a token
+  presented as `DPoP`, first checks its proof with `DpopProofs` (given by
+  `with_dpop_proofs`) for the request's method and address and with `ath`
+  (`InvalidDpopProof`, `UseDpopNonce`). Reads the token with
   `read_access_token` against the tenant's published keys, then requires
-  the certificate a bound token names in `forwarded`
-  (`ReadAccessToken::check_certificate`), `audience` among its
+  the certificate a bound token names in `forwarded` and the proof's key
+  for `jkt` (`ReadAccessToken::check_presented`), `audience` among its
   audiences, the register's `in_force`, an enabled client of the tenant and
   an enabled application, the last two read with their resource server by
   `client_with_application`; each failure is `InvalidToken`. Answers a
@@ -649,7 +664,9 @@ verifier })`:
 mac, random, clock })`: `subject(tenant, client, user)` and
 `session(tenant, client, session)` answer the user or session identifier
 for a public client, and for a pairwise client `PairwiseSecret::subject`
-and `session` for its sector. The tenant's secret is read with
+and `session` for its sector. `dpop_nonces(tenant, now)` answers the
+tenant's DPoP nonces of the current and the previous `nonce_window`
+(`PairwiseSecret::dpop_nonce`). The tenant's secret is read with
 `PairwiseSecretStore::find` and opened for `PAIRWISE_SECRET_PURPOSE`; a
 tenant without one gets one, sealed and stored with
 `insert_unless_present` in its own unit of work, then read back so that
