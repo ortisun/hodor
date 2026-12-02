@@ -279,6 +279,7 @@ nav:
       - decisions/0083-the-mark-for-access-tokens-through-the-browser.md
       - decisions/0084-managing-a-registration.md
       - decisions/0085-software-statements-and-the-issuers-a-tenant-trusts.md
+      - decisions/0086-dpop-as-built-first.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

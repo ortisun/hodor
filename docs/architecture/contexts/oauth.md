@@ -57,6 +57,7 @@ A client is what talks to Hodor's endpoints. Its identifier is the `client_id` o
 | SPIFFE identifier | For a client using `spiffe_jwt` or `spiffe_x509`, and for one using `tls_client_auth` without a Linkerd identity: the one SPIFFE identifier of the workload whose JWT-SVIDs or forwarded certificates prove who the client is, its `spiffe_id` of the draft. See [the SPIFFE identifier of a client](#the-spiffe-identifier-of-a-client) |
 | Linkerd identity | For a client using `linkerd_identity`, and for one using `tls_client_auth` without a SPIFFE identifier: the workload's Linkerd identity, such as `web.shop.serviceaccount.identity.linkerd.cluster.local`. See [an identity forwarded by a proxy](#an-identity-forwarded-by-a-proxy) |
 | Certificate-bound access tokens | Whether its access tokens are bound to the certificate its requests come with, its `tls_client_certificate_bound_access_tokens` of RFC 8705. `false` unless chosen. See [certificate-bound access tokens](#certificate-bound-access-tokens) |
+| DPoP-bound access tokens | Whether every token request of the client must come with a DPoP proof, so that its access tokens are always bound to its key, its `dpop_bound_access_tokens` of RFC 9449. `false` unless chosen. See [DPoP](#dpop) |
 | Application type | Its `application_type` of OpenID Connect Registration, `web` or `native`, or none, as for every client an administrator makes. A `web` client's redirect addresses are all HTTPS. Set by [the registration endpoint](#the-registration-endpoint) |
 | Addresses a person is shown | Its `client_uri`, `logo_uri`, `policy_uri` and `tos_uri` of OpenID Connect Registration: its home page, its logo, its privacy policy and its terms of service, each optional. See [addresses a person is shown](#addresses-a-person-is-shown). Set by the registration endpoint |
 | Login initiation address | Its `initiate_login_uri` of OpenID Connect Registration: where a sign-in at the client can be started by someone else, such as the account page. Optional. See [the login initiation address](#the-login-initiation-address). Set by the registration endpoint |
@@ -121,7 +122,7 @@ Issue-128. An access token in the fragment, or in the form of `form_post`, can l
 
 - **The mark is a setting of the client**, `browser_access_tokens`: the scopes the access token through the browser may carry besides `openid`, `profile`, `email`, `address` and `phone`, which it may always carry; at most 50, each written as a scope is, kept once each in the order given, never `offline_access`, which asks for a refresh token, and never issued through the browser. A mark with no scope lets the token carry the scopes of OpenID Connect alone.
 - **It is recorded with who set it and when**: the administrator who called the administration interface, or Hodor itself for the command-line tool. A change that keeps the same scopes keeps that record; one that changes them records the new administrator and the time.
-- **Only a client with `authorization_code` is marked**, since only it has response types, **and never a client whose access tokens are [bound to its certificate](#certificate-bound-access-tokens)**: the authorization endpoint sees the person's browser, not the client's certificate, and could not bind the token. Both, and a scope that breaks its rule, are refused with `oauth.client_browser_access_tokens_invalid`.
+- **Only a client with `authorization_code` is marked**, since only it has response types, **and never a client whose access tokens are [bound to its certificate](#certificate-bound-access-tokens) or [to its key](#dpop)**: the authorization endpoint sees the person's browser, not the client's certificate or a proof of its key, and could not bind the token. All three, and a scope that breaks its rule, are refused with `oauth.client_browser_access_tokens_invalid`.
 - **Removing the mark drops the types that return an access token**, and leaves `code` when nothing else remains, unless the change names the response types; a change that takes `authorization_code` away drops the mark with the response types, unless it names it.
 - **It is a finding of the [security posture](../../api/admin-api.md#the-security-posture)** for as long as it stands.
 - **Never for a client that registers itself**: a registration policy never allows a type that returns an access token, and a registration never carries the mark ([the registration policy](#the-registration-policy)). An administrator may mark a registered client afterwards, as any client.
@@ -340,7 +341,7 @@ For an operator who can reach the database, as for tenants and identity provider
 | `hodor-cli application add --tenant acme --name Billing [--first-party]` | Registers an application, enabled; third party unless `--first-party` is given. Prints its identifier |
 | `hodor-cli application list --tenant acme` | One line per application: identifier, status, first or third party, name |
 | `hodor-cli application disable --tenant acme --id …`, `enable` | |
-| `hodor-cli client add --tenant acme --application … --name … --type confidential --grant authorization_code --redirect-uri https://… --scope openid` | Creates a client. `--grant`, `--redirect-uri`, `--post-logout-redirect-uri`, `--scope` and `--response-type` are given once per value, a [response type](#response-types-of-a-client) of two words in quotes, `code` alone unless given; `--method` chooses the authentication method, `--secret-days` the lifetime of the first secret, `--without-pkce` lets a confidential client redeem a code without PKCE, `--id-token-algorithm` signs its ID tokens with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--userinfo-signed-response-alg` signs its [UserInfo answers](#signed-userinfo-answers) with one of the four, `--request-object-signing-alg` chooses its [request object algorithm](#request-objects), `ES256`, `RS256`, `PS256` or `none`, `--require-pushed-authorization-requests` has every request of it [pushed](#pushed-authorization-requests) first, `--request-uri`, once per value, gives it a [request object address](#request-object-addresses), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-uri` gives it a [back-channel logout address](#the-back-channel-logout-address), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-session-required` records that it needs `sid`, `--frontchannel-logout-uri` gives it a [front-channel logout address](#the-front-channel-logout-address), `--frontchannel-logout-session-required` records that it needs `iss` and `sid` in it, `--subject-type pairwise` makes it [pairwise](#pairwise-subject-identifiers), `--sector-identifier-uri` gives it a [sector identifier address](#the-sector-identifier-address), fetched through a guarded client with the same development exception, `--jwks-uri` gives a client using `private_key_jwt` its [key set address](#keys-at-the-clients-address), checked with the same development exception, `--principal` binds it to a service account or an agent, `--exchange-rule '<subject audience>=><audience>'`, once per rule, gives an agent's client its exchange rules, `--spiffe-id` and `--linkerd-identity` bind a service account's client using `spiffe_jwt`, `spiffe_x509`, `tls_client_auth` or `linkerd_identity` to [its workload's identity](#an-identity-forwarded-by-a-proxy), and `--bound-tokens` asks for [certificate-bound access tokens](#certificate-bound-access-tokens), and `--browser-access-tokens` [marks it for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), with `--browser-access-token-scope`, once per scope and only beside it, for the scopes of the mark; the mark is recorded as set by Hodor. Prints the `client_id` and, for a client with a secret method, the secret, once |
+| `hodor-cli client add --tenant acme --application … --name … --type confidential --grant authorization_code --redirect-uri https://… --scope openid` | Creates a client. `--grant`, `--redirect-uri`, `--post-logout-redirect-uri`, `--scope` and `--response-type` are given once per value, a [response type](#response-types-of-a-client) of two words in quotes, `code` alone unless given; `--method` chooses the authentication method, `--secret-days` the lifetime of the first secret, `--without-pkce` lets a confidential client redeem a code without PKCE, `--id-token-algorithm` signs its ID tokens with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--userinfo-signed-response-alg` signs its [UserInfo answers](#signed-userinfo-answers) with one of the four, `--request-object-signing-alg` chooses its [request object algorithm](#request-objects), `ES256`, `RS256`, `PS256` or `none`, `--require-pushed-authorization-requests` has every request of it [pushed](#pushed-authorization-requests) first, `--request-uri`, once per value, gives it a [request object address](#request-object-addresses), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-uri` gives it a [back-channel logout address](#the-back-channel-logout-address), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-session-required` records that it needs `sid`, `--frontchannel-logout-uri` gives it a [front-channel logout address](#the-front-channel-logout-address), `--frontchannel-logout-session-required` records that it needs `iss` and `sid` in it, `--subject-type pairwise` makes it [pairwise](#pairwise-subject-identifiers), `--sector-identifier-uri` gives it a [sector identifier address](#the-sector-identifier-address), fetched through a guarded client with the same development exception, `--jwks-uri` gives a client using `private_key_jwt` its [key set address](#keys-at-the-clients-address), checked with the same development exception, `--principal` binds it to a service account or an agent, `--exchange-rule '<subject audience>=><audience>'`, once per rule, gives an agent's client its exchange rules, `--spiffe-id` and `--linkerd-identity` bind a service account's client using `spiffe_jwt`, `spiffe_x509`, `tls_client_auth` or `linkerd_identity` to [its workload's identity](#an-identity-forwarded-by-a-proxy), and `--bound-tokens` asks for [certificate-bound access tokens](#certificate-bound-access-tokens), and `--dpop-bound-tokens` has every token request of it come with a [DPoP](#dpop) proof, and `--browser-access-tokens` [marks it for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), with `--browser-access-token-scope`, once per scope and only beside it, for the scopes of the mark; the mark is recorded as set by Hodor. Prints the `client_id` and, for a client with a secret method, the secret, once |
 | `hodor-cli client list --tenant acme --application …` | One line per client: `client_id`, status, type, authentication method, name |
 | `hodor-cli client rotate-secret --tenant acme --id … [--lifetime-days 365] [--keep-previous-days 7]` | Gives a client a new secret and prints it, once |
 | `hodor-cli client disable --tenant acme --id …`, `enable` | |
@@ -399,12 +400,13 @@ Every table is a tenant table under row-level security, in the schema `oauth`. R
 | `name`, `client_type`, `authentication_method`, `status` | `text` | A check constraint keeps a public client on `none`, and another (`client_method_known`) the method among the eight |
 | `grant_types`, `redirect_uris`, `post_logout_redirect_uris`, `allowed_scopes` | `text[]` | Redirect addresses of both kinds are compared byte for byte (`COLLATE "C"`) |
 | `response_types` | `text[]` | The [response types](#response-types-of-a-client), each written as the table writes it. Check constraints allow only the eight of the table (`client_response_types_known`, the four that return an access token since migration 0125), at least one with the `authorization_code` grant and none without it; `{code}` for a client with that grant made before it existed (migration 0112) |
-| `browser_access_tokens` | `jsonb` | The [mark for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), or null (migration 0125): `{"scopes": […], "marked_by": {"kind": "user", "id": …}, "marked_at": "…"}`, who set it written as the actor of an event is. Check constraints keep it an object (`client_browser_access_tokens_shape`), allow it only with the `authorization_code` grant and without certificate-bound access tokens (`client_browser_access_tokens_need_code`), and allow a type that returns an access token only with it (`client_browser_access_tokens_for_token_types`). The partial index `client_marked_for_browser_access_tokens` finds the marked clients of a tenant |
+| `browser_access_tokens` | `jsonb` | The [mark for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), or null (migration 0125): `{"scopes": […], "marked_by": {"kind": "user", "id": …}, "marked_at": "…"}`, who set it written as the actor of an event is. Check constraints keep it an object (`client_browser_access_tokens_shape`), allow it only with the `authorization_code` grant and without certificate-bound access tokens (`client_browser_access_tokens_need_code`) or DPoP-bound ones (`client_dpop_bound_no_browser_access_tokens`), and allow a type that returns an access token only with it (`client_browser_access_tokens_for_token_types`). The partial index `client_marked_for_browser_access_tokens` finds the marked clients of a tenant |
 | `require_pkce` | `boolean` | A check constraint keeps it true for a public client |
 | `principal_id` | `uuid` | The workload the client acts as, or null. Not a reference: contexts do not reference each other's tables. Check constraints allow it only with `client_credentials` and, besides, `urn:ietf:params:oauth:grant-type:token-exchange`, and require it with the latter |
 | `spiffe_id` | `text` | The [SPIFFE identifier](#the-spiffe-identifier-of-a-client), or null, compared byte for byte (`COLLATE "C"`). Check constraints keep its shape (`client_spiffe_id_shape`), hold each method to its identity (`client_identity_of_its_method`, migration 0080: `spiffe_jwt` and `spiffe_x509` a SPIFFE identifier, `tls_client_auth` one of the two identities) and require a principal with it (`client_spiffe_id_needs_principal`). The partial index `client_spiffe_id_bound` (migration 0084, which replaced the unique index of migration 0078) finds its clients; the store keeps it to one principal per tenant, checking under a transaction-scoped advisory lock on the tenant and the identifier before it writes a bound client |
 | `linkerd_identity` | `text` | The [Linkerd identity](#the-spiffe-identifier-of-a-client) of a client using `linkerd_identity` or `tls_client_auth`, or null, compared byte for byte (`COLLATE "C"`). Check constraints keep its shape (`client_linkerd_identity_shape`), its method (`client_identity_of_its_method`) and a principal with it (`client_linkerd_identity_needs_principal`). The partial index `client_linkerd_identity_bound` (migration 0084, which replaced the unique index of migration 0080) finds its clients, and the store keeps it to one principal per tenant as for `spiffe_id` |
 | `certificate_bound_access_tokens` | `boolean` | Whether the client asks for [certificate-bound access tokens](#certificate-bound-access-tokens); `false` for a client made before it existed (migration 0082). A check constraint (`client_certificate_bound_not_linkerd`) refuses it with `linkerd_identity` |
+| `dpop_bound_access_tokens` | `boolean` | Whether every token request of the client must come with a [DPoP](#dpop) proof; `false` for a client made before it existed (migration 0128). A check constraint (`client_dpop_bound_no_browser_access_tokens`) refuses it together with the mark for access tokens through the browser |
 | `exchange_rules` | `jsonb` | The exchange rules, a list of `{"subject_audience": …, "audience": …}`; empty unless the client has the token exchange grant |
 | `id_token_algorithm` | `text` | `ES256`, `RS256`, `PS256` or `EdDSA`, by a check constraint (`PS256` and `EdDSA` since migration 0109); `ES256` for a client made before it existed |
 | `userinfo_signed_response_alg` | `text` | `ES256`, `RS256`, `PS256` or `EdDSA`, by a check constraint, or null for a client whose UserInfo answers are JSON, as for every client made before it existed (migration 0109) |
@@ -502,6 +504,7 @@ A client of another tenant is unknown here: the client is looked up only in the 
 | For a type that returns a code: `code_challenge` is missing for a client that requires PKCE (every public client, and a confidential one unless an administrator turned it off) | `invalid_request` |
 | For a type that returns a code: `code_challenge_method` is missing or is not `S256`. `plain` is refused: a challenge without a method means `plain` ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636#section-4.3)) | `invalid_request` |
 | For a type that returns a code: `code_challenge` is not 43 characters of base64url without padding, the length of a SHA-256 digest | `invalid_request` |
+| For a type that returns a code: `dpop_jkt` is not 43 characters of base64url without padding, the thumbprint of a [DPoP](#dpop) key | `invalid_request` |
 | `state` or `nonce` is longer than 1024 characters or holds characters outside printable ASCII | `invalid_request` |
 | `nonce` is missing for a type that returns an ID token ([OpenID Connect Core, sections 3.2.2.1 and 3.3.2.11](https://openid.net/specs/openid-connect-core-1_0.html#ImplicitAuthRequest)) | `invalid_request` |
 | `prompt` holds a value other than `none`, `login`, `consent`, `select_account` and `create`, or `none` with another | `invalid_request` |
@@ -520,7 +523,7 @@ A client of another tenant is unknown here: the client is looked up only in the 
 
 **The resource servers of a request.** When the request names resources, they are the resource servers whose audiences it names, and every scope that is not one of OpenID Connect's must be defined by one of them. When it names none, they are the resource servers of the tenant that define the scopes asked for. The resource servers become the audiences of the tokens issued from the code (Issue-56).
 
-A type without a code, `id_token`, `token`, `id_token token` or `none`, has nothing to redeem: `code_challenge` and `code_challenge_method` are not read for it, as any parameter the endpoint does not use. The response type and the response mode are kept with the request, so that a request that waits for a sign-in or a consent is answered as it asked.
+A type without a code, `id_token`, `token`, `id_token token` or `none`, has nothing to redeem: `code_challenge`, `code_challenge_method` and `dpop_jkt` are not read for it, as any parameter the endpoint does not use. The response type and the response mode are kept with the request, so that a request that waits for a sign-in or a consent is answered as it asked.
 
 `nonce`, `login_hint` and `ui_locales` are kept with the request for the [ID token and the pages](#what-a-request-may-ask-of-the-sign-in); `acr_values` and `max_age` decide [the assurance and the step-up](#assurance-and-step-up), and a request that leaves either out takes the client's [default](#defaults-for-a-sign-in) for it, if the client has one; `organization` names [the organization of the sign-in](#the-organization-of-a-sign-in); the `sub` of `id_token_hint` is kept to [compare with the person](#whether-the-person-must-sign-in); `claims` and `claims_locales` are kept for [the `claims` parameter](#the-claims-parameter), and an `acr` asked through `claims` as essential becomes the request's `acr_values`, so the client's default assurance levels apply only to a request that names levels in neither. Parameters the endpoint does not know are ignored, as RFC 6749 requires.
 
@@ -584,6 +587,9 @@ Issue-121. A client may push its request to Hodor first, over its own connection
 | `request_uri` is given: a pushed request cannot be a reference to another | `invalid_request` |
 | `id_token_hint`, inside the request object when there is one, is not an ID token the tenant issued to this client, checked as at the authorization endpoint | `invalid_request` |
 | Any other check of the authorization endpoint | The `error` the authorization endpoint would send to the redirect address: `invalid_request`, `unsupported_response_type`, `invalid_scope` or `invalid_target` |
+| A [DPoP](#dpop) proof in the `DPoP` header is refused, or names another key than the request's `dpop_jkt` | `invalid_dpop_proof` |
+
+**A proof binds the code.** A pushed request that comes with a [DPoP](#dpop) proof, checked with `htu` the address of this endpoint, keeps its key's thumbprint as its `dpop_jkt`: the code it gives is redeemed only with a proof of that key (RFC 9449, section 10.1). The proof is checked once the client has proved who it is and before the request is.
 
 Errors are answered with status `400`, `invalid_client` with `401` and `WWW-Authenticate` as at the token endpoint, and a failure of storage with `500` and `server_error`. The reason is in Hodor's logs only.
 
@@ -884,7 +890,7 @@ When a person is deprovisioned, every active grant of theirs, for every client, 
 |---|---|
 | `oauth.authorization_request` | `tenant_id`, `id`, `secret_hash` (32 bytes, the hash of a browser's secret, null for a pushed request), `reference_hash` (32 bytes, the SHA-256 of a [pushed request](#pushed-authorization-requests)'s reference, unique in the tenant, null for a request kept for a browser), `client_id`, the checked request as `request` (`jsonb`, with its response type and mode; a request kept before they existed reads as `code` in the query), `received_at`, `expires_at` |
 | `oauth.authorization_grant` | `tenant_id`, `id`, `client_id`, `user_id`, `session_id`, `scopes`, `audiences`, `organization` (null when the request named none), `id_token_claims` and `userinfo_claims` (the claims of the `claims` parameter it gives, at most 64 each, empty when none was asked; migration 0104), `status` (`active` or `revoked`), `created_at`, `revoked_at`, `revocation_reason` |
-| `oauth.authorization_code` | `tenant_id`, `code_hash` (32 bytes, the key), `grant_id`, `client_id`, `redirect_uri`, `scopes`, `audiences`, `code_challenge`, `nonce`, `session_id`, `user_id`, `signed_in_at`, `methods`, `acr` (null when no level was reached), `issued_at`, `expires_at`, `redeemed_at` |
+| `oauth.authorization_code` | `tenant_id`, `code_hash` (32 bytes, the key), `grant_id`, `client_id`, `redirect_uri`, `scopes`, `audiences`, `code_challenge`, `nonce`, `session_id`, `user_id`, `signed_in_at`, `methods`, `acr` (null when no level was reached), `issued_at`, `expires_at`, `redeemed_at`, and `dpop_key_thumbprint` (32 bytes, or null), the key a [DPoP-bound code](#dpop) must be redeemed with (migration 0128) |
 
 All three are tenant tables under row-level security. The request and the code reference their client, and the code its grant, with the tenant in the reference. A pending request and a code hold the hash of a secret, never the secret. A check constraint keeps exactly one of the two hashes of a pending request, and the life of a pushed request at 600 seconds at most.
 
@@ -1048,6 +1054,57 @@ Issue-108. A client may ask for access tokens bound to the certificate its reque
 
 **Introspection answers `cnf`** and does not compare it: its caller is a resource server asking about a token it was given, and the certificate of the introspection request is the resource server's own. The resource server compares the `cnf` it is answered with the certificate its own caller presented (RFC 8705, section 3.2). **Revocation** does not compare either: only the client the token was issued to may revoke it, after proving who it is. A resource server that checks tokens by itself must read `cnf` and compare it; one that ignores it accepts a bound token without its certificate.
 
+### DPoP
+
+Issue-144, in part. A client may bind its tokens to a key it holds by sending a proof of that key with its requests, as [OAuth 2.0 Demonstrating Proof of Possession (DPoP), RFC 9449](https://www.rfc-editor.org/rfc/rfc9449), writes it, with the choices of [Decision 0053](../../decisions/0053-dpop.md) and [Decision 0086](../../decisions/0086-dpop-as-built-first.md). A bound token is worth nothing without the key: whoever accepts it checks a fresh proof of the same key with each request.
+
+**A proof** is a JSON Web Token the client signs with its key and sends in the `DPoP` header. One header, at most 4 kibibytes; a request with two `DPoP` headers is refused. It is checked in this order, and the first check that fails refuses it:
+
+| Check | Refused when |
+|---|---|
+| Shape | It is not a compact JSON Web Signature, or its header or claims are not JSON objects |
+| `typ` | It is not `dpop+jwt` |
+| `alg` | It is not `ES256`, `PS256` or `RS256`. `none` and every shared-secret algorithm are refused by not being among these |
+| `jwk` | The header holds no `jwk`, or one Hodor would not accept as a client's key ([keys](#keys)): a key with a private part above all, a key of another kind than the algorithm needs, an RSA key under 2048 bits |
+| Signature | It does not verify with that `jwk` |
+| `htm` | It is not the request's method, `POST` or `GET`, compared exactly |
+| `htu` | Without its query and fragment, it is not the address of the endpoint the request reached, built from `HODOR_PUBLIC_URL`, never from the request's `Host` |
+| `iat` | It is not a number, or more than 60 seconds away from Hodor's clock, either way |
+| `jti` | It is not text of 1 to 64 characters |
+| `ath` | At a resource, it is not the SHA-256 of the access token presented, in base64url. At the token and pushed request endpoints it is not read |
+| Replay | Its `jti` was seen before with the same key, within the proof's life |
+
+**The key's thumbprint** names the key in everything a proof binds: the SHA-256 of the key's required members written as RFC 7638 says, in base64url, 43 characters. `{"crv","kty","x","y"}` for an elliptic curve key, `{"e","kty","n"}` for an RSA key.
+
+**Remembered by their `jti`.** Every proof that passes is remembered with its key's thumbprint until it can no longer be accepted, 60 seconds after its `iat`, in `oauth.dpop_proof` under row-level security. Remembering is one conditional insert: of two requests with the same proof at the same moment, exactly one goes on. The worker removes what has expired, as `dpop_proofs`. A proof of one tenant is remembered in that tenant, and a proof made for another tenant's address is refused by its `htu` before it is remembered.
+
+**Nonces** are not built yet: Hodor neither gives one nor asks for one, and a proof's `nonce` is not read. [Decision 0053](../../decisions/0053-dpop.md) keeps them for a later part of Issue-144.
+
+**A refused proof** is answered `400` with `invalid_dpop_proof` at the token and pushed request endpoints, and `401` with `WWW-Authenticate: DPoP error="invalid_dpop_proof"` at UserInfo. The reason is in Hodor's log, never in the answer.
+
+**At the token endpoint**, a request with a proof gets tokens bound to its key, whatever its grant: a code, a refresh, client credentials or token exchange.
+
+- The access token carries `cnf` with `jkt`, the key's thumbprint, and the answer's `token_type` is `DPoP`.
+- A client that asks for bound tokens, with `dpop_bound_access_tokens` set (RFC 9449, section 5.2), must send a proof with every token request; without one the request is refused with `invalid_request`, before the code is redeemed or the refresh token used.
+- A request without a proof, of a client that does not ask, gets tokens as before.
+- **A public client's refresh tokens** are bound to the key of the proof that redeemed the code: the family keeps the thumbprint, and a refresh of that family must come with a proof of the same key. One without a proof, or with a proof of another key, is refused with `invalid_grant`, and the family is not revoked. A confidential client's refresh tokens are bound by its authentication; its family keeps no thumbprint, and each access token is bound to the key of its own request.
+- **A client bound to its certificate too** ([certificate-bound access tokens](#certificate-bound-access-tokens)) that sends a proof gets tokens bound to both: `cnf` holds `x5t#S256` and `jkt`, and each is checked wherever the token is presented.
+
+**The authorization code** is bound to a key in one of two ways, and then is redeemed only with a proof of that key; a redemption with another key or without a proof is `invalid_grant`, as every refusal of a code is:
+
+- **`dpop_jkt`** in the authorization request, the thumbprint the client will prove: 43 characters of base64url, read only for a response type that returns a code.
+- **A proof at the [pushed request endpoint](#pushed-authorization-requests)**, checked with the address of that endpoint: its key binds the code the pushed request will give. A pushed request that carries both a proof and `dpop_jkt` must name the same key; otherwise it is refused with `invalid_dpop_proof`.
+
+**Where a bound token is checked.** A token whose `cnf` holds `jkt` must be presented with the `DPoP` scheme, `Authorization: DPoP <token>`, together with a proof of that key whose `ath` is the token's hash. Presented as `Bearer`, in a form body, or with a proof of another key, it is refused. A token without `jkt` presented with the `DPoP` scheme is refused too, so that a proof never stands for a binding the token does not have.
+
+| Where | A proof is |
+|---|---|
+| [UserInfo](#userinfo) | Checked, with `htu` the address of UserInfo and the method of the request |
+| The Authorization API, the SCIM server and the signing of an intermediate, through the resource access use case | Not read yet: a token bound to a key is refused there with `401` `invalid_token`, as a token bound in a way that cannot be checked is |
+| The subject token and the actor token of a [token exchange](#token-exchange) | Not read: a token bound to a key is refused, since the request presenting it proves no key for it |
+| [Introspection](#introspection) | Not needed: it answers `cnf`, as it does for a certificate, for the resource server to check the proof its own caller sent |
+| [Revocation](#revocation) | Not needed: only the client the token was issued to may revoke it, after proving who it is |
+
 ### Redeeming a code for tokens
 
 With `grant_type=authorization_code`, the request carries `code`, `redirect_uri` and, when the code was issued with a challenge, `code_verifier`.
@@ -1077,7 +1134,7 @@ The access token is a JSON Web Token per [RFC 9068](https://www.rfc-editor.org/r
 | `groups` | With the scope `groups`, the person's [effective groups](#the-groups-claim) when the token is issued. Left out without it, for a person in more than 100 groups, and for client credentials |
 | `principal_kind` | `service_account` or `agent`, for the token of a [client that acts as a workload](#clients-that-act-as-a-workload). Left out otherwise |
 | `act` | For a token made by [token exchange](#token-exchange): who acts for the subject, the newest actor outermost. Left out otherwise |
-| `cnf` | `{"x5t#S256": "…"}`, the thumbprint of the certificate the request came with, for a client that asks for [certificate-bound access tokens](#certificate-bound-access-tokens). Left out otherwise |
+| `cnf` | `{"x5t#S256": "…"}`, the thumbprint of the certificate the request came with, for a client that asks for [certificate-bound access tokens](#certificate-bound-access-tokens); `{"jkt": "…"}`, the thumbprint of the key of the request's [DPoP](#dpop) proof; both members when both apply. Left out otherwise |
 
 A client's [claim mappers](#claim-mappers) that name the access token add their claims after these, never in place of one.
 
@@ -1109,7 +1166,7 @@ Either way the person must still be allowed to sign in: a suspended, deactivated
 
 1. The client must be allowed the `refresh_token` grant; otherwise `unauthorized_client`.
 2. The token is found by the hash of what was presented. An unknown token, a token of another tenant and a malformed one are all `invalid_grant`.
-3. **A family bound to a certificate** ([refresh tokens of a public client](#certificate-bound-access-tokens)) must be refreshed with that certificate. Otherwise `invalid_grant`, and nothing is revoked.
+3. **A family bound to a certificate** ([refresh tokens of a public client](#certificate-bound-access-tokens)) must be refreshed with that certificate, and **a family bound to a key** ([DPoP](#dpop)) with a proof of that key. Otherwise `invalid_grant`, and nothing is revoked.
 4. The family must still stand: not revoked, before its absolute lifetime and used within its idle time, both from the client's [token policy](#token-policy) when the family started. Otherwise `invalid_grant`.
 5. **The client must be the one the family was issued to.** A token presented by another client has leaked: the family is revoked, and the answer is `invalid_grant`.
 6. **A token that is not the newest of its family has been used before.** Within the retry window it may be [a retry](#a-retry-of-the-same-request). Otherwise this is reuse: the family and its grant are revoked, and everything issued from them with them, and the answer is `invalid_grant`.
@@ -1207,6 +1264,7 @@ The answer is as for any token, with `issued_token_type` `urn:ietf:params:oauth:
 - **Errors:** they are JSON with `error` and `error_description` ([RFC 6749, section 5.2](https://www.rfc-editor.org/rfc/rfc6749#section-5.2)).
 - **Refresh token:** `refresh_token` is there when one was issued: with a code, for a client allowed the `refresh_token` grant, and at every refresh.
 - **ID token:** `id_token` is added when the scopes hold `openid`, as [the ID token](#the-id-token) says.
+- **Token type:** `token_type` is `DPoP` for an access token bound to a key by a [proof](#dpop), and `Bearer` otherwise.
 
 ### Events
 
@@ -1234,14 +1292,17 @@ No event carries a token or its hash.
 | `SignatureVerifier` | Checks a client's assertion, from the kernel |
 | `ClientKeySets` | The keys [at a client's address](#keys-at-the-clients-address), to check its assertion; given with `with_client_key_sets`. Without it, a client with an address has no keys, and its assertions are refused |
 | `KeyService` | Signs the access token with the tenant's active key, from the keys context |
+| `DpopProofStore` | Remember a [DPoP](#dpop) proof's `jti` with its key's thumbprint until it expires. It answers whether this was the first time, as `ClientAssertionStore` does. Given, with the verifier, the digest and the clock, as `DpopProofs`, through `with_dpop_proofs` on the token and UserInfo services; without it every proof is refused |
 
 ### Storage
 
 `oauth.client_assertion` holds `tenant_id`, `client_id`, `jti` and `expires_at`, with the tenant, the client and the `jti` as primary key. For a JWT-SVID, `jti` holds `jwt-svid:` followed by the SHA-256 of its first two parts in base64url, so that it can never be taken for the `jti` of an assertion. It is a tenant table under row-level security, and its client is referenced with the tenant, so its rows go when the client goes.
 
+`oauth.dpop_proof` holds `tenant_id`, `key_thumbprint` (32 bytes), `jti` and `expires_at`, with the tenant, the thumbprint and the `jti` as primary key: the [DPoP](#dpop) proofs seen while they can still be accepted (migration 0128). It references nothing, since a proof at UserInfo names no client, is a tenant table under row-level security, and is indexed on `expires_at` for the worker's removal.
+
 | Table | Holds |
 |---|---|
-| `oauth.refresh_token_family` | `tenant_id`, `id`, `grant_id`, `client_id`, `user_id`, `session_id`, `scopes`, `audiences`, `offline`, `signed_in_at`, `methods`, the sealed family secret as `sealed_secret`, `generation`, `current_hash` (32 bytes), when the last move happened as `moved_at`, the scopes and resource that move asked for, `status` (`active` or `revoked`), `created_at`, `expires_at`, `idle_seconds`, `last_used_at`, `revoked_at`, `revocation_reason`, and `certificate_thumbprint` (32 bytes, or null), the certificate a [public client's family is bound to](#certificate-bound-access-tokens) (migration 0082) |
+| `oauth.refresh_token_family` | `tenant_id`, `id`, `grant_id`, `client_id`, `user_id`, `session_id`, `scopes`, `audiences`, `offline`, `signed_in_at`, `methods`, the sealed family secret as `sealed_secret`, `generation`, `current_hash` (32 bytes), when the last move happened as `moved_at`, the scopes and resource that move asked for, `status` (`active` or `revoked`), `created_at`, `expires_at`, `idle_seconds`, `last_used_at`, `revoked_at`, `revocation_reason`, `certificate_thumbprint` (32 bytes, or null), the certificate a [public client's family is bound to](#certificate-bound-access-tokens) (migration 0082), and `dpop_key_thumbprint` (32 bytes, or null), the key a public client's family is [bound to by DPoP](#dpop) (migration 0128) |
 | `oauth.refresh_token` | `tenant_id`, `token_hash` (32 bytes, the key with the tenant), `family_id`, `generation`, `issued_at`: every token a family has had, so that any earlier one is known as reuse |
 
 Both are tenant tables under row-level security. A family references its grant and its client with the tenant, and a token its family. They hold hashes and a sealed secret, never a token.
@@ -1340,7 +1401,7 @@ Any other token is answered as not active.
 | `token_type` | `Bearer` | `refresh_token` |
 | `principal_kind` | Its `principal_kind`, when it has one | Never |
 | `act` | Its `act`, when it has one | Never |
-| `cnf` | Its `cnf`, when it is [bound to a certificate](#certificate-bound-access-tokens), for the resource server to compare with the certificate its caller presented. Introspection does not compare it with the certificate of its own request | Never: only a public client's refresh tokens are bound, and a public client may not introspect |
+| `cnf` | Its `cnf`, when it is [bound to a certificate](#certificate-bound-access-tokens) or [to a key](#dpop), for the resource server to compare with the certificate its caller presented, or with the key of its caller's proof. Introspection does not compare it with its own request | Never: only a public client's refresh tokens are bound, and a public client may not introspect |
 
 No [mapped claim](#what-mappers-apply-to) is answered: a resource server that wants one reads it from the token.
 
@@ -1439,6 +1500,7 @@ A tenant may rename them, leave out the first, and add a level for `phishing_res
 UserInfo is at `/t/{slug}/oauth2/userinfo` and answers `GET` and `POST` ([section 5.3](https://openid.net/specs/openid-connect-core-1_0.html#UserInfo)). The access token comes in one of two ways:
 
 - **In the `Authorization` header** as `Bearer` ([RFC 6750, section 2.1](https://www.rfc-editor.org/rfc/rfc6750#section-2.1)), with either method.
+- **In the `Authorization` header** as `DPoP`, with a proof of its key in the `DPoP` header (Issue-144, [RFC 9449, section 7](https://www.rfc-editor.org/rfc/rfc9449#section-7)), with either method: the way, and the only way, for a token [bound to a key](#dpop). The proof is checked as [DPoP](#dpop) says, with `htu` the address of UserInfo, `htm` the request's method and `ath` the hash of the token, before the token is read.
 - **In a form body** (Issue-125, [RFC 6750, section 2.2](https://www.rfc-editor.org/rfc/rfc6750#section-2.2)): a `POST` whose `Content-Type` is `application/x-www-form-urlencoded`, with the token as `access_token`. The body of a `GET`, and of a `POST` of another type, is not read. Other parameters of the form are ignored.
 
 A token in the query is not read ([section 2.3](https://www.rfc-editor.org/rfc/rfc6750#section-2.3) leaves it to the server, and an address with a token ends up in logs). A request that sends the token both ways, or `access_token` more than once, is answered `400` with `WWW-Authenticate: Bearer error="invalid_request"`: RFC 6750 forbids a client more than one way in a request ([section 2](https://www.rfc-editor.org/rfc/rfc6750#section-2)), and naming that error for it ([section 3.1](https://www.rfc-editor.org/rfc/rfc6750#section-3.1)). A token read from the form is checked exactly as one read from the header.
@@ -1454,13 +1516,14 @@ The token is checked before anything is read:
 | `iss` | It is not this tenant's issuer |
 | `aud` | It does not hold the issuer |
 | `exp` | It has passed |
-| Certificate | It carries `cnf`, and the request came with no certificate, or with one of another thumbprint ([certificate-bound access tokens](#certificate-bound-access-tokens)) |
+| Certificate | Its `cnf` holds `x5t#S256`, and the request came with no certificate, or with one of another thumbprint ([certificate-bound access tokens](#certificate-bound-access-tokens)) |
+| Key | Its `cnf` holds `jkt`, and the request did not present it as `DPoP` with a proof of that key; or it holds no `jkt` and was presented as `DPoP`; or its `cnf` holds neither member that reads ([DPoP](#dpop)) |
 | Scope | `scope` does not hold `openid` |
 | Person | The token's record names no grant, or the grant's person does not exist, is not a person, or is not active. The person is the grant's, not read from `sub`, which for a [pairwise client](#pairwise-subject-identifiers) is no user identifier. A workload's token never reads UserInfo: client credentials never carry `openid` |
 
 After these checks the token must still be [in force](#the-register-of-access-tokens): not revoked, and its grant and its refresh token family still active.
 
-A token that fails any check but the scope is answered `401` with `WWW-Authenticate: Bearer error="invalid_token"`; a request without a token, `401` with `WWW-Authenticate: Bearer` and no error. A token without `openid` is answered `403` with `error="insufficient_scope"`. The answer names no reason; Hodor's logs do.
+A token that fails any check but the scope is answered `401` with `WWW-Authenticate: Bearer error="invalid_token"`; a request without a token, `401` with `WWW-Authenticate: Bearer` and no error. A request that used the `DPoP` scheme is answered with a `DPoP` challenge instead, naming the algorithms Hodor checks, `DPoP error="invalid_token", algs="ES256 PS256 RS256"`, or `error="invalid_dpop_proof"` when its proof was refused. A token without `openid` is answered `403` with `error="insufficient_scope"`. The answer names no reason; Hodor's logs do.
 
 The answer is JSON with `sub`, the token's own, which is the `sub` of the ID token issued with it, and the claims of the token's scopes:
 
@@ -1571,6 +1634,7 @@ It names only what is built:
 | `response_modes_supported` | `query`, `fragment`, `form_post`: the [response modes](#response-modes) the authorization endpoint answers in |
 | `grant_types_supported` | The grants the token endpoint answers: `authorization_code`, `refresh_token`, `client_credentials` and `urn:ietf:params:oauth:grant-type:token-exchange`; and `implicit`, which OpenID Connect Discovery names for an ID token through the browser, answered by the authorization endpoint alone |
 | `code_challenge_methods_supported` | `S256` |
+| `dpop_signing_alg_values_supported` | `ES256`, `PS256` and `RS256`: the algorithms of a [DPoP](#dpop) proof Hodor checks (RFC 9449, section 5.1) |
 | `token_endpoint_auth_methods_supported` | `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `spiffe_jwt`, `none`; and, when the operator names [the header of a forwarded identity](../../api/api-spec.md#the-callers-identity-from-a-proxy), `tls_client_auth` and `spiffe_x509` for `client-cert` and `x-forwarded-client-cert`, or `linkerd_identity` for `l5d-client-id` |
 | `token_endpoint_auth_signing_alg_values_supported` | `ES256`, `RS256`, `PS256` |
 | `revocation_endpoint_auth_methods_supported` | Those of the token endpoint: a public client may revoke its own tokens |
@@ -2454,6 +2518,7 @@ Every member Hodor supports becomes a setting of the client, checked by the rule
 | `frontchannel_logout_uri`, `frontchannel_logout_session_required` | Its [front-channel logout address](#the-front-channel-logout-address), checked by the rules of every client, on the site of one of its redirect addresses, and bounded by the policy's hosts as every address of a registration is; and whether it needs `iss` and `sid` | None, `false` |
 | `tls_client_certificate_bound_access_tokens` | Whether its access tokens are [bound to its certificate](#certificate-bound-access-tokens) | `false` |
 | `initiate_login_uri` | Its [login initiation address](#the-login-initiation-address), an HTTPS address that Hodor never calls | None |
+| `dpop_bound_access_tokens` | Whether every token request of the client must come with a [DPoP](#dpop) proof | `false` |
 
 A member of the wrong kind, such as a text where a list of texts is expected, is refused with `oauth.client_metadata_invalid`, whose detail names the member.
 
