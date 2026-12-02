@@ -1,6 +1,6 @@
 # Decision 0086: DPoP is built first without nonces; a binding the token carries is shown in full, and the `DPoP` scheme is for a key-bound token only
 
-Status: Proposed (requested by the project owner, who asked for every OpenID certification profile)
+Status: Proposed (requested by the project owner, who asked for every OpenID certification profile). Nonces and proofs at the resource access use case, which this decision leaves for later, are built as [Decision 0090](0090-dpop-nonces-and-proofs-at-hodor-s-own-resource-servers.md) says.
 
 ## Context
 

@@ -148,6 +148,16 @@ How long a request a client [pushes](oauth.md#pushed-authorization-requests) wai
 
 The policy is set with `hodor-cli tenant pushed-requests --slug <slug> [--seconds <10 to 600>] [--required <on|off>]`, or with `PUT /pushed-authorization-requests` of [the administration interface](../../api/admin-api.md#pushed-authorization-requests), and applies to requests pushed or sent after it. A pushed request keeps the life it was given.
 
+### DPoP policy
+
+| Setting | Default | Allowed |
+|---|---|---|
+| Nonces required | Off | On or off |
+
+Whether every [DPoP](oauth.md#dpop) proof sent to the tenant must carry a [nonce](oauth.md#dpop) Hodor gave, at the token and pushed request endpoints, UserInfo, the Authorization API, the SCIM server and the signing of an intermediate ([Decision 0090](../../decisions/0090-dpop-nonces-and-proofs-at-hodor-s-own-resource-servers.md)). Turned on, a proof without a nonce, or with one that is no longer in force, is refused with `use_dpop_nonce` and the current nonce; turned off, a proof's `nonce` is not read. Settings stored before this policy existed read as the default.
+
+The policy is set with `hodor-cli tenant dpop --slug <slug> --nonces <on|off>`, or with `PUT /dpop` of [the administration interface](../../api/admin-api.md#dpop), and applies to requests that arrive after it.
+
 ### Assurance levels
 
 An application names how strongly it wants the person to have proved who they are with an `acr` value, and every token says which level the sign-in reached ([OpenID Connect Core, section 2](https://openid.net/specs/openid-connect-core-1_0.html#IDToken)). A tenant chooses the names of its levels. Each level names one **requirement** from a closed set:
@@ -252,6 +262,7 @@ Resolving a request starts from a slug, before any tenant is known, so it cannot
 | `hodor-cli tenant email-sign-in --slug <slug> [--code <on\|off>] [--link <on\|off>]` | Sets the [email sign-in policy](#email-sign-in-policy); what is not given stays as it was | The policy now in force: `<slug> email-sign-in code <on\|off> link <on\|off>` |
 | `hodor-cli tenant scim-deprovisioning --slug <slug> --policy <deactivate\|delete>` | Sets the [SCIM deprovisioning policy](#scim-deprovisioning-policy) | The policy now in force |
 | `hodor-cli tenant pushed-requests --slug <slug> [--seconds <10 to 600>] [--required <on\|off>]` | Sets the [pushed authorization request policy](#pushed-authorization-request-policy); what is not given stays as it was | The policy now in force: `<slug> pushed-requests seconds <seconds> required <on\|off>` |
+| `hodor-cli tenant dpop --slug <slug> --nonces <on\|off>` | Sets the [DPoP policy](#dpop-policy) | The policy now in force: `<slug> dpop nonces <on\|off>` |
 | `hodor-cli tenant assurance-levels --slug <slug> [--level <name>=<requirement> …]` | Replaces the [assurance levels](#assurance-levels); without `--level`, prints them | One line per level: its name and its requirement |
 
 These commands connect with `HODOR_DATABASE_URL`, as a member of `hodor_app`. They need no cross-tenant role for the same reason the server does not. A command that fails prints the error's code and message and exits with a non-zero status.

@@ -54,6 +54,7 @@ The token's claims must then hold:
 - `iss`, exactly the tenant's issuer. **A token of another tenant is denied**, even if the proxy accepted it.
 - `aud`, holding the audience of the application's resource server, `audience` in the application's entry: one text equal to it, or a list with it among its values. **A token for another application of the same tenant is denied**, and so is an ID token, whose audience is a client, even if the proxy accepted them.
 - `exp`, if present, in the future.
+- `cnf`, if present, without `jkt`. **A token bound to a key with [DPoP](../architecture/contexts/oauth.md#dpop) is denied**: it is good only with a fresh proof of its key, and `hodor-ext-authz` checks no proof ([Decision 0090](../decisions/0090-dpop-nonces-and-proofs-at-hodor-s-own-resource-servers.md)). A client of an application behind `hodor-ext-authz` asks for its tokens without a proof. `Authorization: DPoP` is another scheme than `Bearer`, and so is no token.
 - `sub`, the subject: a person, a service account or an agent by their user identifier, or the client itself when `sub` equals `client_id`. The `sub` of a [pairwise client](../architecture/contexts/oauth.md#pairwise-subject-identifiers) names nobody Hodor knows, and its decisions deny.
 
 A token that is present but fails its signature or any of these is denied. The caller's identity is never used in its place.

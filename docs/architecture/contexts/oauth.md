@@ -312,7 +312,7 @@ A resource server is an interface that accepts Hodor's access tokens. Its identi
 
 A scope name follows the rule of [scopes a client may ask for](#scopes-a-client-may-ask-for), is unique within the resource server and is none of the names OpenID Connect defines, `openid`, `profile`, `email`, `address`, `phone` and `offline_access`, nor `groups`, which Hodor answers itself ([the `groups` claim](#the-groups-claim)).
 
-Three of Hodor's own interfaces are resource servers a tenant registers like any other, by their audience: [the Authorization API](authorization.md#who-may-ask), `urn:hodor:authorization`, [the SCIM server](provisioning.md#who-may-call), `urn:hodor:scim`, and the signing of intermediates by [the tenant's certificate authority](keys.md#who-may-sign), `urn:hodor:certificate-authority`. All three check the tokens presented to them in one way, through the resource access use case: the signature by a published key of the tenant, the tenant's issuer, the expiry, the certificate of a [bound token](#certificate-bound-access-tokens), the audience, the register of access tokens, and an enabled client of an enabled application. Which scope opens what is each interface's own rule.
+Three of Hodor's own interfaces are resource servers a tenant registers like any other, by their audience: [the Authorization API](authorization.md#who-may-ask), `urn:hodor:authorization`, [the SCIM server](provisioning.md#who-may-call), `urn:hodor:scim`, and the signing of intermediates by [the tenant's certificate authority](keys.md#who-may-sign), `urn:hodor:certificate-authority`. All three check the tokens presented to them in one way, through the resource access use case: the signature by a published key of the tenant, the tenant's issuer, the expiry, the certificate of a [bound token](#certificate-bound-access-tokens) and the [DPoP](#dpop) proof of a token bound to a key, the audience, the register of access tokens, and an enabled client of an enabled application. Which scope opens what is each interface's own rule.
 
 ## Operations
 
@@ -1056,7 +1056,7 @@ Issue-108. A client may ask for access tokens bound to the certificate its reque
 
 ### DPoP
 
-Issue-144, in part. A client may bind its tokens to a key it holds by sending a proof of that key with its requests, as [OAuth 2.0 Demonstrating Proof of Possession (DPoP), RFC 9449](https://www.rfc-editor.org/rfc/rfc9449), writes it, with the choices of [Decision 0053](../../decisions/0053-dpop.md) and [Decision 0086](../../decisions/0086-dpop-as-built-first.md). A bound token is worth nothing without the key: whoever accepts it checks a fresh proof of the same key with each request.
+Issue-144, in part. A client may bind its tokens to a key it holds by sending a proof of that key with its requests, as [OAuth 2.0 Demonstrating Proof of Possession (DPoP), RFC 9449](https://www.rfc-editor.org/rfc/rfc9449), writes it, with the choices of [Decision 0053](../../decisions/0053-dpop.md), [Decision 0086](../../decisions/0086-dpop-as-built-first.md) and [Decision 0090](../../decisions/0090-dpop-nonces-and-proofs-at-hodor-s-own-resource-servers.md). A bound token is worth nothing without the key: whoever accepts it checks a fresh proof of the same key with each request.
 
 **A proof** is a JSON Web Token the client signs with its key and sends in the `DPoP` header. One header, at most 4 kibibytes; a request with two `DPoP` headers is refused. It is checked in this order, and the first check that fails refuses it:
 
@@ -1072,15 +1072,21 @@ Issue-144, in part. A client may bind its tokens to a key it holds by sending a 
 | `iat` | It is not a number, or more than 60 seconds away from Hodor's clock, either way |
 | `jti` | It is not text of 1 to 64 characters |
 | `ath` | At a resource, it is not the SHA-256 of the access token presented, in base64url. At the token and pushed request endpoints it is not read |
+| `nonce` | In a tenant that [asks for nonces](#dpop), it is missing or is not one of the two nonces in force. Refused with `use_dpop_nonce`, not `invalid_dpop_proof`. In a tenant that does not ask, it is not read |
 | Replay | Its `jti` was seen before with the same key, within the proof's life |
 
 **The key's thumbprint** names the key in everything a proof binds: the SHA-256 of the key's required members written as RFC 7638 says, in base64url, 43 characters. `{"crv","kty","x","y"}` for an elliptic curve key, `{"e","kty","n"}` for an RSA key.
 
 **Remembered by their `jti`.** Every proof that passes is remembered with its key's thumbprint until it can no longer be accepted, 60 seconds after its `iat`, in `oauth.dpop_proof` under row-level security. Remembering is one conditional insert: of two requests with the same proof at the same moment, exactly one goes on. The worker removes what has expired, as `dpop_proofs`. A proof of one tenant is remembered in that tenant, and a proof made for another tenant's address is refused by its `htu` before it is remembered.
 
-**Nonces** are not built yet: Hodor neither gives one nor asks for one, and a proof's `nonce` is not read. [Decision 0053](../../decisions/0053-dpop.md) keeps them for a later part of Issue-144.
+**Nonces.** A tenant may ask every proof to carry a nonce Hodor gave, so that a proof cannot be made ahead of time. It asks with `nonces_required` of its [DPoP policy](tenant.md#dpop-policy), off by default.
 
-**A refused proof** is answered `400` with `invalid_dpop_proof` at the token and pushed request endpoints, and `401` with `WWW-Authenticate: DPoP error="invalid_dpop_proof"` at UserInfo. The reason is in Hodor's log, never in the answer.
+- **A nonce is derived, never stored.** It is the HMAC-SHA-256, under the tenant's [pairwise secret](#pairwise-subject-identifiers), of `hodor.dpop.nonce`, a zero byte, the tenant's identifier, a zero byte and the number of the current five-minute window since the Unix epoch, as eight bytes, big-endian; written in base64url, 43 characters. Every node of Hodor derives the same nonce, and one tenant's nonce is never another's.
+- **Two are in force at once**, the current window's and the one before it, so a nonce lives five to ten minutes.
+- **A proof without a nonce, or with one that is not in force,** is refused with `use_dpop_nonce`, and the answer carries the current nonce in a `DPoP-Nonce` header. The nonce is checked after every other check of the proof and before the proof is remembered: a proof that fails another check is refused for that, and a proof refused for its nonce does not use up its `jti`.
+- **Only a refusal gives a nonce.** A client keeps the one it was given, and sends it with every proof until it is refused again.
+
+**A refused proof** is answered `400` with `invalid_dpop_proof` at the token and pushed request endpoints, and `401` with `WWW-Authenticate: DPoP error="invalid_dpop_proof"` at UserInfo, the Authorization API and the SCIM server. The signing of an intermediate answers its own `401` with `admin.not_authenticated`, as it does for every token it refuses ([who may sign](keys.md#who-may-sign)). A proof refused for its nonce is answered the same way with `use_dpop_nonce` in place of `invalid_dpop_proof`, and every answer of such a refusal, the signing of an intermediate's too, carries the `DPoP-Nonce` header. The reason is in Hodor's log, never in the answer.
 
 **At the token endpoint**, a request with a proof gets tokens bound to its key, whatever its grant: a code, a refresh, client credentials or token exchange.
 
@@ -1100,7 +1106,8 @@ Issue-144, in part. A client may bind its tokens to a key it holds by sending a 
 | Where | A proof is |
 |---|---|
 | [UserInfo](#userinfo) | Checked, with `htu` the address of UserInfo and the method of the request |
-| The Authorization API, the SCIM server and the signing of an intermediate, through the resource access use case | Not read yet: a token bound to a key is refused there with `401` `invalid_token`, as a token bound in a way that cannot be checked is |
+| The Authorization API, the SCIM server and the signing of an intermediate, through the resource access use case | Checked as at UserInfo, with `htu` the address the request reached, built from `HODOR_PUBLIC_URL` and the request's path, and the method of the request. An API key of the Authorization API is not an access token and is presented only as `Bearer` |
+| [`hodor-ext-authz`](../../operations/hodor-ext-authz.md) | Not read: a token whose `cnf` holds `jkt` is denied, since the service checks no proof ([Decision 0090](../../decisions/0090-dpop-nonces-and-proofs-at-hodor-s-own-resource-servers.md)) |
 | The subject token and the actor token of a [token exchange](#token-exchange) | Not read: a token bound to a key is refused, since the request presenting it proves no key for it |
 | [Introspection](#introspection) | Not needed: it answers `cnf`, as it does for a certificate, for the resource server to check the proof its own caller sent |
 | [Revocation](#revocation) | Not needed: only the client the token was issued to may revoke it, after proving who it is |
