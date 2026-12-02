@@ -6,9 +6,7 @@
 use super::ApplicationService;
 use crate::application::registration::{AllowedBy, ClientRegistrationService};
 use crate::domain::client::{Client, SelfRegistration};
-use crate::domain::client_metadata::{
-    has_software_statement, read_client_metadata, software_statement_unapproved,
-};
+use crate::domain::client_metadata::{read_client_metadata, software_statement_of};
 use crate::domain::event::OauthEvent;
 use crate::domain::key::ClientKey;
 use crate::domain::pairwise::SubjectType;
@@ -18,6 +16,7 @@ use crate::domain::registration::{
 };
 use crate::domain::registration_token::RegistrationAccessTokenValue;
 use crate::domain::secret::{ClientSecret, ClientSecretValue};
+use crate::domain::software_statement::with_statement;
 use hodor_kernel::{Caller, DomainError, ErrorKind, TenantContext, Timestamp, UnitOfWork};
 use time::Duration;
 
@@ -33,7 +32,8 @@ pub const REGISTRATION_WINDOW: Duration = Duration::seconds(60);
 pub struct RegisterClient {
     /// The body: the client's metadata, as JSON.
     pub body: serde_json::Value,
-    /// The bearer token of the request, if it carries one.
+    /// The bearer token of the request, if it carries one. A software
+    /// statement, if one comes, is the body's `software_statement`.
     pub initial_access_token: Option<String>,
     /// The SHA-256 of the address the request came from, if it is known.
     pub address_hash: Option<[u8; 32]>,
@@ -143,9 +143,12 @@ impl ApplicationService {
     /// through", says: admitted without spending, read and checked as an
     /// administrator's client and against the policy, its addresses checked
     /// by the guarded outbound client, then stored under the bounds, its
-    /// initial access token spent in the same unit of work. Returns the
-    /// client, its first secret, once, if its method takes one, and its
-    /// registration access token, once.
+    /// initial access token spent in the same unit of work. A software
+    /// statement is checked once the request is admitted, before any
+    /// member is read, and its claims take the place of the body's
+    /// members (`docs/architecture/contexts/oauth.md`, "Software
+    /// statements"). Returns the client, its first secret, once, if its
+    /// method takes one, and its registration access token, once.
     ///
     /// # Errors
     ///
@@ -154,6 +157,7 @@ impl ApplicationService {
     /// `oauth.initial_access_token_invalid` (`Unauthenticated`),
     /// `oauth.too_many_registrations` (`RateLimited`),
     /// `oauth.software_statement_unapproved`,
+    /// `oauth.software_statement_invalid`,
     /// `oauth.client_metadata_invalid`,
     /// `oauth.registration_member_not_supported`, every `Invalid` error of
     /// a client's settings and keys and of the policy,
@@ -171,16 +175,28 @@ impl ApplicationService {
         let address = command.address_hash.as_ref();
         let now = self.clock.now();
 
+        // A statement that is not text is refused with the other members,
+        // once the request is admitted.
+        let statement = software_statement_of(&command.body);
+        let carried = statement.as_ref().ok().copied().flatten();
+
         // Admitted, spending nothing, in a unit of work that is dropped
         // without being committed: nothing is called for a caller who may
-        // not register.
-        let settings = {
+        // not register. The statement's issuer is found last.
+        let (settings, issuer) = {
             let mut uow = self.units_of_work.begin(tenant).await?;
-            let settings = registration.may_register(uow.as_mut(), presented).await?;
+            let settings = registration
+                .may_register_with(uow.as_mut(), presented, carried.is_some())
+                .await?;
             self.check_registrations_from(uow.as_mut(), address, now)
                 .await?;
-            settings
+            let issuer = match carried {
+                Some(statement) => Some(registration.issuer_of(uow.as_mut(), statement).await?),
+                None => None,
+            };
+            (settings, issuer)
         };
+        let statement = statement?;
         let Some(application_id) = settings.application_id else {
             return Err(DomainError::internal(
                 "oauth.client_registration_application_missing",
@@ -188,10 +204,18 @@ impl ApplicationService {
             ));
         };
 
-        if has_software_statement(&command.body) {
-            return Err(software_statement_unapproved());
-        }
-        let metadata = read_client_metadata(&command.body, &settings.policy)?;
+        // The statement's claims win over the body's members, and the whole
+        // is read and checked as any registration.
+        let body = match (statement, &issuer) {
+            (Some(statement), Some(issuer)) => {
+                let claims = registration
+                    .check_statement(tenant, issuer, statement)
+                    .await?;
+                with_statement(&command.body, &claims)
+            }
+            _ => command.body.clone(),
+        };
+        let metadata = read_client_metadata(&body, &settings.policy)?;
         let (mut client, secret) = Client::create(
             application_id,
             metadata.client_type,
@@ -251,13 +275,18 @@ impl ApplicationService {
             self.check_registrations_from(uow.as_mut(), address, now)
                 .await?;
         }
-        // Refuses registration turned off since, and spends the token.
-        let admission = registration.admit(uow.as_mut(), presented, caller).await?;
+        // Refuses registration turned off since, or the statement's issuer
+        // removed since, and spends the token.
+        let issuer_id = issuer.as_ref().map(|issuer| issuer.id());
+        let admission = registration
+            .admit_with(uow.as_mut(), presented, issuer_id, caller)
+            .await?;
         self.clients.insert(uow.as_mut(), &client).await?;
         let (way, token_id) = match admission.allowed_by {
             AllowedBy::InitialAccessToken(id) => {
                 (RegistrationWay::InitialAccessToken.as_str(), Some(id))
             }
+            AllowedBy::SoftwareStatement(_) => (RegistrationWay::SoftwareStatement.as_str(), None),
             AllowedBy::Open => (RegistrationWay::Open.as_str(), None),
         };
         events.push(OauthEvent::ClientRegistered {
@@ -265,6 +294,7 @@ impl ApplicationService {
             application_id,
             way,
             token_id,
+            issuer_id,
         });
         self.record(uow.as_mut(), caller, &events)?;
         uow.commit().await?;

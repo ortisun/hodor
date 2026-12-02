@@ -191,7 +191,10 @@ Adapters implemented here:
   the `/oauth2` routes whether or not keys are set: an `ApplicationService`
   whose destinations and sector documents are guarded outbound clients
   with the development exception, the same `ClientRegistrationService`,
-  `HODOR_PUBLIC_URL` and SHA-256; `DiscoveryState.client_registration`
+  `HODOR_PUBLIC_URL` and SHA-256; `software_statements` gives both
+  services their `SoftwareStatementPorts` (`PgSoftwareStatementIssuerStore`,
+  `AwsLcVerifier`, a guarded outbound client), the registration endpoint's
+  with the server's `ClientKeySets` for the keys at an issuer's address; `DiscoveryState.client_registration`
   names the registration endpoint while a tenant's registration is on.
 
 Wiring functions: `interaction` (Argon2id hashing, identity, credential,

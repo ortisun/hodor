@@ -471,7 +471,8 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
                 .replace("{entry_id}", &globex.ana.to_string())
                 .replace("{trust_domain_id}", &globex.ana.to_string())
                 .replace("{intermediate_id}", &globex.ana.to_string())
-                .replace("{token_id}", &globex.ana.to_string());
+                .replace("{token_id}", &globex.ana.to_string())
+                .replace("{issuer_id}", &globex.ana.to_string());
             let method: Method = method.to_uppercase().parse().expect("method");
             let (status, body) = world
                 .admin(
@@ -490,7 +491,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 164, "every documented operation was tried");
+    assert_eq!(tried, 168, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -8985,4 +8986,94 @@ async fn an_answer_through_one_tenants_browser_in_any_response_type_or_mode_is_n
         .await;
         assert_eq!(status, StatusCode::OK, "{body}");
     }
+}
+
+#[tokio::test]
+async fn an_issuer_of_software_statements_one_tenant_trusts_means_nothing_in_another() {
+    let world = world().await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    for tenant in [acme, globex] {
+        let partners = partners_application(&world, tenant).await;
+        let (status, body) = world
+            .admin(
+                tenant,
+                &tenant.administrator_token,
+                Method::PUT,
+                "/client-registration",
+                Some(serde_json::json!({
+                    "enabled": true,
+                    "application_id": partners,
+                    "ways": ["software_statement"],
+                })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let key = hodor_adapters_crypto::testing::SigningKey::p256();
+    let issuer = "https://directory.ecosystem.example";
+    let (status, named) = world
+        .admin(
+            acme,
+            &acme.administrator_token,
+            Method::POST,
+            "/client-registration/software-statement-issuers",
+            Some(serde_json::json!({
+                "issuer": issuer,
+                "name": "Ecosystem directory",
+                "keys": [key.published("directory-1")],
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{named}");
+    let issuer_id = named["id"].as_str().expect("id").to_owned();
+
+    // Globex's administrator sees and reaches nothing of it.
+    let (_, listed) = world
+        .admin(
+            globex,
+            &globex.administrator_token,
+            Method::GET,
+            "/client-registration/software-statement-issuers",
+            None,
+        )
+        .await;
+    assert_eq!(listed["items"], serde_json::json!([]));
+    for method in [Method::GET, Method::DELETE] {
+        let (status, body) = world
+            .admin(
+                globex,
+                &globex.administrator_token,
+                method.clone(),
+                &format!("/client-registration/software-statement-issuers/{issuer_id}"),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method}");
+        assert_eq!(body["code"], "oauth.software_statement_issuer_not_found");
+    }
+
+    // A statement of Acme's issuer is refused at Globex, and registers a
+    // client at Acme.
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let statement = key.token(
+        &serde_json::json!({ "alg": "ES256", "kid": "directory-1" }),
+        &serde_json::json!({
+            "iss": issuer,
+            "iat": now,
+            "exp": now + 600,
+            "client_name": "Partner portal",
+            "redirect_uris": ["https://partner.example.com/cb"],
+        }),
+    );
+    let body = serde_json::json!({ "software_statement": statement });
+    let (status, refused) = register(&world, globex, None, body.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["error"], "unapproved_software_statement");
+    let (status, registered) = register(&world, acme, None, body).await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "accepted where it belongs: {registered}"
+    );
+    assert_eq!(registered["client_name"], "Partner portal");
 }

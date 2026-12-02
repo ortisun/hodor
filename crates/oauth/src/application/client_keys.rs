@@ -10,6 +10,7 @@ use crate::domain::key_set::{
     KEY_SET_ACCEPT, KEY_SET_TIME_LIMIT, KeptSet, KeySetStep, MAX_KEY_SET_BYTES, next_step,
     published_keys,
 };
+use crate::domain::software_statement::SoftwareStatementIssuerId;
 use hodor_kernel::{Clock, HttpClient, HttpRequest, TenantContext, TenantId, Timestamp};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -17,7 +18,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// The most clients whose sets one server keeps.
 pub const MAX_KEPT_KEY_SETS: usize = 10_000;
 
-type Kept = HashMap<(TenantId, ClientId), KeptSet>;
+/// Whose keys a kept set holds: a client's, or an issuer's of software
+/// statements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Owner {
+    Client(ClientId),
+    Issuer(SoftwareStatementIssuerId),
+}
+
+type Kept = HashMap<(TenantId, Owner), KeptSet>;
 
 fn lock(kept: &Mutex<Kept>) -> MutexGuard<'_, Kept> {
     kept.lock()
@@ -28,7 +37,9 @@ fn lock(kept: &Mutex<Kept>) -> MutexGuard<'_, Kept> {
 /// when a signature of the client is checked, kept for the tenant, the
 /// client and the address for an hour at most, and fetched again for a
 /// key the kept set lacks, at most once a minute per client. One for the
-/// server, shared by every endpoint that checks a client's signature.
+/// server, shared by every endpoint that checks a client's signature, and
+/// by the registration endpoint for the keys of the issuers of software
+/// statements, kept alike.
 #[derive(Clone)]
 pub struct ClientKeySets {
     http: Arc<dyn HttpClient>,
@@ -62,7 +73,7 @@ impl ClientKeySets {
     async fn at_address(
         &self,
         tenant: TenantId,
-        client: ClientId,
+        owner: Owner,
         address: &str,
         signed: Option<&str>,
     ) -> Vec<ClientKey> {
@@ -70,24 +81,24 @@ impl ClientKeySets {
         {
             let mut kept = lock(&self.kept);
             if let KeySetStep::Use(keys) =
-                next_step(kept.get(&(tenant, client)), address, signed, now)
+                next_step(kept.get(&(tenant, owner)), address, signed, now)
             {
                 return keys;
             }
             // Counted before the fetch answers: requests that arrive
             // meanwhile check against what is kept.
-            match kept.get_mut(&(tenant, client)) {
+            match kept.get_mut(&(tenant, owner)) {
                 Some(set) if set.address == address => set.asked_at = now,
                 _ => {
                     make_room(&mut kept, now);
-                    kept.insert((tenant, client), KeptSet::asked(address.to_owned(), now));
+                    kept.insert((tenant, owner), KeptSet::asked(address.to_owned(), now));
                 }
             }
         }
         let fetched = self.fetch(address, now).await;
         let mut kept = lock(&self.kept);
         let Some(set) = kept
-            .get_mut(&(tenant, client))
+            .get_mut(&(tenant, owner))
             .filter(|set| set.address == address)
         else {
             // Made room for others meanwhile: what was fetched is used
@@ -112,6 +123,22 @@ impl ClientKeySets {
             return None;
         }
         published_keys(&response.body, now)
+    }
+}
+
+impl ClientKeySets {
+    /// The keys to check `statement`, a software statement of `issuer` in
+    /// `tenant`, with: those at the issuer's address, fetched and kept as
+    /// a client's are, at most once a minute per issuer.
+    pub(crate) async fn of_issuer(
+        &self,
+        tenant: TenantId,
+        issuer: SoftwareStatementIssuerId,
+        address: &str,
+        statement: &str,
+    ) -> Vec<ClientKey> {
+        self.at_address(tenant, Owner::Issuer(issuer), address, Some(statement))
+            .await
     }
 }
 
@@ -146,8 +173,13 @@ pub(crate) async fn keys_of(
     match (client.jwks_uri(), sets) {
         (None, _) => client.snapshot().keys.clone(),
         (Some(address), Some(sets)) => {
-            sets.at_address(tenant.tenant_id(), client.id(), address, signed)
-                .await
+            sets.at_address(
+                tenant.tenant_id(),
+                Owner::Client(client.id()),
+                address,
+                signed,
+            )
+            .await
         }
         (Some(_), None) => Vec::new(),
     }
@@ -183,11 +215,11 @@ mod tests {
             } else {
                 set(at, Some(at))
             };
-            kept.insert((tenant, client), entry);
+            kept.insert((tenant, Owner::Client(client)), entry);
         }
         make_room(&mut kept, now);
         assert_eq!(kept.len(), MAX_KEPT_KEY_SETS - MAX_KEPT_KEY_SETS / 10);
-        assert!(!kept.contains_key(&(tenant, stale.expect("a stale set"))));
+        assert!(!kept.contains_key(&(tenant, Owner::Client(stale.expect("a stale set")))));
 
         // When every set may still be used, the one asked for longest ago
         // goes.
@@ -204,10 +236,10 @@ mod tests {
             } else {
                 at
             };
-            full.insert((tenant, client), set(at, Some(at)));
+            full.insert((tenant, Owner::Client(client)), set(at, Some(at)));
         }
         make_room(&mut full, now);
         assert_eq!(full.len(), MAX_KEPT_KEY_SETS - 1);
-        assert!(!full.contains_key(&(tenant, oldest.expect("the oldest"))));
+        assert!(!full.contains_key(&(tenant, Owner::Client(oldest.expect("the oldest")))));
     }
 }

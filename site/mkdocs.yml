@@ -278,6 +278,7 @@ nav:
       - decisions/0082-ext-authz-checks-the-signature.md
       - decisions/0083-the-mark-for-access-tokens-through-the-browser.md
       - decisions/0084-managing-a-registration.md
+      - decisions/0085-software-statements-and-the-issuers-a-tenant-trusts.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

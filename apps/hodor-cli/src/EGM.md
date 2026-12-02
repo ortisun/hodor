@@ -84,6 +84,9 @@ Commands, as typed, from the clap enums in `main.rs`:
 | `hodor-cli client-registration token add` | `--tenant`, `--name`, `--hours` (168), `--registrations` (1) | `ClientRegistrationService::issue_token`; prints `token <id>`, `initial-access-token <token>`, once, and `expires <time>` |
 | `hodor-cli client-registration token list` | `--tenant` | `ClientRegistrationService::tokens`; one line `<id> <status> <used>/<allowed> <expires> …<hint> <name>` each, newest first |
 | `hodor-cli client-registration token revoke` | `--tenant`, `--id` | `ClientRegistrationService::revoke_token`; prints `revoked <id>` |
+| `hodor-cli client-registration issuer add` | `--tenant`, `--issuer`, `--name`, `--key` (repeatable) or `--jwks-uri` | `ClientRegistrationService::add_issuer`, the address checked by the guarded outbound client with `--development-hosts`; prints `issuer <id>` |
+| `hodor-cli client-registration issuer list` | `--tenant` | `ClientRegistrationService::issuers`; one line `<id> <iss> keys <count>` or `<id> <iss> jwks-uri <address>`, then the name, newest first |
+| `hodor-cli client-registration issuer remove` | `--tenant`, `--id` | `ClientRegistrationService::remove_issuer`; prints `removed <id>` |
 | `hodor-cli resource-server add` | `--tenant`, `--application`, `--audience`, `--name`, `--scope name=description` (repeatable) | `ApplicationService::create_resource_server`; prints `resource-server <id> <audience>` (`applications.rs:run_resource_server`) |
 | `hodor-cli resource-server list` | `--tenant` | `ApplicationService::resource_servers`; one line `<id> <audience> <name> [<scopes>]` each |
 | `hodor-cli totp enroll` | `--tenant`, `--login`; keys from `HODOR_SECRET_KEYS` | `TotpService::begin_enrollment`, issuer the tenant's display name; prints `secret <Base32>` and `address <otpauth://…>` (`TotpCommand::Enroll`, `run_totp`) |

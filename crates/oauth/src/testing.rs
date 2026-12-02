@@ -24,6 +24,7 @@ mod refresh;
 mod register;
 mod registration;
 mod request_uri;
+mod statements;
 mod token;
 pub use authorization::{
     AuthorizationStorePorts, InMemoryAuthorizationCodes, InMemoryAuthorizationRequests,
@@ -55,6 +56,7 @@ pub use registration::{
     client_registration_service, run_client_registration_contract,
 };
 pub use request_uri::{AddressAnswer, RequestObjectAddresses};
+pub use statements::{InMemorySoftwareStatementIssuers, run_software_statement_issuer_contract};
 pub use token::{
     AssertionStorePorts, FakeVerifier, InMemoryClientAssertions, fake_signature,
     run_assertion_contract,

@@ -565,6 +565,23 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   four; `InitialAccessToken` (`create`, checking the name, a lifetime of 1
   hour to 90 days and 1 to 1000 registrations; `status`, `revoke`,
   `spend`, every refusal `oauth.initial_access_token_invalid`).
+- `software_statement.rs`: software statements (Issue-135, Decision 0085).
+  `SoftwareStatementIssuer` (`create` from `NewSoftwareStatementIssuer`:
+  an `iss` of 1 to 2000 characters with no control character, a name, and
+  either 1 to 5 keys read by `ClientKey::parse`, each `kid` once, or a
+  `jwks_uri` by `check_jwks_uri`, never both,
+  `oauth.software_statement_issuer_invalid` otherwise; `removed`), its keys
+  as `IssuerKeys::Kept` or `IssuerKeys::Address`;
+  `MAX_SOFTWARE_STATEMENT_ISSUERS` (20); `statement_issuer` (the `iss` of a
+  statement read before its signature); `check_software_statement`
+  (compact, at most `MAX_SOFTWARE_STATEMENT_BYTES`, `RS256`, `PS256` or
+  `ES256`, one key of the issuer by `kid` or the only one that fits, `exp`,
+  `nbf` and `iat` within a minute's allowance; every refusal
+  `oauth.software_statement_invalid` with a detail) answering the claims;
+  `with_statement` (the claims over the body, but for `OWN_CLAIMS`). Its
+  cases are in `software_statement/tests.rs`. `client_metadata.rs` reads
+  the member with `software_statement_of` (no statement when null or
+  empty, `oauth.client_metadata_invalid` when not text).
 - `text.rs`: the rules of names and of scopes (`is_scope`).
 - `exchange.rs`: token exchange. `MAX_ACTORS` (3), `chain_length` (counts
   `act` links as far as one past the bound), `actors` (the `sub` of each,

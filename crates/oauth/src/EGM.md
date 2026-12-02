@@ -94,7 +94,12 @@ follows is `docs/architecture/contexts/oauth.md`.
     `InitialAccessTokenStatus`, `NewInitialAccessToken`,
     `looks_like_initial_access_token`, `INITIAL_ACCESS_TOKEN_PREFIX`, and
     the bounds of a token's lifetime, registrations and how many are
-    active.
+    active; `SoftwareStatementPorts`, `SoftwareStatementIssuerStore`,
+    `SoftwareStatementIssuer`, `SoftwareStatementIssuerId`,
+    `SoftwareStatementIssuerSnapshot`, `NewSoftwareStatementIssuer`,
+    `IssuerKeys`, `check_software_statement`, `statement_issuer`,
+    `with_statement`, `MAX_SOFTWARE_STATEMENT_ISSUERS`,
+    `MAX_SOFTWARE_STATEMENT_BYTES`, `MAX_ISSUER_LENGTH`.
   - Claim mappers: `ClaimMapper`, `ClaimMapperId`, `ClaimMapperSettings`,
     `ClaimMapperSnapshot`, `ClaimSource`, `ClaimTarget`, `PersonAttribute`,
     `OrganizationAttribute`, `PersonAttributes`, `PersonFacts`,

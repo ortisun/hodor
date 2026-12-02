@@ -331,6 +331,26 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/client-registration/initial-access-tokens/{token_id}",
         Permission::ApplicationsWrite,
     ),
+    (
+        "GET",
+        "/client-registration/software-statement-issuers",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "POST",
+        "/client-registration/software-statement-issuers",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "GET",
+        "/client-registration/software-statement-issuers/{issuer_id}",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "DELETE",
+        "/client-registration/software-statement-issuers/{issuer_id}",
+        Permission::ApplicationsWrite,
+    ),
     ("GET", "/resource-servers", Permission::ApplicationsRead),
     ("POST", "/resource-servers", Permission::ApplicationsWrite),
     (

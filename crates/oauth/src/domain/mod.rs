@@ -30,6 +30,7 @@ pub(crate) mod request_uri;
 pub(crate) mod resource_server;
 pub(crate) mod response;
 pub(crate) mod secret;
+pub(crate) mod software_statement;
 pub(crate) mod spiffe;
 pub(crate) mod text;
 pub(crate) mod token;

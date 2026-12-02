@@ -9,7 +9,7 @@ use super::registered::check_against;
 use crate::application::registration::ClientRegistrationService;
 use crate::domain::client::{Client, ClientId};
 use crate::domain::client_metadata::{
-    client_secret_mismatch, has_software_statement, read_change, read_client_metadata,
+    client_secret_mismatch, read_change, read_client_metadata, software_statement_of,
     software_statement_unapproved,
 };
 use crate::domain::event::OauthEvent;
@@ -169,7 +169,9 @@ impl ApplicationService {
                 .await?
         };
 
-        if has_software_statement(&command.body) {
+        // A statement is not read in a change: a change that carries one
+        // is refused, as Decision 0085 says.
+        if software_statement_of(&command.body)?.is_some() {
             return Err(software_statement_unapproved());
         }
         if let Some(secret) = read_change(&command.body, current.id())?

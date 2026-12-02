@@ -2293,7 +2293,7 @@ Administrators reach them through [the administration interface](../../api/admin
 
 ## Client registration
 
-Issue-132. A tenant may let clients register themselves ([Decision 0049](../../decisions/0049-dynamic-client-registration.md)), and it chooses who may and what they may become ([Decision 0075](../../decisions/0075-the-registration-settings-of-a-tenant.md)). This section specifies what an administrator sets, built in Issue-132: whether registration is on, the application registered clients belong to, the ways a registration may be allowed, the registration policy that bounds every registration, and initial access tokens; and the registration endpoint that reads all of it, `{issuer}/oauth2/register`, built in Issue-133 ([Decision 0080](../../decisions/0080-the-registration-endpoint.md)); and reading, changing and removing a registration with its registration access token, at `{issuer}/oauth2/register/{client_id}`, built in Issue-134 ([Decision 0084](../../decisions/0084-managing-a-registration.md)). Software statements and the issuers a tenant trusts are Issue-135; keys at a client's `jwks_uri`, Issue-136.
+Issue-132. A tenant may let clients register themselves ([Decision 0049](../../decisions/0049-dynamic-client-registration.md)), and it chooses who may and what they may become ([Decision 0075](../../decisions/0075-the-registration-settings-of-a-tenant.md)). This section specifies what an administrator sets, built in Issue-132: whether registration is on, the application registered clients belong to, the ways a registration may be allowed, the registration policy that bounds every registration, and initial access tokens; and the registration endpoint that reads all of it, `{issuer}/oauth2/register`, built in Issue-133 ([Decision 0080](../../decisions/0080-the-registration-endpoint.md)); and reading, changing and removing a registration with its registration access token, at `{issuer}/oauth2/register/{client_id}`, built in Issue-134 ([Decision 0084](../../decisions/0084-managing-a-registration.md)); and software statements with the issuers a tenant trusts, built in Issue-135 ([Decision 0085](../../decisions/0085-software-statements-and-the-issuers-a-tenant-trusts.md)). Keys at a client's `jwks_uri` are Issue-136.
 
 ### The settings of a tenant
 
@@ -2320,10 +2320,10 @@ Issue-132. A tenant may let clients register themselves ([Decision 0049](../../d
 | Way | What the request carries | Accepted when |
 |---|---|---|
 | `initial_access_token` | `Authorization: Bearer` with an [initial access token](#initial-access-tokens) of the tenant ([RFC 7591, section 3](https://www.rfc-editor.org/rfc/rfc7591#section-3)) | The token is accepted by [the rules below](#when-an-initial-access-token-is-accepted) |
-| `software_statement` | `software_statement` in the body, a JSON Web Token signed by an issuer the tenant trusts ([RFC 7591, section 2.3](https://www.rfc-editor.org/rfc/rfc7591#section-2.3)) | Issue-135. Until it is built a tenant may choose the way, and no statement is accepted, since the tenant trusts no issuer |
+| `software_statement` | `software_statement` in the body, a JSON Web Token signed by an issuer the tenant trusts ([RFC 7591, section 2.3](https://www.rfc-editor.org/rfc/rfc7591#section-2.3)) | The statement is accepted by [the rules below](#when-a-software-statement-is-accepted) |
 | `open` | Nothing | Always. Anyone who can reach the tenant may register, within the policy. A tenant that serves real people should prefer the other two |
 
-A request that carries an initial access token is allowed by that token or by nothing: it is never taken for an open registration, even where open registration is allowed. Whichever way allows a registration, [the registration policy](#the-registration-policy) applies in full: one policy for the tenant, the same for every way.
+A request that carries an initial access token is allowed by that token or by nothing: it is never taken for an open registration, or for one allowed by a statement, even where those are allowed. A request without a token that carries a statement is allowed by the statement or by nothing. A statement is read only where the tenant allows the way `software_statement`: anywhere else, a request that carries one is refused with `oauth.software_statement_unapproved`, even with a good token. A statement that comes with a token must be accepted too, and [its claims win](#what-a-statement-says) as they do without one. Whichever way allows a registration, [the registration policy](#the-registration-policy) applies in full: one policy for the tenant, the same for every way.
 
 ### The registration policy
 
@@ -2371,6 +2371,49 @@ The registration endpoint asks before it registers anything: once without spendi
 
 Accepting it spends one registration and records when. The token's row is locked while it is spent, so that two registrations at the same moment cannot spend one registration twice, and a registration that is refused later in the same unit of work spends nothing. A request without a token is accepted only where registration is on and allows `open`; otherwise it is refused with `oauth.initial_access_token_required`, and where registration is off every request is refused with `oauth.client_registration_off`, which the endpoint answers as `404`.
 
+### Software statements
+
+Issue-135 ([Decision 0085](../../decisions/0085-software-statements-and-the-issuers-a-tenant-trusts.md)). A software statement is a JSON Web Token that someone a tenant trusts, such as the operator of an ecosystem, signs to say what a piece of software may register as. A client sends it in `software_statement` with its registration ([RFC 7591, section 2.3](https://www.rfc-editor.org/rfc/rfc7591#section-2.3)).
+
+#### The issuers a tenant trusts
+
+A tenant names the issuers whose statements it accepts. An issuer of one tenant is unknown to every other, even one that names the same `iss`.
+
+| Property | Rule |
+|---|---|
+| Issuer | The text a statement's `iss` must hold, compared exactly: 1 to 2000 characters without control characters, an address or a name as the ecosystem writes it. Once per tenant |
+| Name | 1 to 100 characters without control characters, for administrators |
+| Keys | 1 to 5 public keys, each checked as [a client's key](#keys) is: a `kid` once among them, no private part, an accepted kind |
+| Key set address | In place of keys, never with them: an HTTPS address, checked as a client's [key set address](#keys-at-the-clients-address) is, and for a public destination by the guarded outbound client when the issuer is named |
+| How many | A tenant names at most 20 issuers |
+
+An issuer is named, read and removed; it is never changed. An issuer whose keys change publishes them at a key set address, or is removed and named again. Removing an issuer stops its statements at once and changes no client already registered. Issuers may be named while registration is off, and whatever the ways: they are read only where the way `software_statement` is allowed.
+
+The keys at an issuer's key set address are fetched and kept as [a client's are](#keys-at-the-clients-address), by the same `ClientKeySets` of the server, for the tenant, the issuer and the address: through the guarded outbound client, for an hour at most, fetched again before the hour only for a `kid` the kept set lacks, and never more than once a minute per issuer.
+
+| Refusal | Code |
+|---|---|
+| An issuer, a name, or keys and a key set address that break their rule | `oauth.software_statement_issuer_invalid`, whose detail says the rule; `oauth.client_key_invalid` for a key; `oauth.client_jwks_uri_invalid`, `oauth.client_jwks_uri_forbidden` or `oauth.client_jwks_uri_unresolvable` for the address |
+| An issuer the tenant already names | `oauth.software_statement_issuer_taken` |
+| A twenty-first issuer | `oauth.too_many_software_statement_issuers` |
+| No such issuer in this tenant | `oauth.software_statement_issuer_not_found` |
+
+#### When a software statement is accepted
+
+A statement is accepted only when all of these hold, checked in this order:
+
+1. The tenant's registration allows `software_statement`. Otherwise `oauth.software_statement_unapproved`.
+2. It is a JSON Web Token in compact form, three parts, at most 16 kibibytes, whose header and claims are JSON objects, and whose `iss` is text. Otherwise `oauth.software_statement_invalid`.
+3. Its `iss` is an issuer the tenant names. Otherwise `oauth.software_statement_unapproved`.
+4. Its header names `RS256`, `PS256` or `ES256`; `none`, or any other, is refused. Its signature verifies with the one key of the issuer the header chooses: the one its `kid` names or, without a `kid`, the only key that fits the algorithm, as for [a client's assertion](#checking-a-client-assertion). Otherwise `oauth.software_statement_invalid`.
+5. Its `exp`, when it has one, has not passed, and its `nbf` and `iat`, when it has them, are not in the future, each with an allowance of 60 seconds; each is a whole number of seconds since 1970. Otherwise `oauth.software_statement_invalid`. A statement need not carry `exp`.
+
+`oauth.software_statement_invalid` carries a detail that says which rule the statement broke; `oauth.software_statement_unapproved` says only that the tenant does not accept it, whether the way is not allowed or the issuer is not named.
+
+#### What a statement says
+
+Once accepted, every claim of the statement takes the place of the member of the same name in the body, and a member the statement does not name stays as the body gives it. The statement's own claims, `iss`, `aud`, `exp`, `nbf`, `iat` and `jti`, replace nothing, and a `software_statement` inside it is not read. What results is read as any registration's members are ([what a registration may name](#what-a-registration-may-name)): checked by the rules of every client, then by the policy, so a statement never lets a registration name what the policy does not allow. A claim that is not a member Hodor keeps is ignored, as in the body. The statement itself is not kept.
+
 ### The registration endpoint
 
 Issue-133. A client registers itself with `POST {issuer}/oauth2/register` ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591), [OpenID Connect Dynamic Client Registration](https://openid.net/specs/openid-connect-registration-1_0.html)), sending its metadata as a JSON object, and gets a client of the tenant's application of registered clients. What it may send and what Hodor does with it are [Decision 0080](../../decisions/0080-the-registration-endpoint.md).
@@ -2378,7 +2421,8 @@ Issue-133. A client registers itself with `POST {issuer}/oauth2/register` ([RFC 
 #### What a registration sends
 
 - The body is one JSON object of members, with `Content-Type: application/json`, at most 64 kibibytes as for every request. A member whose value is `null` is taken as left out.
-- `Authorization: Bearer` with an [initial access token](#initial-access-tokens), where the tenant allows registrations by token. A request that carries one is allowed by it or by nothing ([the ways](#the-ways-a-registration-is-allowed)); a request without one is allowed only where registration is open.
+- `Authorization: Bearer` with an [initial access token](#initial-access-tokens), where the tenant allows registrations by token. A request that carries one is allowed by it or by nothing ([the ways](#the-ways-a-registration-is-allowed)); a request without one is allowed only by a [software statement](#software-statements), or where registration is open.
+- `software_statement`, a member of the body holding a [software statement](#software-statements), where the tenant allows them. A value that is not text is refused with `oauth.client_metadata_invalid`; an empty text is taken as left out.
 
 #### What a registration may name
 
@@ -2420,7 +2464,6 @@ A member of the wrong kind, such as a text where a list of texts is expected, is
 | Member | Until |
 |---|---|
 | `id_token_encrypted_response_alg`, `id_token_encrypted_response_enc`, `userinfo_encrypted_response_alg`, `userinfo_encrypted_response_enc`, `request_object_encryption_alg`, `request_object_encryption_enc`, `authorization_encrypted_response_alg`, `authorization_encrypted_response_enc` | Encryption, 0.6.0 ([Decision 0048](../../decisions/0048-encryption.md)) |
-| `software_statement` | Software statements, Issue-135: refused with `oauth.software_statement_unapproved`, since the tenant trusts no issuer yet |
 
 **Ignored**, and left out of the answer, so that the client sees they were not kept: `contacts`, `software_id`, `software_version`, every member written with a language tag such as `client_name#ja`, and every member Hodor does not know.
 
@@ -2428,13 +2471,13 @@ A member of the wrong kind, such as a text where a list of texts is expected, is
 
 In this order; the first step that refuses decides the answer, and nothing is stored or spent:
 
-1. **The request is admitted, without spending anything**, in a unit of work that is never committed: registration is on in the tenant of the address, and the initial access token presented is good there, or the tenant is open and none is presented ([when an initial access token is accepted](#when-an-initial-access-token-is-accepted)); and the address the request comes from has registered fewer than 10 clients in the last minute.
-2. **The body is read**, and a software statement refused.
+1. **The request is admitted, without spending anything**, in a unit of work that is never committed: registration is on in the tenant of the address, and the initial access token presented is good there, or none is presented and the body carries a software statement where the tenant allows them, or none is presented and the tenant is open ([the ways](#the-ways-a-registration-is-allowed)); a statement where the tenant does not allow them is refused here; and the address the request comes from has registered fewer than 10 clients in the last minute.
+2. **The software statement is checked**, when the body carries one, by [the rules of a statement](#when-a-software-statement-is-accepted), its issuer's keys fetched first if they are at an address and none young enough are kept; then its claims take the place of the body's members.
 3. **The members are checked** as the table above says: the client's settings by the rules of every client, a web client's redirect addresses among them, its keys one by one as an administrator adds them, then the policy, the hosts of the redirect addresses first.
 4. **The addresses Hodor will call are checked**, only now that the caller is admitted: a back-channel logout address, each request object address and a key set address by the guarded outbound client's destination check, a sector identifier address checked and its document fetched, as for an administrator's client.
-5. **The client is stored**, in one unit of work: the tenant's settings are locked, the two [bounds](#bounds-of-registration) counted again, the initial access token spent, the client made in the application of registered clients, enabled, marked as registered, with its first secret if its method takes one and the hash of its [registration access token](#the-registration-access-token), and every event recorded; then committed together.
+5. **The client is stored**, in one unit of work: the tenant's settings are locked, the two [bounds](#bounds-of-registration) counted again, the initial access token spent, the statement's issuer found again among those the tenant names, so that an issuer removed meanwhile refuses the registration, the client made in the application of registered clients, enabled, marked as registered, with its first secret if its method takes one and the hash of its [registration access token](#the-registration-access-token), and every event recorded; then committed together.
 
-Hodor calls none of a registration's addresses for a caller it has not admitted, and at most 10 times a minute for one address.
+Hodor calls none of a registration's addresses for a caller it has not admitted, and at most 10 times a minute for one address. The only address it may call before the statement is checked is the key set address of the issuer the statement names, which an administrator chose, at most once a minute per issuer.
 
 #### Bounds of registration
 
@@ -2489,7 +2532,8 @@ Every refusal is a JSON object with `error` and `error_description` ([RFC 7591, 
 | 10 clients registered from the address in the last minute (`oauth.too_many_registrations`) | `429`, with `Retry-After: 60` | `temporarily_unavailable` |
 | The body is not a JSON object, a member is of the wrong kind, a member is refused, or a member breaks a rule of every client or of the policy | `400` | `invalid_client_metadata` |
 | A redirect address breaks [their rules](#redirect-addresses) (`oauth.client_redirect_uri_invalid`), a web client names one that is not HTTPS (`oauth.client_application_type_invalid`), or the policy does not list its host (`oauth.registration_redirect_host_not_allowed`) | `400` | `invalid_redirect_uri` |
-| A software statement (`oauth.software_statement_unapproved`) | `400` | `unapproved_software_statement` |
+| A software statement where the tenant does not allow them, or whose issuer the tenant does not name (`oauth.software_statement_unapproved`) | `400` | `unapproved_software_statement` |
+| A software statement that breaks [a rule of a statement](#when-a-software-statement-is-accepted): malformed, unsigned or signed with an algorithm that is not accepted, a signature that does not verify, past its `exp` or before its `nbf` or `iat` (`oauth.software_statement_invalid`) | `400` | `invalid_software_statement` |
 | The application of registered clients holds as many clients as it may (`oauth.too_many_registered_clients`) | `403` | `access_denied` |
 | The tenant's settings named another application while the registration was checked (`oauth.client_registration_modified_concurrently`) | `409` | `temporarily_unavailable` |
 
@@ -2575,7 +2619,11 @@ Every refusal is a JSON object with `error` and `error_description`, with `Cache
 | Make an initial access token | Checks the name, the lifetime and the registrations, that registration is on and allows tokens, and that the tenant holds fewer than 100 active ones; returns the token once |
 | Revoke an initial access token | Ends it at once |
 | Read and list initial access tokens | One token, or every token of the tenant, newest first; never the token or its hash |
-| Admit a registration | For the registration endpoint: inside its unit of work, accepts the token presented or open registration, as [the rules above](#when-an-initial-access-token-is-accepted) say, and answers the settings and how the registration was allowed. Asked once more beforehand without spending, to know the caller may register before any address is called |
+| Name an issuer of software statements | Checks the issuer, the name, and the keys or the key set address, the address for a public destination too, that the tenant does not name it already, and names fewer than 20; records it |
+| Remove an issuer | Removes it at once; its statements are refused from then on |
+| Read and list issuers | One issuer, or every issuer of the tenant, newest first, with its keys or its address |
+| Check a software statement | For the registration endpoint: [the rules of a statement](#when-a-software-statement-is-accepted), with the keys of the issuer it names; answers the issuer and the statement's claims |
+| Admit a registration | For the registration endpoint: inside its unit of work, accepts the token presented, a statement already checked whose issuer the tenant still names, or open registration, as [the ways](#the-ways-a-registration-is-allowed) say, and answers the settings and how the registration was allowed. Asked once more beforehand without spending, to know the caller may register before any address is called |
 | Register a client | [The registration endpoint](#the-registration-endpoint): reads the members, checks them as a client's settings and against the policy, checks the addresses Hodor will call, and stores the client under the bounds, returning it with its first secret and its registration access token once |
 | Read a registration | [Managing a registration](#managing-a-registration): admits the token, and answers the client with the token it was sent |
 | Change a registration | Admits the token, reads and checks the members as a registration's and as an administrator's change, checks the addresses Hodor will call that are new, and stores the client with a new token under a lock of its row |
@@ -2591,6 +2639,9 @@ Administrators reach them through [the administration interface](../../api/admin
 | `hodor-cli client-registration token add --tenant acme --name … [--hours 168] [--registrations 1]` | Makes an initial access token and prints `token <id>`, then `initial-access-token <token>`, once, and when it expires |
 | `hodor-cli client-registration token list --tenant acme` | One line per token: identifier, status, registrations used and allowed, when it expires, hint, name |
 | `hodor-cli client-registration token revoke --tenant acme --id …` | Revokes a token and prints `revoked <id>` |
+| `hodor-cli client-registration issuer add --tenant acme --issuer … --name … (--key '<JSON Web Key>' … \| --jwks-uri …)` | Names an issuer of software statements, with its keys, `--key` once per key, or its key set address, and prints `issuer <id>` |
+| `hodor-cli client-registration issuer list --tenant acme` | One line per issuer: identifier, issuer, how many keys or its key set address, name |
+| `hodor-cli client-registration issuer remove --tenant acme --id …` | Removes an issuer and prints `removed <id>` |
 
 | Refusal | Code |
 |---|---|
@@ -2603,6 +2654,7 @@ Administrators reach them through [the administration interface](../../api/admin
 | A token's name, lifetime or registrations break their rule | `oauth.initial_access_token_name_invalid`, `oauth.initial_access_token_lifetime_invalid`, `oauth.initial_access_token_registrations_invalid` |
 | A hundred and first active token | `oauth.too_many_initial_access_tokens` |
 | No such token in this tenant | `oauth.initial_access_token_not_found` |
+| An issuer of software statements that breaks a rule, one named already, a twenty-first, or none such | As [the issuers a tenant trusts](#the-issuers-a-tenant-trusts) says |
 
 ### Events
 
@@ -2612,9 +2664,11 @@ Administrators reach them through [the administration interface](../../api/admin
 | `oauth.initial_access_token_issued` | A token was made. Carries its identifier, its name, how many registrations it allows and when it expires; never the token or its hash |
 | `oauth.initial_access_token_revoked` | A token was revoked. Carries its identifier |
 | `oauth.initial_access_token_used` | A token allowed a registration. Carries its identifier and how many registrations it has allowed; recorded in the unit of work of the registration |
-| `oauth.client_registered` | A client registered itself. Carries the client, its application, the way that allowed it, `initial_access_token` or `open`, and the token's identifier when a token did; never the secret, the registration access token or the address. Recorded with the `oauth.client_created` and `oauth.client_secret_issued` of every new client |
+| `oauth.client_registered` | A client registered itself. Carries the client, its application, the way that allowed it, `initial_access_token`, `software_statement` or `open`, the token's identifier when a token did, and the identifier of the statement's issuer whenever a statement was accepted; never the secret, the registration access token, the statement or the address. Recorded with the `oauth.client_created` and `oauth.client_secret_issued` of every new client |
 | `oauth.registered_client_changed` | A registered client changed its registration, and its registration access token was replaced. Carries the client and its application; never a token. Recorded with the `oauth.client_changed`, `oauth.client_key_added`, `oauth.client_key_removed`, `oauth.client_secret_issued` and `oauth.client_secret_revoked` the change makes |
 | `oauth.registered_client_removed` | A registered client removed its registration, and was deleted. Carries the client and its application, which the audit log keeps after the client is gone |
+| `oauth.software_statement_issuer_added` | An issuer of software statements was named. Carries its identifier, the issuer, its name, and how many keys it was given or its key set address |
+| `oauth.software_statement_issuer_removed` | An issuer was removed. Carries its identifier and the issuer |
 
 ### Ports
 
@@ -2624,6 +2678,8 @@ Administrators reach them through [the administration interface](../../api/admin
 | `ClientStore` | Store a registered client; count the clients of an application, and the clients registered from an address since a moment; load a client under a lock of its row, for a change of its registration, and delete a client |
 | `DestinationCheck`, `HttpClient` | The guarded outbound client, for the back-channel logout and sector identifier addresses of a registration, as for any client |
 | `InitialAccessTokenStore` | Store, change and load initial access tokens; find one by its hash under a lock of its row, in the unit of work of a registration; count the active ones |
+| `SoftwareStatementIssuerStore` | Store, load, list, count and remove the issuers a tenant trusts; find one by its `iss` |
+| `SignatureVerifier`, `ClientKeySets` | The kernel's signature checking, and the keys at an issuer's key set address, kept as a client's are |
 | `ApplicationStore` | The application the settings name |
 | `Digest`, `RandomSource` | The hash and the random bytes of a token, from the kernel |
 
@@ -2632,6 +2688,8 @@ Administrators reach them through [the administration interface](../../api/admin
 `oauth.client_registration` holds one row per tenant that set its settings: `tenant_id` (the primary key), `enabled`, `application_id`, referenced with the tenant so that only an application of the tenant can be named, `ways` (`text[]`), `max_clients`, `policy` (`jsonb`, the limits as the administration interface writes them, `hosts` `null` for any host), `created_at`, `updated_at` and `version`. Check constraints keep the ways among the three, at most three of them, an application and at least one way while registration is on, most clients to 1 to 1000, and the policy an object. It is a tenant table under row-level security (migration 0118).
 
 `oauth.initial_access_token` holds `tenant_id`, `id` (the key, with the tenant), `token_hash` (32 bytes, unique in the tenant), `hint`, `name`, `max_registrations`, `registrations`, `created_at`, `expires_at`, `last_used_at` and `revoked_at`. Check constraints keep the hash to 32 bytes, the hint to four hexadecimal characters, the name to 1 to 100 characters, the registrations allowed to 1 to 1000 and those used between 0 and them, and a lifetime of one hour to 90 days. It is a tenant table under row-level security (migration 0118). A token is looked up by tenant and hash together, so a token presented to another tenant finds nothing.
+
+`oauth.software_statement_issuer` holds `tenant_id`, `id` (the key, with the tenant), `issuer` (unique in the tenant), `name`, `keys` (`jsonb`, a list of the issuer's public keys as JSON Web Keys, empty when it has an address), `jwks_uri` and `created_at`. Check constraints keep the issuer to 1 to 2000 characters, the name to 1 to 100, the keys a list of at most 5, and exactly one of keys and an address. It is a tenant table under row-level security (migration 0127). An issuer is looked up by tenant and `iss` together, so a statement presented to another tenant finds nothing.
 
 A registered client is a row of `oauth.client`, with `registered` true and `registered_from` the hash of its address, and its application type and addresses a person is shown in columns of their own (migration 0123, [`oauth.client`](#oauthclient)); its login initiation address and the hash of its registration access token are columns of the same row (migration 0126). Removing a registration deletes the row, and the rows of every table that references it go with it, by `ON DELETE CASCADE`.
 
@@ -2682,7 +2740,8 @@ A registered client is a row of `oauth.client`, with `registered` true and `regi
 | A limit on the number of changes of a registration, per client: each change may make Hodor check and fetch its new addresses, within the policy's hosts | With the other limits per address, before any deployment behind a load balancer |
 | Keeping the keys of a client that does not use `private_key_jwt`, to check its signed request objects: a registration's `jwks` is ignored for such a client | 0.5.0, with the Dynamic plan, Issue-137 |
 | Removing a client from the administration interface: an administrator disables it; only a registered client removes itself | Not scheduled |
-| Software statements and the issuers a tenant trusts: a tenant may allow the way, and the registration endpoint refuses every statement with `unapproved_software_statement` until then | 0.5.0, Issue-135 |
+| A software statement sent with a change of a registration (RFC 7592): a change that carries one is refused with `unapproved_software_statement` | When a tenant needs it, by [the rules of a statement](#when-a-software-statement-is-accepted) |
+| The issuers of software statements in the admin console: they are named through the administration interface and the command-line tool | With the console pages of clients |
 | The Dynamic plan of the conformance suite in continuous integration, and a registered confidential client without PKCE, which most of its tests need: a registered client always uses PKCE | 0.5.0, Issue-137 |
 | `contacts`, `software_id` and `software_version` of a registration, and members with a language tag: ignored, and left out of the answer | When a client needs them |
 | Setting a client's application type, addresses a person is shown and login initiation address through the administration interface, the command-line tool or the console: only a registration sets them, and the administration interface shows them | With the console pages of clients |
