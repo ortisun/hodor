@@ -11,6 +11,11 @@
     { "name": "implicit-id-token-token", "core": false },
     { "name": "hybrid-code-token", "core": false },
     { "name": "hybrid-code-id-token-token", "core": false },
+    { "name": "formpost-implicit-id-token", "core": false },
+    { "name": "formpost-implicit-id-token-token", "core": false },
+    { "name": "formpost-hybrid-code-id-token", "core": false },
+    { "name": "formpost-hybrid-code-token", "core": false },
+    { "name": "formpost-hybrid-code-id-token-token", "core": false },
     { "name": "frontchannel", "core": false },
     { "name": "frontchannel-pairwise", "core": false },
     { "name": "3rdparty-init", "core": false }

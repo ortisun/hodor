@@ -4,11 +4,13 @@
 // of plans.json, by their short names: the core set, the Basic OpenID
 // Provider, Config OpenID Provider and Back-Channel OpenID Provider plans and
 // the Basic and Back-Channel plans again with pairwise clients, unless
-// CONFORMANCE_PLANS names others, such as the Form Post plan of the code
-// flow, the Implicit and Hybrid plans for the response types `id_token`
-// and `code id_token`, the Front-Channel plan with a public and with a
-// pairwise client, or the 3rd Party-Init plan, whose clients the suite
-// registers itself. Continuous integration runs one plan in each job.
+// CONFORMANCE_PLANS names others: the Implicit plan for the response types
+// `id_token` and `id_token token`, the Hybrid plan for `code id_token`,
+// `code token` and `code id_token token`, the three Form Post plans, of the
+// code flow and of the implicit and hybrid flows in each of the same
+// response types, the Front-Channel plan with a public and with a pairwise
+// client, or the 3rd Party-Init plan, whose clients the suite registers
+// itself. Continuous integration runs one plan in each job.
 //
 // NOT FOR ANYTHING REAL: the person, the clients and their secrets are made
 // here for the run and written to the console.
@@ -494,8 +496,8 @@ async function main() {
         { client_registration: "static_client", response_type: "code" }, browser,
         "oidcc-backchannel-rp-initiated-logout-certification-test-plan (pairwise)"),
       // Issue-129: the code flow of the Basic plan, every answer posted by
-      // Hodor's page of `form_post`. The Implicit and Hybrid flows follow
-      // their response types (Issues 127 and 128).
+      // Hodor's page of `form_post`. The Form Post plans of the implicit and
+      // hybrid flows come after the plans of their response types.
       "formpost-basic": () => runPlan("oidcc-formpost-basic-certification-test-plan", config,
         { server_metadata: "discovery", client_registration: "static_client" }, browser),
       // The ID token through the browser, Issue-127: the answer in the
@@ -520,6 +522,25 @@ async function main() {
       "hybrid-code-id-token-token": () => runPlan("oidcc-hybrid-certification-test-plan", config,
         { server_metadata: "discovery", client_registration: "static_client" }, browser,
         "oidcc-hybrid-certification-test-plan (code id_token token)", "code id_token token"),
+      // Issue-131: the Form Post plans of the implicit and hybrid flows,
+      // every answer posted by Hodor's page of `form_post`, against the
+      // same clients; like the plans above, each sets the response type of
+      // its tests itself, and runs here once for each type.
+      "formpost-implicit-id-token": () => runPlan("oidcc-formpost-implicit-certification-test-plan", config,
+        { server_metadata: "discovery", client_registration: "static_client" }, browser,
+        "oidcc-formpost-implicit-certification-test-plan (id_token)", "id_token"),
+      "formpost-implicit-id-token-token": () => runPlan("oidcc-formpost-implicit-certification-test-plan", config,
+        { server_metadata: "discovery", client_registration: "static_client" }, browser,
+        "oidcc-formpost-implicit-certification-test-plan (id_token token)", "id_token token"),
+      "formpost-hybrid-code-id-token": () => runPlan("oidcc-formpost-hybrid-certification-test-plan", config,
+        { server_metadata: "discovery", client_registration: "static_client" }, browser,
+        "oidcc-formpost-hybrid-certification-test-plan (code id_token)", "code id_token"),
+      "formpost-hybrid-code-token": () => runPlan("oidcc-formpost-hybrid-certification-test-plan", config,
+        { server_metadata: "discovery", client_registration: "static_client" }, browser,
+        "oidcc-formpost-hybrid-certification-test-plan (code token)", "code token"),
+      "formpost-hybrid-code-id-token-token": () => runPlan("oidcc-formpost-hybrid-certification-test-plan", config,
+        { server_metadata: "discovery", client_registration: "static_client" }, browser,
+        "oidcc-formpost-hybrid-certification-test-plan (code id_token token)", "code id_token token"),
       // Issue-139: the client of this plan has a front-channel logout
       // address; Hodor's signed-out page loads it in a frame of this
       // script's browser, with `iss` and the `sid` of the ID token.

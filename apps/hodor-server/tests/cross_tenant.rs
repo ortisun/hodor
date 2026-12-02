@@ -6733,7 +6733,7 @@ async fn signed_userinfo_answer(
     tenant: &Tenant,
     client: &(String, String),
     algorithm: hodor_oauth::api::IdTokenAlgorithm,
-) -> (String, String) {
+) -> (String, String, String) {
     use hodor_adapters_postgres::{PgApplicationStore, PgClientStore, PgResourceServerStore};
     use hodor_oauth::api::{ApplicationPorts, ApplicationService, ClientId};
     let applications = ApplicationService::new(ApplicationPorts {
@@ -6781,6 +6781,7 @@ async fn signed_userinfo_answer(
         .as_str()
         .expect("an access token")
         .to_owned();
+    let identity = tokens["id_token"].as_str().expect("an ID token").to_owned();
     let response = Client::new()
         .get(format!(
             "{}/t/{}/oauth2/userinfo",
@@ -6792,7 +6793,7 @@ async fn signed_userinfo_answer(
         .expect("response");
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["content-type"], "application/jwt");
-    (response.text().await.expect("body"), access)
+    (response.text().await.expect("body"), access, identity)
 }
 
 async fn key_set(world: &World, tenant: &Tenant) -> jsonwebtoken::jwk::JwkSet {
@@ -6828,7 +6829,7 @@ fn any_key_verifies(
 }
 
 #[tokio::test]
-async fn a_signed_userinfo_answer_of_one_tenant_verifies_with_no_key_of_another() {
+async fn a_signed_userinfo_answer_or_id_token_of_one_tenant_verifies_with_no_key_of_another() {
     use hodor_oauth::api::IdTokenAlgorithm;
     let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
     let (acme, globex) = (&world.acme, &world.globex);
@@ -6840,26 +6841,30 @@ async fn a_signed_userinfo_answer_of_one_tenant_verifies_with_no_key_of_another(
         (IdTokenAlgorithm::EdDsa, jsonwebtoken::Algorithm::EdDSA),
     ] {
         let name = algorithm.as_str();
-        let (answer, access) = signed_userinfo_answer(&world, acme, &client, algorithm).await;
-        let kid = jsonwebtoken::decode_header(&answer)
-            .expect("a header")
-            .kid
-            .expect("kid");
+        let (answer, access, identity) =
+            signed_userinfo_answer(&world, acme, &client, algorithm).await;
         let (in_acme, in_globex) = (key_set(&world, acme).await, key_set(&world, globex).await);
-        // Each tenant has a key of every algorithm, its own.
-        assert!(in_acme.find(&kid).is_some(), "{name}");
-        assert!(
-            in_globex.find(&kid).is_none(),
-            "{name}: Globex names no such key"
-        );
-        assert!(
-            any_key_verifies(&in_acme, &answer, library),
-            "{name}: it checks where it belongs"
-        );
-        assert!(
-            !any_key_verifies(&in_globex, &answer, library),
-            "{name}: no key of Globex verifies it"
-        );
+        // The UserInfo answer and the ID token, both signed with the
+        // client's algorithm by a key of Acme's.
+        for (signed, what) in [(&answer, "UserInfo"), (&identity, "the ID token")] {
+            let header = jsonwebtoken::decode_header(signed).expect("a header");
+            assert_eq!(header.alg, library, "{name}: {what}");
+            let kid = header.kid.expect("kid");
+            // Each tenant has a key of every algorithm, its own.
+            assert!(in_acme.find(&kid).is_some(), "{name}: {what}");
+            assert!(
+                in_globex.find(&kid).is_none(),
+                "{name}: Globex names no key of {what}"
+            );
+            assert!(
+                any_key_verifies(&in_acme, signed, library),
+                "{name}: {what} checks where it belongs"
+            );
+            assert!(
+                !any_key_verifies(&in_globex, signed, library),
+                "{name}: no key of Globex verifies {what}"
+            );
+        }
         // The access token it answered is no token of Globex's.
         assert_eq!(
             userinfo(&world, globex, &access).await,
@@ -8722,4 +8727,262 @@ async fn one_tenants_registration_access_token_is_refused_at_the_others_registra
     assert_eq!(status, StatusCode::OK, "{read}");
     assert_eq!(read["client_name"], "Partner portal");
     assert_eq!(read["registration_access_token"], acme_token.as_str());
+}
+
+/// Every response type of OpenID Connect, the four that return an access
+/// token among them.
+const EVERY_RESPONSE_TYPE: [&str; 8] = [
+    "code",
+    "id_token",
+    "code id_token",
+    "none",
+    "token",
+    "id_token token",
+    "code token",
+    "code id_token token",
+];
+
+/// A confidential client of a new first-party application of `tenant`,
+/// registered for every response type and marked for access tokens through
+/// the browser. Answers its identifier and its secret.
+async fn every_response_type_client(world: &World, tenant: &Tenant) -> (String, String) {
+    use hodor_adapters_postgres::{PgApplicationStore, PgClientStore, PgResourceServerStore};
+    use hodor_oauth::api::{
+        ApplicationPorts, ApplicationService, ApplicationSettings, BrowserAccessTokens,
+        ClientSettings, ClientType, CreateClient, GrantType, ResponseType,
+    };
+    let applications = ApplicationService::new(ApplicationPorts {
+        units_of_work: Arc::new(world.database.app().clone()),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        digest: Arc::new(Sha256Digest),
+        random: Arc::new(OsRandom),
+        clock: Arc::new(SystemClock),
+    });
+    let application = applications
+        .create_application(
+            &tenant.context,
+            ApplicationSettings {
+                name: "Notes".to_owned(),
+                first_party: true,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("application");
+    let mut settings = ClientSettings::new(
+        "Notes web",
+        ClientType::Confidential,
+        vec![GrantType::AuthorizationCode],
+        vec![REDIRECT.to_owned()],
+    );
+    settings.response_types = vec![
+        ResponseType::Code,
+        ResponseType::IdToken,
+        ResponseType::CodeIdToken,
+        ResponseType::None,
+        ResponseType::Token,
+        ResponseType::IdTokenToken,
+        ResponseType::CodeToken,
+        ResponseType::CodeIdTokenToken,
+    ];
+    settings.browser_access_tokens = Some(BrowserAccessTokens::asked(Vec::new()));
+    settings.allowed_scopes = vec!["openid".to_owned()];
+    let (client, secret) = applications
+        .create_client(
+            &tenant.context,
+            CreateClient {
+                application_id: application.id(),
+                client_type: ClientType::Confidential,
+                settings,
+                secret_lifetime: None,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("client");
+    (
+        client.id().to_string(),
+        secret.expect("a secret").expose().to_owned(),
+    )
+}
+
+/// A request of `client` at `slug`'s authorization endpoint for
+/// `response_type`, with a nonce, a state and PKCE, in `mode` when given.
+fn browser_request(slug: &str, client: &str, response_type: &str, mode: Option<&str>) -> String {
+    let challenge = hodor_oauth::api::s256_challenge(VERIFIER, &Sha256Digest);
+    let mut pairs = vec![
+        ("response_type", response_type),
+        ("client_id", client),
+        ("redirect_uri", REDIRECT),
+        ("scope", "openid"),
+        ("state", "s-1"),
+        ("nonce", "n-0S6_WzA2Mj"),
+        ("code_challenge", challenge.as_str()),
+        ("code_challenge_method", "S256"),
+    ];
+    if let Some(mode) = mode {
+        pairs.push(("response_mode", mode));
+    }
+    format!(
+        "/t/{slug}/oauth2/authorize?{}",
+        form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(pairs)
+            .finish()
+    )
+}
+
+/// The hidden fields of the page of `form_post`, by name.
+fn posted(page: &str) -> std::collections::BTreeMap<String, String> {
+    page.lines()
+        .filter_map(|line| line.strip_prefix("<input type=\"hidden\" name=\""))
+        .map(|rest| {
+            let (name, rest) = rest.split_once("\" value=\"").expect("a value");
+            let value = rest.strip_suffix("\">").expect("the end of the field");
+            (name.to_owned(), value.replace("&amp;", "&"))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn an_answer_through_one_tenants_browser_in_any_response_type_or_mode_is_nothing_at_another()
+{
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let acme_client = every_response_type_client(&world, acme).await;
+    let globex_client = every_response_type_client(&world, globex).await;
+    let mut acme_browser = Browser::not_following(&world.server);
+    let (_, body) = acme_browser.sign_in(acme.slug, EMAIL, PASSWORD).await;
+    assert_eq!(body["status"], "completed", "{body}");
+    let mut globex_browser = Browser::not_following(&world.server);
+    let (_, body) = globex_browser.sign_in(globex.slug, EMAIL, PASSWORD).await;
+    assert_eq!(body["status"], "completed", "{body}");
+
+    // Where it belongs, a code, an ID token and an access token in the
+    // fragment, and the same posted by Hodor's page of `form_post`.
+    let (status, location, body) = acme_browser
+        .navigate(
+            Method::GET,
+            &browser_request(acme.slug, &acme_client.0, "code id_token token", None),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::FOUND, "{body}");
+    let answer = fragment_of(&location.expect("a redirect"));
+    let (code, identity, access) = (
+        answer["code"].clone(),
+        answer["id_token"].clone(),
+        answer["access_token"].clone(),
+    );
+    let (status, location, page) = acme_browser
+        .navigate(
+            Method::GET,
+            &browser_request(
+                acme.slug,
+                &acme_client.0,
+                "code id_token token",
+                Some("form_post"),
+            ),
+            None,
+        )
+        .await;
+    assert_eq!((status, location), (StatusCode::OK, None), "{page}");
+    let posted_code = posted(&page)["code"].clone();
+
+    // Acme's client is unknown at Globex's authorization endpoint, in every
+    // response type and every mode: Hodor's own page, nothing sent to the
+    // client's address and nothing posted to it, whatever its mark.
+    for response_type in EVERY_RESPONSE_TYPE {
+        for mode in [None, Some("query"), Some("fragment"), Some("form_post")] {
+            let (status, location, page) = globex_browser
+                .navigate(
+                    Method::GET,
+                    &browser_request(globex.slug, &acme_client.0, response_type, mode),
+                    None,
+                )
+                .await;
+            assert_eq!(
+                (status, location),
+                (StatusCode::BAD_REQUEST, None),
+                "{response_type} {mode:?}"
+            );
+            assert!(
+                page.contains("oauth.authorization_client_unknown"),
+                "{response_type} {mode:?}: {page}"
+            );
+            assert!(
+                !page.contains("<form") && !page.contains(REDIRECT),
+                "{response_type} {mode:?}: {page}"
+            );
+        }
+    }
+
+    // Neither code redeems at Globex: with Acme's client, unknown there;
+    // with Globex's own, not a code of Globex.
+    for code in [&code, &posted_code] {
+        let pairs = [
+            ("grant_type", "authorization_code"),
+            ("code", code.as_str()),
+            ("redirect_uri", REDIRECT),
+            ("code_verifier", VERIFIER),
+        ];
+        let (status, body) = oauth_form(
+            &world,
+            globex,
+            "token",
+            (&acme_client.0, &acme_client.1),
+            &pairs,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+        assert_eq!(body["error"], "invalid_client", "{body}");
+        let (status, body) = oauth_form(
+            &world,
+            globex,
+            "token",
+            (&globex_client.0, &globex_client.1),
+            &pairs,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"], "invalid_grant", "{body}");
+    }
+
+    // The access token reads Acme's UserInfo and is nothing at Globex's;
+    // the ID token names a key of Acme's, which no key of Globex's checks.
+    assert_eq!(userinfo(&world, acme, &access).await, StatusCode::OK);
+    assert_eq!(
+        userinfo(&world, globex, &access).await,
+        StatusCode::UNAUTHORIZED
+    );
+    let kid = jsonwebtoken::decode_header(&identity)
+        .expect("a header")
+        .kid
+        .expect("kid");
+    let in_globex = key_set(&world, globex).await;
+    assert!(in_globex.find(&kid).is_none());
+    assert!(!any_key_verifies(
+        &in_globex,
+        &identity,
+        jsonwebtoken::Algorithm::ES256
+    ));
+
+    // Globex's attempts used nothing up: both codes still redeem at Acme.
+    for code in [&code, &posted_code] {
+        let (status, body) = oauth_form(
+            &world,
+            acme,
+            "token",
+            (&acme_client.0, &acme_client.1),
+            &[
+                ("grant_type", "authorization_code"),
+                ("code", code.as_str()),
+                ("redirect_uri", REDIRECT),
+                ("code_verifier", VERIFIER),
+            ],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
 }
