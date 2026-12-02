@@ -495,6 +495,31 @@ The OpenID conformance suite's Implicit, Hybrid and three Form Post plans, the l
 
 It ends with `The demonstration of Milestone 14 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 13 and before that of Milestone 6, whose second worker removes the delivered messages this one reads. The variables of [the first demonstration](#the-demonstration) tell it where the stack is.
 
+## The demonstration of Milestone 15
+
+[Milestone 15](../product/epics.md#milestone-15-clients-that-register-themselves) lets a client register itself in a tenant that allows it, within the tenant's policy, and manage its registration afterwards; a client's keys may also be at its own address. Its demonstration plays an administrator and four applications against the development stack:
+
+```bash
+python3 deploy/demo/clients_that_register_themselves.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants and their administrators | Two tenants, each with a signing key and a first administrator made with the command-line tool |
+| A tenant that has not turned registration on | Discovery names no registration endpoint, and the endpoint answers `404`, as an address that does not exist |
+| The administrator turns registration on | Through the administration interface, for an application that is not first party, by initial access token or software statement, under the default policy: the code grant alone, a secret or keys, and PKCE for every client that registers itself. Discovery now names the endpoint. An initial access token good for one registration, shown once |
+| An application registers, reads its registration, changes it and removes itself | Registered with the token: a secret and a registration access token, shown once; the administrator sees a registered client that uses PKCE. At its `registration_client_uri`, with its token, it reads its registration back, changes its name, which replaces the token so that the old one is refused with `invalid_token`, and removes itself; the administrator finds it no more. The same initial access token is refused for a second registration with `invalid_token` |
+| A software statement of an issuer the tenant trusts, and one of another | The administrator names a directory with its key. A registration with a statement the directory signed is accepted, and what the statement says takes the place of what the body says; one of an issuer the tenant does not name is refused with `unapproved_software_statement`, and one in the directory's name signed by another key with `invalid_software_statement` |
+| An application whose keys are at its own address | Payroll registers with `private_key_jwt` and a `jwks_uri` on the stack's receiver of webhooks, and gets no secret. An assertion signed with its key is accepted at the introspection endpoint; Payroll publishes a new key in place of the old one there, and its next assertion, signed with the new key, is accepted once Hodor fetches the set again, which it does for a key it does not know at most once a minute; one signed with the retired key is refused |
+| A grant the policy does not allow | A registration that names `client_credentials` is refused with `invalid_client_metadata`, and spends nothing of its token: the same registration without it is accepted |
+| Nothing of one tenant's registrations is anything at another | The first tenant's initial access token is refused at the second tenant's registration endpoint with `invalid_token`; the second tenant's administrator finds no client of the first, and no issuer the first named |
+
+The applications are played by the script: they register redirect addresses nobody listens on, and sign with P-256 keys made in the script, as in [the demonstration of Milestone 13](#the-demonstration-of-milestone-13).
+
+The OpenID conformance suite's Dynamic plan, with `code`, `id_token` and `code id_token`, and its 3rd Party-Init plan, the last part of the milestone's demonstration script, are run by [the conformance job](conformance.md) rather than here: the Dynamic plan with `code` on every pull request, the others with every plan ([expected results](conformance.md#expected-results)).
+
+It ends with `The demonstration of Milestone 15 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 14. The variables of [the first demonstration](#the-demonstration) tell it where the stack is.
+
 ## Stop
 
 Stop the stack and delete its data:
