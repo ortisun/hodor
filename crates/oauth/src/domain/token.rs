@@ -114,6 +114,16 @@ impl TokenError {
         )
     }
 
+    /// The request's DPoP proof is refused (RFC 9449, section 5.2).
+    #[must_use]
+    pub const fn invalid_dpop_proof(reason: &'static str) -> Self {
+        Self::new(
+            "invalid_dpop_proof",
+            "the DPoP proof is not acceptable",
+            reason,
+        )
+    }
+
     /// The grant is not one this endpoint answers.
     #[must_use]
     pub const fn unsupported_grant_type(reason: &'static str) -> Self {
@@ -405,6 +415,9 @@ pub struct TokenRequest {
     /// client proves who it is with: its certificate binds the tokens of a
     /// client that asks for certificate-bound access tokens.
     pub forwarded: Option<ForwardedIdentity>,
+    /// The DPoP proof of the request's `DPoP` header, unchecked: its key
+    /// binds the tokens issued.
+    pub proof: Option<String>,
 }
 
 /// The identifier and the secret of an `Authorization: Basic` header,
@@ -477,6 +490,7 @@ impl TokenRequest {
             client,
             grant,
             forwarded: None,
+            proof: None,
         })
     }
 
@@ -489,7 +503,15 @@ impl TokenRequest {
             client: self.client.with_forwarded(forwarded.clone()),
             grant: self.grant,
             forwarded,
+            proof: self.proof,
         }
+    }
+
+    /// The same request with the DPoP proof of its `DPoP` header.
+    #[must_use]
+    pub fn with_proof(mut self, proof: Option<String>) -> Self {
+        self.proof = proof;
+        self
     }
 }
 

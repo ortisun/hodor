@@ -2,15 +2,17 @@
 //! JSON or signed for the client, as the client chose.
 
 use crate::application::claim_mapper::{ClaimMapping, MappedToken};
+use crate::application::dpop::{DpopProofs, PROOFS_NOT_CHECKED, ProofRequest};
 use crate::application::introspection::AccessTokenRegister;
 use crate::application::ports::{ClientStore, PersonMemberships};
 use crate::application::token::signed_with_active_key;
+use crate::domain::binding::Presented;
 use crate::domain::claim_mapper::{ClaimTarget, add_mapped_claims};
 use crate::domain::client::{ClientId, IdTokenAlgorithm};
 use crate::domain::forwarded::{ForwardedIdentity, presented_thumbprint};
 use crate::domain::openid::{
-    BearerRefusal, PersonClaims, PublishedKey, check_access_token, signed_userinfo_claims,
-    userinfo_claims_with, userinfo_header,
+    BearerRefusal, PersonClaims, PublishedKey, check_presented_access_token,
+    signed_userinfo_claims, userinfo_claims_with, userinfo_header,
 };
 use crate::domain::resource_server::GROUPS_SCOPE;
 use crate::domain::token::{compact, signing_input};
@@ -90,10 +92,23 @@ impl fmt::Debug for UserInfoPorts {
     }
 }
 
+/// A token presented with the `DPoP` scheme: the proof that came with
+/// it, and what the proof must have been made for.
+#[derive(Debug, Clone, Copy)]
+pub struct DpopPresentation<'a> {
+    /// The proof of the `DPoP` header, if one came.
+    pub proof: Option<&'a str>,
+    /// The request's method.
+    pub method: &'a str,
+    /// The address of UserInfo, built from the public address.
+    pub address: &'a str,
+}
+
 /// The use case of UserInfo.
 #[derive(Clone)]
 pub struct UserInfoService {
     ports: UserInfoPorts,
+    dpop: Option<DpopProofs>,
 }
 
 impl fmt::Debug for UserInfoService {
@@ -106,7 +121,15 @@ impl UserInfoService {
     /// Wires the use case to its ports.
     #[must_use]
     pub const fn new(ports: UserInfoPorts) -> Self {
-        Self { ports }
+        Self { ports, dpop: None }
+    }
+
+    /// Checks the DPoP proofs of tokens presented with the `DPoP` scheme
+    /// through `proofs`. Without it, every such token is refused.
+    #[must_use]
+    pub fn with_dpop_proofs(mut self, proofs: DpopProofs) -> Self {
+        self.dpop = Some(proofs);
+        self
     }
 
     /// The answer for the person `token` was issued for: the claims of its
@@ -127,17 +150,69 @@ impl UserInfoService {
         token: Option<&str>,
         forwarded: Option<&ForwardedIdentity>,
     ) -> Result<Result<UserInfoAnswer, BearerRefusal>, DomainError> {
+        self.answer_presented(tenant, issuer, token, None, forwarded)
+            .await
+    }
+
+    /// The same, for a token presented with the `DPoP` scheme when `dpop`
+    /// is given: its proof is checked first, with `ath` the token's hash,
+    /// and the token must be bound to the proof's key.
+    ///
+    /// # Errors
+    ///
+    /// The outer error is a failure of storage, or of the key provider
+    /// asked to sign; the inner one is why the token is refused.
+    pub async fn answer_presented(
+        &self,
+        tenant: &TenantContext,
+        issuer: &str,
+        token: Option<&str>,
+        dpop: Option<DpopPresentation<'_>>,
+        forwarded: Option<&ForwardedIdentity>,
+    ) -> Result<Result<UserInfoAnswer, BearerRefusal>, DomainError> {
         let Some(token) = token else {
             return Ok(Err(BearerRefusal::Missing));
         };
+        let key = match dpop {
+            None => None,
+            Some(presentation) => {
+                let Some(proof) = presentation.proof else {
+                    return Ok(Err(BearerRefusal::InvalidDpopProof(
+                        "the token came as DPoP without a proof",
+                    )));
+                };
+                let Some(proofs) = &self.dpop else {
+                    return Ok(Err(BearerRefusal::InvalidDpopProof(PROOFS_NOT_CHECKED)));
+                };
+                match proofs
+                    .check(
+                        tenant,
+                        proof,
+                        ProofRequest {
+                            method: presentation.method,
+                            address: presentation.address,
+                            access_token: Some(token),
+                        },
+                    )
+                    .await?
+                {
+                    Ok(key) => Some(key),
+                    Err(reason) => return Ok(Err(BearerRefusal::InvalidDpopProof(reason))),
+                }
+            }
+        };
         let keys = published_keys(&self.ports.keys, tenant).await?;
-        let checked = match check_access_token(
+        let certificate = presented_thumbprint(forwarded, self.ports.digest.as_ref());
+        let checked = match check_presented_access_token(
             token,
             issuer,
             &keys,
             self.ports.clock.now(),
             self.ports.verifier.as_ref(),
-            presented_thumbprint(forwarded, self.ports.digest.as_ref()).as_ref(),
+            Presented {
+                certificate: certificate.as_ref(),
+                key: key.as_ref(),
+            },
         ) {
             Ok(checked) => checked,
             Err(refusal) => return Ok(Err(refusal)),

@@ -5,6 +5,7 @@
 use crate::application::authorization::AuthorizationCodeService;
 use crate::application::claim_mapper::{ClaimMapping, MappedToken};
 use crate::application::client_keys::{ClientKeySets, keys_of};
+use crate::application::dpop::{DpopProofs, PROOFS_NOT_CHECKED, ProofRequest};
 use crate::application::pairwise::{PairwiseSubjects, session_for, subject_for};
 use crate::application::ports::{
     AccessTokenRecordStore, ApplicationStore, CertificateCheck, ClientAssertionStore, ClientStore,
@@ -12,13 +13,14 @@ use crate::application::ports::{
 };
 use crate::domain::authorization::{AuthorizationRequest, Grant, SignedInPerson, still_answerable};
 use crate::domain::authorization::{CodePresentation, GrantStatus};
-use crate::domain::binding::{CONFIRMATION_CLAIM, CertificateThumbprint};
+use crate::domain::binding::{Binding, CONFIRMATION_CLAIM, CertificateThumbprint, Presented};
 use crate::domain::browser_access::{browser_access_token_lifetime, browser_access_token_scopes};
 use crate::domain::claim_mapper::{ClaimTarget, add_mapped_claims};
 use crate::domain::claims_parameter::add_asked_claims;
 use crate::domain::client::{
     AuthenticationMethod, Client, ClientId, ClientType, GrantType, TokenPolicy,
 };
+use crate::domain::dpop::KeyThumbprint;
 use crate::domain::event::OauthEvent;
 use crate::domain::forwarded::presented_thumbprint;
 use crate::domain::introspection::AccessTokenRecord;
@@ -202,6 +204,7 @@ pub struct TokenService {
     pub(crate) trust_domains: Option<TrustDomainService>,
     pub(crate) certificates: Option<Arc<dyn CertificateCheck>>,
     client_keys: Option<ClientKeySets>,
+    pub(crate) dpop: Option<DpopProofs>,
 }
 
 impl fmt::Debug for TokenService {
@@ -244,6 +247,7 @@ impl TokenService {
             trust_domains: None,
             client_keys: None,
             certificates: None,
+            dpop: None,
         }
     }
 
@@ -284,6 +288,45 @@ impl TokenService {
     pub fn with_pairwise_subjects(mut self, pairwise: PairwiseSubjects) -> Self {
         self.pairwise = Some(pairwise);
         self
+    }
+
+    /// Checks the DPoP proofs of token and pushed requests through
+    /// `proofs`, binding what they give to the proof's key. Without it,
+    /// every request with a proof is refused with `invalid_dpop_proof`.
+    #[must_use]
+    pub fn with_dpop_proofs(mut self, proofs: DpopProofs) -> Self {
+        self.dpop = Some(proofs);
+        self
+    }
+
+    /// The key a request's DPoP proof, made for `address` with `POST`,
+    /// proves, once the proof passed and was remembered; `None` without a
+    /// proof.
+    pub(crate) async fn proved_key(
+        &self,
+        tenant: &TenantContext,
+        proof: Option<&str>,
+        address: &str,
+    ) -> Result<Result<Option<KeyThumbprint>, TokenError>, DomainError> {
+        let Some(proof) = proof else {
+            return Ok(Ok(None));
+        };
+        let Some(proofs) = &self.dpop else {
+            return Ok(Err(TokenError::invalid_dpop_proof(PROOFS_NOT_CHECKED)));
+        };
+        Ok(proofs
+            .check(
+                tenant,
+                proof,
+                ProofRequest {
+                    method: "POST",
+                    address,
+                    access_token: None,
+                },
+            )
+            .await?
+            .map(Some)
+            .map_err(TokenError::invalid_dpop_proof))
     }
 
     /// The same, with another retry window for refresh tokens.
@@ -327,7 +370,7 @@ impl TokenService {
         // must be one, before anything is redeemed or used.
         let presented =
             presented_thumbprint(request.forwarded.as_ref(), self.ports.digest.as_ref());
-        let bound = if client.snapshot().settings.certificate_bound_access_tokens {
+        let certificate = if client.snapshot().settings.certificate_bound_access_tokens {
             let Some(presented) = presented else {
                 return Ok(Err(TokenError::invalid_request(
                     "the client's tokens are bound to its certificate, and the request came \
@@ -338,6 +381,21 @@ impl TokenService {
         } else {
             None
         };
+        // The key of the request's proof, which binds whatever it is given,
+        // and which a client that asks for DPoP-bound tokens must send.
+        let key = match self
+            .proved_key(tenant, request.proof.as_deref(), issuer.token_endpoint)
+            .await?
+        {
+            Ok(key) => key,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        if key.is_none() && client.snapshot().settings.dpop_bound_access_tokens {
+            return Ok(Err(TokenError::invalid_request(
+                "the client's tokens are bound to a key, and the request came with no proof",
+            )));
+        }
+        let bound = Binding { certificate, key };
         match request.grant {
             GrantRequest::AuthorizationCode {
                 code,
@@ -591,14 +649,15 @@ impl TokenService {
     }
 
     /// Signs an access token about `subject` for `client`, bound to the
-    /// certificate of `bound` if any, with the claims its mappers add.
+    /// certificate and the key of `bound` if any, with the claims its
+    /// mappers add.
     async fn sign(
         &self,
         tenant: &TenantContext,
         issuer: Issuer<'_>,
         client: &Client,
         subject: &TokenSubject,
-        bound: Option<CertificateThumbprint>,
+        bound: Binding,
         mapped: &Map<String, Value>,
     ) -> Result<Result<SignedAccessToken, TokenError>, DomainError> {
         let lifetime = client.snapshot().settings.token_policy.access_token;
@@ -607,7 +666,8 @@ impl TokenService {
     }
 
     /// Signs an access token about `subject` for `client`, living
-    /// `lifetime`, bound to the certificate of `bound` if any, with the
+    /// `lifetime`, bound to the certificate and the key of `bound` if any,
+    /// with the
     /// claims its mappers add after Hodor's own.
     #[allow(
         clippy::too_many_arguments,
@@ -620,7 +680,7 @@ impl TokenService {
         client: &Client,
         subject: &TokenSubject,
         lifetime: time::Duration,
-        bound: Option<CertificateThumbprint>,
+        bound: Binding,
         mapped: &Map<String, Value>,
     ) -> Result<Result<SignedAccessToken, TokenError>, DomainError> {
         if lifetime > TokenPolicy::LONGEST_SIGNED_LIFETIME {
@@ -638,8 +698,10 @@ impl TokenService {
             now,
             self.ports.random.as_ref(),
         );
-        if let (Some(bound), Some(object)) = (bound, claims.claims.as_object_mut()) {
-            object.insert(CONFIRMATION_CLAIM.to_owned(), bound.confirmation());
+        if let (Some(confirmation), Some(object)) =
+            (bound.confirmation(), claims.claims.as_object_mut())
+        {
+            object.insert(CONFIRMATION_CLAIM.to_owned(), confirmation);
         }
         add_mapped_claims(&mut claims.claims, mapped);
         let algorithm = KeyAlgorithm::DEFAULT_SIGNING;
@@ -836,7 +898,7 @@ impl TokenService {
                 &client,
                 &subject,
                 lifetime,
-                None,
+                Binding::NONE,
                 &mapped,
             )
             .await?
@@ -1029,7 +1091,7 @@ impl TokenService {
         code: &str,
         redirect_uri: &str,
         verifier: Option<&str>,
-        bound: Option<CertificateThumbprint>,
+        bound: Binding,
         correlation_id: CorrelationId,
     ) -> Result<Result<IssuedTokens, TokenError>, DomainError> {
         let settings = &client.snapshot().settings;
@@ -1052,6 +1114,7 @@ impl TokenService {
                     client_id: client.id(),
                     redirect_uri: Some(redirect_uri),
                     verifier,
+                    key: bound.key.as_ref(),
                 },
                 anonymous,
             )
@@ -1152,8 +1215,9 @@ impl TokenService {
                 self.ports.digest.as_ref(),
             );
             // A public client's refresh tokens are bound to its certificate
-            // too (RFC 8705, section 4); a confidential client's are bound
-            // to its authentication already.
+            // and its key too (RFC 8705, section 4, and RFC 9449, section
+            // 5); a confidential client's are bound to its authentication
+            // already.
             let family = if client.client_type() == ClientType::Public {
                 family.bound_to(bound)
             } else {
@@ -1201,7 +1265,7 @@ impl TokenService {
 
         Ok(Ok(IssuedTokens {
             access_token: Secret::from(signed.token),
-            token_type: "Bearer",
+            token_type: bound.token_type(),
             expires_in: signed.lifetime.whole_seconds(),
             scope: redeemed.scopes.join(" "),
             refresh_token: family.map(|(_, first)| first.into_secret()),
@@ -1248,7 +1312,7 @@ impl TokenService {
         client: ClientId,
         scope: Option<&str>,
         resource: Option<&str>,
-        presented: Option<&CertificateThumbprint>,
+        presented: Presented<'_>,
         caller: Caller,
     ) -> Result<Result<(RefreshFamily, RefreshDecision), TokenError>, DomainError> {
         let mut uow = self.ports.units_of_work.begin(tenant).await?;
@@ -1259,10 +1323,15 @@ impl TokenService {
             )));
         };
         // Before anything else, so that whoever holds the token without the
-        // certificate can neither use the family nor end it.
-        if !family.accepts_certificate(presented) {
+        // certificate or the key can neither use the family nor end it.
+        if !family.accepts_certificate(presented.certificate) {
             return Ok(Err(TokenError::invalid_grant(
                 "the refresh token is bound to a certificate the request did not come with",
+            )));
+        }
+        if !family.accepts_key(presented.key) {
+            return Ok(Err(TokenError::invalid_grant(
+                "the refresh token is bound to a key the request proved nothing of",
             )));
         }
         let now = self.ports.clock.now();
@@ -1368,7 +1437,7 @@ impl TokenService {
         scope: Option<&str>,
         resource: Option<&str>,
         certificate: Option<CertificateThumbprint>,
-        bound: Option<CertificateThumbprint>,
+        bound: Binding,
         correlation_id: CorrelationId,
     ) -> Result<Result<IssuedTokens, TokenError>, DomainError> {
         if !client
@@ -1399,7 +1468,10 @@ impl TokenService {
                     client.id(),
                     scope,
                     resource,
-                    certificate.as_ref(),
+                    Presented {
+                        certificate: certificate.as_ref(),
+                        key: bound.key.as_ref(),
+                    },
                     anonymous,
                 )
                 .await?
@@ -1542,7 +1614,7 @@ impl TokenService {
             uow.commit().await?;
             return Ok(Ok(IssuedTokens {
                 access_token: Secret::from(signed.token),
-                token_type: "Bearer",
+                token_type: bound.token_type(),
                 expires_in: signed.lifetime.whole_seconds(),
                 scope: subject.scopes.join(" "),
                 refresh_token: Some(next.into_secret()),
@@ -1568,7 +1640,7 @@ impl TokenService {
         client: &Client,
         scope: Option<&str>,
         resource: Option<&str>,
-        bound: Option<CertificateThumbprint>,
+        bound: Binding,
         correlation_id: CorrelationId,
     ) -> Result<Result<IssuedTokens, TokenError>, DomainError> {
         let settings = &client.snapshot().settings;
@@ -1708,7 +1780,7 @@ impl TokenService {
         uow.commit().await?;
         Ok(Ok(IssuedTokens {
             access_token: Secret::from(signed.token),
-            token_type: "Bearer",
+            token_type: bound.token_type(),
             expires_in: signed.lifetime.whole_seconds(),
             scope: subject.scopes.join(" "),
             refresh_token: None,

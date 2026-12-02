@@ -322,6 +322,9 @@ pub struct PushedRequest {
     pub client: PresentedClient,
     /// The authorization request it pushes.
     pub parameters: AuthorizationParameters,
+    /// The DPoP proof of the request's `DPoP` header, unchecked: its key
+    /// binds the code the request gives.
+    pub proof: Option<String>,
 }
 
 impl PushedRequest {
@@ -357,7 +360,11 @@ impl PushedRequest {
                 .into_iter()
                 .filter(|(name, _)| !AUTHENTICATION_PARAMETERS.contains(&name.as_str())),
         );
-        Ok(Self { client, parameters })
+        Ok(Self {
+            client,
+            parameters,
+            proof: None,
+        })
     }
 }
 

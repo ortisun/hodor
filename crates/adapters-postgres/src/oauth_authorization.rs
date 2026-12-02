@@ -8,7 +8,8 @@ use hodor_kernel::{DomainError, OrganizationId, Timestamp, UnitOfWork, UserId};
 use hodor_oauth::api::{
     AuthorizationCode, AuthorizationCodeStore, AuthorizationRequest, AuthorizationRequestStore,
     ClientId, CodeHash, ConsentAnswer, ConsentWait, Grant, GrantClaims, GrantId, GrantStatus,
-    GrantStore, PendingAuthorization, PendingAuthorizationId, PushedAuthorization, ReferenceHash,
+    GrantStore, KeyThumbprint, PendingAuthorization, PendingAuthorizationId, PushedAuthorization,
+    ReferenceHash,
 };
 use hodor_session::api::SessionId;
 use sqlx::Row as _;
@@ -440,6 +441,15 @@ fn code_from(row: &PgRow) -> Result<AuthorizationCode, DomainError> {
         scopes: row.try_get("scopes").map_err(get)?,
         audiences: row.try_get("audiences").map_err(get)?,
         code_challenge: row.try_get("code_challenge").map_err(get)?,
+        dpop_key: row
+            .try_get::<Option<Vec<u8>>, _>("dpop_key_thumbprint")
+            .map_err(get)?
+            .map(|bytes| {
+                <[u8; 32]>::try_from(bytes)
+                    .map(KeyThumbprint::from_bytes)
+                    .map_err(|_| corrupted("a key thumbprint is not 32 bytes"))
+            })
+            .transpose()?,
         nonce: row.try_get("nonce").map_err(get)?,
         session_id: SessionId::from_uuid(session),
         user_id: UserId::from_uuid(row.try_get("user_id").map_err(get)?),
@@ -464,8 +474,9 @@ impl AuthorizationCodeStore for PgAuthorizationCodeStore {
             "INSERT INTO oauth.authorization_code
                  (tenant_id, code_hash, grant_id, client_id, redirect_uri, scopes, audiences,
                   code_challenge, nonce, session_id, user_id, signed_in_at, methods, issued_at,
-                  expires_at, redeemed_at, acr)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+                  expires_at, redeemed_at, acr, dpop_key_thumbprint)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+                     $18)",
         )
         .bind(tenant.as_uuid())
         .bind(code.hash.as_bytes().as_slice())
@@ -484,6 +495,11 @@ impl AuthorizationCodeStore for PgAuthorizationCodeStore {
         .bind(code.expires_at)
         .bind(code.redeemed_at)
         .bind(code.acr.as_deref())
+        .bind(
+            code.dpop_key
+                .as_ref()
+                .map(|thumbprint| thumbprint.as_bytes().as_slice()),
+        )
         .execute(connection(uow)?)
         .await
         .map_err(|e| refused(e, CODE_GRANT_CONSTRAINT, grant_not_found))?;
@@ -499,7 +515,7 @@ impl AuthorizationCodeStore for PgAuthorizationCodeStore {
         sqlx::query(
             "SELECT code_hash, grant_id, client_id, redirect_uri, scopes, audiences,
                     code_challenge, nonce, session_id, user_id, signed_in_at, methods,
-                    issued_at, expires_at, redeemed_at, acr
+                    issued_at, expires_at, redeemed_at, acr, dpop_key_thumbprint
              FROM oauth.authorization_code
              WHERE tenant_id = $1 AND code_hash = $2",
         )

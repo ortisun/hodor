@@ -14248,6 +14248,7 @@
           "spiffe_id",
           "linkerd_identity",
           "tls_client_certificate_bound_access_tokens",
+          "dpop_bound_access_tokens",
           "application_type",
           "client_uri",
           "logo_uri",
@@ -14565,6 +14566,10 @@
           "tls_client_certificate_bound_access_tokens": {
             "type": "boolean",
             "description": "Whether every access token of the client is bound to the certificate the proxy in front of Hodor forwards with its request (`cnf` with `x5t#S256`, RFC 8705), and for a public client its refresh tokens too. `false` unless set; never with `linkerd_identity`."
+          },
+          "dpop_bound_access_tokens": {
+            "type": "boolean",
+            "description": "Whether every token request of the client must come with a DPoP proof (RFC 9449), so that its access tokens are always bound to the proof's key (`cnf` with `jkt`). `false` unless set; never with `browser_access_tokens`."
           },
           "application_type": {
             "type": [
@@ -14886,6 +14891,10 @@
             "type": "boolean",
             "description": "`true` asks for every access token of the client, and for a public client its refresh tokens, to be bound to the certificate the proxy in front of Hodor forwards with its request; the client is then refused a token when its request comes with none. `false` unless given. Refused with `linkerd_identity`: `oauth.client_certificate_bound_access_tokens_invalid`."
           },
+          "dpop_bound_access_tokens": {
+            "type": "boolean",
+            "description": "`true` requires a DPoP proof (RFC 9449) with every token request of the client, which is refused with `invalid_request` without one, so that its access tokens are always bound to the proof's key. `false` unless given. Refused with `browser_access_tokens`: `oauth.client_browser_access_tokens_invalid`."
+          },
           "browser_access_tokens": {
             "$ref": "#/components/schemas/BrowserAccessTokensInput"
           }
@@ -15123,6 +15132,10 @@
           "tls_client_certificate_bound_access_tokens": {
             "type": "boolean",
             "description": "Whether every access token of the client, and for a public client its refresh tokens, is bound to the certificate its request comes with. Refused with `linkerd_identity`: `oauth.client_certificate_bound_access_tokens_invalid`."
+          },
+          "dpop_bound_access_tokens": {
+            "type": "boolean",
+            "description": "Whether every token request of the client must come with a DPoP proof (RFC 9449). Refused with `browser_access_tokens`: `oauth.client_browser_access_tokens_invalid`."
           },
           "browser_access_tokens": {
             "oneOf": [
@@ -18569,7 +18582,7 @@
       "BrowserAccessTokensInput": {
         "type": "object",
         "additionalProperties": false,
-        "description": "The mark for access tokens through the browser, as an administrator gives it. Only for a client with `authorization_code` and without `tls_client_certificate_bound_access_tokens`; otherwise `oauth.client_browser_access_tokens_invalid`.",
+        "description": "The mark for access tokens through the browser, as an administrator gives it. Only for a client with `authorization_code` and without `tls_client_certificate_bound_access_tokens` or `dpop_bound_access_tokens`; otherwise `oauth.client_browser_access_tokens_invalid`.",
         "properties": {
           "scopes": {
             "type": "array",

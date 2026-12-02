@@ -37,6 +37,7 @@ pub mod api {
     pub use crate::application::consent::{
         AskedScope, ConsentPorts, ConsentQuestion, ConsentService, ListedConsent, SelfDescription,
     };
+    pub use crate::application::dpop::{DpopProofPorts, DpopProofs, ProofRequest};
     pub use crate::application::frontchannel::{
         FrontChannelLogoutPorts, FrontChannelLogoutService, FrontChannelLogoutStore,
     };
@@ -46,9 +47,9 @@ pub mod api {
     pub use crate::application::ports::{
         AccessTokenRecordStore, ApplicationStore, AuthorizationCodeStore,
         AuthorizationRequestStore, CertificateCheck, ClaimMapperStore, ClientAssertionStore,
-        ClientRegistrationStore, ClientStore, ConsentStore, GrantStore, InitialAccessTokenStore,
-        PairwiseSecretStore, PersonClaimSources, PersonMemberships, PersonStanding,
-        RefreshTokenStore, ResourceServerStore,
+        ClientRegistrationStore, ClientStore, ConsentStore, DpopProofStore, GrantStore,
+        InitialAccessTokenStore, PairwiseSecretStore, PersonClaimSources, PersonMemberships,
+        PersonStanding, RefreshTokenStore, ResourceServerStore,
     };
     pub use crate::application::registration::{
         Admission, AllowedBy, ClientRegistrationPorts, ClientRegistrationService,
@@ -65,7 +66,9 @@ pub mod api {
     pub use crate::application::token::{
         BrowserAccessToken, IssuedTokens, Issuer, TokenPorts, TokenService,
     };
-    pub use crate::application::userinfo::{UserInfoAnswer, UserInfoPorts, UserInfoService};
+    pub use crate::application::userinfo::{
+        DpopPresentation, UserInfoAnswer, UserInfoPorts, UserInfoService,
+    };
     pub use crate::domain::application::{
         Application, ApplicationId, ApplicationSettings, ApplicationSnapshot, MAX_APPLICATIONS,
         Status,
@@ -84,8 +87,8 @@ pub mod api {
         SESSION_REVOKED, check_backchannel_logout_uri, logout_token_claims, logout_token_header,
     };
     pub use crate::domain::binding::{
-        CERTIFICATE_THUMBPRINT_MEMBER, CONFIRMATION_CLAIM, CertificateThumbprint,
-        check_confirmation,
+        Binding, CERTIFICATE_THUMBPRINT_MEMBER, CONFIRMATION_CLAIM, CertificateThumbprint,
+        Presented, check_binding, check_confirmation,
     };
     pub use crate::domain::browser_access::{
         BrowserAccessTokens, LONGEST_BROWSER_ACCESS_TOKEN_LIFETIME, OPENID_CONNECT_SCOPES,
@@ -115,6 +118,11 @@ pub mod api {
         Consent, ConsentAction, ConsentActor, ConsentAnswer, ConsentHistoryEntry, ConsentWait,
         DEFAULT_CONSENT_LIFETIME, LONGEST_CONSENT_LIFETIME, SHORTEST_CONSENT_LIFETIME,
         consented_scopes, must_ask,
+    };
+    pub use crate::domain::dpop::{
+        CheckedProof, DPOP_HEADER, KEY_THUMBPRINT_MEMBER, KeyThumbprint, MAX_PROOF_BYTES,
+        MAX_PROOF_ID_LENGTH, PROOF_ALGORITHMS, PROOF_WINDOW, ProofExpectation, check_proof,
+        proof_access_token_hash,
     };
     pub use crate::domain::event::OauthEvent;
     pub use crate::domain::exchange::{
@@ -156,9 +164,9 @@ pub mod api {
         BearerRefusal, CheckedAccessToken, IMPLICIT_GRANT, IdTokenHashes, IdTokenNames,
         OPENID_SCOPE, PERSON_CLAIMS, PersonClaims, PublishedKey, ReadAccessToken, SignInFacts,
         UI_LOCALES, access_token_hash, asks_for_openid, authentication_methods, check_access_token,
-        claims_of_scopes, discovery_document, id_token_claims, id_token_claims_for,
-        is_multi_factor, left_half_hash, person_claim, read_access_token, scope_of_claim,
-        userinfo_claims, userinfo_claims_with,
+        check_presented_access_token, claims_of_scopes, discovery_document, id_token_claims,
+        id_token_claims_for, is_multi_factor, left_half_hash, person_claim, read_access_token,
+        scope_of_claim, userinfo_claims, userinfo_claims_with,
     };
     pub use crate::domain::openid::{
         prompt_values_supported, with_registration, with_registration_endpoint,

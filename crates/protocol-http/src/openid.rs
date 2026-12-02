@@ -5,7 +5,7 @@
 //! These handlers translate between HTTP and the OAuth context; the rules
 //! are the context's.
 
-use crate::bearer::{bearer, not_cached, refused};
+use crate::bearer::{Scheme, dpop_proof, not_cached, presented, refused, refused_dpop};
 use crate::forwarded_identity::IdentityHeader;
 use crate::tenant::TenantSlug;
 use axum::body::Bytes;
@@ -17,9 +17,9 @@ use axum::routing::get;
 use axum::{Extension, Json, Router};
 use hodor_kernel::TenantContext;
 use hodor_oauth::api::{
-    BearerRefusal, ClientRegistrationService, ForwardedIdentity, OPENID_SCOPE, UserInfoAnswer,
-    UserInfoService, advertise_certificate_bound_tokens, advertise_forwarded_methods,
-    discovery_document, with_registration, with_registration_endpoint,
+    BearerRefusal, ClientRegistrationService, DpopPresentation, ForwardedIdentity, OPENID_SCOPE,
+    UserInfoAnswer, UserInfoService, advertise_certificate_bound_tokens,
+    advertise_forwarded_methods, discovery_document, with_registration, with_registration_endpoint,
 };
 use hodor_tenant::api::{RegistrationPolicy, TenantService};
 
@@ -192,12 +192,29 @@ async fn userinfo(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let Ok(in_header) = bearer(&headers) else {
+    let Ok(in_header) = presented(&headers) else {
         return refused(
             BearerRefusal::InvalidToken("the Authorization header is not a bearer token"),
             OPENID_SCOPE,
             "UserInfo",
         );
+    };
+    // A token presented as DPoP is answered with a DPoP challenge, and its
+    // proof is checked with the address of UserInfo and the request's
+    // method.
+    let dpop = matches!(in_header, Some((Scheme::Dpop, _)));
+    let in_header = in_header.map(|(_, token)| token);
+    let refuse = |refusal| {
+        if dpop {
+            refused_dpop(refusal, OPENID_SCOPE, "UserInfo")
+        } else {
+            refused(refusal, OPENID_SCOPE, "UserInfo")
+        }
+    };
+    let Ok(proof) = dpop_proof(&headers) else {
+        return refuse(BearerRefusal::InvalidDpopProof(
+            "the DPoP header is repeated, too large or not text",
+        ));
     };
     let forwarded = forwarded.map(|Extension(found)| found);
     let in_form = match form_token(&method, &headers, &body) {
@@ -213,14 +230,16 @@ async fn userinfo(
         (Some(token), None) | (None, Some(token)) => Some(token),
         (None, None) => None,
     };
+    let issuer = issuer(&state.public_url, &slug);
+    let address = format!("{issuer}/oauth2/userinfo");
+    let presentation = dpop.then_some(DpopPresentation {
+        proof,
+        method: method.as_str(),
+        address: &address,
+    });
     match state
         .userinfo
-        .answer(
-            &tenant,
-            &issuer(&state.public_url, &slug),
-            token,
-            forwarded.as_ref(),
-        )
+        .answer_presented(&tenant, &issuer, token, presentation, forwarded.as_ref())
         .await
     {
         Ok(Ok(UserInfoAnswer::Json(claims))) => not_cached(Json(claims).into_response()),
@@ -235,7 +254,7 @@ async fn userinfo(
             )
                 .into_response(),
         ),
-        Ok(Err(refusal)) => refused(refusal, OPENID_SCOPE, "UserInfo"),
+        Ok(Err(refusal)) => refuse(refusal),
         Err(error) => {
             tracing::error!(%error, "UserInfo could not answer");
             not_cached(StatusCode::INTERNAL_SERVER_ERROR.into_response())

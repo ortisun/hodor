@@ -1105,4 +1105,64 @@ async fn a_client_is_marked_for_access_tokens_through_the_browser() {
         text(&refresh.stderr).contains("oauth.client_browser_access_tokens_invalid"),
         "{refresh:?}"
     );
+    // Nor is a client that requires DPoP proofs marked: the browser brings
+    // no proof.
+    let key_bound = client(&["--browser-access-tokens", "--dpop-bound-tokens"]);
+    assert!(!key_bound.status.success());
+    assert!(
+        text(&key_bound.stderr).contains("oauth.client_browser_access_tokens_invalid"),
+        "{key_bound:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_client_may_require_dpop_proofs() {
+    let database = TestDatabase::start().await;
+    let created = run(
+        &database,
+        &["tenant", "create", "--slug", "acme", "--name", "Acme"],
+    );
+    assert!(created.status.success(), "{created:?}");
+    let added = run(
+        &database,
+        &[
+            "application",
+            "add",
+            "--tenant",
+            "acme",
+            "--name",
+            "Billing",
+            "--first-party",
+        ],
+    );
+    let application = value(&added, "application");
+    let bound = run(
+        &database,
+        &[
+            "client",
+            "add",
+            "--tenant",
+            "acme",
+            "--application",
+            &application,
+            "--name",
+            "Billing on the phone",
+            "--type",
+            "public",
+            "--grant",
+            "authorization_code",
+            "--redirect-uri",
+            "com.example.billing:/callback",
+            "--dpop-bound-tokens",
+        ],
+    );
+    assert!(bound.status.success(), "{bound:?}");
+    let id = value(&bound, "client");
+    let required: bool =
+        sqlx::query_scalar("SELECT dpop_bound_access_tokens FROM oauth.client WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(database.owner())
+            .await
+            .expect("client");
+    assert!(required);
 }

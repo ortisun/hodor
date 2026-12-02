@@ -205,6 +205,11 @@ pub(crate) enum ClientCommand {
         /// `tls_client_certificate_bound_access_tokens` of RFC 8705.
         #[arg(long)]
         bound_tokens: bool,
+        /// Require a DPoP proof with every token request of the client, so
+        /// that its access tokens are always bound to the proof's key:
+        /// `dpop_bound_access_tokens` of RFC 9449.
+        #[arg(long)]
+        dpop_bound_tokens: bool,
         /// Mark it for access tokens through the browser, which the
         /// response types that return one need; recorded as set by Hodor
         /// and shown on the tenant's security posture.
@@ -553,6 +558,7 @@ pub(crate) async fn run_client(
             spiffe_id,
             linkerd_identity,
             bound_tokens,
+            dpop_bound_tokens,
             browser_access_tokens,
             browser_access_token_scopes,
         } => {
@@ -623,6 +629,7 @@ pub(crate) async fn run_client(
                 .map(LinkerdIdentity::parse)
                 .transpose()?;
             settings.certificate_bound_access_tokens = bound_tokens;
+            settings.dpop_bound_access_tokens = dpop_bound_tokens;
             settings.browser_access_tokens = browser_access_tokens
                 .then(|| BrowserAccessTokens::asked(browser_access_token_scopes));
             if let Some(principal) = principal {

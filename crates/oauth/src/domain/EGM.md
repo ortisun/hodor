@@ -39,7 +39,21 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `cnf` claim), `CONFIRMATION_CLAIM`, `CERTIFICATE_THUMBPRINT_MEMBER`, and
   `check_confirmation(cnf, presented)`: a token bound to nothing passes, a
   bound one only with the same thumbprint, and a `cnf` that does not read
-  never passes.
+  never passes. `Binding { certificate, key }` is what an issued token is
+  bound to (`NONE`, `to_certificate`, `confirmation` with `x5t#S256`, `jkt`
+  or both, `token_type`, `DPoP` for a key); `Presented { certificate, key }`
+  is what a request showed, and `check_binding(cnf, presented)` asks every
+  member to be shown and refuses a proof for a token bound to no key;
+  `check_confirmation` is it without a proof, so it refuses `jkt`.
+- `dpop.rs`: DPoP (RFC 9449). `KeyThumbprint` (RFC 7638 `of_key` through a
+  `Digest`, `from_jkt`, `as_jkt`, serialized as `jkt`), `check_proof(proof,
+  ProofExpectation { method, address, access_token, now }, digest,
+  verifier)`: shape, `typ`, `alg` in `PROOF_ALGORITHMS`, a `jwk` read as
+  `ClientKey::published` reads a client's key, the signature, then `htm`,
+  `htu` without query and fragment, `iat` within `PROOF_WINDOW`, `jti` of 1
+  to `MAX_PROOF_ID_LENGTH` characters and `ath`
+  (`proof_access_token_hash`); answers a `CheckedProof` with the key, the
+  `jti` and `remember_until`.
 - `forwarded.rs`: `LinkerdIdentity` (`parse`, `as_str`, `trust_domain`,
   what follows the control plane's namespace;
   `oauth.client_linkerd_identity_invalid` otherwise); `WorkloadIdentity`

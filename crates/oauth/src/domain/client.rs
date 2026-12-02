@@ -774,6 +774,10 @@ pub struct ClientSettings {
     /// bound to the certificate its requests come with: its
     /// `tls_client_certificate_bound_access_tokens` of RFC 8705.
     pub certificate_bound_access_tokens: bool,
+    /// Whether every token request of the client must carry a DPoP proof,
+    /// binding its tokens to the proof's key: its
+    /// `dpop_bound_access_tokens` of RFC 9449.
+    pub dpop_bound_access_tokens: bool,
     /// What kind of application it is, its `application_type`, or `None`,
     /// as for every client an administrator makes.
     pub application_type: Option<ApplicationType>,
@@ -1030,6 +1034,7 @@ impl ClientSettings {
             spiffe_id: None,
             linkerd_identity: None,
             certificate_bound_access_tokens: false,
+            dpop_bound_access_tokens: false,
             application_type: None,
             client_uri: None,
             logo_uri: None,
@@ -1162,6 +1167,11 @@ impl ClientSettings {
             Some(_) if self.certificate_bound_access_tokens => {
                 return Err(mark_invalid(
                     "a client whose access tokens are bound to its certificate is never marked",
+                ));
+            }
+            Some(_) if self.dpop_bound_access_tokens => {
+                return Err(mark_invalid(
+                    "a client whose access tokens are bound to a key is never marked",
                 ));
             }
             Some(mark) => Some(mark.checked()?),
@@ -1355,6 +1365,7 @@ impl ClientSettings {
             spiffe_id: self.spiffe_id,
             linkerd_identity: self.linkerd_identity,
             certificate_bound_access_tokens: self.certificate_bound_access_tokens,
+            dpop_bound_access_tokens: self.dpop_bound_access_tokens,
             application_type: self.application_type,
             client_uri: self.client_uri,
             logo_uri: self.logo_uri,
@@ -2706,6 +2717,17 @@ mod tests {
             certificate_bound_access_tokens: true,
             ..web()
         };
+        let key_bound = ClientSettings {
+            browser_access_tokens: marked(&[]),
+            dpop_bound_access_tokens: true,
+            ..web()
+        };
+        assert_eq!(
+            create(ClientType::Confidential, key_bound)
+                .expect_err("a key-bound client is never marked")
+                .code(),
+            "oauth.client_browser_access_tokens_invalid"
+        );
         let refresh = ClientSettings {
             browser_access_tokens: marked(&["offline_access"]),
             ..web()

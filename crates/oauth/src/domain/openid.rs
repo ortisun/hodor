@@ -5,7 +5,9 @@
 //! Specified in `docs/architecture/contexts/oauth.md`, "OpenID Provider".
 
 use crate::domain::authorization::AuthorizationCode;
-use crate::domain::binding::{CONFIRMATION_CLAIM, CertificateThumbprint, check_confirmation};
+use crate::domain::binding::{
+    CONFIRMATION_CLAIM, CertificateThumbprint, Presented, check_binding, check_confirmation,
+};
 use crate::domain::claim_mapper::PersonAttributes;
 use crate::domain::client::{ClientId, IdTokenAlgorithm, RequestObjectAlgorithm};
 use crate::domain::resource_server::GROUPS_SCOPE;
@@ -326,6 +328,9 @@ pub enum BearerRefusal {
     InvalidToken(&'static str),
     /// The token is good but lacks the `openid` scope.
     InsufficientScope,
+    /// The token came with the `DPoP` scheme, and its proof is missing or
+    /// refused (RFC 9449, section 7.1); the reason is for the logs.
+    InvalidDpopProof(&'static str),
 }
 
 /// An access token whose every check passed.
@@ -527,9 +532,38 @@ pub fn check_access_token(
     verifier: &dyn SignatureVerifier,
     presented: Option<&CertificateThumbprint>,
 ) -> Result<CheckedAccessToken, BearerRefusal> {
+    check_presented_access_token(
+        token,
+        issuer,
+        keys,
+        now,
+        verifier,
+        Presented {
+            certificate: presented,
+            key: None,
+        },
+    )
+}
+
+/// The same, for a request that showed `presented`: the certificate it
+/// came with, and the key its DPoP proof proved when the token came with
+/// the `DPoP` scheme. Every binding the token carries must be shown, and a
+/// proof never stands for one it does not carry.
+///
+/// # Errors
+///
+/// Returns why the token is refused.
+pub fn check_presented_access_token(
+    token: &str,
+    issuer: &str,
+    keys: &[PublishedKey],
+    now: Timestamp,
+    verifier: &dyn SignatureVerifier,
+    presented: Presented<'_>,
+) -> Result<CheckedAccessToken, BearerRefusal> {
     use BearerRefusal::InvalidToken;
     let read = read_access_token(token, issuer, keys, now, verifier).map_err(InvalidToken)?;
-    read.check_certificate(presented).map_err(InvalidToken)?;
+    check_binding(read.confirmation.as_ref(), presented).map_err(InvalidToken)?;
     if !read.audiences.iter().any(|audience| audience == issuer) {
         return Err(InvalidToken("the token is not for this server"));
     }
@@ -793,6 +827,9 @@ pub fn discovery_document(issuer: &str, acr_values: &[&str], pushed_required: bo
             .chain([IMPLICIT_GRANT])
             .collect::<Vec<_>>(),
         "code_challenge_methods_supported": ["S256"],
+        // DPoP (RFC 9449, section 5.1): the algorithms of a proof Hodor
+        // checks.
+        "dpop_signing_alg_values_supported": crate::domain::dpop::PROOF_ALGORITHMS,
         // `spiffe_jwt` follows draft-ietf-oauth-spiffe-client-auth-03,
         // which asks for it in all three lists (section 4).
         "token_endpoint_auth_methods_supported": [

@@ -186,6 +186,8 @@ pub enum ExpiredKind {
     LogoutDeliveries,
     /// The frames kept for a signed-out page, once expired.
     FrontChannelLogouts,
+    /// The DPoP proofs remembered, once they can no longer be accepted.
+    DpopProofs,
 }
 
 /// The query that finds tenants with rows to remove (`$1` the moment
@@ -218,7 +220,7 @@ macro_rules! expired_rows {
 
 impl ExpiredKind {
     /// Every kind, in the order the worker starts their jobs.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Sessions,
         Self::SignIns,
         Self::VerificationTokens,
@@ -236,6 +238,7 @@ impl ExpiredKind {
         Self::ApiKeys,
         Self::LogoutDeliveries,
         Self::FrontChannelLogouts,
+        Self::DpopProofs,
     ];
 
     /// The kind's name, in settings, metrics and logs.
@@ -259,6 +262,7 @@ impl ExpiredKind {
             Self::ApiKeys => "api_keys",
             Self::LogoutDeliveries => "logout_deliveries",
             Self::FrontChannelLogouts => "frontchannel_logouts",
+            Self::DpopProofs => "dpop_proofs",
         }
     }
 
@@ -270,7 +274,8 @@ impl ExpiredKind {
             Self::WebauthnRegistrations
             | Self::AuthorizationRequests
             | Self::ClientAssertions
-            | Self::FrontChannelLogouts => 0,
+            | Self::FrontChannelLogouts
+            | Self::DpopProofs => 0,
             Self::SignIns | Self::EmailSignIns | Self::AuthorizationCodes => 1,
             Self::Sessions | Self::VerificationTokens => 7,
             Self::Messages
@@ -345,6 +350,7 @@ impl ExpiredKind {
             Self::FrontChannelLogouts => {
                 expired_rows!("oauth.frontchannel_logout", "expires_at <= $1")
             }
+            Self::DpopProofs => expired_rows!("oauth.dpop_proof", "expires_at <= $1"),
         }
     }
 }

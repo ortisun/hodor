@@ -481,3 +481,91 @@ fn answer(
     let _ = stream.write_all(written.as_bytes());
     let _ = stream.write_all(&answer.body);
 }
+
+/// A key a client holds and proves with DPoP (RFC 9449): a real P-256 key,
+/// whose proofs the server checks as it checks any.
+pub(crate) struct DpopKey {
+    pair: aws_lc_rs::signature::EcdsaKeyPair,
+    jwk: serde_json::Value,
+}
+
+impl DpopKey {
+    /// A new key.
+    pub(crate) fn generate() -> Self {
+        use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
+        use base64::Engine as _;
+        let pair = EcdsaKeyPair::generate(&ECDSA_P256_SHA256_FIXED_SIGNING).expect("a key");
+        let public = pair.public_key().as_ref().to_vec();
+        let (x, y) = public[1..].split_at(32);
+        let encode = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+        let jwk = serde_json::json!({
+            "kty": "EC", "crv": "P-256", "x": encode(x), "y": encode(y),
+        });
+        Self { pair, jwk }
+    }
+
+    /// Its thumbprint (RFC 7638), as `jkt` and `dpop_jkt` write it.
+    pub(crate) fn thumbprint(&self) -> String {
+        use aws_lc_rs::digest::{SHA256, digest};
+        use base64::Engine as _;
+        let required = format!(
+            r#"{{"crv":"P-256","kty":"EC","x":"{}","y":"{}"}}"#,
+            self.jwk["x"].as_str().expect("x"),
+            self.jwk["y"].as_str().expect("y"),
+        );
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(digest(&SHA256, required.as_bytes()).as_ref())
+    }
+
+    /// A fresh proof for `method` at `address`, and for `access_token`
+    /// when one is given.
+    pub(crate) fn proof(&self, method: &str, address: &str, access_token: Option<&str>) -> String {
+        use aws_lc_rs::digest::{SHA256, digest};
+        use base64::Engine as _;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_secs();
+        let mut jti = [0_u8; 16];
+        aws_lc_rs::rand::fill(&mut jti).expect("random");
+        let mut claims = serde_json::json!({
+            "htm": method,
+            "htu": address,
+            "iat": now,
+            "jti": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(jti),
+        });
+        if let Some(token) = access_token {
+            claims["ath"] = serde_json::json!(
+                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .encode(digest(&SHA256, token.as_bytes()).as_ref())
+            );
+        }
+        self.signed(
+            &serde_json::json!({ "typ": "dpop+jwt", "alg": "ES256", "jwk": self.jwk }),
+            &claims,
+        )
+    }
+
+    /// `header` and `claims` signed with the key, whatever they say.
+    pub(crate) fn signed(&self, header: &serde_json::Value, claims: &serde_json::Value) -> String {
+        use base64::Engine as _;
+        let encode = |value: &serde_json::Value| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .encode(serde_json::to_vec(value).expect("JSON"))
+        };
+        let input = format!("{}.{}", encode(header), encode(claims));
+        let signature = self
+            .pair
+            .sign(&aws_lc_rs::rand::SystemRandom::new(), input.as_bytes())
+            .expect("signed");
+        format!(
+            "{input}.{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(signature.as_ref())
+        )
+    }
+
+    /// The key as a JSON Web Key.
+    pub(crate) const fn jwk(&self) -> &serde_json::Value {
+        &self.jwk
+    }
+}

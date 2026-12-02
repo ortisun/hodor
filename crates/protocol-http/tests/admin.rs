@@ -4065,6 +4065,7 @@ async fn agreed(world: &World, user: UserId, client: &str) {
         claims_locales: None,
         response_type: hodor_oauth::api::ResponseType::Code,
         response_mode: hodor_oauth::api::ResponseMode::Query,
+        dpop_key: None,
     };
     let person = hodor_oauth::api::SignedInPerson {
         user_id: user,

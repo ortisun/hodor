@@ -529,6 +529,21 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "certificate_thumbprint",
         "the SHA-256 of the certificate a family is bound to, which is public",
     ),
+    (
+        "oauth.refresh_token_family",
+        "dpop_key_thumbprint",
+        "the thumbprint of the public key a family is bound to by DPoP",
+    ),
+    (
+        "oauth.authorization_code",
+        "dpop_key_thumbprint",
+        "the thumbprint of the public key a code is bound to by DPoP",
+    ),
+    (
+        "oauth.dpop_proof",
+        "key_thumbprint",
+        "the thumbprint of the public key of a DPoP proof",
+    ),
 ];
 
 #[tokio::test]

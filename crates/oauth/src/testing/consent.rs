@@ -224,6 +224,7 @@ fn asked(client: ClientId) -> AuthorizationRequest {
         claims_locales: None,
         response_type: crate::api::ResponseType::Code,
         response_mode: crate::api::ResponseMode::Query,
+        dpop_key: None,
     }
 }
 

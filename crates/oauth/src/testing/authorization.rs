@@ -420,6 +420,7 @@ fn request_for(client_id: ClientId) -> AuthorizationRequest {
         // both the type and the mode are kept.
         response_type: crate::api::ResponseType::CodeIdToken,
         response_mode: crate::api::ResponseMode::FormPost,
+        dpop_key: None,
     }
 }
 
@@ -903,7 +904,11 @@ async fn a_grant_is_stored_and_its_revocation_kept(ports: AuthorizationStorePort
 async fn a_code_is_found_by_its_hash_and_redeemed_once(ports: AuthorizationStorePorts<'_>) {
     let tenant = tenant();
     let client = a_client(ports, &tenant).await;
-    let request = request_for(client.id());
+    // Bound to a key by DPoP, which is stored and read back with it.
+    let request = AuthorizationRequest {
+        dpop_key: Some(crate::domain::dpop::KeyThumbprint::from_bytes([4; 32])),
+        ..request_for(client.id())
+    };
     let person = person();
     let grant = Grant::make(&request, &person, moment());
     let (code, value) = AuthorizationCode::issue(
