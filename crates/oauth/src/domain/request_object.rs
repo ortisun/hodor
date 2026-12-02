@@ -129,6 +129,14 @@ fn check_signature(
     let algorithm = SignatureAlgorithm::from_name(named).ok_or(invalid(
         "the request object names an algorithm that is not accepted",
     ))?;
+    if client
+        .security_profile()
+        .is_some_and(|profile| !profile.accepts_client_signature(algorithm))
+    {
+        return Err(invalid(
+            "the request object is signed with an algorithm the client's security profile refuses",
+        ));
+    }
     if chosen.is_some_and(|chosen| chosen.signature() != Some(algorithm)) {
         return Err(invalid(
             "the request object is not signed with the client's algorithm",

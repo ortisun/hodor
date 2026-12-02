@@ -84,3 +84,4 @@ All records below are **Proposed** unless marked otherwise: they become Accepted
 | [0085](0085-software-statements-and-the-issuers-a-tenant-trusts.md) | A software statement is accepted only from an issuer the tenant names, wins over the body, and still answers to the policy (Accepted) |
 | [0086](0086-dpop-as-built-first.md) | DPoP is built first without nonces; every binding a token carries is shown, and the `DPoP` scheme is for a key-bound token only |
 | [0090](0090-dpop-nonces-and-proofs-at-hodor-s-own-resource-servers.md) | DPoP nonces are derived from the tenant's pairwise secret and asked for by a tenant setting; Hodor's own resource servers read proofs; `hodor-ext-authz` denies a token bound to a key |
+| [0092](0092-the-fapi-2-0-security-profile-as-built-first.md) | The FAPI 2.0 Security Profile is built first, as one check of a client's settings made again at every request; a refresh token of such a client is kept, bound to its key or certificate |

@@ -2407,3 +2407,27 @@ async fn a_marked_client_keeps_who_set_its_mark_through_the_service() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn the_database_holds_a_client_to_a_profile_it_knows() {
+    let database = TestDatabase::start().await;
+    // A client made before the column is held to none.
+    let default: Option<String> = sqlx::query_scalar(
+        "SELECT column_default FROM information_schema.columns
+         WHERE table_schema = 'oauth' AND table_name = 'client'
+           AND column_name = 'security_profile'",
+    )
+    .fetch_one(database.owner())
+    .await
+    .expect("column");
+    assert_eq!(default, None);
+    let known: String = sqlx::query_scalar(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint
+         WHERE conname = 'client_security_profile_known'",
+    )
+    .fetch_one(database.owner())
+    .await
+    .expect("constraint");
+    assert!(known.contains("fapi2_security"), "{known}");
+    assert!(!known.contains("fapi1_advanced"), "{known}");
+}

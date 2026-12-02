@@ -281,6 +281,7 @@ nav:
       - decisions/0085-software-statements-and-the-issuers-a-tenant-trusts.md
       - decisions/0086-dpop-as-built-first.md
       - decisions/0090-dpop-nonces-and-proofs-at-hodor-s-own-resource-servers.md
+      - decisions/0092-the-fapi-2-0-security-profile-as-built-first.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

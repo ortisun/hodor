@@ -379,6 +379,12 @@ impl RefreshFamily {
             .is_none_or(|bound| presented == Some(bound))
     }
 
+    /// Whether it is bound to a certificate or a key.
+    #[must_use]
+    pub const fn is_bound(&self) -> bool {
+        self.certificate.is_some() || self.key.is_some()
+    }
+
     /// Whether a refresh whose proof was of the key of `proved` may use
     /// the family: any refresh of a family bound to no key, and only one
     /// with a proof of the same key of a bound family.

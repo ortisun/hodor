@@ -59,12 +59,15 @@ impl Default for PushedRequestPolicy {
 }
 
 impl PushedRequestPolicy {
-    /// Whether `client` must push its requests: when it says so, or when
-    /// its tenant does.
+    /// Whether `client` must push its requests: when it says so, when it
+    /// is held to a security profile, or when its tenant does.
     #[must_use]
     pub fn requires(&self, client: Option<&Client>) -> bool {
         self.required
-            || client.is_some_and(|client| client.snapshot().settings.require_pushed_requests)
+            || client.is_some_and(|client| {
+                client.snapshot().settings.require_pushed_requests
+                    || client.security_profile().is_some()
+            })
     }
 }
 
@@ -280,15 +283,20 @@ pub fn check_reference(
         ));
     }
     let request = pushed.request;
-    let contradicted = |description: &'static str| {
+    let refused = |error: &'static str, description: &'static str| {
         AuthorizationRefusal::Redirect(AuthorizationError {
             redirect_uri: request.redirect_uri.clone(),
-            error: "invalid_request",
+            error,
             description,
             state: request.state.clone(),
             mode: request.response_mode,
         })
     };
+    let contradicted = |description: &'static str| refused("invalid_request", description);
+    // The client may have been changed since it pushed the request.
+    if let Some(rule) = client.profile_breach() {
+        return Err(refused("unauthorized_client", rule));
+    }
     match outside.given("response_type") {
         Given::Absent => {}
         Given::Once(given) if same_response_type(given, request.response_type.as_str()) => {}
@@ -392,6 +400,16 @@ pub fn pushed_lifetime(policy: &PushedRequestPolicy) -> Duration {
     policy
         .lifetime
         .clamp(SHORTEST_PUSHED_LIFETIME, LONGEST_PUSHED_LIFETIME)
+}
+
+/// The life a pushed request of `client` is given: the tenant's, within
+/// the bounds, and shorter when the client's security profile asks for it.
+#[must_use]
+pub fn client_pushed_lifetime(policy: &PushedRequestPolicy, client: &Client) -> Duration {
+    let lifetime = pushed_lifetime(policy);
+    client
+        .security_profile()
+        .map_or(lifetime, |profile| profile.pushed_lifetime(lifetime))
 }
 
 /// Checks a request `client` pushed, the client that proved who it is, of

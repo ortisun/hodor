@@ -23,8 +23,8 @@ use hodor_oauth::api::{
     BrowserAccessTokens, Client, ClientId, ClientSecret, ClientSecretId, ClientSettings,
     ClientType, CreateClient, CreateResourceServer, ExchangeRule, GrantType, IdTokenAlgorithm,
     LinkerdIdentity, RequestObjectAlgorithm, ResourceServer, ResourceServerId,
-    ResourceServerSettings, ResponseType, RotateSecret, ScopeDefinition, SpiffeId, Status,
-    SubjectType, TokenPolicy, response_types_kept,
+    ResourceServerSettings, ResponseType, RotateSecret, ScopeDefinition, SecurityProfile, SpiffeId,
+    Status, SubjectType, TokenPolicy, response_types_kept,
 };
 use serde::{Deserialize, Serialize};
 use time::Duration;
@@ -448,6 +448,8 @@ struct ClientBody {
     /// Whether every token request must come with a DPoP proof, binding
     /// its tokens to the proof's key (RFC 9449).
     dpop_bound_access_tokens: bool,
+    /// The security profile it is held to, `fapi2_security`, or `null`.
+    security_profile: Option<&'static str>,
     /// `web` or `native`, as a registration named it, or `null`.
     application_type: Option<&'static str>,
     /// The addresses a person is shown, as a registration named them.
@@ -529,6 +531,7 @@ impl From<&Client> for ClientBody {
                 .map(|identity| identity.as_str().to_owned()),
             tls_client_certificate_bound_access_tokens: settings.certificate_bound_access_tokens,
             dpop_bound_access_tokens: settings.dpop_bound_access_tokens,
+            security_profile: settings.security_profile.map(SecurityProfile::as_str),
             application_type: settings.application_type.map(ApplicationType::as_str),
             client_uri: settings.client_uri.clone(),
             logo_uri: settings.logo_uri.clone(),
@@ -619,6 +622,7 @@ struct NewClientBody {
     linkerd_identity: Option<String>,
     tls_client_certificate_bound_access_tokens: Option<bool>,
     dpop_bound_access_tokens: Option<bool>,
+    security_profile: Option<String>,
     browser_access_tokens: Option<MarkBody>,
 }
 
@@ -714,6 +718,9 @@ struct ClientChangesBody {
     linkerd_identity: Option<Option<String>>,
     tls_client_certificate_bound_access_tokens: Option<bool>,
     dpop_bound_access_tokens: Option<bool>,
+    /// Left out: unchanged; `null`: held to none; a name: replaced.
+    #[serde(default, deserialize_with = "present")]
+    security_profile: Option<Option<String>>,
     /// Left out: unchanged, unless the change takes `authorization_code`
     /// away; `null`: removed; a mark: replaced, keeping who set it when
     /// its scopes are the same.
@@ -947,6 +954,9 @@ async fn create_client(
                 .tls_client_certificate_bound_access_tokens
                 .unwrap_or_default();
             settings.dpop_bound_access_tokens = new.dpop_bound_access_tokens.unwrap_or_default();
+            if let Some(profile) = &new.security_profile {
+                settings.security_profile = Some(SecurityProfile::parse(profile).map_err(failed)?);
+            }
             settings.browser_access_tokens = new.browser_access_tokens.map(Into::into);
             if let Some(principal) = &new.principal {
                 settings.principal = Some(
@@ -1149,6 +1159,11 @@ async fn change_client(
                 dpop_bound_access_tokens: changes
                     .dpop_bound_access_tokens
                     .unwrap_or(now.dpop_bound_access_tokens),
+                security_profile: match changes.security_profile {
+                    None => now.security_profile,
+                    Some(None) => None,
+                    Some(Some(profile)) => Some(SecurityProfile::parse(&profile).map_err(failed)?),
+                },
                 // Set by a registration only: a change made here keeps them.
                 application_type: now.application_type,
                 client_uri: now.client_uri,

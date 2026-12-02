@@ -15,6 +15,7 @@ use crate::domain::pairwise::{
     SubjectType, check_sector_identifier_uri, sector_of, sector_required, sector_uri_invalid,
     subject_type_invalid,
 };
+use crate::domain::profile::{SecurityProfile, profile_unkept};
 use crate::domain::registration_token::{
     RegistrationAccessTokenHash, RegistrationAccessTokenValue,
 };
@@ -778,6 +779,9 @@ pub struct ClientSettings {
     /// binding its tokens to the proof's key: its
     /// `dpop_bound_access_tokens` of RFC 9449.
     pub dpop_bound_access_tokens: bool,
+    /// The security profile it is held to, or `None`: its rules are
+    /// checked when it is saved and at every request.
+    pub security_profile: Option<SecurityProfile>,
     /// What kind of application it is, its `application_type`, or `None`,
     /// as for every client an administrator makes.
     pub application_type: Option<ApplicationType>,
@@ -1035,6 +1039,7 @@ impl ClientSettings {
             linkerd_identity: None,
             certificate_bound_access_tokens: false,
             dpop_bound_access_tokens: false,
+            security_profile: None,
             application_type: None,
             client_uri: None,
             logo_uri: None,
@@ -1335,7 +1340,7 @@ impl ClientSettings {
                  without spaces, double quotes or backslashes",
             ));
         }
-        Ok(Self {
+        let checked = Self {
             name,
             authentication_method: self.authentication_method,
             grant_types,
@@ -1366,6 +1371,7 @@ impl ClientSettings {
             linkerd_identity: self.linkerd_identity,
             certificate_bound_access_tokens: self.certificate_bound_access_tokens,
             dpop_bound_access_tokens: self.dpop_bound_access_tokens,
+            security_profile: self.security_profile,
             application_type: self.application_type,
             client_uri: self.client_uri,
             logo_uri: self.logo_uri,
@@ -1373,7 +1379,14 @@ impl ClientSettings {
             tos_uri: self.tos_uri,
             browser_access_tokens,
             initiate_login_uri: self.initiate_login_uri,
-        })
+        };
+        if let Some(rule) = checked
+            .security_profile
+            .and_then(|profile| profile.breach(client_type, &checked))
+        {
+            return Err(profile_unkept(rule));
+        }
+        Ok(checked)
     }
 }
 
@@ -1639,6 +1652,24 @@ impl Client {
     #[must_use]
     pub const fn client_type(&self) -> ClientType {
         self.state.client_type
+    }
+
+    /// The security profile it is held to, if any.
+    #[must_use]
+    pub const fn security_profile(&self) -> Option<SecurityProfile> {
+        self.state.settings.security_profile
+    }
+
+    /// The first rule of its security profile it breaks as it is stored,
+    /// if it is held to one: checked again at every request, since a
+    /// client saved under an older rule, or changed in storage, may not
+    /// keep it.
+    #[must_use]
+    pub fn profile_breach(&self) -> Option<&'static str> {
+        self.state
+            .settings
+            .security_profile
+            .and_then(|profile| profile.breach(self.state.client_type, &self.state.settings))
     }
 
     /// The service account or agent it acts as, if any.

@@ -212,8 +212,9 @@ follows is `docs/architecture/contexts/oauth.md`.
     person is a member of; `RefreshStorePorts` and
     `run_refresh_token_contract(ports)`: a family stored whole and found by
     its token, a move once from a generation that keeps the earlier tokens
-    known, a revocation that stops moves, tenants apart, and a family found
-    by its identifier.
+    known, a revocation that stops moves, tenants apart, a family found
+    by its identifier, and a kept family whose use `touch` records without
+    moving it, at its generation, in its tenant, while it is active.
   - `testing/register.rs`: `InMemoryAccessTokenRecords::new(&clients)`,
     which refuses a record whose client the tenant does not have, with
     `all(tenant)`; `AccessTokenRecordStorePorts` and

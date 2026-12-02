@@ -22,6 +22,7 @@ pub(crate) mod key_set;
 pub(crate) mod logout;
 pub(crate) mod openid;
 pub(crate) mod pairwise;
+pub(crate) mod profile;
 pub(crate) mod pushed;
 pub(crate) mod refresh;
 pub(crate) mod registration;

@@ -622,6 +622,12 @@ impl TokenService {
                 uow.commit().await?;
             }
         }
+        // Once it has proved who it is: a client that no longer keeps its
+        // security profile, saved under an older rule or changed in
+        // storage, gets nothing.
+        if let Some(rule) = client.profile_breach() {
+            return Ok(Err(TokenError::unauthorized_client(rule)));
+        }
         Ok(Ok(client))
     }
 
@@ -1232,8 +1238,11 @@ impl TokenService {
             // A public client's refresh tokens are bound to its certificate
             // and its key too (RFC 8705, section 4, and RFC 9449, section
             // 5); a confidential client's are bound to its authentication
-            // already.
-            let family = if client.client_type() == ClientType::Public {
+            // already, but for one held to a security profile, whose
+            // refresh tokens are not rotated (Decision 0092).
+            let family = if client.client_type() == ClientType::Public
+                || client.security_profile().is_some()
+            {
                 family.bound_to(bound)
             } else {
                 family
@@ -1510,7 +1519,28 @@ impl TokenService {
                 correlation_id,
             };
             let mut uow = self.ports.units_of_work.begin(tenant).await?;
+            // A bound family of a client held to a security profile is
+            // kept: the refresh answers the presented token again
+            // (Decision 0092).
+            let kept = client.security_profile().is_some() && family.is_bound();
             let asked = match decision {
+                RefreshDecision::Move(asked) if kept => {
+                    let touched = self
+                        .ports
+                        .refresh_tokens
+                        .touch(
+                            uow.as_mut(),
+                            family.id,
+                            family.generation,
+                            self.ports.clock.now(),
+                        )
+                        .await?;
+                    if !touched {
+                        // The family moved or ended meanwhile: look again.
+                        continue;
+                    }
+                    asked
+                }
                 RefreshDecision::Move(asked) => {
                     let moved = self
                         .ports
@@ -1632,7 +1662,11 @@ impl TokenService {
                 token_type: bound.token_type(),
                 expires_in: signed.lifetime.whole_seconds(),
                 scope: subject.scopes.join(" "),
-                refresh_token: Some(next.into_secret()),
+                refresh_token: Some(if kept {
+                    presented.clone()
+                } else {
+                    next.into_secret()
+                }),
                 id_token: None,
                 issued_token_type: None,
             }));
