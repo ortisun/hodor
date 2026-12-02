@@ -6,8 +6,9 @@
 // the Basic and Back-Channel plans again with pairwise clients, unless
 // CONFORMANCE_PLANS names others, such as the Form Post plan of the code
 // flow, the Implicit and Hybrid plans for the response types `id_token`
-// and `code id_token`, or the Front-Channel plan with a public and with a
-// pairwise client. Continuous integration runs one plan in each job.
+// and `code id_token`, the Front-Channel plan with a public and with a
+// pairwise client, or the 3rd Party-Init plan, whose clients the suite
+// registers itself. Continuous integration runs one plan in each job.
 //
 // NOT FOR ANYTHING REAL: the person, the clients and their secrets are made
 // here for the run and written to the console.
@@ -234,6 +235,26 @@ function seedHodor() {
       ]),
     },
   };
+}
+
+// The tenant whose clients register themselves, for the plans of dynamic
+// registration: open, for the suite's host alone, in an application of its
+// own that is never first party.
+const DYNAMIC_TENANT = "conformance-dynamic";
+
+function seedRegistration() {
+  step(`The tenant ${DYNAMIC_TENANT}, open to the suite's registrations`);
+  if (!cli("tenant", "list").split("\n").some((line) => line.startsWith(`${DYNAMIC_TENANT} `))) {
+    cli("tenant", "create", "--slug", DYNAMIC_TENANT, "--name", "Conformance, registration");
+  }
+  const application = printed(
+    cli("application", "add", "--tenant", DYNAMIC_TENANT, "--name", "Clients the suite registered"),
+    "application",
+  );
+  cli(
+    "client-registration", "on", "--tenant", DYNAMIC_TENANT, "--application", application,
+    "--way", "open", "--host", new URL(SUITE).hostname,
+  );
 }
 
 async function messageLink(address) {
@@ -511,6 +532,19 @@ async function main() {
           client_secret_post: undefined },
         { client_registration: "static_client", response_type: "code" }, browser,
         "oidcc-frontchannel-rp-initiated-logout-certification-test-plan (pairwise)"),
+      // Issue-134: the suite registers a client with `initiate_login_uri`,
+      // reads it back with its registration access token and removes it,
+      // and registers one whose address is not HTTPS, which is refused.
+      // The plan sets every variant but the response type.
+      "3rdparty-init": () => {
+        seedRegistration();
+        return runPlan("oidcc-3rdparty-init-login-certification-test-plan", {
+          alias: ALIAS,
+          description: "Hodor, 3rd Party-Init",
+          server: { discoveryUrl: `${HODOR}/t/${DYNAMIC_TENANT}/.well-known/openid-configuration` },
+          client: { client_name: "Hodor 3rd Party-Init" },
+        }, { response_type: "code" }, browser);
+      },
     };
     // Every plan of plans.json has its runner here, and every runner its
     // entry there, so that continuous integration never gives a job to a
