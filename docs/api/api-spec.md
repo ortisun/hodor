@@ -134,7 +134,7 @@ A load balancer in front of the gateway is named in `HODOR_TRUSTED_PROXIES` by i
 
 ### The caller's identity from a proxy
 
-A workload in a service mesh proves who it is to the proxy in front of Hodor, over mutual TLS. The proxy ends that connection and can forward what it learned in a header. Hodor reads that header to authenticate a client with `tls_client_auth`, `spiffe_x509` or `linkerd_identity` ([the OAuth context](../architecture/contexts/oauth.md#an-identity-forwarded-by-a-proxy), [Decision 0056](../decisions/0056-forwarded-client-identity.md)).
+A workload in a service mesh proves who it is to the proxy in front of Hodor, over mutual TLS. The proxy ends that connection and can forward what it learned in a header. Hodor reads that header to authenticate a client with `tls_client_auth`, `spiffe_x509` or `linkerd_identity` ([the OAuth context](../architecture/contexts/oauth.md#an-identity-forwarded-by-a-proxy), [Decision 0056](../decisions/0056-forwarded-client-identity.md)). A client that is not a workload, such as a company's server, presents its certificate to the web server in front of Hodor the same way, for `tls_client_auth` with a subject value or `self_signed_tls_client_auth` ([the certificate of a client of mutual TLS](../architecture/contexts/oauth.md#the-certificate-of-a-client-of-mutual-tls)).
 
 The operator names the one header Hodor reads in `HODOR_CLIENT_IDENTITY_HEADER`:
 
@@ -168,6 +168,16 @@ With `HODOR_TRUSTED_PROXIES=127.0.0.6`, `HODOR_FORWARDED_HEADER=none` and `HODOR
 The server refuses to start with another value. It also says, when it starts, which header it reads and from which proxies; a header named with no trusted proxy is never read, and the server says so.
 
 Name the proxy that ends the caller's mutual TLS and removes or replaces the header a caller sends, and nothing else: Linkerd's proxy removes any `l5d-client-id` a caller sent; Envoy does the same for `X-Forwarded-Client-Cert` with `forward_client_cert_details` set to `SANITIZE_SET`, and adds its element after the caller's with `APPEND_FORWARD`, which Istio's sidecars use. A proxy that passes the header through unchanged must not be named.
+
+### Endpoints for mutual TLS at a second address
+
+A browser asked for a client certificate may show a person a choice they cannot make sense of. The web server in front of Hodor can ask for certificates at a second address only, where clients of mutual TLS call, and Hodor names that address in discovery as `mtls_endpoint_aliases` (RFC 8705, section 5; [the endpoints for mutual TLS](../architecture/contexts/oauth.md#the-endpoints-for-mutual-tls)).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HODOR_MTLS_PUBLIC_URL` | empty | The second address, written as `HODOR_PUBLIC_URL` is: `https://`, a host and a port, no path. Empty: discovery names no alias |
+
+The server refuses to start with a value that is not such an address, or with the address of `HODOR_PUBLIC_URL`. Hodor does not tell the two addresses apart: the web server asks for a certificate at the second, forwards it in the header `HODOR_CLIENT_IDENTITY_HEADER` names, and removes that header at the first. [The installation with Docker](../operations/install-with-docker.md#clients-of-mutual-tls) shows a web server set so.
 
 ## OAuth 2.x and OpenID Connect
 

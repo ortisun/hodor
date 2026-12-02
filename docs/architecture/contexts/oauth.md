@@ -76,7 +76,7 @@ An application has at most 20 clients.
 Every change to a client is checked against all of these at once; a change that breaks one changes nothing.
 
 - **A public client has no secret and cannot be given one.** Its authentication method is `none`, it has no keys, and it always uses PKCE.
-- **A confidential client proves who it is.** Its method is `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `spiffe_jwt`, `tls_client_auth`, `spiffe_x509` or `linkerd_identity`, never `none`.
+- **A confidential client proves who it is.** Its method is `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `spiffe_jwt`, `tls_client_auth`, `self_signed_tls_client_auth`, `spiffe_x509` or `linkerd_identity`, never `none`.
 - **`client_credentials` is for confidential clients only**, since that grant is the client acting as itself.
 - **`refresh_token` comes with `authorization_code`.** A refresh token is only ever issued with tokens from a code.
 - **A client with `authorization_code` has at least one redirect address, and one without it has none.**
@@ -91,11 +91,11 @@ Every change to a client is checked against all of these at once; a change that 
 - **A client has at least one grant.**
 - **A client with a principal has the `client_credentials` grant**, and may have the token exchange grant besides; no other. It is the workload's credential.
 - **The token exchange grant needs a principal, which must be an agent, and at least one exchange rule; exchange rules need the grant.** Only an agent acts on a person's behalf ([Decision 0031](../../decisions/0031-workloads-are-users.md)). Each rule is a pair of audiences, the one a subject token must hold and the one the new token is for, each at most 255 printable characters, each pair once.
-- **A client using `spiffe_jwt` has a principal and a SPIFFE identifier** ([Decision 0055](../../decisions/0055-spiffe-jwt-client-authentication.md)), **and so does one using `spiffe_x509`; one using `linkerd_identity` has a principal and a Linkerd identity; one using `tls_client_auth` a principal and exactly one of the two** ([Decision 0056](../../decisions/0056-forwarded-client-identity.md)). A client of any other method has neither. Its principal must be a service account. Refused with `oauth.client_spiffe_id_invalid`, or `oauth.client_linkerd_identity_invalid` for a Linkerd identity that does not read or does not fit the method.
+- **A client using `spiffe_jwt` has a principal and a SPIFFE identifier** ([Decision 0055](../../decisions/0055-spiffe-jwt-client-authentication.md)), **and so does one using `spiffe_x509`; one using `linkerd_identity` has a principal and a Linkerd identity; one using `tls_client_auth` either a principal and exactly one of the two, or a [subject value](#the-certificate-of-a-client-of-mutual-tls) and neither** ([Decision 0056](../../decisions/0056-forwarded-client-identity.md), [Decision 0087](../../decisions/0087-certificates-of-clients-that-are-not-workloads.md)). A client of any other method has none of them; a subject value on one is refused with `oauth.client_certificate_subject_invalid`. Its principal must be a service account. Refused with `oauth.client_spiffe_id_invalid`, or `oauth.client_linkerd_identity_invalid` for a Linkerd identity that does not read or does not fit the method.
 - **A client using `linkerd_identity` does not ask for certificate-bound access tokens**: Linkerd forwards no certificate to bind them to ([Decision 0057](../../decisions/0057-certificate-bound-access-tokens.md)). Any other client may, a public one included. Refused with `oauth.client_certificate_bound_access_tokens_invalid`.
-- **A client using `private_key_jwt` has its keys in one place**: keys kept by Hodor, or a key set address, never both, as RFC 7591 and OpenID Connect Registration say of `jwks` and `jwks_uri`. Only such a client has a key set address. A client with keys is refused an address with `oauth.client_jwks_uri_with_keys` until its keys are removed, and a client with an address is refused a key with `oauth.client_keys_at_address`.
+- **A client using `private_key_jwt` or `self_signed_tls_client_auth` has its keys in one place**: keys kept by Hodor, or a key set address, never both, as RFC 7591 and OpenID Connect Registration say of `jwks` and `jwks_uri`. Only such a client has keys or a key set address. A client with keys is refused an address with `oauth.client_jwks_uri_with_keys` until its keys are removed, and a client with an address is refused a key with `oauth.client_keys_at_address`.
 - **A `web` client's redirect addresses are all HTTPS**, as OpenID Connect Registration asks of a web client: plain HTTP to a loopback address and private-use schemes are for a `native` one. Refused with `oauth.client_application_type_invalid`. A client with no application type, as every client an administrator makes, is held only to the rules of redirect addresses.
-- **Switching the authentication method drops what the old one used.** A client that moves away from a secret method loses its secrets, and one that moves away from `private_key_jwt` loses its keys; the administration interface drops its key set address too. A client is given its identity in the change that moves it to a method that takes one, and the administration interface drops an identity the new method does not take.
+- **Switching the authentication method drops what the old one used.** A client that moves away from a secret method loses its secrets, and one that moves away from both `private_key_jwt` and `self_signed_tls_client_auth` loses its keys; the administration interface drops its key set address too, and its subject value when it moves away from `tls_client_auth`. A client is given its identity in the change that moves it to a method that takes one, and the administration interface drops an identity the new method does not take.
 
 ### Response types of a client
 
@@ -210,7 +210,7 @@ A presented secret is checked by computing its hash and comparing it, in constan
 
 ### Keys
 
-A client using `private_key_jwt` proves who it is by signing an assertion with its own private key ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)). Hodor keeps the public key as a JSON Web Key:
+A client using `private_key_jwt` proves who it is by signing an assertion with its own private key ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)), and a client using `self_signed_tls_client_auth` by presenting a certificate of one of its keys ([the certificate of a client of mutual TLS](#the-certificate-of-a-client-of-mutual-tls)). Hodor keeps the public key as a JSON Web Key:
 
 - `kid` is required, 1 to 128 printable characters, unique among the client's keys;
 - `kty` is `EC` with `crv` `P-256` or `P-384`, `RSA` with a modulus of at least 2048 bits, or `OKP` with `crv` `Ed25519`;
@@ -222,15 +222,15 @@ How an assertion is checked against these keys is in [checking a client assertio
 
 ### Keys at the client's address
 
-Issue-136. A client using `private_key_jwt` may publish its keys itself, at an address of its own, instead of having an administrator give them to Hodor one by one: its `jwks_uri` of OpenID Connect Registration, an HTTPS address that answers a JSON Web Key Set ([RFC 7517, section 5](https://www.rfc-editor.org/rfc/rfc7517#section-5)). The client then rotates its keys without asking anyone: it adds the new key at its address, signs with it, and removes the old one. Any such client may have one, whether an administrator made it or it registered itself at [the registration endpoint](#the-registration-endpoint). How long Hodor keeps what it fetched is [Decision 0079](../../decisions/0079-keys-at-a-client-s-address-kept-in-memory.md).
+Issue-136. A client using `private_key_jwt`, or `self_signed_tls_client_auth` since Issue-146, may publish its keys itself, at an address of its own, instead of having an administrator give them to Hodor one by one: its `jwks_uri` of OpenID Connect Registration, an HTTPS address that answers a JSON Web Key Set ([RFC 7517, section 5](https://www.rfc-editor.org/rfc/rfc7517#section-5)). The client then rotates its keys without asking anyone: it adds the new key at its address, signs with it, and removes the old one. Any such client may have one, whether an administrator made it or it registered itself at [the registration endpoint](#the-registration-endpoint). How long Hodor keeps what it fetched is [Decision 0079](../../decisions/0079-keys-at-a-client-s-address-kept-in-memory.md).
 
 **The address** is checked as a [back-channel logout address](#the-back-channel-logout-address) is:
 
-- **Its form**: one absolute HTTPS address, with a host, without a name and password or a fragment, at most 2000 characters, all of them printable ASCII without spaces, kept exactly as it was given. Otherwise `oauth.client_jwks_uri_invalid`, which is also the answer for an address on a client that does not use `private_key_jwt`.
+- **Its form**: one absolute HTTPS address, with a host, without a name and password or a fragment, at most 2000 characters, all of them printable ASCII without spaces, kept exactly as it was given. Otherwise `oauth.client_jwks_uri_invalid`, which is also the answer for an address on a client that uses neither `private_key_jwt` nor `self_signed_tls_client_auth`.
 - **Its destination, when it is set**, through the `DestinationCheck` port: an address that may not be called is refused with `oauth.client_jwks_uri_forbidden`, a name that resolves to nothing with `oauth.client_jwks_uri_unresolvable`. Only a new or changed address is checked. Nothing is fetched when the client is saved: a client may publish its keys after it is made.
 - **The development exception** (`HODOR_OUTBOUND_DEVELOPMENT_HOSTS`) is accepted over plain HTTP, when it is set and when it is called, as the guarded client accepts it. Nowhere real has any.
 
-**The fetch.** Hodor fetches the address when it needs the client's keys: to check a [client assertion](#checking-a-client-assertion) or a signed [request object](#request-objects), given by value, pushed, or [fetched at one of the client's request object addresses](#request-objects-at-a-clients-address), at every endpoint that checks one. The request object is fetched first, then the keys.
+**The fetch.** Hodor fetches the address when it needs the client's keys: to check a [client assertion](#checking-a-client-assertion), a [certificate of one of the client's keys](#a-certificate-of-the-tenants-authorities-or-of-the-clients-keys) or a signed [request object](#request-objects), given by value, pushed, or [fetched at one of the client's request object addresses](#request-objects-at-a-clients-address), at every endpoint that checks one. The request object is fetched first, then the keys.
 
 - **Through the guarded outbound client**, with `GET` and `accept: application/jwk-set+json, application/json`, under the rules of [outbound HTTP](../../security/outbound-http.md): every address the name resolves to must be public, checked again on the resolution the client connects with. **No redirect is followed**: a status other than 200 to 299 is a failed fetch, a redirect included.
 - **5 seconds at most, 64 kibibytes at most.** No answer in time, a longer answer, or an answer that is not a JSON object with a list `keys` is a failed fetch.
@@ -335,6 +335,38 @@ PKCE with `S256`, `code` and `iss` in every authorization response, and codes of
 
 **DPoP nonces** are not asked per client: a tenant that wants them turns them on for the tenant, and every client of the tenant is held to them ([DPoP](#dpop)).
 
+### The certificate of a client of mutual TLS
+
+Issue-146. A client that is not a workload, such as a company's server, may prove who it is with a certificate of its own over mutual TLS, as [RFC 8705, section 2](https://www.rfc-editor.org/rfc/rfc8705#section-2) writes it, with the choices of [Decision 0087](../../decisions/0087-certificates-of-clients-that-are-not-workloads.md). The web server in front of Hodor asks for the certificate, at [the endpoints for mutual TLS](#the-endpoints-for-mutual-tls) when the operator gives a second address, and forwards it as [the caller's identity from a proxy](../../api/api-spec.md#the-callers-identity-from-a-proxy) says. There are two methods:
+
+- **`tls_client_auth` with a subject value.** The certificate was issued by one of the tenant's [authorities for client certificates](#authorities-for-client-certificates), and holds the one value the client registered, in exactly one of the five members of RFC 8705, section 2.1.2. A client of `tls_client_auth` has either such a member or a workload's identity ([the SPIFFE identifier of a client](#the-spiffe-identifier-of-a-client)), never both and never neither.
+- **`self_signed_tls_client_auth`.** The certificate holds the public key of one of the client's [keys](#keys), those Hodor keeps or those [at its address](#keys-at-the-clients-address). The client has no subject member and no workload's identity.
+
+| Member | Its value | What it matches in the certificate |
+|---|---|---|
+| `tls_client_auth_subject_dn` | A distinguished name as [RFC 4514](https://www.rfc-editor.org/rfc/rfc4514) writes it, such as `CN=billing,O=Example Corp,C=GB`, at most 1024 characters. Each attribute's type is one of `CN`, `L`, `ST`, `O`, `OU`, `C`, `STREET`, `DC`, `UID`, `SERIALNUMBER` and `emailAddress`, in any case, or a dotted object identifier; each value is at least one character once its escapes are read | The subject: the same relative distinguished names, written last to first as RFC 4514 writes them, each the same set of attributes. Attributes are compared by type, and by value ignoring case and runs of spaces, as `caseIgnoreMatch` of RFC 4517 does |
+| `tls_client_auth_san_dns` | A DNS name, at most 253 characters, of labels of letters, digits and `-`, the first label possibly `*` | A DNS name of the subject alternative names, ignoring case. `*` is not a wildcard here: it matches only a certificate that holds the same `*` |
+| `tls_client_auth_san_uri` | An absolute URI with a scheme, at most 2000 characters, all of them printable ASCII without spaces | A URI of the subject alternative names, byte for byte |
+| `tls_client_auth_san_ip` | An IPv4 or IPv6 address, kept as Hodor writes it: `2001:db8::1`, never `2001:0db8:0:0:0:0:0:1` | An IP address of the subject alternative names, compared as addresses |
+| `tls_client_auth_san_email` | An email address, at most 254 characters, all of them printable ASCII without spaces, with one `@` and something on each side | An email address of the subject alternative names: the part before `@` byte for byte, the domain ignoring case |
+
+A value that breaks its rule, a second member, or a member on a client of any other method is refused with `oauth.client_certificate_subject_invalid`. A client with a member needs no principal, and may act as a workload as any client may. A change of the member, or of the method, holds from the next request; the tokens already issued stay as they are.
+
+How the certificate is checked at the token endpoint is in [a certificate of the tenant's authorities, or of the client's keys](#a-certificate-of-the-tenants-authorities-or-of-the-clients-keys).
+
+### Authorities for client certificates
+
+Issue-146. A tenant keeps its own list of the authorities whose certificates may authenticate its clients of `tls_client_auth` with a [subject value](#the-certificate-of-a-client-of-mutual-tls) ([Decision 0087](../../decisions/0087-certificates-of-clients-that-are-not-workloads.md)). They are not [trust domains](keys.md#trust-domains): a trust domain's authorities vouch for SPIFFE identities under its name, and for nothing else; these vouch for a company's certificates, whatever their names, and only for clients of a subject value.
+
+- **An authority is a certificate**, given in PEM or as its DER encoding in base64, at most 16 kibibytes. It must read as exactly one certificate, have the basic constraint of an authority, be usable as an anchor of a path, and be within its validity when it is given. Otherwise `oauth.client_certificate_authority_invalid`.
+- **It has a name**, 1 to 200 characters, for the people who manage it.
+- **At most 20 per tenant** (`oauth.client_certificate_authority_too_many`), and the same certificate only once, by the SHA-256 of its DER encoding (`oauth.client_certificate_authority_taken`).
+- **What is shown of it**: its identifier, its name, the subject and issuer as RFC 4514 writes them, the start and end of its validity, the SHA-256 of its DER encoding in lowercase hexadecimal, when it was added, and the certificate in PEM. Nothing of it is secret.
+- **Removing it** holds from the next request: a certificate it issued no longer authenticates anyone. Tokens already bound to such a certificate stay as they are. An authority past its end stays listed, and anchors nothing.
+- **Only the tenant's own.** A path is built to the authorities of the client's tenant alone, never to those of another tenant, of a trust domain or of the system.
+
+An authority that issues certificates to anyone, such as a public one, would let in anyone whose certificate holds a matching name. Add only the authorities of the organizations the tenant's clients belong to.
+
 ## Resource servers
 
 A resource server is an interface that accepts Hodor's access tokens. Its identifier is the audience of those tokens and the `resource` a client names in a request ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)).
@@ -360,10 +392,11 @@ Three of Hodor's own interfaces are resource servers a tenant registers like any
 | Change a client | Replaces its settings, all checked again |
 | Rotate a client's secret | Makes a new secret, returned once, and shortens or ends the old ones as [the rules](#secrets) say |
 | Revoke a client's secret | Ends one secret at once |
-| Add and remove a client's key | Only for `private_key_jwt`, and only without a key set address |
+| Add and remove a client's key | Only for `private_key_jwt` and `self_signed_tls_client_auth`, and only without a key set address |
+| Add, read, list and remove an [authority for client certificates](#authorities-for-client-certificates) | The tenant's authorities; at most 20 |
 | Enable and disable a client | |
 | Create and change a resource server | Name and scopes; the audience is fixed |
-| Read and list | An application, the tenant's applications, a client, an application's clients, a resource server by identifier or by audience, the tenant's resource servers |
+| Read and list | An application, the tenant's applications, a client, an application's clients, a resource server by identifier or by audience, the tenant's resource servers, an authority for client certificates, the tenant's authorities |
 
 Changes use optimistic locking: a change made from a copy someone else has changed since is refused with a conflict, and nothing is stored.
 
@@ -378,12 +411,15 @@ For an operator who can reach the database, as for tenants and identity provider
 | `hodor-cli application add --tenant acme --name Billing [--first-party]` | Registers an application, enabled; third party unless `--first-party` is given. Prints its identifier |
 | `hodor-cli application list --tenant acme` | One line per application: identifier, status, first or third party, name |
 | `hodor-cli application disable --tenant acme --id …`, `enable` | |
-| `hodor-cli client add --tenant acme --application … --name … --type confidential --grant authorization_code --redirect-uri https://… --scope openid` | Creates a client. `--grant`, `--redirect-uri`, `--post-logout-redirect-uri`, `--scope` and `--response-type` are given once per value, a [response type](#response-types-of-a-client) of two words in quotes, `code` alone unless given; `--method` chooses the authentication method, `--secret-days` the lifetime of the first secret, `--without-pkce` lets a confidential client redeem a code without PKCE, `--id-token-algorithm` signs its ID tokens with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--userinfo-signed-response-alg` signs its [UserInfo answers](#signed-userinfo-answers) with one of the four, `--request-object-signing-alg` chooses its [request object algorithm](#request-objects), `ES256`, `RS256`, `PS256` or `none`, `--require-pushed-authorization-requests` has every request of it [pushed](#pushed-authorization-requests) first, `--request-uri`, once per value, gives it a [request object address](#request-object-addresses), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-uri` gives it a [back-channel logout address](#the-back-channel-logout-address), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-session-required` records that it needs `sid`, `--frontchannel-logout-uri` gives it a [front-channel logout address](#the-front-channel-logout-address), `--frontchannel-logout-session-required` records that it needs `iss` and `sid` in it, `--subject-type pairwise` makes it [pairwise](#pairwise-subject-identifiers), `--sector-identifier-uri` gives it a [sector identifier address](#the-sector-identifier-address), fetched through a guarded client with the same development exception, `--jwks-uri` gives a client using `private_key_jwt` its [key set address](#keys-at-the-clients-address), checked with the same development exception, `--principal` binds it to a service account or an agent, `--exchange-rule '<subject audience>=><audience>'`, once per rule, gives an agent's client its exchange rules, `--spiffe-id` and `--linkerd-identity` bind a service account's client using `spiffe_jwt`, `spiffe_x509`, `tls_client_auth` or `linkerd_identity` to [its workload's identity](#an-identity-forwarded-by-a-proxy), and `--bound-tokens` asks for [certificate-bound access tokens](#certificate-bound-access-tokens), and `--dpop-bound-tokens` has every token request of it come with a [DPoP](#dpop) proof, and `--security-profile fapi2_security` holds it to the [FAPI 2.0 Security Profile](#security-profiles), and `--browser-access-tokens` [marks it for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), with `--browser-access-token-scope`, once per scope and only beside it, for the scopes of the mark; the mark is recorded as set by Hodor. Prints the `client_id` and, for a client with a secret method, the secret, once |
+| `hodor-cli client add --tenant acme --application … --name … --type confidential --grant authorization_code --redirect-uri https://… --scope openid` | Creates a client. `--grant`, `--redirect-uri`, `--post-logout-redirect-uri`, `--scope` and `--response-type` are given once per value, a [response type](#response-types-of-a-client) of two words in quotes, `code` alone unless given; `--method` chooses the authentication method, `--secret-days` the lifetime of the first secret, `--without-pkce` lets a confidential client redeem a code without PKCE, `--id-token-algorithm` signs its ID tokens with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--userinfo-signed-response-alg` signs its [UserInfo answers](#signed-userinfo-answers) with one of the four, `--request-object-signing-alg` chooses its [request object algorithm](#request-objects), `ES256`, `RS256`, `PS256` or `none`, `--require-pushed-authorization-requests` has every request of it [pushed](#pushed-authorization-requests) first, `--request-uri`, once per value, gives it a [request object address](#request-object-addresses), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-uri` gives it a [back-channel logout address](#the-back-channel-logout-address), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-session-required` records that it needs `sid`, `--frontchannel-logout-uri` gives it a [front-channel logout address](#the-front-channel-logout-address), `--frontchannel-logout-session-required` records that it needs `iss` and `sid` in it, `--subject-type pairwise` makes it [pairwise](#pairwise-subject-identifiers), `--sector-identifier-uri` gives it a [sector identifier address](#the-sector-identifier-address), fetched through a guarded client with the same development exception, `--jwks-uri` gives a client using `private_key_jwt` its [key set address](#keys-at-the-clients-address), checked with the same development exception, `--principal` binds it to a service account or an agent, `--exchange-rule '<subject audience>=><audience>'`, once per rule, gives an agent's client its exchange rules, `--spiffe-id` and `--linkerd-identity` bind a service account's client using `spiffe_jwt`, `spiffe_x509`, `tls_client_auth` or `linkerd_identity` to [its workload's identity](#an-identity-forwarded-by-a-proxy), `--tls-client-auth-subject-dn`, `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and `--tls-client-auth-san-email`, one of them, give a client using `tls_client_auth` its [subject value](#the-certificate-of-a-client-of-mutual-tls), and `--bound-tokens` asks for [certificate-bound access tokens](#certificate-bound-access-tokens), and `--dpop-bound-tokens` has every token request of it come with a [DPoP](#dpop) proof, and `--security-profile fapi2_security` holds it to the [FAPI 2.0 Security Profile](#security-profiles), and `--browser-access-tokens` [marks it for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), with `--browser-access-token-scope`, once per scope and only beside it, for the scopes of the mark; the mark is recorded as set by Hodor. Prints the `client_id` and, for a client with a secret method, the secret, once |
 | `hodor-cli client list --tenant acme --application …` | One line per client: `client_id`, status, type, authentication method, name |
 | `hodor-cli client rotate-secret --tenant acme --id … [--lifetime-days 365] [--keep-previous-days 7]` | Gives a client a new secret and prints it, once |
 | `hodor-cli client disable --tenant acme --id …`, `enable` | |
 | `hodor-cli resource-server add --tenant acme --application … --audience https://api.example.com --name … --scope 'invoices:read=Read your invoices'` | Registers the resource server of an application; `--scope` is given once per scope, as its name, `=` and its description |
 | `hodor-cli resource-server list --tenant acme` | One line per resource server: identifier, audience, name, scopes |
+| `hodor-cli client-certificate-authority add --tenant acme --name … --certificate authority.pem` | Adds an [authority for client certificates](#authorities-for-client-certificates) from a file in PEM. Prints its identifier and the SHA-256 of the certificate |
+| `hodor-cli client-certificate-authority list --tenant acme` | One line per authority: identifier, the SHA-256 of the certificate, the end of its validity, name, subject |
+| `hodor-cli client-certificate-authority remove --tenant acme --id …` | Removes one |
 
 Changing a client's settings, ending one secret and managing keys are done through the administration interface or the console.
 
@@ -399,6 +435,7 @@ Changing a client's settings, ending one secret and managing keys are done throu
 | `oauth.client_enabled`, `oauth.client_disabled` | |
 | `oauth.client_secret_issued`, `oauth.client_secret_revoked` | Carry the client and the secret's identifier, and when it expires; never the secret or its hash |
 | `oauth.client_key_added`, `oauth.client_key_removed` | Carry the client and the `kid` |
+| `oauth.client_certificate_authority_added`, `oauth.client_certificate_authority_removed` | Carry the authority's identifier, its name and the SHA-256 of its certificate |
 | `oauth.resource_server_created`, `oauth.resource_server_changed` | Carry the resource server and its audience |
 
 ### Ports
@@ -408,6 +445,8 @@ Changing a client's settings, ending one secret and managing keys are done throu
 | `ApplicationStore` | Store, change and load applications |
 | `ClientStore` | Store, change and load clients with their secrets and keys; find the clients bound to a workload's identity, and the clients marked for access tokens through the browser |
 | `ResourceServerStore` | Store, change and load resource servers; find one by audience |
+| `ClientCertificateAuthorityStore` | Store, list, load and remove the tenant's authorities for client certificates |
+| `CertificateCheck` | Reads an authority given by an administrator, and a client's certificate: its subject and alternative names, its validity and its public key; checks a path to authorities. The cryptography adapter |
 | `Digest` | SHA-256, from the kernel |
 | `RandomSource` | The random bytes of a secret, from the kernel |
 | `DestinationCheck` (kernel) | Checks a back-channel logout address, a sector identifier address and a key set address when they are set; the guarded client |
@@ -434,13 +473,13 @@ Every table is a tenant table under row-level security, in the schema `oauth`. R
 |---|---|---|
 | `tenant_id`, `id` | `uuid` | Primary key |
 | `application_id` | `uuid` | References `oauth.application` |
-| `name`, `client_type`, `authentication_method`, `status` | `text` | A check constraint keeps a public client on `none`, and another (`client_method_known`) the method among the eight |
+| `name`, `client_type`, `authentication_method`, `status` | `text` | A check constraint keeps a public client on `none`, and another (`client_method_known`) the method among the nine (`self_signed_tls_client_auth` since migration 0129) |
 | `grant_types`, `redirect_uris`, `post_logout_redirect_uris`, `allowed_scopes` | `text[]` | Redirect addresses of both kinds are compared byte for byte (`COLLATE "C"`) |
 | `response_types` | `text[]` | The [response types](#response-types-of-a-client), each written as the table writes it. Check constraints allow only the eight of the table (`client_response_types_known`, the four that return an access token since migration 0125), at least one with the `authorization_code` grant and none without it; `{code}` for a client with that grant made before it existed (migration 0112) |
 | `browser_access_tokens` | `jsonb` | The [mark for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), or null (migration 0125): `{"scopes": […], "marked_by": {"kind": "user", "id": …}, "marked_at": "…"}`, who set it written as the actor of an event is. Check constraints keep it an object (`client_browser_access_tokens_shape`), allow it only with the `authorization_code` grant and without certificate-bound access tokens (`client_browser_access_tokens_need_code`) or DPoP-bound ones (`client_dpop_bound_no_browser_access_tokens`), and allow a type that returns an access token only with it (`client_browser_access_tokens_for_token_types`). The partial index `client_marked_for_browser_access_tokens` finds the marked clients of a tenant |
 | `require_pkce` | `boolean` | A check constraint keeps it true for a public client |
 | `principal_id` | `uuid` | The workload the client acts as, or null. Not a reference: contexts do not reference each other's tables. Check constraints allow it only with `client_credentials` and, besides, `urn:ietf:params:oauth:grant-type:token-exchange`, and require it with the latter |
-| `spiffe_id` | `text` | The [SPIFFE identifier](#the-spiffe-identifier-of-a-client), or null, compared byte for byte (`COLLATE "C"`). Check constraints keep its shape (`client_spiffe_id_shape`), hold each method to its identity (`client_identity_of_its_method`, migration 0080: `spiffe_jwt` and `spiffe_x509` a SPIFFE identifier, `tls_client_auth` one of the two identities) and require a principal with it (`client_spiffe_id_needs_principal`). The partial index `client_spiffe_id_bound` (migration 0084, which replaced the unique index of migration 0078) finds its clients; the store keeps it to one principal per tenant, checking under a transaction-scoped advisory lock on the tenant and the identifier before it writes a bound client |
+| `spiffe_id` | `text` | The [SPIFFE identifier](#the-spiffe-identifier-of-a-client), or null, compared byte for byte (`COLLATE "C"`). Check constraints keep its shape (`client_spiffe_id_shape`), hold each method to its identity (`client_identity_of_its_method`, migration 0080, changed by migration 0129: `spiffe_jwt` and `spiffe_x509` a SPIFFE identifier, `tls_client_auth` one of the two identities or a subject value) and require a principal with it (`client_spiffe_id_needs_principal`). The partial index `client_spiffe_id_bound` (migration 0084, which replaced the unique index of migration 0078) finds its clients; the store keeps it to one principal per tenant, checking under a transaction-scoped advisory lock on the tenant and the identifier before it writes a bound client |
 | `linkerd_identity` | `text` | The [Linkerd identity](#the-spiffe-identifier-of-a-client) of a client using `linkerd_identity` or `tls_client_auth`, or null, compared byte for byte (`COLLATE "C"`). Check constraints keep its shape (`client_linkerd_identity_shape`), its method (`client_identity_of_its_method`) and a principal with it (`client_linkerd_identity_needs_principal`). The partial index `client_linkerd_identity_bound` (migration 0084, which replaced the unique index of migration 0080) finds its clients, and the store keeps it to one principal per tenant as for `spiffe_id` |
 | `certificate_bound_access_tokens` | `boolean` | Whether the client asks for [certificate-bound access tokens](#certificate-bound-access-tokens); `false` for a client made before it existed (migration 0082). A check constraint (`client_certificate_bound_not_linkerd`) refuses it with `linkerd_identity` |
 | `dpop_bound_access_tokens` | `boolean` | Whether every token request of the client must come with a [DPoP](#dpop) proof; `false` for a client made before it existed (migration 0128). A check constraint (`client_dpop_bound_no_browser_access_tokens`) refuses it together with the mark for access tokens through the browser |
@@ -460,13 +499,14 @@ Every table is a tenant table under row-level security, in the schema `oauth`. R
 | `default_acr_values` | `text[]` | The default assurance levels, in order; empty for a client made before it existed |
 | `require_auth_time` | `boolean` | `false` for a client made before it existed. A check constraint (`client_sign_in_defaults_need_code`) allows a default max age, default assurance levels and `true` here only with the `authorization_code` grant |
 | `sector_identifier_uri` | `text` | The [sector identifier address](#the-sector-identifier-address), or null. At most 2000 characters, `https://` or `http://`, compared byte for byte (`COLLATE "C"`); a check constraint allows it only for a pairwise client |
-| `jwks_uri` | `text` | The [key set address](#keys-at-the-clients-address), or null (migration 0122). At most 2000 characters, `https://` or `http://`, compared byte for byte (`COLLATE "C"`); a check constraint (`client_jwks_uri_needs_private_key_jwt`) allows it only with `private_key_jwt`. A client never has both an address and rows in `oauth.client_key`: every change and every key added is checked against it |
+| `jwks_uri` | `text` | The [key set address](#keys-at-the-clients-address), or null (migration 0122). At most 2000 characters, `https://` or `http://`, compared byte for byte (`COLLATE "C"`); a check constraint (`client_jwks_uri_needs_private_key_jwt`) allows it only with `private_key_jwt` and, since migration 0129, `self_signed_tls_client_auth`. A client never has both an address and rows in `oauth.client_key`: every change and every key added is checked against it |
 | `application_type` | `text` | `web` or `native`, by a check constraint (`client_application_type_known`), or null, as for every client an administrator makes (migration 0123) |
 | `client_uri`, `logo_uri`, `policy_uri`, `tos_uri` | `text` | The [addresses a person is shown](#addresses-a-person-is-shown), or null. A check constraint (`client_display_uris_https`) keeps each to `https://` and at most 2000 characters (migration 0123) |
 | `registered` | `boolean` | Whether the client registered itself at [the registration endpoint](#the-registration-endpoint); `false` for every client made before it existed (migration 0123) |
 | `registered_from` | `bytea` | The SHA-256 of the address a registered client was registered from, as [the client address](../../api/api-spec.md#the-client-address) reads it, or null when the address was not known. A check constraint (`client_registered_from_shape`) keeps it to 32 bytes and to registered clients. The partial index `client_registered_from_idx`, on the tenant, this column and `created_at` for registered clients, counts [the registrations of an address](#bounds-of-registration) (migration 0123) |
 | `initiate_login_uri` | `text` | The [login initiation address](#the-login-initiation-address), or null, compared byte for byte (`COLLATE "C"`). A check constraint (`client_initiate_login_uri_https`) keeps it to `https://` and at most 2000 characters (migration 0126) |
 | `registration_token_hash` | `bytea` | The SHA-256 of a registered client's [registration access token](#the-registration-access-token), or null for a client an administrator made and one registered before it existed. A check constraint (`client_registration_token_shape`) keeps it to 32 bytes and to registered clients (migration 0126) |
+| `certificate_subject_kind`, `certificate_subject` | `text` | The [subject value](#the-certificate-of-a-client-of-mutual-tls) of a client using `tls_client_auth`, or both null (migration 0129): the member, `subject_dn`, `san_dns`, `san_uri`, `san_ip` or `san_email`, and its value, compared as the member says by the domain. Check constraints keep both or neither (`client_certificate_subject_whole`), the member among the five (`client_certificate_subject_kind_known`), the value to at most 2000 characters, and the pair to `tls_client_auth` without a workload's identity (`client_identity_of_its_method`) |
 | `access_token_seconds`, `id_token_seconds`, `refresh_token_seconds`, `refresh_idle_seconds`, `consent_seconds` | `integer` | The token policy |
 | `created_at`, `updated_at` | `timestamptz` | |
 | `version` | `integer` | For optimistic locking; secrets and keys are stored with the client under the same version |
@@ -490,6 +530,22 @@ A revoked or replaced secret is deleted: there is nothing to keep about a secret
 | `jwk` | `jsonb` | The public key; a check constraint refuses one with a private part |
 | `position` | `integer` | The order the keys were added in |
 | `added_at` | `timestamptz` | |
+
+### `oauth.client_certificate_authority`
+
+The [authorities for client certificates](#authorities-for-client-certificates) of a tenant (migration 0129).
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `id` | `uuid` | Primary key |
+| `name` | `text` | 1 to 200 characters, by a check constraint |
+| `certificate` | `bytea` | The DER encoding; at most 16 kibibytes, by a check constraint. Public, so not sealed |
+| `fingerprint` | `text` | The SHA-256 of `certificate` in lowercase hexadecimal; unique in the tenant |
+| `subject`, `issuer` | `text` | As RFC 4514 writes them, for people |
+| `not_before`, `not_after` | `timestamptz` | Its validity |
+| `added_at` | `timestamptz` | |
+
+The store refuses a 21st authority under a transaction-scoped advisory lock on the tenant, so that two additions at once cannot pass the bound together.
 
 ### `oauth.resource_server` and `oauth.resource_server_scope`
 
@@ -949,7 +1005,7 @@ Issue-56 builds the token endpoint, the four ways a client proves who it is ther
 
 ### How a client proves who it is
 
-A client proves who it is in exactly one of eight ways, and it must be the one it was registered with:
+A client proves who it is in exactly one of nine ways, and it must be the one it was registered with:
 
 | Method | What the request carries |
 |---|---|
@@ -957,7 +1013,8 @@ A client proves who it is in exactly one of eight ways, and it must be the one i
 | `client_secret_post` | `client_id` and `client_secret` in the form |
 | `private_key_jwt` | `client_assertion_type` `urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and `client_assertion`, a JSON Web Token the client signed with its private key ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)); `client_id` may be added and must then name the same client |
 | `spiffe_jwt` | `client_assertion_type` `urn:ietf:params:oauth:client-assertion-type:jwt-spiffe`, `client_assertion`, a JWT-SVID of the workload the client is bound to, and `client_id` (draft-ietf-oauth-spiffe-client-auth-03, section 3.2); see [checking a JWT-SVID](#checking-a-jwt-svid) |
-| `tls_client_auth` | `client_id` alone; the proxy in front of Hodor forwards the certificate the client presented in mutual TLS ([RFC 8705, section 2.1](https://www.rfc-editor.org/rfc/rfc8705#section-2.1)), or the names it holds |
+| `tls_client_auth` | `client_id` alone; the proxy in front of Hodor forwards the certificate the client presented in mutual TLS ([RFC 8705, section 2.1](https://www.rfc-editor.org/rfc/rfc8705#section-2.1)), or, for a workload's client, the names it holds |
+| `self_signed_tls_client_auth` | `client_id` alone; the proxy forwards the certificate the client presented, one of its own keys ([RFC 8705, section 2.2](https://www.rfc-editor.org/rfc/rfc8705#section-2.2)) |
 | `spiffe_x509` | `client_id` alone; the proxy forwards the client's X509-SVID, or its SPIFFE identifier (draft-ietf-oauth-spiffe-client-auth-03, section 3.3) |
 | `linkerd_identity` | `client_id` alone; Linkerd's proxy forwards the client's Linkerd identity. Hodor's own method, registered nowhere |
 | `none` | `client_id` alone, for a public client, which proves nothing and is held to PKCE instead |
@@ -971,7 +1028,7 @@ The checks, in order:
    - A secret is checked as [secrets](#secrets) says.
    - An assertion is checked as the next section says.
    - A JWT-SVID is checked as [checking a JWT-SVID](#checking-a-jwt-svid) says.
-   - A forwarded identity is checked as [an identity forwarded by a proxy](#an-identity-forwarded-by-a-proxy) says.
+   - A forwarded identity is checked as [an identity forwarded by a proxy](#an-identity-forwarded-by-a-proxy) says, and a certificate of a client that is not a workload as [a certificate of the tenant's authorities, or of the client's keys](#a-certificate-of-the-tenants-authorities-or-of-the-clients-keys) says.
 
 The [pushed request endpoint](#pushed-authorization-requests), revocation and introspection authenticate a client the same way.
 
@@ -988,7 +1045,7 @@ An assertion is a compact JSON Web Signature of at most 8 kibibytes. When the fo
 | Key | The header names a `kid` the client does not have, or names none while more than one of the client's keys fits the algorithm. The key must fit the algorithm: a P-256 key for `ES256`, an RSA key for `RS256` and `PS256`, and the key's own `alg` when it has one. The client's keys are those kept by Hodor, or those [at its address](#keys-at-the-clients-address), fetched again first when the `kid` is not among them |
 | Signature | It does not verify over the first two parts, exactly as they arrived |
 | `iss` and `sub` | Either is not the client's identifier |
-| `aud` | It does not hold the tenant's issuer or the address of the token endpoint, `{issuer}/oauth2/token`. Both are accepted: RFC 7523 names the token endpoint, and the revision of OAuth 2.1 recommends the issuer. At the [pushed request endpoint](#pushed-authorization-requests), revocation and introspection, the address of the endpoint itself is accepted as well. For a client held to the [FAPI 2.0 Security Profile](#security-profiles), `aud` must be the issuer as a single string, and nothing else is accepted |
+| `aud` | It does not hold the tenant's issuer or the address of the token endpoint, `{issuer}/oauth2/token`. Both are accepted: RFC 7523 names the token endpoint, and the revision of OAuth 2.1 recommends the issuer. At the [pushed request endpoint](#pushed-authorization-requests), revocation and introspection, the address of the endpoint itself is accepted as well. When the operator gives [the endpoints for mutual TLS](#the-endpoints-for-mutual-tls) a second address, the token endpoint and the endpoint itself at that address are accepted too. For a client held to the [FAPI 2.0 Security Profile](#security-profiles), `aud` must be the issuer as a single string, and nothing else is accepted |
 | `exp` | Missing, in the past (allowing 60 seconds for clocks), or more than 5 minutes ahead: an assertion is for one request, and a long one would have to be remembered long |
 | `nbf`, `iat` | In the future, allowing 60 seconds |
 | `jti` | Missing, longer than 255 characters, or seen before for this client |
@@ -1061,6 +1118,20 @@ The checks, in order, after those of every method; each refusal is `invalid_clie
 - **The certificate itself** is not an authority and, when it names extended key usages, holds `clientAuth`.
 
 A certificate the proxy forwards is never stored. Only its thumbprint goes into a token, when the client asks for [certificate-bound access tokens](#certificate-bound-access-tokens).
+
+### A certificate of the tenant's authorities, or of the client's keys
+
+Issue-146. A client that is not a workload ([the certificate of a client of mutual TLS](#the-certificate-of-a-client-of-mutual-tls)) is checked by these steps instead of steps 3 to 5 above, after the first two; each refusal is `invalid_client`, and Hodor's log says which one failed:
+
+1. **A certificate was forwarded**, not names alone: names say nothing about who issued the certificate, so they authenticate no such client.
+2. **For `tls_client_auth` with a subject value:**
+   - **The certificate has a path to one of the tenant's [authorities for client certificates](#authorities-for-client-certificates)**, checked as [a certificate against a bundle](#an-identity-forwarded-by-a-proxy) is: through any of the certificates the proxy forwarded as its chain, at most 10, every signature checked, every certificate of the path within its validity at the time of the request and each one between the certificate and the authority an authority itself, the certificate not an authority and, when it names extended key usages, holding `clientAuth`. A tenant with no authority refuses every such client.
+   - **The certificate holds the client's subject value**, matched as the member says.
+3. **For `self_signed_tls_client_auth`:**
+   - **The certificate is within its validity** at the time of the request.
+   - **Its public key is one of the client's keys**: the same curve and point, or the same modulus and exponent. The keys are those Hodor keeps, or those at the client's key set address, fetched again at most once a minute when none holds the key, as for an assertion whose `kid` is unknown. No path is checked: the client registered the key.
+
+A certificate that passes is bound to the client's tokens as any other when the client asks for [certificate-bound access tokens](#certificate-bound-access-tokens).
 
 ### Certificate-bound access tokens
 
@@ -1149,6 +1220,17 @@ Issue-144, in part. A client may bind its tokens to a key it holds by sending a 
 | The subject token and the actor token of a [token exchange](#token-exchange) | Not read: a token bound to a key is refused, since the request presenting it proves no key for it |
 | [Introspection](#introspection) | Not needed: it answers `cnf`, as it does for a certificate, for the resource server to check the proof its own caller sent |
 | [Revocation](#revocation) | Not needed: only the client the token was issued to may revoke it, after proving who it is |
+
+### The endpoints for mutual TLS
+
+Issue-146. A browser that is asked for a client certificate may show a person a choice they cannot make sense of, so the web server in front of Hodor should ask for one only where clients of mutual TLS call. RFC 8705, section 5, lets a server name such addresses in `mtls_endpoint_aliases` ([Decision 0087](../../decisions/0087-certificates-of-clients-that-are-not-workloads.md)).
+
+- **`HODOR_MTLS_PUBLIC_URL`**, empty by default, is the second address, written as `HODOR_PUBLIC_URL` is: a scheme, a host and a port, no path. When it is set, [discovery](#discovery) names, in `mtls_endpoint_aliases`, the token, pushed request, revocation, introspection and UserInfo endpoints under `{HODOR_MTLS_PUBLIC_URL}/t/{slug}/oauth2`. The issuer, and every other address, stays under `HODOR_PUBLIC_URL`.
+- **Hodor does not tell the two addresses apart.** Both reach the same server, which reads a certificate only from the header a trusted proxy writes. The web server asks for a certificate at the second address and forwards it, and at the first asks for none and removes the header a client could send: [the web server in front](../../operations/install-with-docker.md#clients-of-mutual-tls) says how.
+- **A request without a certificate** is answered as at any address: a client of mutual TLS is `invalid_client`, and a client that asked for [certificate-bound access tokens](#certificate-bound-access-tokens) is refused with `invalid_request`.
+- **A client assertion** may name the token endpoint at the second address, or the endpoint it was sent to there, in its `aud` ([checking a client assertion](#checking-a-client-assertion)).
+
+The server refuses to start with a value that is not such an address, and says when it starts which address it names.
 
 ### Redeeming a code for tokens
 
@@ -1682,7 +1764,7 @@ It names only what is built:
 | `grant_types_supported` | The grants the token endpoint answers: `authorization_code`, `refresh_token`, `client_credentials` and `urn:ietf:params:oauth:grant-type:token-exchange`; and `implicit`, which OpenID Connect Discovery names for an ID token through the browser, answered by the authorization endpoint alone |
 | `code_challenge_methods_supported` | `S256` |
 | `dpop_signing_alg_values_supported` | `ES256`, `PS256` and `RS256`: the algorithms of a [DPoP](#dpop) proof Hodor checks (RFC 9449, section 5.1) |
-| `token_endpoint_auth_methods_supported` | `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `spiffe_jwt`, `none`; and, when the operator names [the header of a forwarded identity](../../api/api-spec.md#the-callers-identity-from-a-proxy), `tls_client_auth` and `spiffe_x509` for `client-cert` and `x-forwarded-client-cert`, or `linkerd_identity` for `l5d-client-id` |
+| `token_endpoint_auth_methods_supported` | `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `spiffe_jwt`, `none`; and, when the operator names [the header of a forwarded identity](../../api/api-spec.md#the-callers-identity-from-a-proxy), `tls_client_auth`, `self_signed_tls_client_auth` and `spiffe_x509` for `client-cert` and `x-forwarded-client-cert`, or `linkerd_identity` for `l5d-client-id` |
 | `token_endpoint_auth_signing_alg_values_supported` | `ES256`, `RS256`, `PS256` |
 | `revocation_endpoint_auth_methods_supported` | Those of the token endpoint: a public client may revoke its own tokens |
 | `introspection_endpoint_auth_methods_supported` | Those of the token endpoint but `none`: a public client may not introspect |
@@ -1706,6 +1788,7 @@ It names only what is built:
 | `backchannel_logout_supported`, `backchannel_logout_session_supported` | `true`: [back-channel logout](#back-channel-logout) is offered, and every logout token carries `sid` |
 | `frontchannel_logout_supported`, `frontchannel_logout_session_supported` | `true`: [front-channel logout](#front-channel-logout) is offered, and the address of every frame carries `iss` and `sid` |
 | `tls_client_certificate_bound_access_tokens` | `true` when the operator names a header that forwards certificates, `client-cert` or `x-forwarded-client-cert`: [certificate-bound access tokens](#certificate-bound-access-tokens) are offered (RFC 8705, section 3.3). Left out otherwise |
+| `mtls_endpoint_aliases` | When the operator gives [the endpoints for mutual TLS](#the-endpoints-for-mutual-tls) a second address: `token_endpoint`, `pushed_authorization_request_endpoint`, `revocation_endpoint`, `introspection_endpoint` and `userinfo_endpoint` at that address (RFC 8705, section 5). Left out otherwise |
 
 **`spiffe_jwt` follows draft-ietf-oauth-spiffe-client-auth-03**, the version of the Internet-Draft Hodor implements ([checking a JWT-SVID](#checking-a-jwt-svid)). The draft is not yet a standard and may change; a change of the version Hodor follows is a change to Hodor, written in the changelog ([Decision 0029](../../decisions/0029-hodor-in-a-service-mesh.md#consequences)). `spiffe_x509` follows the same version, section 3.3 ([an identity forwarded by a proxy](#an-identity-forwarded-by-a-proxy)); the draft's `spiffe_wit` is not offered.
 

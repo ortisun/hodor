@@ -280,6 +280,7 @@ nav:
       - decisions/0084-managing-a-registration.md
       - decisions/0085-software-statements-and-the-issuers-a-tenant-trusts.md
       - decisions/0086-dpop-as-built-first.md
+      - decisions/0087-certificates-of-clients-that-are-not-workloads.md
       - decisions/0089-confidential-clients-registered-without-pkce.md
       - decisions/0090-dpop-nonces-and-proofs-at-hodor-s-own-resource-servers.md
       - decisions/0091-registered-keys-without-a-kid-and-request-object-addresses-with-a-hash.md
