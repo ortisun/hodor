@@ -470,6 +470,31 @@ The OpenID conformance suite's Basic plan, the last part of the milestone's demo
 
 It ends with `The demonstration of Milestone 13 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 9 and before that of Milestone 6, whose second worker removes the delivered messages this one reads. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_WEBHOOK_RECEIVER_URL` where the receiver is, `http://localhost:9600` unless given.
 
+## The demonstration of Milestone 14
+
+[Milestone 14](../product/epics.md#milestone-14-answers-through-the-browser) lets a client get its answer in any response type and response mode of OpenID Connect: an ID token through the browser, alone or with a code, in the fragment or posted as a form; an access token through the browser only when an administrator marked the client for it; and UserInfo signed when a client asks. Its demonstration plays an administrator, four applications and a person, against the development stack:
+
+```bash
+python3 deploy/demo/answers_through_the_browser.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants, their administrators, and a person | Two tenants, each with a signing key and a first administrator made with the command-line tool; Ana Lima in the first, choosing a password through a recovery link |
+| What discovery says the browser may carry | Every response type, the four that return an access token among them; the query, the fragment and `form_post`; the implicit grant beside the code; UserInfo signed with any of `ES256`, `RS256`, `PS256` and `EdDSA` |
+| An ID token alone, for a single-page application | Through the administration interface, Travel, a public client answered with `id_token` alone. Ana's browser comes back with an ID token and the state in the fragment, no code and no access token; the ID token, checked against the tenant's key set, holds her name, as no access token came with it to ask UserInfo. Asked for in the query, an ID token is refused with `invalid_request` |
+| A code and an ID token together | Billing, a confidential client of `code id_token`, gets both in the fragment: the ID token's `c_hash` is the hash of the code beside it, and its `s_hash` that of the request's state. The code redeems at the token endpoint, and its ID token names the same person |
+| An access token through the browser, for a marked client only | Notes, not marked, asks for `id_token token` and is answered `unauthorized_client`; the administrator cannot give it the type without the mark (`oauth.client_response_types_invalid`). The administrator marks it, with no scope beyond those of OpenID Connect, and Hodor keeps who did and when; the security posture shows the finding `client_marked_for_browser_access_tokens`. Asked again, Notes gets an access token in the fragment that lives five minutes at most, never a refresh token, and an ID token whose `at_hash` is the token's; the token reads UserInfo. With the mark removed, the finding is gone and the type is refused again |
+| An answer posted by Hodor's page of `form_post` | Billing asks for `code id_token` with `response_mode=form_post`. Hodor answers with a page of its own, never kept in a cache, sending no `Referer`, whose policy loads nothing, lets nobody frame it and runs only its own script by its hash; its one form posts to Billing's address the code, the ID token, the issuer and the state, and nothing else. The posted code redeems |
+| UserInfo, signed | Billing asks for its UserInfo signed with `ES256`. UserInfo answers `application/jwt`, checked against the tenant's key set, with the tenant as its issuer, Billing as its audience and Ana by her name |
+| Nothing of these answers is anything at another tenant | The second tenant's key set names no key of Travel's ID token, and the access token Notes got through the browser and that of the signed UserInfo are refused at its UserInfo |
+
+The applications are played by the script, as in [the demonstration of Milestone 4](#the-demonstration-of-milestone-4): they register redirect addresses nobody listens on, and read where the browser is sent, in the fragment, or in the form Hodor's page would post.
+
+The OpenID conformance suite's Implicit, Hybrid and three Form Post plans, the last part of the milestone's demonstration script, are run by [the conformance job](conformance.md) rather than here, with every plan: every test passes, but three that keep a screenshot for review in each plan ([expected results](conformance.md#expected-results)).
+
+It ends with `The demonstration of Milestone 14 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 13 and before that of Milestone 6, whose second worker removes the delivered messages this one reads. The variables of [the first demonstration](#the-demonstration) tell it where the stack is.
+
 ## Stop
 
 Stop the stack and delete its data:

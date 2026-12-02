@@ -195,6 +195,9 @@ jobs:
       - name: Run the demonstration of Milestone 13
         working-directory: .
         run: python3 deploy/demo/requests_and_claims.py
+      - name: Run the demonstration of Milestone 14
+        working-directory: .
+        run: python3 deploy/demo/answers_through_the_browser.py
       # Last: its second worker removes the ended sessions and delivered
       # messages of every tenant of the stack.
       - name: Run the demonstration of Milestone 6
