@@ -528,16 +528,24 @@ fn names_hodor_does_not_know_are_refused_with_their_own_codes() {
 }
 
 #[test]
-fn a_software_statement_is_seen_and_refused() {
-    assert!(has_software_statement(&with(
-        "software_statement",
-        json!("eyJ...")
-    )));
-    assert!(!has_software_statement(&with(
-        "software_statement",
-        Value::Null
-    )));
-    assert!(!has_software_statement(&minimal()));
+fn a_software_statement_is_seen_and_read_as_text() {
+    assert_eq!(
+        software_statement_of(&with("software_statement", json!("eyJ..."))).expect("text"),
+        Some("eyJ...")
+    );
+    for left_out in [json!(""), Value::Null] {
+        assert_eq!(
+            software_statement_of(&with("software_statement", left_out)).expect("left out"),
+            None
+        );
+    }
+    assert_eq!(software_statement_of(&minimal()).expect("left out"), None);
+    assert_eq!(
+        software_statement_of(&with("software_statement", json!(["eyJ..."])))
+            .expect_err("not text")
+            .code(),
+        "oauth.client_metadata_invalid"
+    );
     assert_eq!(
         software_statement_unapproved().code(),
         "oauth.software_statement_unapproved"

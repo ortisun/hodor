@@ -759,3 +759,113 @@ async fn while_registration_is_off_the_registration_client_address_does_not_exis
         assert_eq!(reply.body["code"], "route.not_found");
     }
 }
+
+/// A statement of `issuer`, signed with `ES256` by the P-256 key `jwk` as
+/// the stand-in signature checking of the tests accepts.
+fn statement(issuer: &str, jwk: &Value, extra: &Value) -> String {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use hodor_kernel::SignatureAlgorithm;
+    let now = (Timestamp::UNIX_EPOCH + Duration::days(20_000)).unix_timestamp();
+    let mut claims = json!({
+        "iss": issuer,
+        "iat": now,
+        "exp": now + 3600,
+        "client_name": "Partner portal",
+        "redirect_uris": ["https://portal.partner.example/callback"],
+    });
+    for (name, value) in extra.as_object().expect("object") {
+        claims[name] = value.clone();
+    }
+    let encode = |value: &Value| URL_SAFE_NO_PAD.encode(value.to_string());
+    let input = format!(
+        "{}.{}",
+        encode(&json!({"alg": "ES256", "kid": jwk["kid"]})),
+        encode(&claims)
+    );
+    let key = hodor_oauth::api::ClientKey::parse(&jwk.to_string(), Timestamp::UNIX_EPOCH)
+        .expect("a key")
+        .verifying_key(SignatureAlgorithm::Es256)
+        .expect("an ES256 key");
+    let signature =
+        hodor_oauth::testing::fake_signature(SignatureAlgorithm::Es256, &key, input.as_bytes());
+    format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature))
+}
+
+#[tokio::test]
+async fn a_software_statement_is_answered_as_rfc_7591_names_its_refusals() {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let world = world();
+    world.turned_on(&[RegistrationWay::SoftwareStatement]).await;
+    let jwk = json!({
+        "kty": "EC", "crv": "P-256", "kid": "directory-1",
+        "x": URL_SAFE_NO_PAD.encode([1; 32]),
+        "y": URL_SAFE_NO_PAD.encode([2; 32]),
+    });
+    let issuer = "https://directory.ecosystem.example";
+    world
+        .registration
+        .add_issuer(
+            &world.acme,
+            hodor_oauth::api::NewSoftwareStatementIssuer {
+                issuer: issuer.to_owned(),
+                name: "Ecosystem directory".to_owned(),
+                keys: vec![jwk.to_string()],
+                jwks_uri: None,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("trusted");
+    let now = (Timestamp::UNIX_EPOCH + Duration::days(20_000)).unix_timestamp();
+    let stranger = json!({
+        "kty": "EC", "crv": "P-256", "kid": "directory-1",
+        "x": URL_SAFE_NO_PAD.encode([9; 32]),
+        "y": URL_SAFE_NO_PAD.encode([8; 32]),
+    });
+    let unsigned = format!(
+        "{}.{}.",
+        URL_SAFE_NO_PAD.encode(json!({"alg": "none"}).to_string()),
+        URL_SAFE_NO_PAD.encode(json!({"iss": issuer}).to_string())
+    );
+    for (given, error) in [
+        (
+            statement("https://another.directory.example", &jwk, &json!({})),
+            "unapproved_software_statement",
+        ),
+        (
+            statement(issuer, &jwk, &json!({ "exp": now - 120 })),
+            "invalid_software_statement",
+        ),
+        (unsigned, "invalid_software_statement"),
+        (
+            statement(issuer, &stranger, &json!({})),
+            "invalid_software_statement",
+        ),
+        (
+            statement(issuer, &jwk, &json!({ "scope": "openid groups" })),
+            "invalid_client_metadata",
+        ),
+    ] {
+        let reply = world
+            .register(None, &json!({ "software_statement": given }))
+            .await;
+        reply.refused_with(StatusCode::BAD_REQUEST, error);
+    }
+
+    // A statement the tenant accepts registers the client with what it
+    // says, over what the body says.
+    let reply = world
+        .register(
+            None,
+            &json!({
+                "software_statement": statement(issuer, &jwk, &json!({})),
+                "client_name": "Chosen by the client",
+            }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
+    assert_eq!(reply.body["client_name"], "Partner portal");
+    assert!(reply.body.get("software_statement").is_none());
+}

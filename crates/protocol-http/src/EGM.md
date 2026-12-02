@@ -329,7 +329,14 @@ left out, `application_id`, `ways`, `max_clients` and `policy` (read by
 `RegistrationPolicy::from_json`); a token is answered with its hint after
 an ellipsis and its status at `ClientRegistrationService::now`, and
 `initial_access_token` only in the `201` that made it; `lifetime_hours` is
-held far from overflow before the domain refuses it.
+held far from overflow before the domain refuses it. The issuers of
+software statements are at `/client-registration/software-statement-issuers`
+(`GET`, `POST` answering `201`) and `/{issuer_id}` (`GET`, `DELETE`
+answering `204`); an issuer is answered with its keys as JSON Web Keys or
+its `jwks_uri`, and a body with an unknown member is refused.
+`registration.rs` answers `oauth.software_statement_invalid` as
+`invalid_software_statement` and `oauth.software_statement_unapproved` as
+`unapproved_software_statement`.
 
 Service accounts and agents live in `admin/workloads.rs`, merged into
 `shared_routes`, and need `WorkloadService` in `AdminState.workloads`. One

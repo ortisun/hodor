@@ -313,3 +313,137 @@ async fn an_operator_turns_registration_on_and_hands_out_initial_access_tokens()
         "oauth.client_registration_off",
     );
 }
+
+#[tokio::test]
+async fn an_operator_names_lists_and_removes_the_issuers_of_software_statements() {
+    let database = TestDatabase::start().await;
+    for slug in ["acme", "globex"] {
+        let created = run(
+            &database,
+            &["tenant", "create", "--slug", slug, "--name", slug],
+        );
+        assert!(created.status.success(), "{created:?}");
+    }
+    let key = r#"{"kty":"EC","crv":"P-256","kid":"directory-1","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}"#;
+    // Named while registration is off.
+    let id = value(
+        &run(
+            &database,
+            &[
+                "client-registration",
+                "issuer",
+                "add",
+                "--tenant",
+                "acme",
+                "--issuer",
+                "https://directory.ecosystem.example",
+                "--name",
+                "Ecosystem directory",
+                "--key",
+                key,
+            ],
+        ),
+        "issuer",
+    );
+    refused(
+        &run(
+            &database,
+            &[
+                "client-registration",
+                "issuer",
+                "add",
+                "--tenant",
+                "acme",
+                "--issuer",
+                "https://directory.ecosystem.example",
+                "--name",
+                "Again",
+                "--key",
+                key,
+            ],
+        ),
+        "oauth.software_statement_issuer_taken",
+    );
+    refused(
+        &run(
+            &database,
+            &[
+                "client-registration",
+                "issuer",
+                "add",
+                "--tenant",
+                "acme",
+                "--issuer",
+                "Another directory",
+                "--name",
+                "Both",
+                "--key",
+                key,
+                "--jwks-uri",
+                "https://directory.example/jwks",
+            ],
+        ),
+        "oauth.software_statement_issuer_invalid",
+    );
+    refused(
+        &run(
+            &database,
+            &[
+                "client-registration",
+                "issuer",
+                "add",
+                "--tenant",
+                "acme",
+                "--issuer",
+                "Inside",
+                "--name",
+                "Inside",
+                "--jwks-uri",
+                "https://127.0.0.1/jwks",
+            ],
+        ),
+        "oauth.client_jwks_uri_forbidden",
+    );
+    assert_eq!(
+        said(&run(
+            &database,
+            &["client-registration", "issuer", "list", "--tenant", "acme"],
+        )),
+        format!("{id} https://directory.ecosystem.example keys 1 Ecosystem directory")
+    );
+
+    // Globex sees none of it, and cannot remove it.
+    assert_eq!(
+        said(&run(
+            &database,
+            &[
+                "client-registration",
+                "issuer",
+                "list",
+                "--tenant",
+                "globex"
+            ],
+        )),
+        ""
+    );
+    let remove = |tenant: &str| {
+        run(
+            &database,
+            &[
+                "client-registration",
+                "issuer",
+                "remove",
+                "--tenant",
+                tenant,
+                "--id",
+                &id,
+            ],
+        )
+    };
+    refused(
+        &remove("globex"),
+        "oauth.software_statement_issuer_not_found",
+    );
+    assert_eq!(said(&remove("acme")), format!("removed {id}"));
+    refused(&remove("acme"), "oauth.software_statement_issuer_not_found");
+}

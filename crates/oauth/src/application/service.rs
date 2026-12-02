@@ -158,7 +158,7 @@ fn request_address_forbidden() -> DomainError {
 
 /// What the guarded client said of a key set address, in the OAuth
 /// context's words.
-fn refused_jwks_address(error: DomainError) -> DomainError {
+pub(crate) fn refused_jwks_address(error: DomainError) -> DomainError {
     match error.code() {
         "http.url_invalid" => DomainError::invalid(
             "oauth.client_jwks_uri_invalid",
@@ -175,7 +175,7 @@ fn refused_jwks_address(error: DomainError) -> DomainError {
     }
 }
 
-fn jwks_address_forbidden() -> DomainError {
+pub(crate) fn jwks_address_forbidden() -> DomainError {
     DomainError::invalid(
         "oauth.client_jwks_uri_forbidden",
         "the address leads somewhere Hodor may not call: it must be public",

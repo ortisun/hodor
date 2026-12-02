@@ -10,6 +10,7 @@ use crate::domain::initial_access_token::InitialAccessTokenId;
 use crate::domain::refresh::RefreshFamilyId;
 use crate::domain::resource_server::ResourceServerId;
 use crate::domain::secret::ClientSecretId;
+use crate::domain::software_statement::SoftwareStatementIssuerId;
 use hodor_kernel::{DomainEvent, Timestamp, UserId};
 use hodor_session::api::SessionId;
 use serde::Serialize;
@@ -376,11 +377,37 @@ pub enum OauthEvent {
         client_id: ClientId,
         /// Its application, the tenant's application of registered clients.
         application_id: ApplicationId,
-        /// The way that allowed it: `initial_access_token` or `open`.
+        /// The way that allowed it: `initial_access_token`,
+        /// `software_statement` or `open`.
         way: &'static str,
         /// The initial access token that allowed it, if one did.
         #[serde(skip_serializing_if = "Option::is_none")]
         token_id: Option<InitialAccessTokenId>,
+        /// The issuer of the software statement it came with, if one was
+        /// accepted. The statement itself is not kept.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        issuer_id: Option<SoftwareStatementIssuerId>,
+    },
+    /// A tenant named an issuer of software statements it trusts.
+    SoftwareStatementIssuerAdded {
+        /// The issuer's identifier.
+        issuer_id: SoftwareStatementIssuerId,
+        /// The `iss` its statements hold.
+        issuer: String,
+        /// Its name.
+        name: String,
+        /// How many keys it was given; none when it has an address.
+        keys: usize,
+        /// Its key set address, if its keys are there.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        jwks_uri: Option<String>,
+    },
+    /// A tenant stopped trusting an issuer of software statements.
+    SoftwareStatementIssuerRemoved {
+        /// The issuer's identifier.
+        issuer_id: SoftwareStatementIssuerId,
+        /// The `iss` its statements held.
+        issuer: String,
     },
     /// A registered client changed its registration with its registration
     /// access token, which was replaced. Never carries a token.
@@ -461,6 +488,10 @@ impl DomainEvent for OauthEvent {
             Self::ClientRegistered { .. } => "oauth.client_registered",
             Self::RegisteredClientChanged { .. } => "oauth.registered_client_changed",
             Self::RegisteredClientRemoved { .. } => "oauth.registered_client_removed",
+            Self::SoftwareStatementIssuerAdded { .. } => "oauth.software_statement_issuer_added",
+            Self::SoftwareStatementIssuerRemoved { .. } => {
+                "oauth.software_statement_issuer_removed"
+            }
         }
     }
 }

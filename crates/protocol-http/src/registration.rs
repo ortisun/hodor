@@ -77,6 +77,7 @@ fn not_cached(mut response: Response) -> Response {
 fn metadata_error(code: &str) -> &'static str {
     match code {
         "oauth.software_statement_unapproved" => "unapproved_software_statement",
+        "oauth.software_statement_invalid" => "invalid_software_statement",
         "oauth.client_redirect_uri_invalid"
         | "oauth.client_application_type_invalid"
         | "oauth.registration_redirect_host_not_allowed" => "invalid_redirect_uri",

@@ -12942,6 +12942,262 @@
           }
         }
       }
+    },
+    "/client-registration/software-statement-issuers": {
+      "get": {
+        "operationId": "listSoftwareStatementIssuers",
+        "summary": "List the issuers of software statements the tenant trusts, newest first",
+        "x-hodor-permission": "applications:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The issuers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SoftwareStatementIssuer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "addSoftwareStatementIssuer",
+        "summary": "Name an issuer of software statements, with its keys or its key set address",
+        "x-hodor-permission": "applications:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSoftwareStatementIssuer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The issuer, as it is named.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoftwareStatementIssuer"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant already names an issuer with this `iss` (`oauth.software_statement_issuer_taken`), or names 20 (`oauth.too_many_software_statement_issuers`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An issuer, a name, or keys and a key set address that break their rule (`oauth.software_statement_issuer_invalid`, `oauth.client_key_invalid`, `oauth.client_jwks_uri_invalid`, `oauth.client_jwks_uri_forbidden`, `oauth.client_jwks_uri_unresolvable`), or a body that is not this document (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/client-registration/software-statement-issuers/{issuer_id}": {
+      "get": {
+        "operationId": "getSoftwareStatementIssuer",
+        "summary": "Read one issuer of software statements",
+        "x-hodor-permission": "applications:read",
+        "parameters": [
+          {
+            "name": "issuer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The issuer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoftwareStatementIssuer"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issuer in this tenant (`oauth.software_statement_issuer_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeSoftwareStatementIssuer",
+        "summary": "Remove an issuer of software statements: its statements are refused from then on",
+        "x-hodor-permission": "applications:write",
+        "parameters": [
+          {
+            "name": "issuer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The issuer is removed."
+          },
+          "404": {
+            "description": "No such issuer in this tenant (`oauth.software_statement_issuer_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -18190,6 +18446,86 @@
             "minimum": 1,
             "maximum": 1000,
             "description": "1 unless given."
+          }
+        }
+      },
+      "SoftwareStatementIssuer": {
+        "type": "object",
+        "required": [
+          "id",
+          "issuer",
+          "name",
+          "keys",
+          "jwks_uri",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "issuer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "The `iss` its statements hold, compared exactly."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "keys": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "object"
+            },
+            "description": "Its public keys, as JSON Web Keys; empty when it has a `jwks_uri`."
+          },
+          "jwks_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its key set address, in place of keys."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "NewSoftwareStatementIssuer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "issuer",
+          "name"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "keys": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "items": {
+              "type": "object"
+            },
+            "description": "Its public keys, each a JSON Web Key with a `kid`. Never with `jwks_uri`."
+          },
+          "jwks_uri": {
+            "type": "string",
+            "description": "Its key set address, an HTTPS address. Never with `keys`."
           }
         }
       },

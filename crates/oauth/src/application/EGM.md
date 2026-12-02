@@ -25,6 +25,7 @@ tenant and records its events in it.
 | `ClaimMapperStore` | `lock_client` (locks the client's row in the unit of work; answers whether there is one), `insert` (`oauth.client_not_found`, `oauth.claim_mapper_name_taken`), `update` (version checked, `oauth.claim_mapper_modified_concurrently`), `delete` (answers whether there was one), `get(client, id)`, `list_for_client` (by claim name) |
 | `ClientRegistrationStore` | `get`, `lock` (the tenant's row locked in the unit of work), `insert` (`oauth.client_registration_modified_concurrently` for a second row, `oauth.client_registration_application_invalid` for an application not of the tenant), `update` (version checked) |
 | `InitialAccessTokenStore` | `insert`, `get(id)`, `lock_by_hash` (the token's row locked in the unit of work), `list` (newest first), `count_active(now)`, `record_use` (registrations and last use only), `revoke(id, at)` (answers whether this call revoked it) |
+| `SoftwareStatementIssuerStore` (`registration/statements.rs`) | `insert` (`oauth.software_statement_issuer_taken` for an `iss` the tenant names already), `get(id)`, `find(iss)` (compared exactly), `list` (newest first), `remove(id)` (answers whether there was one) |
 | `PersonClaimSources` | `attributes(tenant, user)` (none for an unknown user; the person's standard claims among them), `organization_name(tenant, organization)` |
 
 ### Service (`service.rs`)
@@ -99,7 +100,10 @@ is a `GET` with `KEY_SET_ACCEPT` within `KEY_SET_TIME_LIMIT` through the
 `published_keys`), and a failure keeps what was kept. At most
 `MAX_KEPT_KEY_SETS` (10 000) clients: `make_room` drops the sets past their
 hour and not asked lately, then the one asked longest ago. Without the
-sets, such a client has no keys.
+sets, such a client has no keys. The sets are kept per tenant and
+`Owner`, a client or an issuer of software statements: `of_issuer(tenant,
+issuer, address, statement)` answers the keys at an issuer's address, by
+the same rules.
 
 ### Authorization endpoint (`authorization.rs`)
 
@@ -226,26 +230,50 @@ answers `Admission { settings, allowed_by }`; nothing is committed.
 recording anything, and `lock_settings(uow)` reads the settings with their
 row locked. `may_manage(uow)` answers the settings for managing a
 registration, `oauth.client_registration_off` while off.
+`may_register_with(uow, presented, with_statement)` and
+`admit_with(uow, presented, issuer, caller)` do the same for a
+registration that carries a software statement: without the way of
+statements it is `oauth.software_statement_unapproved`; without a token it
+is admitted as `AllowedBy::SoftwareStatement(issuer)`; and `admit_with`
+refuses an issuer the tenant no longer names.
+
+Software statements (`registration/statements.rs`, Issue-135, Decision
+0085) are read when the service is built `with_software_statements(
+SoftwareStatementPorts { issuers, verifier, key_sets, destinations })`;
+without them no issuer can be managed
+(`oauth.software_statements_not_wired`) and every statement is
+`oauth.software_statement_unapproved`. `add_issuer` checks a key set
+address through the destinations (`oauth.client_jwks_uri_forbidden`), then
+refuses an `iss` already named (`oauth.software_statement_issuer_taken`)
+and a twenty-first issuer (`oauth.too_many_software_statement_issuers`),
+recording `oauth.software_statement_issuer_added`; `remove_issuer` records
+`oauth.software_statement_issuer_removed`; `issuer` and `issuers` read.
+`issuer_of(uow, statement)` finds the issuer a statement names
+(`oauth.software_statement_unapproved` for one not named), and
+`check_statement(tenant, issuer, statement)` checks it with the issuer's
+kept keys or those at its address through `ClientKeySets::of_issuer`.
 
 ### The registration endpoint (`service/registered.rs`)
 
 `ApplicationService::register_client(&registration, tenant,
 RegisterClient { body, initial_access_token, address_hash }, caller)`,
 specified in "The registration endpoint" of the OAuth context and
-Decision 0080. In order: `may_register` and the bound per address
+Decision 0080. In order: `may_register_with` and the bound per address
 (`MOST_REGISTRATIONS_PER_ADDRESS` within `REGISTRATION_WINDOW`,
-`oauth.too_many_registrations`, `RateLimited` with a wait of 60 seconds) in
-a unit of work that is dropped uncommitted; a software statement refused
-(`oauth.software_statement_unapproved`); `read_client_metadata` against the
-policy's scopes; `Client::create` in the application of registered
+`oauth.too_many_registrations`, `RateLimited` with a wait of 60 seconds),
+then the issuer of a software statement by `issuer_of`, in a unit of work
+that is dropped uncommitted; the statement checked by `check_statement`
+outside any unit of work, and its claims put over the body by
+`with_statement`; `read_client_metadata` against the policy's scopes; `Client::create` in the application of registered
 clients, each key by `ClientKey::parse` and `Client::add_key`, marked with
 `registered_from`; `check_redirect_hosts` then `check_registration`; the
 back-channel logout, key set, request object and sector identifier
 addresses through the destinations and sector documents, as `create_client` checks them; then,
 in one unit of work, `lock_settings`, the policy again, the application's
 bound (`oauth.too_many_registered_clients`, `Forbidden`) and the bound per
-address again, `admit`, `ClientStore::insert`, and the events of a new
-client with `oauth.client_registered`. A change of the settings'
+address again, `admit_with`, `ClientStore::insert`, and the events of a new
+client with `oauth.client_registered`, which names the issuer of a
+statement. A change of the settings'
 application meanwhile is `oauth.client_registration_modified_concurrently`.
 It answers `RegisteredClient { client, secret, access_token }`: the client
 is given its registration access token before it is stored.

@@ -119,20 +119,29 @@ impl<'a> Members<'a> {
     }
 }
 
-/// Whether the registration carries a software statement, which Issue-135
-/// reads; until then every one is refused.
-#[must_use]
-pub(crate) fn has_software_statement(body: &Value) -> bool {
-    body.get("software_statement")
-        .is_some_and(|value| !value.is_null())
+/// The software statement a registration carries, if it carries one: an
+/// empty text, or `null`, is taken as left out.
+///
+/// # Errors
+///
+/// `oauth.client_metadata_invalid` for a value that is not text.
+pub(crate) fn software_statement_of(body: &Value) -> Result<Option<&str>, DomainError> {
+    match body.get("software_statement") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) if text.is_empty() => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text)),
+        Some(_) => Err(metadata_invalid("`software_statement` is a text")),
+    }
 }
 
-/// The refusal of a software statement while the tenant trusts no issuer.
+/// The refusal of a software statement the tenant does not accept: it
+/// does not allow statements, or does not trust their issuer.
 #[must_use]
 pub(crate) fn software_statement_unapproved() -> DomainError {
     DomainError::invalid(
         "oauth.software_statement_unapproved",
-        "this tenant trusts no issuer of software statements",
+        "this tenant does not accept this software statement: it does not allow software \
+         statements, or does not trust their issuer",
     )
 }
 

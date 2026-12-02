@@ -34,6 +34,7 @@ mod oauth_logout;
 mod oauth_pairwise;
 mod oauth_refresh;
 mod oauth_registration;
+mod oauth_software_statement;
 mod oauth_token;
 mod organization;
 mod outbox;
@@ -88,6 +89,7 @@ pub use oauth_logout::{PgDueLogoutDeliveries, PgLogoutDeliveryStore, PgSessionCl
 pub use oauth_pairwise::PgPairwiseSecretStore;
 pub use oauth_refresh::PgRefreshTokenStore;
 pub use oauth_registration::{PgClientRegistrationStore, PgInitialAccessTokenStore};
+pub use oauth_software_statement::PgSoftwareStatementIssuerStore;
 pub use oauth_token::PgClientAssertionStore;
 pub use organization::PgOrganizationRepository;
 pub use outbox::{DispatchReport, OutboxDispatcher};

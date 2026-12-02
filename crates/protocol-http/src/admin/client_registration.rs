@@ -1,6 +1,6 @@
 //! Client registration, as the administration and console interfaces
-//! manage it: the tenant's settings and policy, and its initial access
-//! tokens.
+//! manage it: the tenant's settings and policy, its initial access tokens,
+//! and the issuers of software statements it trusts.
 //!
 //! Specified in `docs/api/admin-api.md`, "Client registration". The rules
 //! are the OAuth context's; these handlers translate them.
@@ -17,8 +17,9 @@ use axum::{Extension, Json};
 use hodor_kernel::{DomainError, TenantContext, Timestamp};
 use hodor_oauth::api::{
     ApplicationId, DEFAULT_INITIAL_ACCESS_TOKEN_LIFETIME, DEFAULT_MOST_REGISTERED_CLIENTS,
-    InitialAccessToken, InitialAccessTokenId, NewInitialAccessToken, RegistrationInForce,
-    RegistrationPolicy, RegistrationSettings, RegistrationWay,
+    InitialAccessToken, InitialAccessTokenId, IssuerKeys, NewInitialAccessToken,
+    NewSoftwareStatementIssuer, RegistrationInForce, RegistrationPolicy, RegistrationSettings,
+    RegistrationWay, SoftwareStatementIssuer, SoftwareStatementIssuerId,
 };
 use serde::{Deserialize, Serialize};
 use time::Duration;
@@ -26,6 +27,8 @@ use time::Duration;
 const SETTINGS: &str = "/client-registration";
 const TOKENS: &str = "/client-registration/initial-access-tokens";
 const TOKEN: &str = "/client-registration/initial-access-tokens/{token_id}";
+const ISSUERS: &str = "/client-registration/software-statement-issuers";
+const ISSUER: &str = "/client-registration/software-statement-issuers/{issuer_id}";
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new()
@@ -35,6 +38,18 @@ pub(super) fn routes() -> Router<Shared> {
             "/client-registration/initial-access-tokens/{token}",
             get(get_token).delete(revoke_token),
         )
+        .route(ISSUERS, get(list_issuers).post(add_issuer))
+        .route(
+            "/client-registration/software-statement-issuers/{issuer}",
+            get(get_issuer).delete(remove_issuer),
+        )
+}
+
+fn issuer_not_found() -> Box<Response> {
+    failed(DomainError::not_found(
+        "oauth.software_statement_issuer_not_found",
+        "there is no such issuer of software statements",
+    ))
 }
 
 fn token_not_found() -> Box<Response> {
@@ -314,6 +329,147 @@ async fn revoke_token(
             state
                 .client_registration
                 .revoke_token(&tenant, id, caller)
+                .await
+                .map_err(failed)?;
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        .await,
+    )
+}
+
+#[derive(Debug, Serialize)]
+struct IssuerBody {
+    id: String,
+    issuer: String,
+    name: String,
+    keys: Vec<serde_json::Value>,
+    jwks_uri: Option<String>,
+    created_at: String,
+}
+
+impl From<&SoftwareStatementIssuer> for IssuerBody {
+    fn from(issuer: &SoftwareStatementIssuer) -> Self {
+        let state = issuer.snapshot();
+        let keys = match &state.keys {
+            IssuerKeys::Kept(keys) => keys
+                .iter()
+                .filter_map(|key| serde_json::from_str(&key.jwk).ok())
+                .collect(),
+            IssuerKeys::Address(_) => Vec::new(),
+        };
+        Self {
+            id: state.id.to_string(),
+            issuer: state.issuer.clone(),
+            name: state.name.clone(),
+            keys,
+            jwks_uri: issuer.jwks_uri().map(str::to_owned),
+            created_at: written(state.created_at),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct IssuerItems {
+    items: Vec<IssuerBody>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewIssuerBody {
+    issuer: String,
+    name: String,
+    #[serde(default)]
+    keys: Vec<serde_json::Value>,
+    #[serde(default)]
+    jwks_uri: Option<String>,
+}
+
+async fn list_issuers(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        async {
+            authorize(&state, &tenant, &headers, "GET", ISSUERS).await?;
+            let issuers = state
+                .client_registration
+                .issuers(&tenant)
+                .await
+                .map_err(failed)?;
+            let items = issuers.iter().map(IssuerBody::from).collect();
+            Ok(Json(IssuerItems { items }).into_response())
+        }
+        .await,
+    )
+}
+
+async fn add_issuer(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(&state, &tenant, &headers, "POST", ISSUERS).await?;
+            let given: NewIssuerBody = body(&bytes)?;
+            let issuer = state
+                .client_registration
+                .add_issuer(
+                    &tenant,
+                    NewSoftwareStatementIssuer {
+                        issuer: given.issuer,
+                        name: given.name,
+                        keys: given.keys.iter().map(ToString::to_string).collect(),
+                        jwks_uri: given.jwks_uri,
+                    },
+                    caller,
+                )
+                .await
+                .map_err(failed)?;
+            Ok((StatusCode::CREATED, Json(IssuerBody::from(&issuer))).into_response())
+        }
+        .await,
+    )
+}
+
+async fn get_issuer(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+) -> Response {
+    respond(
+        async {
+            authorize(&state, &tenant, &headers, "GET", ISSUER).await?;
+            let id: SoftwareStatementIssuerId =
+                parameter(&parameters, "issuer").ok_or_else(issuer_not_found)?;
+            let issuer = state
+                .client_registration
+                .issuer(&tenant, id)
+                .await
+                .map_err(failed)?;
+            Ok(Json(IssuerBody::from(&issuer)).into_response())
+        }
+        .await,
+    )
+}
+
+async fn remove_issuer(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(&state, &tenant, &headers, "DELETE", ISSUER).await?;
+            let id: SoftwareStatementIssuerId =
+                parameter(&parameters, "issuer").ok_or_else(issuer_not_found)?;
+            state
+                .client_registration
+                .remove_issuer(&tenant, id, caller)
                 .await
                 .map_err(failed)?;
             Ok(StatusCode::NO_CONTENT.into_response())

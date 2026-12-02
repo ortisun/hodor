@@ -25,9 +25,10 @@ use hodor_adapters_postgres::{
     PgPolicyVersionStore, PgProviderStore, PgProvisionedGroupRepository,
     PgProvisionedUserRepository, PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore,
     PgResourceServerStore, PgRoleAssignmentStore, PgSealingStateStore, PgSessionClients,
-    PgSessionStore, PgSimulationStore, PgTenantDirectory, PgTenantRepository, PgTotpStore,
-    PgTransactionStore, PgTrustDomainStore, PgUploadedDecisionStore, PgUserRepository,
-    PgVerificationTokenStore, PgWebAuthnStore, PgWorkloadRepository,
+    PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore, PgTenantDirectory,
+    PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
+    PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgWebAuthnStore,
+    PgWorkloadRepository,
 };
 use hodor_audit::api::AuditService;
 use hodor_authentication::api::{
@@ -65,8 +66,8 @@ use hodor_oauth::api::{
     AuthorizationCodeService, ClaimMapperPorts, ClaimMapperService, ClaimMapping, ClientKeySets,
     ClientRegistrationPorts, ClientRegistrationService, ConsentPorts, ConsentService,
     FrontChannelLogoutPorts, FrontChannelLogoutService, LogoutPorts, LogoutService, PairwisePorts,
-    PairwiseSubjects, ResourceAccessPorts, ResourceAccessService, TokenPorts, TokenService,
-    UserInfoPorts, UserInfoService, WorkloadIdentity, WorkloadTokens,
+    PairwiseSubjects, ResourceAccessPorts, ResourceAccessService, SoftwareStatementPorts,
+    TokenPorts, TokenService, UserInfoPorts, UserInfoService, WorkloadIdentity, WorkloadTokens,
 };
 use hodor_observability::{LogFormat, Telemetry};
 use hodor_protocol_http::{
@@ -406,15 +407,16 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             keys.clone(),
             authorization.authorization.clone(),
             secret_box(setting, &database)?,
-            client_keys,
+            client_keys.clone(),
         )?),
         _ => None,
     };
     authorization.id_tokens = tokens.as_ref().map(|state| state.tokens.clone());
     // Clients register themselves only in a tenant that turns registration
     // on; elsewhere the address answers as one that does not exist.
-    let mut oauth2 = authorization_routes(authorization.clone())
-        .merge(registration_routes(registration(&config, &database)?));
+    let mut oauth2 = authorization_routes(authorization.clone()).merge(registration_routes(
+        registration(&config, &database, client_keys)?,
+    ));
     if let (Some(keys), Some(setting), Some(tokens)) = (&keys, &config.secret_keys, tokens) {
         oauth2 = oauth2.merge(token_routes(tokens));
         oauth2 = oauth2.merge(userinfo_routes(userinfo(&config, &database, keys.clone())));
@@ -834,11 +836,35 @@ fn client_registration(database: &Database) -> ClientRegistrationService {
     })
 }
 
+/// How software statements are read: the issuers in the database, their
+/// signatures checked by the kernel's verifier, the addresses of their key
+/// sets checked by the guarded outbound client with this installation's
+/// development exception, and fetched through `key_sets` when given.
+fn software_statements(
+    config: &Config,
+    key_sets: Option<ClientKeySets>,
+) -> Result<SoftwareStatementPorts, DomainError> {
+    Ok(SoftwareStatementPorts {
+        issuers: Arc::new(PgSoftwareStatementIssuerStore),
+        verifier: Arc::new(AwsLcVerifier),
+        key_sets,
+        destinations: Some(Arc::new(GuardedHttpClient::new(OutboundPolicy {
+            development_hosts: development_hosts(config),
+            ..OutboundPolicy::default()
+        })?)),
+    })
+}
+
 /// Builds the registration endpoint: clients registered as an
 /// administrator's are, their back-channel logout and sector identifier
 /// addresses checked and fetched by the guarded outbound client with this
-/// installation's development exception.
-fn registration(config: &Config, database: &Database) -> Result<RegistrationState, DomainError> {
+/// installation's development exception, and the keys at the addresses of
+/// the issuers of software statements kept in `client_keys`, the server's.
+fn registration(
+    config: &Config,
+    database: &Database,
+    client_keys: ClientKeySets,
+) -> Result<RegistrationState, DomainError> {
     let guarded = || {
         GuardedHttpClient::new(OutboundPolicy {
             development_hosts: development_hosts(config),
@@ -858,7 +884,8 @@ fn registration(config: &Config, database: &Database) -> Result<RegistrationStat
     .with_sector_documents(Arc::new(guarded()?));
     Ok(RegistrationState {
         applications,
-        registration: client_registration(database),
+        registration: client_registration(database)
+            .with_software_statements(software_statements(config, Some(client_keys))?),
         public_url: config.public_url.clone(),
         digest: Arc::new(Sha256Digest),
     })
@@ -1770,7 +1797,8 @@ fn administration(
             mappers: Arc::new(PgClaimMapperStore),
             clock: clock.clone(),
         }),
-        client_registration: client_registration(database),
+        client_registration: client_registration(database)
+            .with_software_statements(software_statements(config, None)?),
         tokens: AccessTokenService::new(
             units(),
             Arc::new(PgAccessTokenStore),

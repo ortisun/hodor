@@ -52,7 +52,7 @@ pub mod api {
     };
     pub use crate::application::registration::{
         Admission, AllowedBy, ClientRegistrationPorts, ClientRegistrationService,
-        RegistrationInForce,
+        RegistrationInForce, SoftwareStatementIssuerStore, SoftwareStatementPorts,
     };
     pub use crate::application::resource_access::{
         ResourceAccessPorts, ResourceAccessService, ResourceCaller,
@@ -206,6 +206,12 @@ pub mod api {
     };
     pub use crate::domain::secret::{
         ClientSecret, ClientSecretHash, ClientSecretId, ClientSecretValue,
+    };
+    pub use crate::domain::software_statement::{
+        IssuerKeys, MAX_ISSUER_LENGTH, MAX_SOFTWARE_STATEMENT_BYTES,
+        MAX_SOFTWARE_STATEMENT_ISSUERS, NewSoftwareStatementIssuer, SoftwareStatementIssuer,
+        SoftwareStatementIssuerId, SoftwareStatementIssuerSnapshot, check_software_statement,
+        statement_issuer, with_statement,
     };
     pub use crate::domain::spiffe::{
         CheckedSvid, MAX_SPIFFE_ID_LENGTH, SPIFFE_ASSERTION_TYPE,
