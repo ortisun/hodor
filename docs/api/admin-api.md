@@ -130,6 +130,10 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `POST /client-registration/initial-access-tokens` | `applications:write` | Make an initial access token, shown once |
 | `GET /client-registration/initial-access-tokens/{token_id}` | `applications:read` | Read one initial access token |
 | `DELETE /client-registration/initial-access-tokens/{token_id}` | `applications:write` | Revoke an initial access token at once |
+| `GET /client-registration/software-statement-issuers` | `applications:read` | List the issuers of software statements the tenant trusts |
+| `POST /client-registration/software-statement-issuers` | `applications:write` | Name an issuer of software statements, with its keys or its key set address |
+| `GET /client-registration/software-statement-issuers/{issuer_id}` | `applications:read` | Read one issuer of software statements |
+| `DELETE /client-registration/software-statement-issuers/{issuer_id}` | `applications:write` | Remove an issuer: its statements are refused from then on |
 | `GET /resource-servers` | `applications:read` | List the tenant's resource servers |
 | `POST /resource-servers` | `applications:write` | Register the resource server of an application |
 | `GET /resource-servers/{resource_server_id}` | `applications:read` | Read one resource server |
@@ -911,7 +915,7 @@ A claim mapper adds one claim to the tokens of one client. What it may read, the
 
 ### Client registration
 
-Whether clients may register themselves in the tenant, and what they may become: [client registration](../architecture/contexts/oauth.md#client-registration) in the OAuth context, which this interface translates. The registration endpoint itself is not built yet (Issue-133).
+Whether clients may register themselves in the tenant, and what they may become: [client registration](../architecture/contexts/oauth.md#client-registration) in the OAuth context, which this interface translates. The registration endpoint, where clients register, is [the OAuth context's](../architecture/contexts/oauth.md#the-registration-endpoint).
 
 The settings, as `GET /client-registration` answers them, here with their defaults and registration on:
 
@@ -956,6 +960,21 @@ An initial access token, as every answer writes it:
 
 `status` is `active`, `expired`, `used_up` or `revoked`. `hint` is the last four characters of the token. `POST /client-registration/initial-access-tokens` takes `{ "name": "…", "lifetime_hours": 168, "max_registrations": 1 }`; `lifetime_hours`, 1 to 2160, is 168 unless given, and `max_registrations`, 1 to 1000, is 1. The answer is `201` with the token and, **once**, `initial_access_token`: the token itself, `hodor_iat_…`, which no other answer holds and which Hodor cannot show again. `GET /client-registration/initial-access-tokens` answers `{ "items": [ … ] }`, newest first; a tenant holds at most 100 active tokens, and the list holds every token not yet removed. `DELETE /client-registration/initial-access-tokens/{token_id}` revokes it and answers `204`.
 
+An issuer of [software statements](../architecture/contexts/oauth.md#software-statements) the tenant trusts, as every answer writes it:
+
+```json
+{
+  "id": "0193f4b2-…",
+  "issuer": "https://directory.ecosystem.example",
+  "name": "Ecosystem directory",
+  "keys": [],
+  "jwks_uri": "https://directory.ecosystem.example/jwks",
+  "created_at": "2026-12-02T10:15:00Z"
+}
+```
+
+`keys` holds the issuer's public keys as JSON Web Keys, empty when it has a `jwks_uri`, which is `null` otherwise. `POST /client-registration/software-statement-issuers` takes `{ "issuer": "…", "name": "…", "keys": [ … ] }` or `{ "issuer": "…", "name": "…", "jwks_uri": "…" }`, never both, and answers `201` with the issuer. `GET /client-registration/software-statement-issuers` answers `{ "items": [ … ] }`, newest first; `GET` and `DELETE /client-registration/software-statement-issuers/{issuer_id}` read one and remove it, `DELETE` answering `204`. An issuer is never changed: one whose keys change is removed and named again, or given a `jwks_uri`. Issuers may be named while registration is off; they are read only while it allows `software_statement`.
+
 | Situation | Status | Code |
 |---|---|---|
 | The application is missing while registration is on, not one of the tenant's, or first party | `422` | `oauth.client_registration_application_invalid` |
@@ -964,9 +983,12 @@ An initial access token, as every answer writes it:
 | A token is made while registration is off, or does not allow tokens, or the tenant already holds 100 active ones | `409` | `oauth.client_registration_off`, `oauth.initial_access_tokens_not_allowed`, `oauth.too_many_initial_access_tokens` |
 | Someone else changed the settings at the same moment | `409` | `oauth.client_registration_modified_concurrently` |
 | No such token in this tenant | `404` | `oauth.initial_access_token_not_found` |
+| An issuer, a name, or keys and a key set address that break their rule | `422` | `oauth.software_statement_issuer_invalid`, `oauth.client_key_invalid`, `oauth.client_jwks_uri_invalid`, `oauth.client_jwks_uri_forbidden`, `oauth.client_jwks_uri_unresolvable` |
+| An issuer the tenant already names, or a twenty-first | `409` | `oauth.software_statement_issuer_taken`, `oauth.too_many_software_statement_issuers` |
+| No such issuer in this tenant | `404` | `oauth.software_statement_issuer_not_found` |
 | A body that is not that document, or a value of a list that is not a word Hodor knows | `422` | `request.body_invalid`, `oauth.client_registration_policy_invalid` |
 
-What an administrator does here is in the audit log, through the events `oauth.client_registration_changed`, `oauth.initial_access_token_issued` and `oauth.initial_access_token_revoked`, which never carry a token or its hash.
+What an administrator does here is in the audit log, through the events `oauth.client_registration_changed`, `oauth.initial_access_token_issued`, `oauth.initial_access_token_revoked`, `oauth.software_statement_issuer_added` and `oauth.software_statement_issuer_removed`, which never carry a token or its hash.
 
 ### Assurance levels
 
