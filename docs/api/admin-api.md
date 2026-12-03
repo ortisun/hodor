@@ -4,7 +4,7 @@ The administration interface is how the people who run a tenant, and the program
 
 All paths are relative to the tenant: `https://{host}/t/{slug}/api/v1/admin`. Requests and responses are JSON and follow the [conventions for the JSON APIs](api-spec.md#conventions-for-the-json-apis). Errors are problem documents.
 
-Every operation follows [the conventions of the interface](admin-conventions.md): the read of a resource answers its version in `ETag`, a change sent with `If-Match` is made only on that version and refused with `412` otherwise, and every `POST` takes an `Idempotency-Key` that makes a repeat answer the first answer. `PUT /assurance-levels`, `PUT /request-limits` and `PUT /client-registration` require `If-Match`.
+Every operation follows [the conventions of the interface](admin-conventions.md): the read of a resource answers its version in `ETag`, a change sent with `If-Match` is made only on that version and refused with `412` otherwise, and every `POST` takes an `Idempotency-Key` that makes a repeat answer the first answer. `PUT /assurance-levels`, `PUT /request-limits` and `PUT /client-registration` require `If-Match`. The lists of users, groups, organizations, applications, clients, service accounts, agents and identity providers are [filtered, searched and sorted](admin-conventions.md#lists) with `filter[<field>]`, `search` and `sort`, and read a page at a time.
 
 The same interface is described for programs in an OpenAPI document, served at `GET /api/v1/admin/openapi.json` without authentication. The document and this page must say the same thing; a test checks that every route the server answers is in the document and that every route in the document is answered.
 
@@ -68,7 +68,7 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | Method and path | Permission | Purpose |
 |---|---|---|
 | `POST /users` | `users:write` | Create a user |
-| `GET /users` | `users:read` | List users |
+| `GET /users` | `users:read` | List users, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `GET /users/{user_id}` | `users:read` | Read one user |
 | `POST /users/{user_id}:suspend` | `users:write` | Suspend a user |
 | `PUT /users/{user_id}/claims` | `users:write` | Replace a person's standard claims |
@@ -82,7 +82,7 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `DELETE /users/{user_id}/consents/{client_id}` | `users:write` | Withdraw a user's consent for a client |
 | `GET /audit-records` | `audit:read` | Read the audit log |
 | `GET /posture/findings` | `audit:read` | Read the findings of the tenant's security posture |
-| `GET /identity-providers` | `identity-providers:read` | List the tenant's identity providers |
+| `GET /identity-providers` | `identity-providers:read` | List the tenant's identity providers, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `POST /identity-providers` | `identity-providers:write` | Add an identity provider |
 | `GET /identity-providers/{provider_id}` | `identity-providers:read` | Read one identity provider |
 | `PATCH /identity-providers/{provider_id}` | `identity-providers:write` | Change an identity provider's settings |
@@ -105,13 +105,13 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `GET /certificate-authority/intermediates` | `certificate-authority:read` | List the intermediates the authority signed |
 | `GET /certificate-authority/intermediates/{intermediate_id}` | `certificate-authority:read` | Read one |
 | `POST /certificate-authority/intermediates/{intermediate_id}:withdraw` | `certificate-authority:write` | Withdraw it, with every intermediate of the same key: Hodor stops trusting it at once |
-| `GET /applications` | `applications:read` | List the tenant's applications |
+| `GET /applications` | `applications:read` | List the tenant's applications, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `POST /applications` | `applications:write` | Register an application |
 | `GET /applications/{application_id}` | `applications:read` | Read one application |
 | `PATCH /applications/{application_id}` | `applications:write` | Change its name or whether it is first party |
 | `POST /applications/{application_id}:disable` | `applications:write` | Stop its clients from getting tokens |
 | `POST /applications/{application_id}:enable` | `applications:write` | Let its clients get tokens again |
-| `GET /applications/{application_id}/clients` | `applications:read` | List an application's clients |
+| `GET /applications/{application_id}/clients` | `applications:read` | List an application's clients, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `POST /applications/{application_id}/clients` | `applications:write` | Create a client of an application |
 | `GET /clients/{client_id}` | `applications:read` | Read one client |
 | `PATCH /clients/{client_id}` | `applications:write` | Change a client's settings |
@@ -196,7 +196,7 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `POST /policy-versions/{number}/simulations` | `policies:write` | Ask for a version to be simulated on given inputs |
 | `GET /policy-simulations/{simulation_id}` | `policies:read` | Read a simulation and its answers |
 | `GET /policy-status` | `policies:read` | Read what is published and what each instance runs |
-| `GET /groups` | `groups:read` | List the tenant's groups |
+| `GET /groups` | `groups:read` | List the tenant's groups, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `POST /groups` | `groups:write` | Create a group |
 | `GET /groups/{group_id}` | `groups:read` | Read one group |
 | `PATCH /groups/{group_id}` | `groups:write` | Change its name or description |
@@ -205,7 +205,7 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `POST /groups/{group_id}/members` | `groups:write` | Add a user or a group |
 | `POST /groups/{group_id}/members:remove` | `groups:write` | Take a user or a group out |
 | `GET /users/{user_id}/groups` | `groups:read` | List the groups a user is in, directly or through others |
-| `GET /organizations` | `organizations:read` | List the tenant's organizations |
+| `GET /organizations` | `organizations:read` | List the tenant's organizations, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `POST /organizations` | `organizations:write` | Create an organization |
 | `GET /organizations/{organization_id}` | `organizations:read` | Read one organization |
 | `PATCH /organizations/{organization_id}` | `organizations:write` | Change its name or description |
@@ -221,14 +221,14 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `POST /organizations/{organization_id}/invitations` | `organizations:write` | Invite an email address |
 | `DELETE /organizations/{organization_id}/invitations/{invitation_id}` | `organizations:write` | Withdraw a pending invitation |
 | `GET /users/{user_id}/organizations` | `organizations:read` | List the organizations a user is in, with their units |
-| `GET /service-accounts` | `workloads:read` | List the tenant's service accounts |
+| `GET /service-accounts` | `workloads:read` | List the tenant's service accounts, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `POST /service-accounts` | `workloads:write` | Create a service account |
 | `GET /service-accounts/{service_account_id}` | `workloads:read` | Read one service account |
 | `PATCH /service-accounts/{service_account_id}` | `workloads:write` | Rename it, or replace its owners |
 | `POST /service-accounts/{service_account_id}:disable` | `workloads:write` | Disable it: its clients get no tokens and its tokens stop at once |
 | `POST /service-accounts/{service_account_id}:enable` | `workloads:write` | Enable it again |
 | `DELETE /service-accounts/{service_account_id}` | `workloads:write` | Delete it |
-| `GET /agents` | `workloads:read` | List the tenant's agents |
+| `GET /agents` | `workloads:read` | List the tenant's agents, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `POST /agents` | `workloads:write` | Create an agent |
 | `GET /agents/{agent_id}` | `workloads:read` | Read one agent |
 | `PATCH /agents/{agent_id}` | `workloads:write` | Rename it, or replace its owners |
@@ -1531,6 +1531,5 @@ Specified in [API keys](../architecture/contexts/credential.md#api-keys). A key,
 |---|---|
 | Everything else in the [outline of the Admin API](api-spec.md#admin-api) | The phase of each area |
 | OAuth access tokens with scopes, in place of the access token of this version | Phase 2 |
-| Filtering, sorting and searching lists ([lists](admin-conventions.md#lists)) | Issue-163, its second part |
 | Limits on requests to this interface | With the limits of the endpoints that remain |
 | Reactivating a user, changing a user, removing a user | Phase 2 |

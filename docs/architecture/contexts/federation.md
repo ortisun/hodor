@@ -47,6 +47,7 @@ Every provider gets its own address for answers, built from its alias. An answer
 | Change the secret | Replaces the client secret |
 | Disable, enable | Changes the status |
 | Get, find by alias, list | Read providers, without their secrets |
+| Find | A page of [the list](../../api/admin-conventions.md#lists) `PROVIDERS`, read with a `ListQuery`: its filters, its search and its order, without their secrets |
 
 A change is refused if the provider was changed by someone else in the meantime (`federation.provider_modified_concurrently`).
 
@@ -434,7 +435,7 @@ No event carries a secret. No event carries a subject either: it identifies a pe
 
 | Port | What it is for |
 |---|---|
-| `ProviderStore` | Stores identity providers |
+| `ProviderStore` | Stores identity providers, and finds a page of a list's query |
 | `LinkStore` | Stores links |
 | `PendingAuthorizationStore` | Stores the pending authorization of a sign-in in progress |
 | `SecretBox`, from the kernel | Seals and opens client secrets and PKCE verifiers |
