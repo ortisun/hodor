@@ -1,0 +1,26 @@
+# How an application signs a person in with an authorization code.
+# Shown in docs/architecture/contexts/oauth.md. The numbers are the steps of
+# the numbered list under the diagram.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+person: Person in a browser {class: actor; icon: ../../site/diagrams/icons/browser.svg}
+
+application: Application {class: actor; icon: ../../site/diagrams/icons/web-application.svg}
+
+hodor: Hodor, at the tenant's address {
+  class: hodor-area
+  authorize: Authorization endpoint {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  pages: Hosted sign-in pages {class: hodor; icon: ../../site/diagrams/icons/hosted-pages.svg}
+  token: Token endpoint {class: hodor; icon: ../../site/diagrams/icons/token.svg}
+}
+
+api: The application's API {class: actor; icon: ../../site/diagrams/icons/resource-server.svg}
+
+person -> application: ① {class: step}
+application -> hodor.authorize: ② {class: step}
+hodor.authorize -> hodor.pages: ③ {class: step}
+hodor.pages -> application: ④ {class: step}
+application -> hodor.token: ⑤ {class: step}
+application -> api: ⑥ {class: step}
