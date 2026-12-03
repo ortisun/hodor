@@ -15,9 +15,13 @@
 // the Session plan in each of the six response types, or the 3rd Party-Init
 // and Dynamic plans, whose clients the suite registers itself, the Dynamic
 // plan once for each of `code` (in the core set), `id_token` and
-// `code id_token`, or the FAPI 2.0 Message Signing plan with
+// `code id_token`, the FAPI 2.0 Message Signing plan with
 // `private_key_jwt` and DPoP, plain and with JARM, against clients of a
-// tenant of its own. Continuous integration runs one plan in each job.
+// tenant of its own, or the FAPI-CIBA plan in poll and ping, with
+// `private_key_jwt` and with mutual TLS, against clients held to FAPI-CIBA
+// in a tenant of their own, approved through `ciba-approver`. A plan that
+// plans.json says waits for something runs only when CONFORMANCE_PLANS
+// names it. Continuous integration runs one plan in each job.
 //
 // NOT FOR ANYTHING REAL: the person, the clients and their secrets are made
 // here for the run and written to the console.
@@ -38,7 +42,8 @@
 
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -88,6 +93,10 @@ const CHOSEN = (process.env.CONFORMANCE_PLANS ?? CORE_PLANS.join(","))
 for (const name of CHOSEN) {
   if (!PLANS.includes(name)) {
     throw new Error(`no plan is named ${name}; the plans are ${PLANS.join(", ")}`);
+  }
+  const waitsFor = LISTED.find((plan) => plan.name === name).waitsFor;
+  if (waitsFor !== null) {
+    console.log(`${name} waits for ${waitsFor}; it runs because CONFORMANCE_PLANS names it`);
   }
 }
 
@@ -764,6 +773,152 @@ function logoutPlans(config, clients, browser) {
   return runners;
 }
 
+
+// ---------------------------------------------------------------------------
+// FAPI-CIBA, Issue-158: clients held to the profile, in a tenant of their
+// own whose backchannel authentication is on, and the authentication
+// device service the suite calls to approve.
+// ---------------------------------------------------------------------------
+
+const CIBA_TENANT = "conformance-ciba";
+const CIBA_ADMIN = `${HODOR}/t/${CIBA_TENANT}/api/v1/admin`;
+// The suite's notification endpoint of a ping client, as the worker
+// reaches it: through the relay, as the back-channel logout address is.
+const CIBA_NOTIFICATION = `http://${RELAY}/test/a/${ALIAS}/ciba-notification-endpoint`;
+// Where the suite asks for each request to be approved or denied:
+// `ciba-approver` of compose.yaml, which this script starts once it has
+// made what the approver needs.
+const CIBA_APPROVAL = "http://ciba-approver:8090/ciba?auth_req_id={auth_req_id}&action={action}";
+
+/** A request to the administration interface of the FAPI-CIBA tenant, which must succeed. */
+async function cibaAdmin(token, method, path, body) {
+  const response = await fetch(`${CIBA_ADMIN}${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`${method} ${path}: ${response.status} ${text}`);
+  }
+  return text === "" ? null : JSON.parse(text);
+}
+
+/**
+ * A P-256 key pair, as the suite takes it, its private key in `jwks`, and
+ * as Hodor registers it, its public key alone; and a certificate of its
+ * own for the client, with its key, in PEM, which the suite presents.
+ */
+function cibaCredentials(name) {
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const kid = `${name}-${randomUUID()}`;
+  const jwk = { ...privateKey.export({ format: "jwk" }), kid, alg: "ES256", use: "sig" };
+  const { d: _private, ...publicJwk } = jwk;
+  const directory = mkdtempSync(join(tmpdir(), "hodor-conformance-ciba-"));
+  const [keyFile, certificateFile] = [join(directory, "key.pem"), join(directory, "certificate.pem")];
+  execFileSync("openssl", [
+    "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+    "-keyout", keyFile, "-out", certificateFile, "-days", "2", "-subj", `/CN=${name}.conformance.example`,
+  ], { stdio: "ignore" });
+  return {
+    jwks: { keys: [jwk] },
+    publicJwk,
+    subject: `CN=${name}.conformance.example`,
+    mtls: { cert: readFileSync(certificateFile, "utf8"), key: readFileSync(keyFile, "utf8") },
+  };
+}
+
+/**
+ * The tenant, its person, its policy, its authentication device service
+ * and two clients held to FAPI-CIBA in `mode`, proving who they are with
+ * `auth`, `private_key_jwt` or `mtls`; then the approver for them. Answers
+ * the plan's configuration.
+ */
+async function seedCiba(browser, mode, auth) {
+  step(`The tenant ${CIBA_TENANT}, its device service and two clients of FAPI-CIBA (${mode}, ${auth})`);
+  if (!cli("tenant", "list").split("\n").some((line) => line.startsWith(`${CIBA_TENANT} `))) {
+    cli("tenant", "create", "--slug", CIBA_TENANT, "--name", "Conformance, FAPI-CIBA");
+  }
+  await makePerson(browser, CIBA_TENANT);
+  const bootstrapped = cli("admin", "bootstrap", "--tenant", CIBA_TENANT, "--email", OPERATOR);
+  const token = printed(bootstrapped, "token");
+  const operator = printed(bootstrapped, "user");
+  await cibaAdmin(token, "PUT", "/backchannel-authentication", {
+    enabled: true, lifetime_seconds: 180, interval_seconds: 5,
+    device_service_assurance: "multi_factor",
+  });
+  const users = await cibaAdmin(token, "GET", "/users");
+  const person = (users.items ?? []).find((user) => JSON.stringify(user).includes(PERSON));
+  if (person === undefined) {
+    throw new Error(`${PERSON} is not among the users of ${CIBA_TENANT}`);
+  }
+  const account = await cibaAdmin(token, "POST", "/service-accounts", {
+    name: `Conformance device service ${randomUUID()}`, owners: [operator],
+  });
+  cli("admin", "grant", "--tenant", CIBA_TENANT, "--user", account.id, "--role", "authentication_device_service");
+  const deviceKey = (await cibaAdmin(token, "POST", `/service-accounts/${account.id}/api-keys`, {
+    name: "Conformance device service", scopes: ["backchannel-authentication:answer"],
+  })).api_key;
+  const application = printed(
+    cli("application", "add", "--tenant", CIBA_TENANT, "--name", "OpenID conformance suite, FAPI-CIBA", "--first-party"),
+    "application",
+  );
+  const client = async (name) => {
+    const credentials = cibaCredentials(name);
+    const settings = {
+      name: `FAPI-CIBA ${name}`,
+      type: "confidential",
+      grant_types: ["urn:openid:params:grant-type:ciba", "refresh_token"],
+      allowed_scopes: ["openid", "profile", "email", "offline_access"],
+      authentication_method: auth === "mtls" ? "tls_client_auth" : "private_key_jwt",
+      backchannel_token_delivery_mode: mode,
+      backchannel_authentication_request_signing_alg: "ES256",
+      tls_client_certificate_bound_access_tokens: true,
+      id_token_signed_response_alg: "PS256",
+      security_profile: "fapi_ciba",
+      ...(auth === "mtls" ? { tls_client_auth_subject_dn: credentials.subject } : {}),
+      ...(mode === "ping" ? { backchannel_client_notification_endpoint: CIBA_NOTIFICATION } : {}),
+    };
+    const made = await cibaAdmin(token, "POST", `/applications/${application}/clients`, settings);
+    await cibaAdmin(token, "POST", `/clients/${made.id}/keys`, { jwk: credentials.publicJwk });
+    return { id: made.id, ...credentials };
+  };
+  const [first, second] = [await client("first"), await client("second")];
+  step("The authentication device service the suite calls: ciba-approver");
+  execFileSync("docker", ["compose", "-f", COMPOSE_FILE, "--profile", "ciba", "up", "-d", "--wait", "ciba-approver"], {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      CIBA_DEVICE_SERVICE_KEY: deviceKey,
+      CIBA_USER_ID: person.id,
+      CIBA_CLIENT_ID: `${first.id},${second.id}`,
+    },
+  });
+  const suiteClient = (made) => ({
+    client_id: made.id,
+    scope: "openid profile email",
+    jwks: made.jwks,
+    hint_type: "login_hint",
+    hint_value: PERSON,
+  });
+  return {
+    alias: ALIAS,
+    description: `Hodor, FAPI-CIBA (${mode}, ${auth})`,
+    server: { discoveryUrl: `${HODOR}/t/${CIBA_TENANT}/.well-known/openid-configuration` },
+    client: suiteClient(first),
+    client2: suiteClient(second),
+    mtls: first.mtls,
+    mtls2: second.mtls,
+    // A resource the access token must reach with the certificate it is
+    // bound to: UserInfo, for `openid`.
+    resource: { resourceUrl: `${HODOR}/t/${CIBA_TENANT}/oauth2/userinfo` },
+    automated_ciba_approval_url: CIBA_APPROVAL,
+  };
+}
+
 // ---------------------------------------------------------------------------
 
 /** The suite takes a minute or two to start; `up --wait` cannot tell. */
@@ -930,6 +1085,18 @@ async function main() {
       "fapi2-message-signing-jarm": async () => runPlan("fapi2-message-signing-final-test-plan",
         await seedFapi(browser), messageSigning("jarm"), browser,
         "fapi2-message-signing-final-test-plan (JARM)"),
+      // Issue-158: the FAPI-CIBA plan, once for each mode and each way the
+      // client proves who it is, as the Foundation certifies each. Every
+      // run presents the client's certificate at the token endpoint, so
+      // each waits, in plans.json, for the stack's address for mutual TLS.
+      ...Object.fromEntries([["poll", "private_key_jwt"], ["ping", "private_key_jwt"], ["poll", "mtls"],
+        ["ping", "mtls"]].map(([mode, auth]) => [
+        `fapi-ciba-${mode}-${auth === "mtls" ? "mtls" : "private-key"}`,
+        async () => runPlan("fapi-ciba-id1-test-plan", await seedCiba(browser, mode, auth), {
+          client_auth_type: auth, ciba_mode: mode, fapi_ciba_profile: "plain_fapi",
+          client_registration: "static_client",
+        }, browser, `fapi-ciba-id1-test-plan (${mode}, ${auth})`),
+      ])),
     };
     // Every plan of plans.json has its runner here, and every runner its
     // entry there, so that continuous integration never gives a job to a

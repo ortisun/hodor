@@ -8,15 +8,18 @@
 //   node ciba-approver.mjs
 //     Serves `GET` and `POST /ciba?auth_req_id=…&action=allow|deny` on
 //     CIBA_APPROVER_PORT (8090 unless given), answering for the person
-//     CIBA_USER_ID and the client CIBA_CLIENT_ID of the tenant whose
+//     CIBA_USER_ID and the clients of CIBA_CLIENT_ID, one identifier or
+//     several joined by commas, of the tenant whose
 //     administration interface is HODOR_ADMIN_URL (such as
 //     `http://hodor:8080/t/conformance/api/v1/admin`), with the API key
 //     HODOR_DEVICE_SERVICE_KEY of a service account holding
 //     `authentication_device_service`.
 //
 // It never sends `auth_req_id` to Hodor, which no operation takes: the
-// plan runs one request at a time, so the newest request of its client
-// waiting for the person is the one the suite asks about.
+// plan runs one request at a time, so the newest request of its clients
+// waiting for the person is the one the suite asks about. The FAPI-CIBA
+// plan has two clients, the second for its tests of one client's request
+// signed or redeemed by the other.
 //
 // Node's standard library only, so that it runs before `npm ci`.
 
@@ -27,7 +30,8 @@ import { pathToFileURL } from "node:url";
 export const VOUCHED_ASSURANCE = "multi_factor";
 
 /**
- * Answers the request of `clientId` waiting for `userId`: `action` is
+ * Answers the request of `clientId`, one identifier or several joined by
+ * commas, waiting for `userId`: `action` is
  * `allow` or `deny`. Waits up to `waitMs` for one to appear. Answers
  * `{ status, body }`, the status for the suite: `200` once Hodor answered
  * the request, `502` with what Hodor said otherwise.
@@ -52,6 +56,7 @@ export function approverOf({ admin, apiKey, userId, clientId, waitMs = 10_000, p
     return { status: response.status, body: parsed };
   };
 
+  const clients = String(clientId).split(",").filter((id) => id !== "");
   const newestWaiting = async () => {
     const deadline = Date.now() + waitMs;
     for (;;) {
@@ -60,12 +65,12 @@ export function approverOf({ admin, apiKey, userId, clientId, waitMs = 10_000, p
         return { failure: listed };
       }
       // Newest first, as the operation lists them.
-      const found = (listed.body?.items ?? []).find((item) => item.client_id === clientId);
+      const found = (listed.body?.items ?? []).find((item) => clients.includes(item.client_id));
       if (found !== undefined) {
         return { request: found };
       }
       if (Date.now() >= deadline) {
-        return { failure: { status: 404, body: { detail: "no request of the client waits for the person" } } };
+        return { failure: { status: 404, body: { detail: "no request of the clients waits for the person" } } };
       }
       await new Promise((resolve) => setTimeout(resolve, pollMs));
     }

@@ -57,6 +57,13 @@ export function checkPlans(data) {
     if (typeof plan.core !== "boolean") {
       problems.push(`${plan.name} does not say with \`core\`, true or false, whether it is of the core set`);
     }
+    if (plan.waits_for !== undefined) {
+      if (typeof plan.waits_for !== "string" || plan.waits_for.trim() === "") {
+        problems.push(`${plan.name} says in \`waits_for\` what it waits for, or leaves \`waits_for\` out`);
+      } else if (plan.core === true) {
+        problems.push(`${plan.name} waits for something, so it is not of the core set`);
+      }
+    }
   }
   if (!data.plans.some((plan) => plan?.core === true)) {
     problems.push("no plan is of the core set");
@@ -64,14 +71,22 @@ export function checkPlans(data) {
   return problems;
 }
 
-/** The plans of `plans.json`, `{ name, core }` each, or an error naming every problem. */
+/**
+ * The plans of `plans.json`, `{ name, core, waitsFor }` each, or an error
+ * naming every problem. `waitsFor` says what a plan that is written but
+ * cannot pass yet waits for, such as an address of the stack, or is null.
+ */
 export function readPlans(file = join(HERE, "plans.json")) {
   const data = JSON.parse(readFileSync(file, "utf8"));
   const problems = checkPlans(data);
   if (problems.length > 0) {
     throw new Error(`${file}:\n  ${problems.join("\n  ")}`);
   }
-  return data.plans.map(({ name, core }) => ({ name, core }));
+  return data.plans.map(({ name, core, waits_for: waitsFor }) => ({
+    name,
+    core,
+    waitsFor: waitsFor ?? null,
+  }));
 }
 
 /** What is wrong with the contents of `expected.json`, given the short names of the plans. */
@@ -134,12 +149,16 @@ export function allowedResults(expected, test, plan) {
 
 /**
  * The set of plans the event calls for, as Decision 0051 says: `core`,
- * `every` or `none`, with the short names of its plans and why.
+ * `every` or `none`, with the short names of its plans and why. A plan
+ * that waits for something is of no set: `waiting` names it, and it runs
+ * only when CONFORMANCE_PLANS names it.
  */
 export function choose(eventName, event, plans) {
-  const core = { set: "core", plans: plans.filter((plan) => plan.core).map((plan) => plan.name) };
-  const every = { set: "every", plans: plans.map((plan) => plan.name) };
-  const none = { set: "none", plans: [] };
+  const ready = plans.filter((plan) => (plan.waitsFor ?? null) === null);
+  const waiting = plans.filter((plan) => (plan.waitsFor ?? null) !== null).map((plan) => plan.name);
+  const core = { set: "core", plans: ready.filter((plan) => plan.core).map((plan) => plan.name), waiting };
+  const every = { set: "every", plans: ready.map((plan) => plan.name), waiting };
+  const none = { set: "none", plans: [], waiting };
   switch (eventName) {
     case "schedule":
       return { ...every, why: "the night's run" };
@@ -254,6 +273,9 @@ function main(args) {
       : {};
     const chosen = choose(eventName, event, readPlans());
     console.error(`${chosen.set}: ${chosen.why}; ${chosen.plans.join(", ") || "no plan"}`);
+    if (chosen.waiting.length > 0) {
+      console.error(`not run, as each waits for something plans.json names: ${chosen.waiting.join(", ")}`);
+    }
     console.log(`set=${chosen.set}`);
     console.log(`plans=${JSON.stringify(chosen.plans)}`);
     return 0;

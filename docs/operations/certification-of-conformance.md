@@ -1,8 +1,8 @@
-# The Certification of Conformance, drafted for 0.5.0
+# The Certification of Conformance, drafted for 0.5.0 and 0.6.0
 
-**DRAFTS, NOT SIGNED.** This page holds the fields of the OpenID Foundation's Certification of Conformance ([the form](https://openid.net/wordpress-content/uploads/2021/07/OpenID-Certification-of-Conformance.pdf), updated on 20 July 2021), drafted for each profile of 0.5.0, for the owner to check, complete and sign. Nothing here is a declaration: the project prepares the fields, and only a person who works for the implementer may sign ([who does what](certification.md#who-does-what)). The owner signs through DocuSign once the request is submitted, as [how certification is obtained](certification.md#what-the-foundation-asks) says. Nothing has been submitted.
+**DRAFTS, NOT SIGNED.** This page holds the fields of the OpenID Foundation's Certification of Conformance ([the form](https://openid.net/wordpress-content/uploads/2021/07/OpenID-Certification-of-Conformance.pdf), updated on 20 July 2021), drafted for each profile of 0.5.0 and for the FAPI-CIBA profiles of 0.6.0, for the owner to check, complete and sign. Nothing here is a declaration: the project prepares the fields, and only a person who works for the implementer may sign ([who does what](certification.md#who-does-what)). The owner signs through DocuSign once the request is submitted, as [how certification is obtained](certification.md#what-the-foundation-asks) says. Nothing has been submitted.
 
-Issue-143 drafted these fields. Fill in each field marked **the owner fills in**, then copy the fields into the Foundation's form or its submission at `submissions.openid.net`.
+Issue-143 drafted the fields of 0.5.0, and Issue-158 those of [FAPI-CIBA](#the-drafts-for-fapi-ciba-060). Fill in each field marked **the owner fills in**, then copy the fields into the Foundation's form or its submission at `submissions.openid.net`.
 
 ## What the form asks, and what is certified
 
@@ -59,9 +59,24 @@ The owner checks, for every form:
 3. `certification.mjs retire` ran after the last package was downloaded, and every one of its checks held: the logs published with the certification then hold no secret that still works ([retiring what was made](certification-deployment.md#retiring-what-was-made)).
 4. The names and contacts given are ones the signer agrees to have published.
 
+## The drafts for FAPI-CIBA, 0.6.0
+
+**DRAFTS, NOT SIGNED.** Four more forms, with the shared fields above, the deployment `Hodor 0.6.0, at https://<name>` once 0.6.0 is released, and the profiles below. FAPI is certified apart from OpenID Connect, under [the FAPI submission rules](https://openid.net/certification/fapi_op_submission/), and its fee is its own ([what it costs](certification.md#what-it-costs)). The profile names are those of the Foundation's table of FAPI-CIBA certifications; the owner checks them against the submission page before copying them.
+
+| Profile on the form | Plan run whose package goes with it | Short name in `plans.json` |
+|---|---|---|
+| FAPI-CIBA OP poll w/ MTLS | `fapi-ciba-id1-test-plan`, `ciba_mode=poll`, `client_auth_type=mtls`, `fapi_ciba_profile=plain_fapi`, `client_registration=static_client` | `fapi-ciba-poll-mtls` |
+| FAPI-CIBA OP poll w/ Private Key | the same, `client_auth_type=private_key_jwt` | `fapi-ciba-poll-private-key` |
+| FAPI-CIBA OP Ping w/ MTLS | the same, `ciba_mode=ping`, `client_auth_type=mtls` | `fapi-ciba-ping-mtls` |
+| FAPI-CIBA OP Ping w/ Private Key | the same, `ciba_mode=ping`, `client_auth_type=private_key_jwt` | `fapi-ciba-ping-private-key` |
+
+The Foundation asks poll in every FAPI-CIBA submission; ping is offered too, so all four go in one batch. There is no form for CIBA without FAPI: the suite has no plan of it.
+
+**Not ready to submit.** None of the four runs has passed: each presents the client's certificate at the token endpoint, so each waits for the conformance stack's address for mutual TLS, Issue-153 ([the FAPI-CIBA plan](conformance.md#the-fapi-ciba-plan)), and for [the certification deployment](certification-deployment.md) to serve the same. Before signing, the owner checks every point of [before signing](#before-signing) for these four forms too, and that the deployment's web server asks for and forwards client certificates at the address `mtls_endpoint_aliases` names.
+
 ## What only the owner does
 
 - Fills in the implementer, the suite's version, the test dates and the contacts.
 - Joins the Foundation and asks for the open-source fee waiver at `certification@oidf.org`, or pays the fee, to get a payment code ([what it costs](certification.md#what-it-costs)).
-- Submits the eleven profiles at `submissions.openid.net`, with the packages attached.
+- Submits the eleven profiles at `submissions.openid.net`, with the packages attached; and, for 0.6.0, the four FAPI-CIBA profiles once their runs pass, under the FAPI fee or waiver.
 - Signs each declaration sent by DocuSign, "Declaration of Conformance signing".
