@@ -4,22 +4,14 @@
 
 It is a binary of its own, in an image of its own, and runs in the mesh next to the proxies, not inside `hodor-server`. It holds no decision of its own and keeps none: Hodor decides, records every decision with the client that asked, and `hodor-ext-authz` answers what Hodor said. It checks the signature of a bearer token itself, against the tenant's published key set, so that Hodor is never asked about a token nobody signed. Why it is built this way is in [Decision 0029](../decisions/0029-hodor-in-a-service-mesh.md#decisions-are-asked-through-hodor-ext-authz-a-binary-of-its-own), [Decision 0058](../decisions/0058-hodor-ext-authz.md) and [Decision 0082](../decisions/0082-ext-authz-checks-the-signature.md).
 
-```mermaid
-sequenceDiagram
-    participant Caller
-    participant Proxy as Proxy of the application
-    participant Adapter as hodor-ext-authz
-    participant Hodor
-    Caller->>Proxy: GET /orders/42, with a token or a mesh identity
-    Proxy->>Adapter: Check: the bearer token, source and destination identities, method, path
-    Adapter->>Hodor: GET /t/acme/oauth2/jwks, when no set is kept or the token's key is not in it
-    Hodor-->>Adapter: the tenant's published key set, kept five minutes
-    Adapter->>Adapter: the token's signature; destination → client; route → resource and action; claims or identity → subject
-    Adapter->>Hodor: POST /t/acme/api/v1/authorization/evaluate, as the destination's client
-    Hodor-->>Adapter: ALLOW or DENY, recorded
-    Adapter-->>Proxy: OK, or PERMISSION_DENIED with 403
-    Proxy->>Caller: the application's answer, or 403
-```
+![How hodor-ext-authz answers a check: in the service mesh, a caller sends a request to the proxy of the application, the proxy asks hodor-ext-authz, which reads the tenant's published key set from Hodor and asks Hodor's Authorization API to evaluate the request, then answers the proxy, which answers the caller](../images/diagrams/ext-authz-check.svg)
+
+1. The caller sends a request, such as `GET /orders/42`, to the proxy of the application, with a token or a mesh identity.
+2. The proxy sends a check to `hodor-ext-authz`: the bearer token, the source and destination identities, the method and the path.
+3. When it keeps no key set, or the token's key is not in the set it keeps, `hodor-ext-authz` reads the tenant's published key set, `GET /t/acme/oauth2/jwks`, and keeps it five minutes. It then checks the token's signature, and finds the client from the destination, the resource and the action from the route, and the subject from the token's claims or the caller's identity.
+4. `hodor-ext-authz` calls `POST /t/acme/api/v1/authorization/evaluate` as the destination's client. Hodor answers `ALLOW` or `DENY` and records the decision.
+5. `hodor-ext-authz` answers the proxy `OK`, or `PERMISSION_DENIED` with `403`.
+6. The proxy answers the caller with the application's answer, or with `403`.
 
 ## What a check becomes
 

@@ -1,0 +1,29 @@
+# How hodor-cert-manager-issuer has a mesh's intermediate signed by the tenant's
+# certificate authority in Hodor. Shown in docs/operations/hodor-cert-manager-issuer.md.
+# The numbers are the steps of the numbered list under the diagram.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+cluster: Kubernetes cluster of the mesh {
+  class: cluster-area
+  certManager: cert-manager {class: actor; icon: ../../site/diagrams/icons/certificate.svg}
+  approver: Approver {class: actor; icon: ../../site/diagrams/icons/policy.svg}
+  request: CertificateRequest {class: box; width: 180; height: 48}
+  secret: "Secret\ntls.crt, tls.key, ca.crt" {class: box; width: 180; height: 56}
+  issuer: hodor-cert-manager-issuer {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+}
+
+hodor: Hodor {
+  class: hodor-area
+  intermediates: "Certificate authority\nintermediates" {class: hodor; icon: ../../site/diagrams/icons/certificate-authority.svg}
+  token: Token endpoint {class: hodor; icon: ../../site/diagrams/icons/token.svg}
+}
+
+cluster.certManager -> cluster.request: ① {class: step}
+cluster.approver -> cluster.request: ② {class: step}
+cluster.request -> cluster.issuer: ③ {class: step}
+cluster.issuer -> hodor.token: ④ {class: step}
+cluster.issuer -> hodor.intermediates: ⑤ {class: step}
+cluster.request <- cluster.issuer: ⑥ {class: step}
+cluster.certManager -> cluster.secret: ⑦ {class: step}

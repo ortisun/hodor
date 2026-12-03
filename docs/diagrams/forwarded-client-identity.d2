@@ -1,0 +1,17 @@
+# How Hodor's sidecar forwards the identity of a workload that proved it over
+# mutual TLS, after an element the caller forged. Shown in docs/api/api-spec.md.
+# The numbers are the steps of the numbered list under the diagram.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+workload: "Workload\nwith its certificate" {class: actor; icon: ../../site/diagrams/icons/workload.svg}
+
+pod: "Hodor's pod" {
+  class: cluster-area
+  sidecar: "Hodor's sidecar\n127.0.0.6" {class: actor; icon: ../../site/diagrams/icons/proxy.svg}
+  hodor: Hodor {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+}
+
+workload -> pod.sidecar: ① {class: step}
+pod.sidecar -> pod.hodor: ② {class: step}

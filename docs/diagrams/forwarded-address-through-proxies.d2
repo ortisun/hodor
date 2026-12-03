@@ -1,0 +1,20 @@
+# How X-Forwarded-For grows as a request passes two trusted proxies, and the
+# forged address a client wrote at its start. Shown in docs/api/api-spec.md.
+# The numbers are the steps of the numbered list under the diagram.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+client: "Client\n203.0.113.7" {class: actor; icon: ../../site/diagrams/icons/browser.svg}
+
+proxies: "Trusted proxies, 10.0.0.0/16" {
+  class: outside-area
+  edge: "Load balancer\n10.0.0.5" {class: actor; icon: ../../site/diagrams/icons/load-balancer.svg}
+  webServer: "Web server\n10.0.1.9" {class: actor; icon: ../../site/diagrams/icons/proxy.svg}
+}
+
+hodor: Hodor {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+
+client -> proxies.edge: ① {class: step}
+proxies.edge -> proxies.webServer: ② {class: step}
+proxies.webServer -> hodor: ③ {class: step}

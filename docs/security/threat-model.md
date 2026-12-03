@@ -16,43 +16,7 @@ Method: STRIDE per trust boundary, with one focused model for each area the spec
 
 ## Trust boundaries
 
-```mermaid
-flowchart LR
-    subgraph internet["Untrusted"]
-        browsers["Browsers"]
-        clients["OAuth clients"]
-        identityProviders["External identity providers"]
-        scim["SCIM clients"]
-    end
-    subgraph edge["Edge"]
-        loadBalancer["Load balancer / TLS"]
-    end
-    subgraph app["Hodor trust zone"]
-        server["hodor-server"]
-        worker["hodor-worker"]
-        plugins["WebAssembly plugins<br/>sandboxed, untrusted code"]
-    end
-    subgraph data["Data zone"]
-        postgres[("PostgreSQL")]
-        redis[("Redis")]
-    end
-    subgraph semiTrusted["Semi-trusted services"]
-        policyAgent["Open Policy Agent"]
-        keyService["key management service"]
-        mail["SMTP / SMS"]
-    end
-    browsers --> loadBalancer
-    clients --> loadBalancer
-    scim --> loadBalancer
-    loadBalancer --> server
-    server <--> identityProviders
-    server --> postgres & redis
-    worker --> postgres & redis
-    server <--> policyAgent
-    server --> keyService
-    worker --> mail
-    server --- plugins
-```
+![The trust boundaries of Hodor, each zone a dashed frame: in the untrusted zone, browsers, OAuth clients and SCIM clients reach the load balancer, which ends TLS at the edge, and the load balancer reaches hodor-server in the Hodor trust zone. In that zone, hodor-server talks to sandboxed WebAssembly plugins, which run untrusted code; hodor-server and hodor-worker use PostgreSQL and Redis in the data zone. hodor-server talks both ways with Open Policy Agent and with the external identity providers, which are untrusted, and calls the key management service; hodor-worker sends mail and text messages over SMTP and SMS. Open Policy Agent, the key management service and SMTP and SMS are semi-trusted services](../images/diagrams/trust-boundaries.svg)
 
 Boundaries: internet → edge; edge → application; application → data; application → external identity providers (their responses are untrusted input); application → Open Policy Agent (policy content may be tenant-authored); host → WebAssembly guest; tenant ↔ tenant (logical, crossing every zone); administrator → platform.
 

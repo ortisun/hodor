@@ -1,0 +1,31 @@
+# The order in which the slices of Milestone 1 are built: which slice waits
+# for which. Shown in docs/product/epics.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+foundation: "Slice A: Foundation\nIssue-01 to Issue-10, Issue-34" {class: box; width: 230; height: 56}
+
+parallel: "Independent after Slice A" {
+  class: outside-area
+  tenancy: "Slice B: Tenancy" {class: box; width: 230; height: 56}
+  identity: "Slice C: Identity" {class: box; width: 230; height: 56}
+  credential: "Slice D: Password credential" {class: box; width: 230; height: 56}
+  auditNotification: "Slice F: Audit and notification" {class: box; width: 230; height: 56}
+}
+
+authentication: "Slice E: Authentication\nand session" {class: box; width: 230; height: 56}
+adminApi: "Slice F: Admin API" {class: box; width: 230; height: 56}
+hostedInterface: "Slice G: Hosted user interface\nand acceptance" {class: box; width: 230; height: 56}
+
+foundation -> parallel.tenancy {class: flow}
+foundation -> parallel.identity {class: flow}
+foundation -> parallel.credential {class: flow}
+foundation -> parallel.auditNotification {class: flow}
+parallel.tenancy -> authentication {class: flow}
+parallel.identity -> authentication {class: flow}
+parallel.credential -> authentication {class: flow}
+parallel.auditNotification -> authentication {class: flow}
+authentication -> adminApi {class: flow}
+authentication -> hostedInterface {class: flow}
+adminApi -> hostedInterface {class: flow}

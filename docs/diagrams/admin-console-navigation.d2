@@ -1,0 +1,81 @@
+# The navigation of the admin console: its groups and the screens of each.
+# Shown in docs/design/control-plane.md.
+...@../../site/diagrams/style.d2
+
+console: Admin console {
+  class: hodor-area
+  grid-columns: 3
+  grid-gap: 24
+
+  overview: "Overview" {
+    class: tenant-area
+    grid-columns: 1
+    grid-gap: 10
+    s1: "Security posture" {class: box; width: 260; height: 40}
+    s2: "Live activity" {class: box; width: 260; height: 40}
+  }
+  directory: "Directory" {
+    class: tenant-area
+    grid-columns: 1
+    grid-gap: 10
+    s1: "Users" {class: box; width: 260; height: 40}
+    s2: "Groups" {class: box; width: 260; height: 40}
+    s3: "Organizations" {class: box; width: 260; height: 40}
+    s4: "Service accounts and agents" {class: box; width: 260; height: 40}
+  }
+  access: "Access" {
+    class: tenant-area
+    grid-columns: 1
+    grid-gap: 10
+    s1: "Applications" {class: box; width: 260; height: 40}
+    s2: "Identity providers and routing" {class: box; width: 260; height: 40}
+    s3: "Authentication policies and flows" {class: box; width: 260; height: 40}
+  }
+  authorization: "Authorization" {
+    class: tenant-area
+    grid-columns: 1
+    grid-gap: 10
+    s1: "Roles and permissions" {class: box; width: 260; height: 40}
+    s2: "Policies (Rego)" {class: box; width: 260; height: 40}
+    s3: "Relationships" {class: box; width: 260; height: 40}
+    s4: "Simulator" {class: box; width: 260; height: 40}
+    s5: "Decision logs" {class: box; width: 260; height: 40}
+  }
+  security: "Security" {
+    class: tenant-area
+    grid-columns: 1
+    grid-gap: 10
+    s1: "Sessions" {class: box; width: 260; height: 40}
+    s2: "Signing keys" {class: box; width: 260; height: 40}
+    s3: "Detections and lockouts" {class: box; width: 260; height: 40}
+  }
+  governance: "Governance" {
+    class: tenant-area
+    grid-columns: 1
+    grid-gap: 10
+    s1: "Administrators and delegation" {class: box; width: 260; height: 40}
+    s2: "Approvals" {class: box; width: 260; height: 40}
+    s3: "Access reviews" {class: box; width: 260; height: 40}
+  }
+  audit: "Audit" {
+    class: tenant-area
+    grid-columns: 1
+    grid-gap: 10
+    s1: "Audit records" {class: box; width: 260; height: 40}
+    s2: "Streams and webhooks" {class: box; width: 260; height: 40}
+  }
+  settings: "Settings" {
+    class: tenant-area
+    grid-columns: 1
+    grid-gap: 10
+    s1: "Tenant, domains, branding" {class: box; width: 260; height: 40}
+    s2: "SCIM, plugins" {class: box; width: 260; height: 40}
+  }
+  platform: "Platform (system tenant only)" {
+    class: outside-area
+    grid-columns: 1
+    grid-gap: 10
+    s1: "Tenants" {class: box; width: 260; height: 40}
+    s2: "Support grants" {class: box; width: 260; height: 40}
+  }
+}

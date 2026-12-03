@@ -25,38 +25,7 @@ How Hodor is meant to run, and where that is heading. To install it as it is tod
 
 ## Kubernetes reference
 
-```mermaid
-flowchart TB
-    internet["Internet"] --> ingress["Ingress / Gateway<br/>TLS, web application firewall, coarse rate limit"]
-
-    subgraph namespace["Namespace hodor"]
-        subgraph serverPod["hodor-server pod (x3+, spread across zones)"]
-            server["hodor-server<br/>:8080 public, :9090 ops"]
-            policyAgent["Open Policy Agent sidecar<br/>localhost only"]
-        end
-        subgraph workerPod["hodor-worker pod (x2+)"]
-            worker["hodor-worker"]
-        end
-        migration["Job: hodor-cli migrate<br/>pre-upgrade hook"]
-        redis[("Redis, optional")]
-    end
-
-    postgres[("PostgreSQL<br/>primary + standby, point-in-time recovery")]
-    keyService["key management service / Vault"]
-    telemetryCollector["OpenTelemetry collector"]
-    externalServices["identity providers, SMTP, security event management system"]
-
-    ingress --> server
-    server --> policyAgent
-    policyAgent -->|"bundles, logs, status"| server
-    server --> postgres & redis & keyService
-    worker --> postgres & redis & keyService
-    worker --> externalServices
-    server --> externalServices
-    migration --> postgres
-    server --> telemetryCollector
-    worker --> telemetryCollector
-```
+![Where Hodor runs on Kubernetes: requests from the internet reach the ingress or gateway of the cluster, which ends TLS and applies a web application firewall and a coarse rate limit, then reach hodor-server. In the namespace hodor, Hodor is made of hodor-server pods, three or more spread across zones, each with hodor-server on port 8080 for the public and 9090 for operations and an Open Policy Agent sidecar reachable on localhost only, which answers decisions and gets bundles from hodor-server and sends it logs and status; and hodor-worker pods, two or more. The job hodor-cli migrate runs as a pre-upgrade hook. Both pods use the optional Redis in the namespace, the managed PostgreSQL outside the cluster, with a primary, a standby and point-in-time recovery, and outside services: a key management service or Vault, the OpenTelemetry collector, identity providers, an SMTP server and a security event management system. The migration job uses PostgreSQL only](../images/diagrams/kubernetes-deployment.svg)
 
 | Concern | Setting |
 |---|---|
