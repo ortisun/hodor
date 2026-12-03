@@ -220,6 +220,7 @@ async fn the_openbao_provider_passes_the_contract_of_a_key_provider() {
             KeyAlgorithm::EdDsa,
         ],
         data: false,
+        encryption: None,
     })
     .await;
 }

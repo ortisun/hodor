@@ -4,6 +4,7 @@
 //! Specified in `docs/architecture/contexts/oauth.md`, "Revocation,
 //! introspection and metadata".
 
+use crate::application::client_keys::encrypted_to_client;
 use crate::application::pairwise::subject_for;
 use crate::application::ports::{
     AccessTokenRecordStore, GrantStore, PersonStanding, RefreshTokenStore,
@@ -37,7 +38,8 @@ pub enum IntrospectionAnswer {
     /// The same answer inside a compact JSON Web Signature signed by the
     /// tenant with the caller's introspection algorithm, for a caller that
     /// asked for one, answered as `application/token-introspection+jwt`
-    /// (RFC 9701).
+    /// (RFC 9701); nested in a compact JSON Web Encryption to the caller's
+    /// key when it chose `introspection_encrypted_response_alg`.
     Signed(String),
 }
 
@@ -448,13 +450,17 @@ impl TokenService {
     /// whole under `token_introspection` (RFC 9701). What the caller may
     /// learn about is decided before the answer is signed, so a token it may
     /// not learn about is `{"active": false}` either way. Refusals are the
-    /// same either way.
+    /// same either way. A caller that chose `introspection_encrypted_response_alg`
+    /// gets the signed answer encrypted to a key of its own, `cty` `JWT`
+    /// (RFC 9701, section 5).
     ///
     /// # Errors
     ///
-    /// The outer error is a failure of storage, or of the key provider asked
-    /// to sign: never answered with the JSON answer in place of the signed
-    /// one. The inner one is the refusal, to be answered as it says.
+    /// The outer error is a failure of storage, of the key provider asked
+    /// to sign, or `oauth.introspection_not_encrypted` when no key of the
+    /// caller fits the encryption it chose: never answered with the JSON
+    /// answer, or the signed one, in place of what was asked. The inner one
+    /// is the refusal, to be answered as it says.
     pub async fn introspect_answer(
         &self,
         tenant: &TenantContext,
@@ -483,17 +489,35 @@ impl TokenService {
                 signing_input(&header, &claims).into_bytes()
             })
             .await?;
-        match signed {
-            Some((message, signature)) => Ok(Ok(IntrospectionAnswer::Signed(compact(
-                &message,
-                &signature.bytes,
-            )))),
-            // Never the JSON answer in place of the signed one.
-            None => Err(DomainError::internal(
+        // Never the JSON answer in place of the signed one.
+        let Some((message, signature)) = signed else {
+            return Err(DomainError::internal(
                 "oauth.introspection_not_signed",
                 "the tenant has no key to sign the introspection answer with",
-            )),
-        }
+            ));
+        };
+        let token = compact(&message, &signature.bytes);
+        let Some(choice) = client.snapshot().settings.introspection_encryption else {
+            return Ok(Ok(IntrospectionAnswer::Signed(token)));
+        };
+        // Nor the signed answer in place of the encrypted one.
+        encrypted_to_client(
+            self.encryption.as_deref(),
+            self.client_keys.as_ref(),
+            tenant,
+            &client,
+            choice,
+            token.as_bytes(),
+            Some("JWT"),
+        )
+        .await
+        .map(|encrypted| Ok(IntrospectionAnswer::Signed(encrypted)))
+        .ok_or_else(|| {
+            DomainError::internal(
+                "oauth.introspection_not_encrypted",
+                "no key of the client fits the encryption of its introspection answers",
+            )
+        })
     }
 
     /// The client that proved who it is, and the JSON answer about the

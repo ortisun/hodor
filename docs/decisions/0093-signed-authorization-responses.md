@@ -49,7 +49,7 @@ Building it raised questions that Decision 0046 does not answer:
 
 ### Not yet
 
-- **Encryption** of the answer, `authorization_encrypted_response_alg` and `authorization_encrypted_response_enc`, waits for Issue-152 ([Decision 0048](0048-encryption.md)). A registration that names either is still refused with `oauth.registration_member_not_supported`.
+- **Encryption** of the answer, `authorization_encrypted_response_alg` and `authorization_encrypted_response_enc`, waits for Issue-152 ([Decision 0048](0048-encryption.md)). A registration that names either is still refused with `oauth.registration_member_not_supported`. Issue-152 built it after this decision: [Decision 0096](0096-json-web-encryption-as-built.md).
 
 ## Consequences
 

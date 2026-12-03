@@ -4,7 +4,9 @@
 use super::*;
 use crate::domain::application::{Application, ApplicationSettings};
 use crate::domain::authorization::{AuthorizationRefusal, AuthorizationRequest, check_request};
-use crate::domain::client::{AuthenticationMethod, ClientSettings, ClientType, GrantType};
+use crate::domain::client::{
+    AuthenticationMethod, ClientSettings, ClientType, EncryptionChoice, GrantType,
+};
 use crate::domain::key::ClientKey;
 use crate::domain::resource_server::{
     Audience, ResourceServer, ResourceServerSettings, ScopeDefinition,
@@ -32,6 +34,7 @@ fn objects(keys: &[ClientKey]) -> RequestObjectCheck<'_> {
         now: now(),
         keys,
         verifier: &FakeVerifier,
+        encryption: ObjectEncryption::Clear,
     }
 }
 
@@ -918,4 +921,67 @@ fn a_signed_object_asks_for_an_access_token_for_a_marked_client_alone() {
         crate::domain::response::ResponseMode::Fragment
     );
     assert_eq!(request.scopes, ["openid", "read"]);
+}
+
+#[test]
+fn how_an_object_arrived_is_checked_against_what_the_client_chose() {
+    let mut setting = setting(None);
+    let object = signed(
+        SignatureAlgorithm::Es256,
+        "ec",
+        &setting.keys.ec,
+        &claims(&setting.client),
+    );
+    let parameters = outside(&setting.client, &object, &[("redirect_uri", REDIRECT)]);
+    let keys = setting.client.snapshot().keys.clone();
+    let with = |client: &Client, encryption: ObjectEncryption| {
+        check_request(
+            &parameters,
+            Some(client),
+            Some(&setting.application),
+            &setting.servers,
+            RequestObjectCheck {
+                encryption,
+                ..objects(&keys)
+            },
+            false,
+        )
+    };
+    let ecdh = EncryptionChoice {
+        key_management: hodor_kernel::KeyManagement::EcdhEs,
+        content: hodor_kernel::ContentEncryption::A256Gcm,
+    };
+    // A client that chose nothing sends either way.
+    assert!(with(&setting.client, ObjectEncryption::Clear).is_ok());
+    assert!(with(&setting.client, ObjectEncryption::Encrypted(ecdh)).is_ok());
+    let (error, description, _, _) =
+        redirected(with(&setting.client, ObjectEncryption::Undecryptable));
+    assert_eq!(
+        (error, description),
+        (
+            "invalid_request_object",
+            "the request object does not decrypt"
+        )
+    );
+
+    // A client that chose an algorithm sends nothing else.
+    let mut settings = setting.client.snapshot().settings.clone();
+    settings.request_object_encryption = Some(ecdh);
+    setting.client.change(settings, now()).expect("changed");
+    assert!(with(&setting.client, ObjectEncryption::Encrypted(ecdh)).is_ok());
+    let (_, description, _, _) = redirected(with(&setting.client, ObjectEncryption::Clear));
+    assert_eq!(
+        description,
+        "this client's request objects must be encrypted"
+    );
+    let other = EncryptionChoice {
+        content: hodor_kernel::ContentEncryption::A128CbcHs256,
+        ..ecdh
+    };
+    let (_, description, _, _) =
+        redirected(with(&setting.client, ObjectEncryption::Encrypted(other)));
+    assert_eq!(
+        description,
+        "the request object is not encrypted with the client's algorithms"
+    );
 }

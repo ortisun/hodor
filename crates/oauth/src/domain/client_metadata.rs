@@ -7,7 +7,7 @@
 
 use crate::domain::client::{
     ApplicationType, AuthenticationMethod, BackchannelDeliveryMode, BackchannelSigningAlgorithm,
-    Client, ClientId, ClientSettings, ClientType, GrantType, IdTokenAlgorithm,
+    Client, ClientId, ClientSettings, ClientType, EncryptionChoice, GrantType, IdTokenAlgorithm,
     RequestObjectAlgorithm, backchannel_authentication_invalid,
 };
 use crate::domain::pairwise::SubjectType;
@@ -24,21 +24,6 @@ pub const DEFAULT_REGISTERED_CLIENT_NAME: &str = "Registered client";
 /// `token_endpoint_auth_signing_alg` may name.
 const ASSERTION_ALGORITHMS: [&str; 3] = ["ES256", "RS256", "PS256"];
 
-/// The members Hodor would need and does not have yet, refused so that a
-/// client that relies on one is not made without it.
-const NOT_SUPPORTED: [&str; 10] = [
-    "id_token_encrypted_response_alg",
-    "id_token_encrypted_response_enc",
-    "userinfo_encrypted_response_alg",
-    "userinfo_encrypted_response_enc",
-    "request_object_encryption_alg",
-    "request_object_encryption_enc",
-    "authorization_encrypted_response_alg",
-    "authorization_encrypted_response_enc",
-    "introspection_encrypted_response_alg",
-    "introspection_encrypted_response_enc",
-];
-
 fn metadata_invalid(detail: impl Into<String>) -> DomainError {
     DomainError::invalid(
         "oauth.client_metadata_invalid",
@@ -46,14 +31,6 @@ fn metadata_invalid(detail: impl Into<String>) -> DomainError {
          give them",
     )
     .with_detail(detail)
-}
-
-fn not_supported(member: &str) -> DomainError {
-    DomainError::invalid(
-        "oauth.registration_member_not_supported",
-        "the registration names a member Hodor does not support yet",
-    )
-    .with_detail(format!("`{member}`"))
 }
 
 /// A client's registration, read: what the client asks to be, not yet
@@ -194,10 +171,8 @@ pub(crate) fn client_secret_mismatch() -> DomainError {
 /// # Errors
 ///
 /// `oauth.client_metadata_invalid` for a body that is not an object or a
-/// member of the wrong kind or value, and
-/// `oauth.registration_member_not_supported` for a member Hodor would need
-/// and does not have; the errors of the names of grants, methods, subject
-/// types, algorithms and application types.
+/// member of the wrong kind or value; the errors of the names of grants,
+/// methods, subject types, algorithms and application types.
 pub fn read_client_metadata(
     body: &Value,
     policy: &RegistrationPolicy,
@@ -210,12 +185,6 @@ pub fn read_client_metadata(
         return Err(metadata_invalid(
             "`jwks` and `jwks_uri` are never given together",
         ));
-    }
-    if let Some(member) = NOT_SUPPORTED
-        .iter()
-        .find(|member| members.get(member).is_some())
-    {
-        return Err(not_supported(member));
     }
 
     // `implicit`, which OpenID Connect Registration names for a client of
@@ -278,17 +247,23 @@ pub fn read_client_metadata(
         ClientType::Confidential
     };
 
-    // Hodor reads a client's keys only to check what it signs, and only a
-    // client of `private_key_jwt` has keys: those of any other client are
-    // ignored, and left out of the answer (Decision 0084).
-    let keys = match members.get("jwks") {
+    // Hodor reads the keys of a client of `private_key_jwt` to check what
+    // it signs; of any other client, only those of `use` `enc`, to encrypt
+    // to it: its others are ignored, and left out of the answer (Decisions
+    // 0084 and 0096).
+    let signs = method == AuthenticationMethod::PrivateKeyJwt;
+    let listed = members
+        .get("jwks")
+        .map(|jwks| jwks.get("keys").and_then(Value::as_array));
+    let keys = match listed {
         None => Vec::new(),
-        Some(_) if method != AuthenticationMethod::PrivateKeyJwt => Vec::new(),
-        Some(jwks) => jwks
-            .get("keys")
-            .and_then(Value::as_array)
-            .ok_or_else(|| metadata_invalid("`jwks` is an object with a list `keys`"))?
+        // Not looked at, so not refused either.
+        Some(_) if method == AuthenticationMethod::None => Vec::new(),
+        Some(None) if !signs => Vec::new(),
+        Some(None) => return Err(metadata_invalid("`jwks` is an object with a list `keys`")),
+        Some(Some(listed)) => listed
             .iter()
+            .filter(|key| signs || key.get("use").and_then(Value::as_str) == Some("enc"))
             .map(|key| {
                 if key.is_object() {
                     Ok(key.to_string())
@@ -380,6 +355,39 @@ pub fn read_client_metadata(
         .text("request_object_signing_alg")?
         .map(|name| RequestObjectAlgorithm::parse(&name))
         .transpose()?;
+    settings.id_token_encryption = EncryptionChoice::parse(
+        "id_token_encrypted_response",
+        members.text("id_token_encrypted_response_alg")?.as_deref(),
+        members.text("id_token_encrypted_response_enc")?.as_deref(),
+    )?;
+    settings.userinfo_encryption = EncryptionChoice::parse(
+        "userinfo_encrypted_response",
+        members.text("userinfo_encrypted_response_alg")?.as_deref(),
+        members.text("userinfo_encrypted_response_enc")?.as_deref(),
+    )?;
+    settings.authorization_encryption = EncryptionChoice::parse(
+        "authorization_encrypted_response",
+        members
+            .text("authorization_encrypted_response_alg")?
+            .as_deref(),
+        members
+            .text("authorization_encrypted_response_enc")?
+            .as_deref(),
+    )?;
+    settings.introspection_encryption = EncryptionChoice::parse(
+        "introspection_encrypted_response",
+        members
+            .text("introspection_encrypted_response_alg")?
+            .as_deref(),
+        members
+            .text("introspection_encrypted_response_enc")?
+            .as_deref(),
+    )?;
+    settings.request_object_encryption = EncryptionChoice::parse(
+        "request_object_encryption",
+        members.text("request_object_encryption_alg")?.as_deref(),
+        members.text("request_object_encryption_enc")?.as_deref(),
+    )?;
     settings.default_max_age = members.seconds("default_max_age")?;
     settings.default_acr_values = members.texts("default_acr_values")?.unwrap_or_default();
     settings.require_auth_time = members.boolean("require_auth_time")?;
@@ -553,6 +561,30 @@ pub fn registration_answer(
                 .map(RequestObjectAlgorithm::as_str)
         ),
     );
+    for (prefix, choice) in [
+        ("id_token_encrypted_response", settings.id_token_encryption),
+        ("userinfo_encrypted_response", settings.userinfo_encryption),
+        (
+            "authorization_encrypted_response",
+            settings.authorization_encryption,
+        ),
+        (
+            "introspection_encrypted_response",
+            settings.introspection_encryption,
+        ),
+        (
+            "request_object_encryption",
+            settings.request_object_encryption,
+        ),
+    ] {
+        if let Some(choice) = choice {
+            put(
+                &format!("{prefix}_alg"),
+                json!(choice.key_management.as_str()),
+            );
+            put(&format!("{prefix}_enc"), json!(choice.content.as_str()));
+        }
+    }
     put("default_max_age", json!(settings.default_max_age));
     put("default_acr_values", json!(settings.default_acr_values));
     put("require_auth_time", json!(settings.require_auth_time));

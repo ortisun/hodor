@@ -28,6 +28,7 @@ hodor-webhooks.workspace = true
 rcgen.workspace = true
 rustls-pki-types.workspace = true
 rustls-webpki.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 time.workspace = true
@@ -43,6 +44,7 @@ form_urlencoded.workspace = true
 hodor-kernel = { workspace = true, features = ["testing"] }
 hodor-keys = { workspace = true, features = ["testing"] }
 http.workspace = true
+josekit.workspace = true
 serde_json.workspace = true
 standardwebhooks.workspace = true
 

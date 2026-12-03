@@ -371,16 +371,15 @@ async fn a_client_is_given_a_key_set_address_checked_and_not_fetched() {
         text(&refused.stderr).contains("oauth.client_jwks_uri_forbidden"),
         "{refused:?}"
     );
-    let refused = client(
+    // A confidential client with a secret may have an address too: its keys
+    // there are the ones answers are encrypted to.
+    let secret = client(
         "client_secret_basic",
-        "https://billing.example.com/jwks",
-        "",
+        "http://127.0.0.1:9/jwks",
+        "127.0.0.1:9",
     );
-    assert!(!refused.status.success());
-    assert!(
-        text(&refused.stderr).contains("oauth.client_jwks_uri_invalid"),
-        "{refused:?}"
-    );
+    assert!(secret.status.success(), "{secret:?}");
+    assert!(text(&secret.stdout).contains("secret"), "{secret:?}");
     // Nothing listens at the development exception's address: the address
     // is checked, and not fetched.
     let made = client("private_key_jwt", "http://127.0.0.1:9/jwks", "127.0.0.1:9");
@@ -397,6 +396,108 @@ async fn a_client_is_given_a_key_set_address_checked_and_not_fetched() {
             .await
             .expect("client");
     assert_eq!(stored.as_deref(), Some("http://127.0.0.1:9/jwks"));
+}
+
+#[tokio::test]
+async fn a_client_asks_for_its_answers_encrypted_to_its_key_set_address() {
+    let database = TestDatabase::start().await;
+    let created = run(
+        &database,
+        &["tenant", "create", "--slug", "acme", "--name", "Acme"],
+    );
+    assert!(created.status.success(), "{created:?}");
+    let added = run(
+        &database,
+        &[
+            "application",
+            "add",
+            "--tenant",
+            "acme",
+            "--name",
+            "Billing",
+            "--first-party",
+        ],
+    );
+    let application = value(&added, "application");
+    let client = |encryption: &[&str]| {
+        let mut args = vec![
+            "client",
+            "add",
+            "--tenant",
+            "acme",
+            "--application",
+            &application,
+            "--name",
+            "Billing web site",
+            "--type",
+            "confidential",
+            "--grant",
+            "authorization_code",
+            "--redirect-uri",
+            "https://billing.example.com/callback",
+            "--jwks-uri",
+            "http://127.0.0.1:9/jwks",
+        ];
+        args.extend_from_slice(encryption);
+        Command::new(env!("CARGO_BIN_EXE_hodor-cli"))
+            .args(args)
+            .env("HODOR_DATABASE_URL", database.app_url())
+            .env("HODOR_OUTBOUND_DEVELOPMENT_HOSTS", "127.0.0.1:9")
+            .output()
+            .expect("the command-line tool should run")
+    };
+
+    let refused = client(&["--authorization-encrypted-response-alg", "RSA1_5"]);
+    assert!(!refused.status.success());
+    assert!(
+        text(&refused.stderr).contains("oauth.client_encryption_invalid"),
+        "{refused:?}"
+    );
+    let made = client(&[
+        "--authorization-encrypted-response-alg",
+        "ECDH-ES+A256KW",
+        "--authorization-encrypted-response-enc",
+        "A256GCM",
+        "--userinfo-encrypted-response-alg",
+        "RSA-OAEP-256",
+        "--introspection-encrypted-response-alg",
+        "ECDH-ES",
+        "--introspection-encrypted-response-enc",
+        "A128GCM",
+    ]);
+    assert!(made.status.success(), "{made:?}");
+    let id = value(&made, "client");
+    // Three pairs of algorithm and content encryption, as stored.
+    type Stored = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let stored: Stored = sqlx::query_as(
+        "SELECT authorization_encrypted_response_alg, authorization_encrypted_response_enc,
+                    userinfo_encrypted_response_alg, userinfo_encrypted_response_enc,
+                    introspection_encrypted_response_alg, introspection_encrypted_response_enc
+             FROM oauth.client WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(database.owner())
+    .await
+    .expect("client");
+    assert_eq!(
+        stored,
+        (
+            Some("ECDH-ES+A256KW".to_owned()),
+            Some("A256GCM".to_owned()),
+            Some("RSA-OAEP-256".to_owned()),
+            Some("A128CBC-HS256".to_owned()),
+            Some("ECDH-ES".to_owned()),
+            Some("A128GCM".to_owned()),
+        ),
+        "the default content encryption written"
+    );
 }
 
 #[tokio::test]

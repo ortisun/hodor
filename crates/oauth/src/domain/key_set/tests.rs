@@ -58,15 +58,18 @@ fn an_address_has_the_form_of_a_back_channel_logout_address() {
 }
 
 #[test]
-fn a_set_keeps_the_signature_keys_hodor_accepts_and_leaves_out_the_rest() {
+fn a_set_keeps_the_keys_hodor_accepts_and_leaves_out_the_rest() {
     let mut private = p256(Some("private"));
     private["d"] = json!(encoded(&[3; 32]));
     let mut encryption = p256(Some("encryption"));
     encryption["use"] = json!("enc");
+    let mut wrapping = p256(Some("wrapping"));
+    wrapping["use"] = json!("wrap");
     let set = json!({"keys": [
         p256(Some("one")),
         private,
         encryption,
+        wrapping,
         {"kty": "oct", "kid": "shared", "k": "c2VjcmV0"},
         "not a key",
         p256(None),
@@ -75,8 +78,8 @@ fn a_set_keeps_the_signature_keys_hodor_accepts_and_leaves_out_the_rest() {
     let ids: Vec<&str> = kept.iter().map(|key| key.key_id.as_str()).collect();
     assert_eq!(
         ids,
-        ["one", ""],
-        "a key without a `kid` is kept without one"
+        ["one", "encryption", ""],
+        "a key for encryption is kept, and a key without a `kid` without one"
     );
     assert!(kept.iter().all(|key| !key.jwk.contains("\"d\"")));
 }

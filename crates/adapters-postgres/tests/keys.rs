@@ -176,10 +176,34 @@ async fn the_database_refuses_rows_that_break_the_rules() {
             format!("'data', 'ES256', 'pending', 'local', {P256}, {no_times}"),
         ),
         (
-            "an encryption key, for which no algorithm is offered",
+            "a data algorithm in the encryption key set",
             format!(
                 "'enc', 'A256GCM', 'pending', 'local', '\\x01', NULL, NULL, NULL, NULL, {no_times}"
             ),
+        ),
+        (
+            "a signing algorithm in the encryption key set",
+            format!("'enc', 'ES256', 'pending', 'local', {P256}, {no_times}"),
+        ),
+        (
+            "an encryption algorithm in the signing key set",
+            format!("'sig', 'ECDH-ES', 'pending', 'local', {P256}, {no_times}"),
+        ),
+        (
+            "an elliptic curve encryption key without its point",
+            format!(
+                "'enc', 'ECDH-ES', 'pending', 'local', '\\x01', NULL, NULL, NULL, NULL, {no_times}"
+            ),
+        ),
+        (
+            "an RSA encryption key of 2048 bits",
+            format!(
+                "'enc', 'RSA-OAEP-256', 'pending', 'local', '\\x01', NULL, NULL, decode(repeat('01', 256), 'hex'), '\\x010001', {no_times}"
+            ),
+        ),
+        (
+            "an RSA encryption key with a point",
+            format!("'enc', 'RSA-OAEP-256', 'pending', 'local', {P256}, {no_times}"),
         ),
         (
             "the public key of another kind",
@@ -305,6 +329,29 @@ async fn an_eddsa_version_holds_its_ed25519_key_and_nothing_else() {
     .execute(tx.connection())
     .await;
     assert!(refused.is_err(), "EdDSA in the data key set");
+}
+
+#[tokio::test]
+async fn an_encryption_version_holds_the_public_key_of_its_kind() {
+    let database = TestDatabase::start().await;
+    let tenant = TenantContext::assume(TenantId::generate());
+    let no_times = "now(), NULL, NULL, NULL, NULL, NULL, NULL";
+    insert_raw(
+        &database,
+        &tenant,
+        &format!("'enc', 'ECDH-ES', 'pending', 'local', {P256}, {no_times}"),
+    )
+    .await
+    .expect("a point on P-256");
+    insert_raw(
+        &database,
+        &tenant,
+        &format!(
+            "'enc', 'RSA-OAEP-256', 'pending', 'local', '\\x01', NULL, NULL, decode(repeat('01', 384), 'hex'), '\\x010001', {no_times}"
+        ),
+    )
+    .await
+    .expect("an RSA key of 3072 bits");
 }
 
 #[tokio::test]
@@ -500,6 +547,41 @@ mod rotation {
                 .tenants,
             0
         );
+    }
+
+    #[tokio::test]
+    async fn an_encryption_key_is_rotated_on_schedule_once_a_tenant_has_one() {
+        let world = world().await;
+        let acme = world.tenant("acme").await;
+        let policy = RotationPolicy::DEFAULT;
+        world.job().run(world.clock.now()).await.expect("first key");
+        world
+            .keys
+            .ensure_active(&acme, hodor_keys::api::KeyAlgorithm::EcdhEs, caller())
+            .await
+            .expect("an encryption key");
+
+        world.clock.advance(policy.period() - policy.publication());
+        let prepared = world.job().run(world.clock.now()).await.expect("pass");
+        assert_eq!(prepared.tenants, 1);
+        assert_eq!(
+            prepared.changes.created, 2,
+            "the next signing key and the next encryption key"
+        );
+        world.clock.advance(policy.publication());
+        let activated = world.job().run(world.clock.now()).await.expect("pass");
+        assert_eq!(activated.changes.activated, 2);
+        let set = world
+            .keys
+            .key_set(&acme, KeyUse::Encryption)
+            .await
+            .expect("set");
+        let states: Vec<KeyState> = set.versions().iter().map(|v| v.state()).collect();
+        assert_eq!(states, vec![KeyState::Active, KeyState::Retiring]);
+
+        world.clock.advance(policy.overlap());
+        let retired = world.job().run(world.clock.now()).await.expect("pass");
+        assert_eq!(retired.changes.retired, 2);
     }
 
     #[tokio::test]

@@ -11,7 +11,8 @@ use crate::domain::key::{
 };
 use crate::domain::trust_domain::{TrustDomain, TrustDomainId};
 use hodor_kernel::{
-    DomainError, PublicKey, SealedSecret, Secret, TenantContext, TenantId, Timestamp, UnitOfWork,
+    DomainError, EncryptedObject, PublicKey, SealedSecret, Secret, TenantContext, TenantId,
+    Timestamp, UnitOfWork,
 };
 
 /// Stores and loads key versions. Every method works inside the tenant
@@ -153,6 +154,31 @@ pub trait KeyProvider: Send + Sync {
         associated: &[u8],
         ciphertext: &[u8],
     ) -> Result<Secret<Vec<u8>>, DomainError>;
+
+    /// Recovers, with an encryption key, what opens `object`, an object of
+    /// JSON Web Encryption sent to the tenant: the content key for
+    /// `RSA-OAEP-256`, the shared secret agreed with the sender's
+    /// ephemeral key for `ECDH-ES`. `None` when it does not recover, for
+    /// whatever reason, so that the object then fails where any other
+    /// does, at its tag. A provider that keeps no encryption keys refuses.
+    ///
+    /// # Errors
+    ///
+    /// Returns `keys.unusable` if the version is not an encryption key of
+    /// the object's algorithm or its material is not this provider's for
+    /// this tenant, version and algorithm.
+    async fn recover(
+        &self,
+        tenant: &TenantContext,
+        version: &KeyVersion,
+        object: &EncryptedObject,
+    ) -> Result<Option<Secret<Vec<u8>>>, DomainError> {
+        let _ = (tenant, version, object);
+        Err(
+            DomainError::internal("keys.unusable", "the key could not be used")
+                .with_detail("this provider keeps no encryption keys"),
+        )
+    }
 }
 
 /// Whether a tenant still opens secrets of the first format, the one

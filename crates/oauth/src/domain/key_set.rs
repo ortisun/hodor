@@ -32,7 +32,7 @@ fn jwks_uri_invalid(reason: impl Into<String>) -> DomainError {
     DomainError::invalid(
         "oauth.client_jwks_uri_invalid",
         "a key set address is an HTTPS address of at most 2000 characters, with a host and \
-         without a name and password or a fragment, for a client using `private_key_jwt` only",
+         without a name and password or a fragment, for a confidential client only",
     )
     .with_detail(reason)
 }
@@ -50,17 +50,14 @@ pub fn check_jwks_uri(value: &str) -> Result<(), DomainError> {
         .map_err(|error| jwks_uri_invalid(error.detail().unwrap_or_default().to_owned()))
 }
 
-/// The refusal of an address on a client that does not use
-/// `private_key_jwt`.
+/// The refusal of an address on a public client.
 pub(crate) fn jwks_uri_not_allowed() -> DomainError {
-    jwks_uri_invalid(
-        "only a client using `private_key_jwt` or `self_signed_tls_client_auth` has a key set address",
-    )
+    jwks_uri_invalid("only a confidential client has a key set address")
 }
 
 /// The keys of a set an address answered: a JSON object with a list
-/// `keys`, of which the first [`MAX_PUBLISHED_KEYS`] public signature keys
-/// Hodor accepts are kept, each checked as an administrator's key is. A
+/// `keys`, of which the first [`MAX_PUBLISHED_KEYS`] public keys Hodor
+/// accepts, for signatures or encryption, are kept, each checked as an administrator's key is. A
 /// key Hodor would refuse, one with a private part above all, is left out.
 /// `None` when the answer is not a set at all.
 #[must_use]

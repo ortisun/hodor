@@ -18,6 +18,7 @@ fn objects() -> RequestObjectCheck<'static> {
         issuer: ISSUER,
         now: MOMENT,
         verifier: &crate::testing::FakeVerifier,
+        encryption: crate::domain::request_object::ObjectEncryption::Clear,
     }
 }
 

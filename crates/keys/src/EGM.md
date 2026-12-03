@@ -2,8 +2,8 @@
 
 ## Overview
 
-The keys context: the keys a tenant's tokens are signed with and its
-secrets are encrypted under, and the SPIFFE trust domains it trusts with
+The keys context: the keys a tenant's tokens are signed with, its
+secrets are encrypted under and what is sent to it is decrypted with, and the SPIFFE trust domains it trusts with
 their bundles (`lib.rs` crate documentation). The
 specification it follows is `docs/architecture/contexts/keys.md`.
 
@@ -96,13 +96,19 @@ surface through `pub mod api`.
   - `TrustDomainContract<'a> { units_of_work, store, due }` and
     `run_trust_domain_contract(ports)`: the contract of trust domain
     stores.
-  - `ProviderPorts<'a> { provider, verifier, signing, data }` and
+  - `ProviderPorts<'a> { provider, verifier, signing, data, encryption }` and
     `run_provider_contract(ports)`: the contract every key provider passes
     (both encodings checked with the public key by `verifier`, an EdDSA
     signature the same 64 bytes in both, two keys never
     equal, material refused for another tenant, version, algorithm, when
     changed and for another provider, one use refused for the other, data
-    keys or their refusal). `made_by`, `with_material` and `der_to_jose`
+    keys or their refusal, and, given the `JsonWebEncryption` layer
+    `encryption`, encryption keys of both algorithms whose `recover` opens
+    what was encrypted to them with every content encryption and another
+    version's nothing, refused with `keys.unusable` for another tenant, a
+    key of another algorithm, a signing key and a header naming `RSA-OAEP`,
+    and used for nothing else; without it, `keys.algorithm_unsupported` for
+    both encryption algorithms). `made_by`, `with_material` and `der_to_jose`
     (a strict reader of an ECDSA signature in DER) help it and the adapters'
     own tests.
 - Subdirectories:
@@ -116,7 +122,8 @@ surface through `pub mod api`.
 - Other crates may use only what `api` re-exports (`lib.rs`).
 - The store contract (`testing.rs:run_contract`) requires that a version of
   every algorithm loads back unchanged; lookups and lists never cross
-  tenants; a list holds the versions of its use only; `update` stores the
+  tenants; a list holds the versions of its use only, the encryption
+  versions included; `update` stores the
   state, times and reason and never the key material or public key; an
   update from another tenant, or of a version never stored, fails with
   `keys.version_not_found`.

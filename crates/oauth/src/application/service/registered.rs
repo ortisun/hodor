@@ -158,8 +158,7 @@ impl ApplicationService {
     /// `oauth.too_many_registrations` (`RateLimited`),
     /// `oauth.software_statement_unapproved`,
     /// `oauth.software_statement_invalid`,
-    /// `oauth.client_metadata_invalid`,
-    /// `oauth.registration_member_not_supported`, every `Invalid` error of
+    /// `oauth.client_metadata_invalid`, every `Invalid` error of
     /// a client's settings and keys and of the policy,
     /// `oauth.too_many_registered_clients` (`Forbidden`), and
     /// `oauth.client_registration_modified_concurrently` when the settings
@@ -230,6 +229,7 @@ impl ApplicationService {
             let key = ClientKey::registered(jwk, now, self.digest.as_ref())?;
             events.push(client.add_key(key, now)?);
         }
+        client.check_encryption_keys()?;
         let mut client = client.registered_from(SelfRegistration {
             address_hash: command.address_hash,
             token_hash: None,

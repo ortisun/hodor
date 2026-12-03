@@ -1,16 +1,16 @@
 //! Several key providers at once: one makes the signing keys, one makes
-//! the data keys, and every version goes back to the provider that made
-//! it. See `docs/architecture/contexts/keys.md`, "Choosing the provider".
+//! the data keys and the encryption keys, and every version goes back to
+//! the provider that made it. See `docs/architecture/contexts/keys.md`, "Choosing the provider".
 
 use crate::application::ports::KeyProvider;
 use crate::domain::key::{
     GeneratedKey, KeyAlgorithm, KeyUse, KeyVersion, KeyVersionId, SignatureEncoding,
 };
-use hodor_kernel::{DomainError, Secret, TenantContext};
+use hodor_kernel::{DomainError, EncryptedObject, Secret, TenantContext};
 use std::sync::Arc;
 
 /// A [`KeyProvider`] made of others. New signing keys are made by one
-/// provider and new data keys by another; a version is always used by
+/// provider and new data keys and encryption keys by another; a version is always used by
 /// the provider whose name it was stored with, and by no other. A version
 /// whose provider is not configured is refused: nothing ever falls back to
 /// another provider, so a key stays where it was made.
@@ -35,8 +35,8 @@ impl std::fmt::Debug for KeyProviders {
 }
 
 impl KeyProviders {
-    /// `signing` makes the signing keys and `data` the data keys; both
-    /// use the versions they made.
+    /// `signing` makes the signing keys and `data` the data keys and the
+    /// encryption keys; both use the versions they made.
     #[must_use]
     pub fn new(signing: Arc<dyn KeyProvider>, data: Arc<dyn KeyProvider>) -> Self {
         let providers = Self {
@@ -81,8 +81,8 @@ impl KeyProviders {
 
     fn maker(&self, algorithm: KeyAlgorithm) -> &Arc<dyn KeyProvider> {
         match algorithm.key_use() {
-            KeyUse::Data => &self.data,
-            KeyUse::Signing | KeyUse::Encryption => &self.signing,
+            KeyUse::Data | KeyUse::Encryption => &self.data,
+            KeyUse::Signing => &self.signing,
         }
     }
 
@@ -157,5 +157,14 @@ impl KeyProvider for KeyProviders {
         self.owner(version)?
             .decrypt(tenant, version, associated, ciphertext)
             .await
+    }
+
+    async fn recover(
+        &self,
+        tenant: &TenantContext,
+        version: &KeyVersion,
+        object: &EncryptedObject,
+    ) -> Result<Option<Secret<Vec<u8>>>, DomainError> {
+        self.owner(version)?.recover(tenant, version, object).await
     }
 }

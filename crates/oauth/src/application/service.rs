@@ -605,6 +605,9 @@ impl ApplicationService {
             self.random.as_ref(),
             self.digest.as_ref(),
         )?;
+        // Made without keys: a client asking for encrypted answers gives
+        // its key set address, or its keys and then its encryption.
+        client.check_encryption_keys()?;
         if let Some(url) = client.backchannel_logout_uri() {
             self.check_backchannel_address(url).await?;
         }

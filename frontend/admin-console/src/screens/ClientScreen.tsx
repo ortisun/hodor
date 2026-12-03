@@ -137,7 +137,9 @@ export function ClientScreen({ id, client, me, text, go, path, say }: ScreenProp
   const mayChange = may(me.permissions, "changeClient");
   const enabled = found.status === "enabled";
   const usesSecret = found.authenticationMethod === "client_secret_basic" || found.authenticationMethod === "client_secret_post";
-  const usesKeys = found.authenticationMethod === "private_key_jwt";
+  // Any confidential client may have keys: of any use with
+  // `private_key_jwt`, of `use` `enc` otherwise, for encrypted answers.
+  const usesKeys = found.type === "confidential";
   const close = () => setOpen(null);
   const policy = found.tokenPolicy;
 

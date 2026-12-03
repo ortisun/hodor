@@ -269,8 +269,9 @@ async fn userinfo(
         .await
     {
         Ok(Ok(UserInfoAnswer::Json(claims))) => not_cached(Json(claims).into_response()),
-        // A signed answer (OpenID Connect Core, section 5.3.2).
-        Ok(Ok(UserInfoAnswer::Signed(jwt))) => not_cached(
+        // A signed answer, or an encrypted one (OpenID Connect Core,
+        // section 5.3.2).
+        Ok(Ok(UserInfoAnswer::Signed(jwt) | UserInfoAnswer::Encrypted(jwt))) => not_cached(
             (
                 [(
                     header::CONTENT_TYPE,

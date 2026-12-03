@@ -202,7 +202,7 @@ It reads `deploy/certification/output/state.json` and, in each tenant it made:
 1. disables every client it made, and every application, which stops the clients the suite registered itself;
 2. runs what each tenant's `retireCommands` names, such as turning client registration off;
 3. takes the role of tenant administrator from the administrator it made;
-4. revokes every version of the tenant's signing keys, which leave the published key set at once, so that no token in the logs can be checked any more;
+4. revokes every version of the tenant's signing keys and encryption keys, which leave the published key set at once, so that no token in the logs can be checked any more;
 5. checks that each client it made is refused at the token endpoint, `invalid_client`, that no key the tenant published before is published still, and that the administrator's token is refused by the administration interface;
 6. suspends the tenant, and checks that its discovery document is refused with `tenant.suspended`, which also refuses the person's sign-in and every other request to the tenant.
 

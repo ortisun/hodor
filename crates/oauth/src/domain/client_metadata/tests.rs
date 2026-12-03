@@ -243,13 +243,7 @@ fn members_hodor_does_not_keep_are_ignored() {
 }
 
 #[test]
-fn a_member_hodor_would_need_and_does_not_have_is_refused() {
-    for member in NOT_SUPPORTED {
-        let refused =
-            read(with(member, json!("https://portal.partner.example/x"))).expect_err(member);
-        assert_eq!(refused.code(), "oauth.registration_member_not_supported");
-        assert_eq!(refused.detail(), Some(format!("`{member}`").as_str()));
-    }
+fn keys_and_a_key_set_address_are_never_given_together() {
     let both = json!({
         "redirect_uris": ["https://portal.partner.example/callback"],
         "token_endpoint_auth_method": "private_key_jwt",
@@ -336,6 +330,82 @@ fn the_keys_of_a_client_that_does_not_sign_with_them_are_ignored() {
         registration_answer(&client, None, None)
             .get("jwks")
             .is_none()
+    );
+}
+
+#[test]
+fn a_confidential_client_keeps_its_keys_for_encryption_whatever_its_method() {
+    let mut encryption = p256("encrypt");
+    encryption["use"] = json!("enc");
+    let mut body = with(
+        "jwks",
+        json!({ "keys": [p256("sign"), encryption.clone()] }),
+    );
+    body["id_token_encrypted_response_alg"] = json!("ECDH-ES");
+    body["authorization_encrypted_response_alg"] = json!("ECDH-ES+A256KW");
+    body["authorization_encrypted_response_enc"] = json!("A256GCM");
+    body["introspection_encrypted_response_alg"] = json!("ECDH-ES");
+    let read = read(body.clone()).expect("read");
+    assert_eq!(read.keys.len(), 1, "only the key of `use` `enc`");
+    let (client, _) = registered(body);
+    assert_eq!(client.snapshot().keys[0].key_id, "encrypt");
+    let answer = registration_answer(&client, None, None);
+    assert_eq!(answer["jwks"]["keys"], json!([encryption]));
+    assert_eq!(answer["id_token_encrypted_response_alg"], "ECDH-ES");
+    assert_eq!(
+        answer["id_token_encrypted_response_enc"], "A128CBC-HS256",
+        "the default of OpenID Connect Registration"
+    );
+    assert!(answer.get("userinfo_encrypted_response_alg").is_none());
+    // The JARM answers, as JARM names them.
+    assert_eq!(
+        answer["authorization_encrypted_response_alg"],
+        "ECDH-ES+A256KW"
+    );
+    assert_eq!(answer["authorization_encrypted_response_enc"], "A256GCM");
+    // The introspection answers, as RFC 9701 names them.
+    assert_eq!(answer["introspection_encrypted_response_alg"], "ECDH-ES");
+    assert_eq!(
+        answer["introspection_encrypted_response_enc"],
+        "A128CBC-HS256"
+    );
+}
+
+#[test]
+fn an_encryption_hodor_does_not_offer_or_without_a_key_is_refused() {
+    let mut encryption = p256("encrypt");
+    encryption["use"] = json!("enc");
+    for (member, value) in [
+        ("id_token_encrypted_response_alg", "RSA1_5"),
+        ("userinfo_encrypted_response_alg", "dir"),
+        ("authorization_encrypted_response_alg", "RSA1_5"),
+        ("authorization_encrypted_response_enc", "A256GCM"),
+        ("introspection_encrypted_response_alg", "A128KW"),
+        ("introspection_encrypted_response_enc", "A128GCM"),
+        ("id_token_encrypted_response_enc", "A128GCM"),
+        ("request_object_encryption_alg", "RSA-OAEP"),
+        ("request_object_encryption_alg", "ECDH-ES+A128KW"),
+    ] {
+        let mut body = with("jwks", json!({ "keys": [encryption.clone()] }));
+        body[member] = json!(value);
+        let code = match read(body.clone()) {
+            Err(error) => error.code().to_owned(),
+            Ok(read) => read
+                .settings
+                .checked(read.client_type)
+                .expect_err(member)
+                .code()
+                .to_owned(),
+        };
+        assert_eq!(code, "oauth.client_encryption_invalid", "{member}: {value}");
+    }
+    // An RSA algorithm, and only a key on P-256 to encrypt to.
+    let mut body = with("jwks", json!({ "keys": [encryption] }));
+    body["userinfo_encrypted_response_alg"] = json!("RSA-OAEP-256");
+    let (client, _) = registered(body);
+    assert_eq!(
+        client.check_encryption_keys().expect_err("no key").code(),
+        "oauth.client_encryption_key_required"
     );
 }
 

@@ -33,13 +33,34 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `Es256` by default; `RequestObjectAlgorithm` (`Es256`, `Rs256`, `Ps256`, `None`;
   `parse`, `as_str`, `signature`, listed by `ALL` in discovery), kept as
   `ClientSettings::request_object_algorithm`, none chosen by default;
+  `EncryptionChoice { key_management, content }` (Decision 0096), with
+  `parse(prefix, algorithm, content)`: nothing when neither is given,
+  `A128CBC-HS256` when only the algorithm is, and the crate-visible
+  `encryption_invalid` (`oauth.client_encryption_invalid`, the detail
+  naming the member) for a name Hodor does not offer or an `_enc` without
+  its `_alg`; kept as `ClientSettings::id_token_encryption`,
+  `userinfo_encryption`, `authorization_encryption` (the JARM answers'
+  `authorization_encrypted_response_alg` and `_enc`),
+  `introspection_encryption` (RFC 9701's
+  `introspection_encrypted_response_alg` and `_enc`) and
+  `request_object_encryption`, none by default;
   `TokenPolicy` with
   its default and `LONGEST_SIGNED_LIFETIME`, the keys context's bound on
   access and ID token lifetimes; `ClientSettings::new` and `checked(client_type)`; `Client`
   with `create`, `change`, `rotate_secret`, `revoke_secret`, `add_key`,
   `remove_key`, `set_status`, `accepts_redirect_uri` (exact equality) and
   `accepts_secret` (hash compared in constant time with every secret that
-  has not expired). Changes return their `OauthEvent`s.
+  has not expired). Changes return their `OauthEvent`s. `add_key` takes a
+  key of any use for a method of `AuthenticationMethod::uses_keys`
+  (`private_key_jwt` and `self_signed_tls_client_auth`) and only a key of
+  `use` `enc` for another confidential client (`oauth.client_key_not_allowed` otherwise);
+  `check_encryption_keys` refuses, with
+  `oauth.client_encryption_key_required` naming the member, a client that
+  asks for encrypted ID tokens or UserInfo answers and has neither a key
+  set address nor a kept key that fits the algorithm (by
+  `recipient_among`), and `change`, `remove_key` and `change_registration`
+  apply it, nothing changing then; `kept_recipient(algorithm)`, the kept
+  key an answer is encrypted to.
 - `binding.rs`: certificate-bound access tokens (RFC 8705).
   `CertificateThumbprint` (`of_certificate` through a `Digest`,
   `from_hex` for Envoy's `Hash`, `from_x5t`, `as_x5t`, `confirmation`, the
@@ -85,11 +106,21 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   lifetimes (1 to 730 days, 365 by default, an overlap of at most 30 days).
 - `key.rs`: `ClientKey::parse`, which keeps a public JSON Web Key (EC on
   P-256 or P-384, RSA of at least 2048 bits, Ed25519) with a `kid`, written
-  with its members in order, and refuses any private part; `MAX_KEYS`;
+  with its members in order, and refuses any private part, a `use` other
+  than `sig` or `enc`, a key of `use` `enc` that is neither RSA nor EC on
+  P-256, and an `alg` that does not fit the key and its `use` (a signature
+  algorithm for `sig`, an encryption algorithm for `enc`, either without a
+  `use`); `MAX_KEYS`;
   `ClientKey::verifying_key(algorithm)`, the key as the kernel reads it when
   it fits `ES256`, `RS256` or `PS256` and its own `alg` (P-384 and Ed25519
   keys fit none yet), over the crate-visible `verifying_key_of(jwk,
-  algorithm)`, which a trust domain's bundle is read with too;
+  algorithm)`, which a trust domain's bundle is read with too, and which
+  never answers a key of `use` `enc`; `is_for_encryption_only` (`use`
+  `enc`); `encryption_key(algorithm)`, the key as a kernel `RecipientKey`
+  when an answer may be encrypted to it with `algorithm` (of the kind it
+  needs, of `use` `enc` or none, of the algorithm as its `alg` when it has
+  one); crate-visible `recipient_among(keys, algorithm)`, the first key of
+  `use` `enc` that fits, otherwise the first without `use` that does;
   crate-visible `ClientKey::published(value, now)`, a key of a set at a
   client's address, checked alike but kept without a `kid` (an empty
   `key_id`), `None` for anything refused; `ClientKey::registered(text,
@@ -102,14 +133,15 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `KEY_SET_KEPT_FOR` (an hour), `KEY_SET_REFETCH_AFTER` (a minute),
   `MAX_PUBLISHED_KEYS` (20), `KEY_SET_ACCEPT`; inside the crate,
   `published_keys(body, now)` (a JSON object with a list `keys`, the first
-  20 accepted keys, `None` for anything else), `names_unknown_key(signed,
+  20 accepted keys, for signatures or encryption, `None` for anything
+  else), `names_unknown_key(signed,
   keys)` (a header whose `kid` no key has, or without one none fits its
   algorithm, by `client_key_for`), `KeptSet` (address, keys, `fetched_at`,
   `asked_at`; `is_fresh`, `usable`, `asked_lately`) and `next_step(kept,
   address, signed, now)`, `KeySetStep::Use(keys)` or `Fetch`: fetch when
   nothing fresh is kept for that address or the token names an unknown
   key, never when asked less than a minute ago. `client.rs` checks the
-  address (`jwks_uri`, only with `private_key_jwt`); `Client::change`
+  address (`jwks_uri`, for any confidential client); `Client::change`
   refuses one to a client with keys (`oauth.client_jwks_uri_with_keys`),
   `Client::add_key` a key to a client with one
   (`oauth.client_keys_at_address`). Its cases are in `key_set/tests.rs`.
@@ -173,7 +205,9 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   Its cases are in the module's own tests.
 - `authorization.rs`: the authorization endpoint. `AuthorizationParameters`
   (pairs as received, empty values dropped; `client_id` is the one given,
-  or the request object's when none is); `check_request(parameters,
+  or the request object's when none is; the crate-visible
+  `with_opened_object(object)`, the same parameters with the object an
+  encrypted one held as `request`); `check_request(parameters,
   client, application, servers, objects)`, the checks of the specification
   in their order, answering `NotRedirectable(code)` until the client and its
   redirect address are trusted and `Redirect(AuthorizationError)` after,
@@ -323,9 +357,15 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `invalid_request_object`, or the endpoint's own `error`); `PushedAnswer`
   and `MAX_PUSHED_PER_CLIENT` (5). Its cases are in `pushed/tests.rs`.
 - `request_object.rs`: request objects (OpenID Connect Core, section 6,
-  and RFC 9101). `check_request_object(object, client, outside, check)`:
+  and RFC 9101). `ObjectEncryption` (`Clear`, `Encrypted(EncryptionChoice)`
+  or `Undecryptable`), how the object arrived, given as the `encryption` of
+  `RequestObjectCheck`. `check_request_object(object, client, outside, check)`:
   `request_uri` beside it, the size (`MAX_REQUEST_OBJECT_BYTES`, 16
-  kibibytes) and shape, the algorithm the client's
+  kibibytes), how it arrived (one that does not decrypt, one in the clear
+  from a client that chose `request_object_encryption_alg`, or one
+  encrypted with other algorithms than the client's, are
+  `invalid_request_object`; a client that chose nothing may send either)
+  and shape, the algorithm the client's
   `request_object_algorithm` accepts (`none` for a client that chose it
   or chose nothing, Decision 0091, with an empty signature), the key by `client_key_for` among the
   `keys` of `RequestObjectCheck` and the
@@ -398,7 +438,12 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `id_token_signing_alg_values_supported`,
   `userinfo_signing_alg_values_supported` and
   `authorization_signing_alg_values_supported`,
-  `introspection_signing_alg_values_supported`; `with_registration(document, open)`
+  `introspection_signing_alg_values_supported`, and, through
+  `with_encryption`, every `KeyManagement` and `ContentEncryption` as the
+  `_alg` and `_enc` values of encrypted ID tokens, UserInfo answers and
+  authorization answers, `RSA-OAEP-256` and `ECDH-ES` as
+  `request_object_encryption_alg_values_supported` and every content
+  encryption as its `_enc`; `with_registration(document, open)`
   and `prompt_values_supported(open)` add `create` for a tenant open to
   registration. Its cases, with `every_claim`, a person with every standard
   claim that the claim mapper cases share, are in `openid/tests.rs`. It also
@@ -636,15 +681,18 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `client_secret_basic`, `authorization_code`, `code`, `web`; the policy's
   scopes; `DEFAULT_REGISTERED_CLIENT_NAME`), `null` as left out; refuses a
   member of the wrong kind (`oauth.client_metadata_invalid`), `jwks` with
-  `jwks_uri`, the members of encryption
-  (`oauth.registration_member_not_supported`),
+  `jwks_uri`,
   `response_types` Hodor does not offer (`oauth.client_response_types_invalid`), a
   `token_endpoint_auth_signing_alg` other than `ES256`, `RS256` and `PS256`
   or without `private_key_jwt`, and `private_key_jwt` with neither `jwks`
   nor `jwks_uri`; keeps `response_types`, `request_uris`, `jwks_uri`,
   `initiate_login_uri` and `require_pushed_authorization_requests`; reads
-  the grant `implicit` as `authorization_code`; ignores `jwks` for any
-  method but `private_key_jwt` (Decision 0084); sets `require_pkce`
+  the grant `implicit` as `authorization_code`; reads the ten members of
+  encryption with `EncryptionChoice::parse` and writes them back in the
+  answer; keeps of `jwks`, for a confidential client of any method but
+  `private_key_jwt`, only the keys of `use` `enc`, ignoring the others and
+  `jwks` that is not a list, and ignores `jwks` for `none` (Decisions 0084
+  and 0096); sets `require_pkce`
   unless the client is confidential and the policy's
   `confidential_clients_without_pkce` is on (Decision 0089);
   keeps each of `request_uris` without its fragment (Decision 0091);
@@ -766,7 +814,11 @@ whose `sub_id` has the format `email`. `authorization.rs` gives
 - A rotation keeps only the newest previous working secret, until the
   overlap ends; every other secret is dropped, so at most two work.
 - Leaving a secret method drops the secrets, and leaving `private_key_jwt`
-  drops the keys.
+  drops the keys but those of `use` `enc`.
+- A public client encrypts nothing (`oauth.client_encryption_invalid`), and
+  has no key set address; a client encrypts its request objects only with
+  `RSA-OAEP-256` or `ECDH-ES`, the algorithms of the tenant's keys
+  (`ClientSettings::checked`).
 - Events carry identifiers, names, audiences and `kid`s; never a secret, a
   code or their hashes.
 - Nothing is sent to a redirect address before the client, its

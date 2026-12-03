@@ -22,10 +22,10 @@ use hodor_oauth::api::{
     Application, ApplicationId, ApplicationSettings, ApplicationType, AuthenticationMethod,
     BackchannelDeliveryMode, BackchannelSigningAlgorithm, BrowserAccessTokens, CertificateSubject,
     Client, ClientId, ClientSecret, ClientSecretId, ClientSettings, ClientType, CreateClient,
-    CreateResourceServer, ExchangeRule, GrantType, IdTokenAlgorithm, LinkerdIdentity,
-    RequestObjectAlgorithm, ResourceServer, ResourceServerId, ResourceServerSettings, ResponseType,
-    RotateSecret, ScopeDefinition, SecurityProfile, SpiffeId, Status, SubjectKind, SubjectType,
-    TokenPolicy, response_types_kept,
+    CreateResourceServer, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm,
+    LinkerdIdentity, RequestObjectAlgorithm, ResourceServer, ResourceServerId,
+    ResourceServerSettings, ResponseType, RotateSecret, ScopeDefinition, SecurityProfile, SpiffeId,
+    Status, SubjectKind, SubjectType, TokenPolicy, response_types_kept,
 };
 use serde::{Deserialize, Serialize};
 use time::Duration;
@@ -418,6 +418,22 @@ struct ClientBody {
     introspection_signed_response_alg: &'static str,
     /// How it signs its request objects, or `null` when none is chosen.
     request_object_signing_alg: Option<&'static str>,
+    /// How its ID tokens are encrypted to it, or `null`.
+    id_token_encrypted_response_alg: Option<&'static str>,
+    id_token_encrypted_response_enc: Option<&'static str>,
+    /// How its UserInfo answers are encrypted to it, or `null`.
+    userinfo_encrypted_response_alg: Option<&'static str>,
+    userinfo_encrypted_response_enc: Option<&'static str>,
+    /// How it encrypts its request objects to the tenant, or `null`.
+    request_object_encryption_alg: Option<&'static str>,
+    request_object_encryption_enc: Option<&'static str>,
+    /// How the authorization endpoint's signed answers are encrypted to
+    /// it, or `null`.
+    authorization_encrypted_response_alg: Option<&'static str>,
+    authorization_encrypted_response_enc: Option<&'static str>,
+    /// How its signed introspection answers are encrypted to it, or `null`.
+    introspection_encrypted_response_alg: Option<&'static str>,
+    introspection_encrypted_response_enc: Option<&'static str>,
     /// Whether every request of it must be pushed first.
     require_pushed_authorization_requests: bool,
     /// Where it keeps request objects Hodor may fetch.
@@ -432,8 +448,8 @@ struct ClientBody {
     subject_type: &'static str,
     /// The sector identifier address of a pairwise client, or `null`.
     sector_identifier_uri: Option<String>,
-    /// Where a client using `private_key_jwt` publishes its keys, or
-    /// `null`. What the address answers is never shown.
+    /// Where a confidential client publishes its keys, or `null`. What
+    /// the address answers is never shown.
     jwks_uri: Option<String>,
     /// The `max_age` of a request that names none, or `null`.
     default_max_age: Option<u32>,
@@ -523,6 +539,16 @@ impl From<&Client> for ClientBody {
             request_object_signing_alg: settings
                 .request_object_algorithm
                 .map(RequestObjectAlgorithm::as_str),
+            id_token_encrypted_response_alg: algorithm_of(settings.id_token_encryption),
+            id_token_encrypted_response_enc: content_of(settings.id_token_encryption),
+            userinfo_encrypted_response_alg: algorithm_of(settings.userinfo_encryption),
+            userinfo_encrypted_response_enc: content_of(settings.userinfo_encryption),
+            request_object_encryption_alg: algorithm_of(settings.request_object_encryption),
+            request_object_encryption_enc: content_of(settings.request_object_encryption),
+            authorization_encrypted_response_alg: algorithm_of(settings.authorization_encryption),
+            authorization_encrypted_response_enc: content_of(settings.authorization_encryption),
+            introspection_encrypted_response_alg: algorithm_of(settings.introspection_encryption),
+            introspection_encrypted_response_enc: content_of(settings.introspection_encryption),
             require_pushed_authorization_requests: settings.require_pushed_requests,
             request_uris: settings.request_uris.clone(),
             backchannel_logout_uri: settings.backchannel_logout_uri.clone(),
@@ -638,6 +664,16 @@ struct NewClientBody {
     authorization_signed_response_alg: Option<String>,
     introspection_signed_response_alg: Option<String>,
     request_object_signing_alg: Option<String>,
+    id_token_encrypted_response_alg: Option<String>,
+    id_token_encrypted_response_enc: Option<String>,
+    userinfo_encrypted_response_alg: Option<String>,
+    userinfo_encrypted_response_enc: Option<String>,
+    request_object_encryption_alg: Option<String>,
+    request_object_encryption_enc: Option<String>,
+    authorization_encrypted_response_alg: Option<String>,
+    authorization_encrypted_response_enc: Option<String>,
+    introspection_encrypted_response_alg: Option<String>,
+    introspection_encrypted_response_enc: Option<String>,
     require_pushed_authorization_requests: Option<bool>,
     request_uris: Option<Vec<String>>,
     backchannel_logout_uri: Option<String>,
@@ -722,6 +758,30 @@ struct ClientChangesBody {
     /// Left out: unchanged; `null`: none chosen; a name: replaced.
     #[serde(default, deserialize_with = "present")]
     request_object_signing_alg: Option<Option<String>>,
+    /// Left out: unchanged; `null`: removed, with its `_enc`; a name:
+    /// replaced.
+    #[serde(default, deserialize_with = "present")]
+    id_token_encrypted_response_alg: Option<Option<String>>,
+    /// Left out: unchanged, or the default when its `_alg` is given anew;
+    /// `null`: the default; a name: replaced.
+    #[serde(default, deserialize_with = "present")]
+    id_token_encrypted_response_enc: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    userinfo_encrypted_response_alg: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    userinfo_encrypted_response_enc: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    request_object_encryption_alg: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    request_object_encryption_enc: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    authorization_encrypted_response_alg: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    authorization_encrypted_response_enc: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    introspection_encrypted_response_alg: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    introspection_encrypted_response_enc: Option<Option<String>>,
     require_pushed_authorization_requests: Option<bool>,
     request_uris: Option<Vec<String>>,
     /// Left out: unchanged; `null`: removed; an address: replaced.
@@ -737,8 +797,8 @@ struct ClientChangesBody {
     #[serde(default, deserialize_with = "present")]
     sector_identifier_uri: Option<Option<String>>,
     /// Left out: unchanged, unless the change gives the client another
-    /// method than `private_key_jwt`; `null`: removed; an address:
-    /// replaced.
+    /// method than `private_key_jwt` and it asks for no encrypted answers;
+    /// `null`: removed; an address: replaced.
     #[serde(default, deserialize_with = "present")]
     jwks_uri: Option<Option<String>>,
     /// Left out: unchanged; `null`: removed; a number: replaced.
@@ -868,6 +928,37 @@ fn changed_identities(
 }
 
 /// A field that may be given as `null`, told apart from one left out.
+/// The name of the key management algorithm of `choice`, if any.
+fn algorithm_of(choice: Option<EncryptionChoice>) -> Option<&'static str> {
+    choice.map(|choice| choice.key_management.as_str())
+}
+
+/// The name of the content encryption of `choice`, if any.
+fn content_of(choice: Option<EncryptionChoice>) -> Option<&'static str> {
+    choice.map(|choice| choice.content.as_str())
+}
+
+/// The encryption of a pair of members after a change: an `_alg` left out
+/// keeps the one the client has, and `null` removes it with its `_enc`; an
+/// `_enc` left out keeps the client's while it has an algorithm.
+fn changed_encryption(
+    prefix: &str,
+    now: Option<EncryptionChoice>,
+    algorithm: Option<Option<String>>,
+    content: Option<Option<String>>,
+) -> Result<Option<EncryptionChoice>, Box<Response>> {
+    let algorithm = match algorithm {
+        None => algorithm_of(now).map(str::to_owned),
+        Some(given) => given,
+    };
+    let content = match content {
+        Some(given) => given,
+        None if algorithm.is_some() => content_of(now).map(str::to_owned),
+        None => None,
+    };
+    EncryptionChoice::parse(prefix, algorithm.as_deref(), content.as_deref()).map_err(failed)
+}
+
 fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -1038,6 +1129,36 @@ async fn create_client(
                 settings.request_object_algorithm =
                     Some(RequestObjectAlgorithm::parse(&algorithm).map_err(failed)?);
             }
+            settings.id_token_encryption = EncryptionChoice::parse(
+                "id_token_encrypted_response",
+                new.id_token_encrypted_response_alg.as_deref(),
+                new.id_token_encrypted_response_enc.as_deref(),
+            )
+            .map_err(failed)?;
+            settings.userinfo_encryption = EncryptionChoice::parse(
+                "userinfo_encrypted_response",
+                new.userinfo_encrypted_response_alg.as_deref(),
+                new.userinfo_encrypted_response_enc.as_deref(),
+            )
+            .map_err(failed)?;
+            settings.request_object_encryption = EncryptionChoice::parse(
+                "request_object_encryption",
+                new.request_object_encryption_alg.as_deref(),
+                new.request_object_encryption_enc.as_deref(),
+            )
+            .map_err(failed)?;
+            settings.authorization_encryption = EncryptionChoice::parse(
+                "authorization_encrypted_response",
+                new.authorization_encrypted_response_alg.as_deref(),
+                new.authorization_encrypted_response_enc.as_deref(),
+            )
+            .map_err(failed)?;
+            settings.introspection_encryption = EncryptionChoice::parse(
+                "introspection_encrypted_response",
+                new.introspection_encrypted_response_alg.as_deref(),
+                new.introspection_encrypted_response_enc.as_deref(),
+            )
+            .map_err(failed)?;
             settings.require_pushed_requests =
                 new.require_pushed_authorization_requests.unwrap_or(false);
             settings.request_uris = new.request_uris.unwrap_or_default();
@@ -1231,6 +1352,40 @@ async fn change_client(
                     None if backchannel => now.backchannel_signing_algorithm,
                     None => None,
                 };
+            let id_token_encryption = changed_encryption(
+                "id_token_encrypted_response",
+                now.id_token_encryption,
+                changes.id_token_encrypted_response_alg,
+                changes.id_token_encrypted_response_enc,
+            )?;
+            let userinfo_encryption = changed_encryption(
+                "userinfo_encrypted_response",
+                now.userinfo_encryption,
+                changes.userinfo_encrypted_response_alg,
+                changes.userinfo_encrypted_response_enc,
+            )?;
+            let request_object_encryption = changed_encryption(
+                "request_object_encryption",
+                now.request_object_encryption,
+                changes.request_object_encryption_alg,
+                changes.request_object_encryption_enc,
+            )?;
+            let authorization_encryption = changed_encryption(
+                "authorization_encrypted_response",
+                now.authorization_encryption,
+                changes.authorization_encrypted_response_alg,
+                changes.authorization_encrypted_response_enc,
+            )?;
+            let introspection_encryption = changed_encryption(
+                "introspection_encrypted_response",
+                now.introspection_encryption,
+                changes.introspection_encrypted_response_alg,
+                changes.introspection_encrypted_response_enc,
+            )?;
+            let encrypted_answers = id_token_encryption.is_some()
+                || userinfo_encryption.is_some()
+                || authorization_encryption.is_some()
+                || introspection_encryption.is_some();
             let settings = ClientSettings {
                 name: changes.name.unwrap_or(now.name),
                 authentication_method: method,
@@ -1282,6 +1437,11 @@ async fn change_client(
                         Some(RequestObjectAlgorithm::parse(&algorithm).map_err(failed)?)
                     }
                 },
+                id_token_encryption,
+                userinfo_encryption,
+                authorization_encryption,
+                introspection_encryption,
+                request_object_encryption,
                 require_pushed_requests: changes
                     .require_pushed_authorization_requests
                     .unwrap_or(now.require_pushed_requests),
@@ -1306,10 +1466,11 @@ async fn change_client(
                     .sector_identifier_uri
                     .unwrap_or(now.sector_identifier_uri),
                 // A client that moves away from `private_key_jwt` loses its
-                // address, as it loses its keys.
+                // address, as it loses its keys, unless it asks for
+                // encrypted answers, which its keys there are for.
                 jwks_uri: match changes.jwks_uri {
                     Some(given) => given,
-                    None if method.uses_keys() => now.jwks_uri,
+                    None if method.uses_keys() || encrypted_answers => now.jwks_uri,
                     None => None,
                 },
                 default_max_age: changes.default_max_age.unwrap_or(now.default_max_age),

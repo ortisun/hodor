@@ -57,6 +57,9 @@ Routers, as assembled in `run`:
   with `with_id_token_hints` when `keys` built a `KeyService`, and compares
   a pairwise client's hint through `with_pairwise_subjects` when
   `HODOR_SECRET_KEYS` is set; without keys a hint is refused (Issue-125).
+  With the same `KeyService` it decrypts encrypted request objects, given
+  `with_encryption` with `AwsLcEncryption`; without keys such an object
+  does not decrypt (Issue-152, Decision 0096).
 - Front-channel logout, only when `keys` built a `KeyService` and
   `HODOR_SECRET_KEYS` is set, as for the token and end-session endpoints:
   a `FrontChannel` over the `FrontChannelLogoutService` of
@@ -82,7 +85,11 @@ Routers, as assembled in `run`:
   `MAX_KEY_SET_BYTES` of an answer, given to the authorization endpoint's
   `AuthorizationCodeService` and to the `TokenService` of `token` with
   `with_client_key_sets`, so that both endpoints share the keys kept from
-  clients' addresses (Issue-136, Decision 0079).
+  clients' addresses (Issue-136, Decision 0079), and to the
+  `UserInfoService` of `userinfo`, given `with_encryption` with
+  `AwsLcEncryption`, so that UserInfo answers are encrypted to a client's
+  key kept or at its address. The `TokenService` of `token` is given
+  `with_encryption` with `AwsLcEncryption` too, for encrypted ID tokens.
 - `token` gives its `TokenService` backchannel authentication with
   `with_backchannel_authentication`: `PgBackchannelRequestStore`,
   `ServerStanding` as `HintedPersons` (`standing.rs`: the person a login

@@ -14,6 +14,7 @@ use crate::domain::authorization::{
     PendingAuthorization, PendingAuthorizationId, SignedInPerson, check_request, trusted_client,
 };
 use crate::domain::client::Client;
+use crate::domain::client::EncryptionChoice;
 use crate::domain::consent::ConsentWait;
 use crate::domain::dpop::KeyThumbprint;
 use crate::domain::event::OauthEvent;
@@ -23,7 +24,9 @@ use crate::domain::pushed::{
     MAX_PUSHED_PER_CLIENT, PushedAnswer, PushedAuthorization, PushedRequestPolicy, Reference,
     ReferenceHash, check_pushed_request, check_reference, client_pushed_lifetime,
 };
-use crate::domain::request_object::RequestObjectCheck;
+use crate::domain::request_object::{
+    MAX_REQUEST_OBJECT_BYTES, ObjectEncryption, RequestObjectCheck,
+};
 use crate::domain::request_uri::{
     FetchRefusal, REQUEST_OBJECT_ACCEPT, REQUEST_OBJECT_TIME_LIMIT, address_to_fetch,
     fetched_object, refused_fetch, with_fetched_object,
@@ -35,8 +38,8 @@ use crate::domain::session_management::{
 use crate::domain::token::TokenError;
 use hodor_kernel::{
     Caller, Clock, DestinationCheck, Digest, DomainError, EventEnvelope, EventMetadata, HttpClient,
-    HttpRequest, RandomSource, SignatureVerifier, TenantContext, Timestamp, UnitOfWork,
-    UnitOfWorkFactory, UserId,
+    HttpRequest, JsonWebEncryption, RandomSource, SignatureVerifier, TenantContext, Timestamp,
+    UnitOfWork, UnitOfWorkFactory, UserId,
 };
 use hodor_keys::api::KeyService;
 use std::sync::Arc;
@@ -139,6 +142,7 @@ pub struct AuthorizationCodeService {
     pairwise: Option<PairwiseSubjects>,
     fetch: Option<RequestObjectFetch>,
     client_keys: Option<ClientKeySets>,
+    decryption: Option<(KeyService, Arc<dyn JsonWebEncryption>)>,
 }
 
 impl std::fmt::Debug for AuthorizationCodeService {
@@ -158,6 +162,60 @@ impl AuthorizationCodeService {
             pairwise: None,
             fetch: None,
             client_keys: None,
+            decryption: None,
+        }
+    }
+
+    /// Decrypts encrypted request objects with the tenant's encryption
+    /// `keys`, reading them with `encryption`. Without them, an encrypted
+    /// request object is refused as one that does not decrypt.
+    #[must_use]
+    pub fn with_encryption(
+        mut self,
+        keys: KeyService,
+        encryption: Arc<dyn JsonWebEncryption>,
+    ) -> Self {
+        self.decryption = Some((keys, encryption));
+        self
+    }
+
+    /// The parameters with their request object decrypted, if it was
+    /// encrypted: an object of five parts, within the 16 kibibytes of every
+    /// request object, is decrypted with the tenant's keys before anything
+    /// is read of it, the client it names included. Every failure is the
+    /// same. See `docs/architecture/contexts/oauth.md`, "Encrypted request
+    /// objects".
+    async fn opened(
+        &self,
+        tenant: &TenantContext,
+        parameters: &AuthorizationParameters,
+    ) -> (AuthorizationParameters, ObjectEncryption) {
+        let Some(object) = parameters.once("request") else {
+            return (parameters.clone(), ObjectEncryption::Clear);
+        };
+        if object.split('.').count() != 5 || object.len() > MAX_REQUEST_OBJECT_BYTES {
+            return (parameters.clone(), ObjectEncryption::Clear);
+        }
+        let Some((keys, encryption)) = &self.decryption else {
+            return (parameters.clone(), ObjectEncryption::Undecryptable);
+        };
+        let Ok(read) = encryption.read(object) else {
+            return (parameters.clone(), ObjectEncryption::Undecryptable);
+        };
+        let opened = keys
+            .decrypt(tenant, encryption.as_ref(), object)
+            .await
+            .ok()
+            .and_then(|plaintext| String::from_utf8(plaintext.expose().clone()).ok());
+        match opened {
+            Some(inner) => (
+                parameters.with_opened_object(inner),
+                ObjectEncryption::Encrypted(EncryptionChoice {
+                    key_management: read.key_management,
+                    content: read.content_encryption,
+                }),
+            ),
+            None => (parameters.clone(), ObjectEncryption::Undecryptable),
         }
     }
 
@@ -327,6 +385,8 @@ impl AuthorizationCodeService {
         policy: &PushedRequestPolicy,
     ) -> Result<Result<AuthorizationRequest, AuthorizationRefusal>, DomainError> {
         let now = self.ports.clock.now();
+        let (opened, encryption) = self.opened(tenant, parameters).await;
+        let parameters = &opened;
         let mut uow = self.ports.units_of_work.begin(tenant).await?;
         let client = match parameters.client_id() {
             Some(id) => self.ports.clients.get(uow.as_mut(), id).await?,
@@ -402,6 +462,7 @@ impl AuthorizationCodeService {
                 now,
                 keys: &keys,
                 verifier: self.ports.verifier.as_ref(),
+                encryption,
             },
             policy.requires(client.as_ref()),
         ))
@@ -510,6 +571,7 @@ impl AuthorizationCodeService {
         let object = fetched_object(response.status, &response.body)
             .map_err(|refusal| refused_fetch(parameters, client, refusal))?;
         let parameters = with_fetched_object(parameters, object);
+        let (parameters, encryption) = self.opened(tenant, &parameters).await;
         let keys = self.object_keys(tenant, Some(client), &parameters).await;
         check_request(
             &parameters,
@@ -521,6 +583,7 @@ impl AuthorizationCodeService {
                 now: self.ports.clock.now(),
                 keys: &keys,
                 verifier: self.ports.verifier.as_ref(),
+                encryption,
             },
             false,
         )
@@ -559,6 +622,7 @@ impl AuthorizationCodeService {
         // is fetched, and the hint is checked after every other check, since
         // the pushed request keeps only the `sub` it names.
         drop(uow);
+        let (parameters, encryption) = self.opened(tenant, &parameters).await;
         let keys = self.object_keys(tenant, Some(client), &parameters).await;
         let request = match check_pushed_request(
             parameters,
@@ -570,6 +634,7 @@ impl AuthorizationCodeService {
                 now,
                 keys: &keys,
                 verifier: self.ports.verifier.as_ref(),
+                encryption,
             },
         ) {
             Ok(request) => request,

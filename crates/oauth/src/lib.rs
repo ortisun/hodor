@@ -127,9 +127,9 @@ pub mod api {
     pub use crate::domain::client::{
         ApplicationType, AuthenticationMethod, BackchannelDeliveryMode,
         BackchannelSigningAlgorithm, CIBA_GRANT, Client, ClientId, ClientSettings, ClientSnapshot,
-        ClientType, ExchangeRule, GrantType, IdTokenAlgorithm, MAX_CLIENTS, MAX_EXCHANGE_RULES,
-        MAX_REDIRECT_URIS, MAX_SCOPES, RequestObjectAlgorithm, SelfRegistration,
-        TOKEN_EXCHANGE_GRANT, TokenPolicy,
+        ClientType, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm, MAX_CLIENTS,
+        MAX_EXCHANGE_RULES, MAX_REDIRECT_URIS, MAX_SCOPES, RequestObjectAlgorithm,
+        SelfRegistration, TOKEN_EXCHANGE_GRANT, TokenPolicy,
     };
     pub use crate::domain::client_certificate::{
         Attribute, AuthorityCertificate, CertificateDetails, CertificateSubject,
@@ -232,7 +232,8 @@ pub mod api {
         RegistrationAccessTokenValue, looks_like_registration_access_token,
     };
     pub use crate::domain::request_object::{
-        MAX_REQUEST_OBJECT_BYTES, RequestObjectCheck, RequestObjectRefusal, check_request_object,
+        MAX_REQUEST_OBJECT_BYTES, ObjectEncryption, RequestObjectCheck, RequestObjectRefusal,
+        check_request_object,
     };
     pub use crate::domain::request_uri::{
         AddressToFetch, FetchRefusal, MAX_REQUEST_URI_LENGTH, MAX_REQUEST_URIS,

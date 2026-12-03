@@ -1,6 +1,6 @@
 # Decision 0048: Hodor encrypts and decrypts JSON Web Encryption with its own code over `aws-lc-rs`, for a short list of algorithms, with encryption keys per tenant beside its signing keys
 
-Status: Proposed (requested by the project owner, who asked for every OpenID certification profile)
+Status: Proposed (requested by the project owner, who asked for every OpenID certification profile). Built by [Decision 0096](0096-json-web-encryption-as-built.md), which settles what this decision leaves open
 
 ## Context
 

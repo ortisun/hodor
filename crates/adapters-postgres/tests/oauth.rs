@@ -1301,7 +1301,7 @@ async fn the_database_keeps_subject_types_and_sector_addresses_to_their_rules() 
 }
 
 #[tokio::test]
-async fn a_key_set_address_is_kept_for_a_client_using_private_key_jwt_alone() {
+async fn a_key_set_address_is_kept_for_a_confidential_client_alone() {
     use hodor_oauth::api::AuthenticationMethod;
 
     let database = TestDatabase::start().await;
@@ -1381,13 +1381,13 @@ async fn a_key_set_address_is_kept_for_a_client_using_private_key_jwt_alone() {
     assert_eq!(read.jwks_uri(), None);
 
     // The database holds the address to its form and its method.
-    let insert = |method: &str, address: &str| {
+    let insert = |kind: &str, method: &str, address: &str| {
         format!(
             "INSERT INTO oauth.client (tenant_id, id, application_id, name, client_type,
                  authentication_method, grant_types, redirect_uris, allowed_scopes, require_pkce,
                  access_token_seconds, id_token_seconds, refresh_token_seconds,
                  refresh_idle_seconds, status, created_at, updated_at, version, jwks_uri)
-             VALUES ($1, gen_random_uuid(), $2, 'Web', 'confidential', '{method}',
+             VALUES ($1, gen_random_uuid(), $2, 'Web', '{kind}', '{method}',
                  ARRAY['client_credentials'], ARRAY[]::text[], ARRAY[]::text[], true,
                  300, 300, 2592000, 604800, 'enabled', now(), now(), 0, {address})"
         )
@@ -1395,25 +1395,48 @@ async fn a_key_set_address_is_kept_for_a_client_using_private_key_jwt_alone() {
     let tenant_id = tenant.tenant_id().as_uuid();
     let application_id = application.id().as_uuid();
     // Every piece of the statement is a constant of this test.
-    sqlx::query(sqlx::AssertSqlSafe(insert(
-        "private_key_jwt",
-        "'https://payroll.example.com/jwks'",
-    )))
-    .bind(tenant_id)
-    .bind(application_id)
-    .execute(database.owner())
-    .await
-    .expect("an address for private_key_jwt");
+    for (method, statement) in [
+        (
+            "private_key_jwt",
+            insert(
+                "confidential",
+                "private_key_jwt",
+                "'https://payroll.example.com/jwks'",
+            ),
+        ),
+        (
+            "client_secret_basic",
+            insert(
+                "confidential",
+                "client_secret_basic",
+                "'https://payroll.example.com/jwks'",
+            ),
+        ),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .bind(tenant_id)
+            .bind(application_id)
+            .execute(database.owner())
+            .await
+            .expect(method);
+    }
     for (case, statement) in [
         (
-            "another method",
-            insert("client_secret_basic", "'https://payroll.example.com/jwks'"),
+            "a public client",
+            insert("public", "none", "'https://payroll.example.com/jwks'"),
         ),
         (
             "an address that is not HTTPS",
-            insert("private_key_jwt", "'ftp://payroll.example.com/jwks'"),
+            insert(
+                "confidential",
+                "private_key_jwt",
+                "'ftp://payroll.example.com/jwks'",
+            ),
         ),
-        ("an empty address", insert("private_key_jwt", "''")),
+        (
+            "an empty address",
+            insert("confidential", "private_key_jwt", "''"),
+        ),
     ] {
         let refused = sqlx::query(sqlx::AssertSqlSafe(statement))
             .bind(tenant_id)
@@ -2599,6 +2622,14 @@ async fn the_database_holds_a_subject_value_to_tls_client_auth_alone() {
             (None, None),
             Some("https://billing.example.com/jwks"),
         ),
+        // A key set address on a method that signs with no key: its keys
+        // there are for encryption (migration 0138).
+        (
+            "tls_client_auth",
+            None,
+            dns,
+            Some("https://billing.example.com/jwks"),
+        ),
     ] {
         let kept = insert(method, spiffe, kind, subject, jwks_uri).await;
         assert!(kept.is_ok(), "{method} {kind:?}: {kept:?}");
@@ -2623,13 +2654,6 @@ async fn the_database_holds_a_subject_value_to_tls_client_auth_alone() {
             None,
             (Some("tls_client_auth_san_dns"), Some("billing.example.com")),
             None,
-        ),
-        // A key set address on a method without keys.
-        (
-            "tls_client_auth",
-            None,
-            dns,
-            Some("https://billing.example.com/jwks"),
         ),
     ] {
         let refused = insert(method, spiffe, kind, subject, jwks_uri).await;
@@ -2716,4 +2740,161 @@ async fn a_tenant_s_authorities_for_client_certificates_are_its_own_on_postgres(
         .expect("uow");
     assert!(store.delete(uow.as_mut(), first.id).await.expect("delete"));
     assert_eq!(store.list(uow.as_mut()).await.expect("list"), vec![second]);
+}
+
+#[tokio::test]
+async fn a_client_keeps_how_its_answers_and_its_request_objects_are_encrypted_on_postgres() {
+    use hodor_oauth::api::EncryptionChoice;
+
+    let database = TestDatabase::start().await;
+    let now = Timestamp::UNIX_EPOCH + Duration::days(20_000);
+    let applications = ApplicationService::new(ApplicationPorts {
+        units_of_work: Arc::new(database.app().clone()),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        digest: Arc::new(FakeDigest),
+        random: Arc::new(DistinctRandom),
+        clock: Arc::new(FixedClock::at(now)),
+    })
+    .with_destinations(Arc::new(hodor_oauth::testing::FakeDestinations));
+    let tenant = TenantContext::assume(TenantId::generate());
+    let application = applications
+        .create_application(
+            &tenant,
+            ApplicationSettings {
+                name: "Payroll".to_owned(),
+                first_party: true,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("application");
+    let choice = |prefix: &str, algorithm: &str, content: &str| {
+        EncryptionChoice::parse(prefix, Some(algorithm), Some(content)).expect("read")
+    };
+    // A client of a secret, whose keys for encryption are at its address.
+    let mut settings = ClientSettings::new(
+        "Payroll",
+        ClientType::Confidential,
+        vec![GrantType::AuthorizationCode],
+        vec!["https://payroll.example.com/callback".to_owned()],
+    );
+    settings.jwks_uri = Some("https://payroll.example.com/jwks".to_owned());
+    settings.id_token_encryption =
+        choice("id_token_encrypted_response", "RSA-OAEP", "A128CBC-HS256");
+    settings.userinfo_encryption = choice("userinfo_encrypted_response", "ECDH-ES", "A256GCM");
+    settings.authorization_encryption = choice(
+        "authorization_encrypted_response",
+        "ECDH-ES+A256KW",
+        "A256CBC-HS512",
+    );
+    settings.introspection_encryption = choice(
+        "introspection_encrypted_response",
+        "ECDH-ES+A128KW",
+        "A256GCM",
+    );
+    settings.request_object_encryption =
+        choice("request_object_encryption", "RSA-OAEP-256", "A128GCM");
+    let (client, _) = applications
+        .create_client(
+            &tenant,
+            CreateClient {
+                application_id: application.id(),
+                client_type: ClientType::Confidential,
+                settings: settings.clone(),
+                secret_lifetime: None,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("client");
+    let read = applications
+        .client(&tenant, client.id())
+        .await
+        .expect("read back");
+    assert_eq!(read.snapshot().settings, client.snapshot().settings);
+    assert_eq!(
+        read.snapshot().settings.authorization_encryption,
+        settings.authorization_encryption
+    );
+    assert_eq!(
+        read.snapshot().settings.introspection_encryption,
+        settings.introspection_encryption
+    );
+
+    // Each choice removed alone.
+    settings.authorization_encryption = None;
+    settings.id_token_encryption = None;
+    applications
+        .change_client(&tenant, client.id(), settings.clone(), Caller::system())
+        .await
+        .expect("changed");
+    let read = applications
+        .client(&tenant, client.id())
+        .await
+        .expect("read back");
+    assert_eq!(read.snapshot().settings.authorization_encryption, None);
+    assert_eq!(read.snapshot().settings.id_token_encryption, None);
+    assert_eq!(
+        read.snapshot().settings.userinfo_encryption,
+        settings.userinfo_encryption
+    );
+    assert_eq!(
+        read.snapshot().settings.introspection_encryption,
+        settings.introspection_encryption
+    );
+
+    // The database holds each pair to its names, together, and to a
+    // confidential client.
+    for (column, value) in [
+        ("authorization_encrypted_response_alg", "RSA1_5"),
+        ("authorization_encrypted_response_enc", "A192GCM"),
+        ("introspection_encrypted_response_alg", "RSA1_5"),
+        ("introspection_encrypted_response_enc", "A192CBC-HS384"),
+        ("id_token_encrypted_response_alg", "dir"),
+        ("request_object_encryption_alg", "RSA-OAEP"),
+    ] {
+        let statement = format!("UPDATE oauth.client SET {column} = $2 WHERE id = $1::uuid",);
+        // Every piece of the statement is a constant of this test.
+        let refused = sqlx::query(sqlx::AssertSqlSafe(statement))
+            .bind(client.id().to_string())
+            .bind(value)
+            .execute(database.owner())
+            .await;
+        assert!(refused.is_err(), "{column} {value}");
+    }
+    let alone = sqlx::query(
+        "UPDATE oauth.client SET authorization_encrypted_response_alg = 'ECDH-ES'
+         WHERE id = $1::uuid",
+    )
+    .bind(client.id().to_string())
+    .execute(database.owner())
+    .await;
+    assert!(
+        alone
+            .expect_err("an algorithm without its content encryption")
+            .to_string()
+            .contains("client_encryption_enc_needs_alg")
+    );
+    let public = sqlx::query(
+        "UPDATE oauth.client SET client_type = 'public', authentication_method = 'none',
+             jwks_uri = NULL, userinfo_encrypted_response_alg = NULL,
+             userinfo_encrypted_response_enc = NULL, request_object_encryption_alg = NULL,
+             request_object_encryption_enc = NULL,
+             introspection_encrypted_response_alg = NULL,
+             introspection_encrypted_response_enc = NULL,
+             authorization_encrypted_response_alg = 'ECDH-ES',
+             authorization_encrypted_response_enc = 'A128GCM'
+         WHERE id = $1::uuid",
+    )
+    .bind(client.id().to_string())
+    .execute(database.owner())
+    .await;
+    assert!(
+        public
+            .expect_err("a public client encrypts nothing")
+            .to_string()
+            .contains("client_encryption_confidential")
+    );
 }

@@ -56,7 +56,7 @@ Building it raised questions that RFC 9701 leaves to the server:
 
 ### Not encrypted
 
-`introspection_encrypted_response_alg` and `introspection_encrypted_response_enc` come with encryption, Issue-152 ([Decision 0048](0048-encryption.md)). Until then a registration that names either is refused, as for every member of encryption, and discovery names neither `introspection_encryption_alg_values_supported` nor `introspection_encryption_enc_values_supported`, which RFC 9701 asks only of a server that encrypts.
+`introspection_encrypted_response_alg` and `introspection_encrypted_response_enc` come with encryption, Issue-152 ([Decision 0048](0048-encryption.md)). Until then a registration that names either is refused, as for every member of encryption, and discovery names neither `introspection_encryption_alg_values_supported` nor `introspection_encryption_enc_values_supported`, which RFC 9701 asks only of a server that encrypts. Issue-152 built it after this decision: [Decision 0096](0096-json-web-encryption-as-built.md).
 
 ## Consequences
 

@@ -20,9 +20,9 @@ use hodor_oauth::api::{
     AuthenticationMethod, BackchannelSigningAlgorithm, BrowserAccessTokens, CertificateSubject,
     ClaimMapper, ClaimMapperId, ClaimMapperPorts, ClaimMapperService, ClaimMapperSettings,
     ClaimSource, ClaimTarget, Client, ClientId, ClientSettings, ClientType, CreateClient,
-    CreateResourceServer, ExchangeRule, GrantType, IdTokenAlgorithm, LinkerdIdentity,
-    RequestObjectAlgorithm, ResourceServerSettings, ResponseType, RotateSecret, ScopeDefinition,
-    SecurityProfile, SpiffeId, Status, SubjectType,
+    CreateResourceServer, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm,
+    LinkerdIdentity, RequestObjectAlgorithm, ResourceServerSettings, ResponseType, RotateSecret,
+    ScopeDefinition, SecurityProfile, SpiffeId, Status, SubjectType,
 };
 use hodor_tenant::api::TenantService;
 use std::fmt::Write as _;
@@ -186,11 +186,48 @@ pub(crate) enum ClientCommand {
         /// Fetched now, as the server fetches it.
         #[arg(long)]
         sector_identifier_uri: Option<String>,
-        /// For a client using `private_key_jwt`: the address where it
-        /// publishes its keys itself, in place of keys added one by one.
-        /// Checked as the server checks it, and not fetched now.
+        /// For a confidential client: the address where it publishes its
+        /// keys itself, in place of keys added one by one. Checked as the
+        /// server checks it, and not fetched now.
         #[arg(long)]
         jwks_uri: Option<String>,
+        /// Has its ID tokens encrypted to a key at its `--jwks-uri` with
+        /// `RSA-OAEP`, `RSA-OAEP-256`, `ECDH-ES`, `ECDH-ES+A128KW` or
+        /// `ECDH-ES+A256KW`.
+        #[arg(long)]
+        id_token_encrypted_response_alg: Option<String>,
+        /// The content encryption of its ID tokens: `A128CBC-HS256` unless
+        /// given, `A256CBC-HS512`, `A128GCM` or `A256GCM`.
+        #[arg(long)]
+        id_token_encrypted_response_enc: Option<String>,
+        /// Has its UserInfo answers encrypted, as
+        /// `--id-token-encrypted-response-alg` does its ID tokens.
+        #[arg(long)]
+        userinfo_encrypted_response_alg: Option<String>,
+        /// The content encryption of its UserInfo answers.
+        #[arg(long)]
+        userinfo_encrypted_response_enc: Option<String>,
+        /// Has the authorization endpoint's signed answers (JARM) encrypted,
+        /// as `--id-token-encrypted-response-alg` does its ID tokens.
+        #[arg(long)]
+        authorization_encrypted_response_alg: Option<String>,
+        /// The content encryption of its signed authorization answers.
+        #[arg(long)]
+        authorization_encrypted_response_enc: Option<String>,
+        /// Has its signed introspection answers (RFC 9701) encrypted, as
+        /// `--id-token-encrypted-response-alg` does its ID tokens.
+        #[arg(long)]
+        introspection_encrypted_response_alg: Option<String>,
+        /// The content encryption of its signed introspection answers.
+        #[arg(long)]
+        introspection_encrypted_response_enc: Option<String>,
+        /// How it encrypts its request objects to the tenant: `RSA-OAEP-256`
+        /// or `ECDH-ES`; its objects are then refused unless so encrypted.
+        #[arg(long)]
+        request_object_encryption_alg: Option<String>,
+        /// The content encryption of its request objects.
+        #[arg(long)]
+        request_object_encryption_enc: Option<String>,
         /// The service account or agent it acts as; only with the
         /// `client_credentials` grant alone.
         #[arg(long)]
@@ -592,6 +629,16 @@ pub(crate) async fn run_client(
             subject_type,
             sector_identifier_uri,
             jwks_uri,
+            id_token_encrypted_response_alg,
+            id_token_encrypted_response_enc,
+            userinfo_encrypted_response_alg,
+            userinfo_encrypted_response_enc,
+            authorization_encrypted_response_alg,
+            authorization_encrypted_response_enc,
+            introspection_encrypted_response_alg,
+            introspection_encrypted_response_enc,
+            request_object_encryption_alg,
+            request_object_encryption_enc,
             principal,
             exchange_rules,
             spiffe_id,
@@ -677,6 +724,31 @@ pub(crate) async fn run_client(
             }
             settings.sector_identifier_uri = sector_identifier_uri;
             settings.jwks_uri = jwks_uri;
+            settings.id_token_encryption = EncryptionChoice::parse(
+                "id_token_encrypted_response",
+                id_token_encrypted_response_alg.as_deref(),
+                id_token_encrypted_response_enc.as_deref(),
+            )?;
+            settings.userinfo_encryption = EncryptionChoice::parse(
+                "userinfo_encrypted_response",
+                userinfo_encrypted_response_alg.as_deref(),
+                userinfo_encrypted_response_enc.as_deref(),
+            )?;
+            settings.authorization_encryption = EncryptionChoice::parse(
+                "authorization_encrypted_response",
+                authorization_encrypted_response_alg.as_deref(),
+                authorization_encrypted_response_enc.as_deref(),
+            )?;
+            settings.introspection_encryption = EncryptionChoice::parse(
+                "introspection_encrypted_response",
+                introspection_encrypted_response_alg.as_deref(),
+                introspection_encrypted_response_enc.as_deref(),
+            )?;
+            settings.request_object_encryption = EncryptionChoice::parse(
+                "request_object_encryption",
+                request_object_encryption_alg.as_deref(),
+                request_object_encryption_enc.as_deref(),
+            )?;
             settings.spiffe_id = spiffe_id.as_deref().map(SpiffeId::parse).transpose()?;
             settings.linkerd_identity = linkerd_identity
                 .as_deref()

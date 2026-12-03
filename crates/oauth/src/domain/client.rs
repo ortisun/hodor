@@ -10,7 +10,7 @@ use crate::domain::consent::{
 use crate::domain::event::OauthEvent;
 use crate::domain::forwarded::{LinkerdIdentity, WorkloadIdentity, linkerd_identity_invalid};
 use crate::domain::frontchannel::check_frontchannel_logout_uri;
-use crate::domain::key::{ClientKey, MAX_KEYS};
+use crate::domain::key::{ClientKey, MAX_KEYS, recipient_among};
 use crate::domain::key_set::{check_jwks_uri, jwks_uri_not_allowed};
 use crate::domain::pairwise::{
     SubjectType, check_sector_identifier_uri, sector_of, sector_required, sector_uri_invalid,
@@ -25,7 +25,10 @@ use crate::domain::response::{ResponseType, response_types_invalid};
 use crate::domain::secret::{ClientSecret, ClientSecretHash, ClientSecretId, ClientSecretValue};
 use crate::domain::spiffe::SpiffeId;
 use crate::domain::text;
-use hodor_kernel::{Digest, DomainError, RandomSource, SignatureAlgorithm, Timestamp, UserId};
+use hodor_kernel::{
+    ContentEncryption, Digest, DomainError, KeyManagement, RandomSource, SignatureAlgorithm,
+    Timestamp, UserId,
+};
 use hodor_keys::api::{KeyAlgorithm, RotationPolicy};
 use time::Duration;
 
@@ -248,6 +251,119 @@ impl RequestObjectAlgorithm {
                 )
             })
     }
+}
+
+/// What a client chose for one kind of encrypted message: the key
+/// management algorithm, its `_alg` of OpenID Connect Registration, and
+/// the content encryption, its `_enc`. See
+/// `docs/architecture/contexts/oauth.md`, "Encrypted answers".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EncryptionChoice {
+    /// How the content key reaches the recipient.
+    pub key_management: KeyManagement,
+    /// How the content is encrypted.
+    pub content: ContentEncryption,
+}
+
+/// The refusal of an encryption a client names, the detail naming the
+/// member.
+pub(crate) fn encryption_invalid(detail: impl Into<String>) -> DomainError {
+    DomainError::invalid(
+        "oauth.client_encryption_invalid",
+        "a client's answers are encrypted with `RSA-OAEP`, `RSA-OAEP-256`, `ECDH-ES`, \
+         `ECDH-ES+A128KW` or `ECDH-ES+A256KW`, and its request objects with `RSA-OAEP-256` or \
+         `ECDH-ES`, each with `A128CBC-HS256`, `A256CBC-HS512`, `A128GCM` or `A256GCM`; an \
+         `_enc` needs its `_alg`, and a public client encrypts nothing",
+    )
+    .with_detail(detail)
+}
+
+impl EncryptionChoice {
+    /// Reads a pair as given, `prefix` being the start of its members'
+    /// names, such as `id_token_encrypted_response`: nothing when neither
+    /// is given, the content encryption `A128CBC-HS256` when only the
+    /// algorithm is.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_encryption_invalid` for a name Hodor does not
+    /// offer, `RSA1_5` and `dir` among them, and for an `_enc` without
+    /// its `_alg`.
+    pub fn parse(
+        prefix: &str,
+        algorithm: Option<&str>,
+        content: Option<&str>,
+    ) -> Result<Option<Self>, DomainError> {
+        let Some(algorithm) = algorithm else {
+            return match content {
+                None => Ok(None),
+                Some(_) => Err(encryption_invalid(format!(
+                    "`{prefix}_enc` is given without `{prefix}_alg`"
+                ))),
+            };
+        };
+        let key_management = KeyManagement::from_name(algorithm).ok_or_else(|| {
+            encryption_invalid(format!(
+                "`{prefix}_alg` names an algorithm Hodor does not offer"
+            ))
+        })?;
+        let content = match content {
+            None => ContentEncryption::DEFAULT,
+            Some(name) => ContentEncryption::from_name(name).ok_or_else(|| {
+                encryption_invalid(format!(
+                    "`{prefix}_enc` names a content encryption Hodor does not offer"
+                ))
+            })?,
+        };
+        Ok(Some(Self {
+            key_management,
+            content,
+        }))
+    }
+}
+
+/// The refusal of a client that asks for encrypted answers and has no key
+/// to encrypt them to.
+fn encryption_key_required(member: &str) -> DomainError {
+    DomainError::invalid(
+        "oauth.client_encryption_key_required",
+        "a client that asks for encrypted answers has a key that fits the algorithm among its \
+         keys, or a key set address",
+    )
+    .with_detail(format!("`{member}`"))
+}
+
+/// Whether a client of `settings` with `keys` has a key for every answer
+/// it asks to be encrypted: a key set address, or a kept key that fits.
+fn check_encryption_keys(settings: &ClientSettings, keys: &[ClientKey]) -> Result<(), DomainError> {
+    if settings.jwks_uri.is_some() {
+        return Ok(());
+    }
+    for (member, choice) in [
+        (
+            "id_token_encrypted_response_alg",
+            settings.id_token_encryption,
+        ),
+        (
+            "userinfo_encrypted_response_alg",
+            settings.userinfo_encryption,
+        ),
+        (
+            "authorization_encrypted_response_alg",
+            settings.authorization_encryption,
+        ),
+        (
+            "introspection_encrypted_response_alg",
+            settings.introspection_encryption,
+        ),
+    ] {
+        if let Some(choice) = choice
+            && recipient_among(keys, choice.key_management).is_none()
+        {
+            return Err(encryption_key_required(member));
+        }
+    }
+    Ok(())
 }
 
 /// A client's `application_type` of OpenID Connect Registration: what
@@ -918,6 +1034,23 @@ pub struct ClientSettings {
     pub introspection_algorithm: IdTokenAlgorithm,
     /// How it signs its request objects, if it named an algorithm.
     pub request_object_algorithm: Option<RequestObjectAlgorithm>,
+    /// How its ID tokens are encrypted to it, if they are: its
+    /// `id_token_encrypted_response_alg` and `_enc`.
+    pub id_token_encryption: Option<EncryptionChoice>,
+    /// How its UserInfo answers are encrypted to it, if they are: its
+    /// `userinfo_encrypted_response_alg` and `_enc`.
+    pub userinfo_encryption: Option<EncryptionChoice>,
+    /// How the authorization endpoint's signed answers are encrypted to
+    /// it, if they are: its `authorization_encrypted_response_alg` and
+    /// `_enc` of JWT Secured Authorization Response Mode.
+    pub authorization_encryption: Option<EncryptionChoice>,
+    /// How its signed introspection answers are encrypted to it, if they
+    /// are: its `introspection_encrypted_response_alg` and `_enc` of
+    /// RFC 9701.
+    pub introspection_encryption: Option<EncryptionChoice>,
+    /// How it encrypts its request objects to the tenant, if it named an
+    /// algorithm: its `request_object_encryption_alg` and `_enc`.
+    pub request_object_encryption: Option<EncryptionChoice>,
     /// Whether every request of it must be pushed first, its
     /// `require_pushed_authorization_requests` of RFC 9126.
     pub require_pushed_requests: bool,
@@ -951,9 +1084,8 @@ pub struct ClientSettings {
     /// For a pairwise client, the address whose host is its sector and
     /// which lists its redirect addresses, if it has one.
     pub sector_identifier_uri: Option<String>,
-    /// For a client using `private_key_jwt`, the address where it
-    /// publishes its keys itself, its `jwks_uri`, in place of keys Hodor
-    /// keeps.
+    /// For a confidential client, the address where it publishes its
+    /// keys itself, its `jwks_uri`, in place of keys Hodor keeps.
     pub jwks_uri: Option<String>,
     /// The `max_age` of a request that names none, its `default_max_age`.
     pub default_max_age: Option<u32>,
@@ -1241,6 +1373,11 @@ impl ClientSettings {
             authorization_algorithm: IdTokenAlgorithm::default(),
             introspection_algorithm: IdTokenAlgorithm::default(),
             request_object_algorithm: None,
+            id_token_encryption: None,
+            userinfo_encryption: None,
+            authorization_encryption: None,
+            introspection_encryption: None,
+            request_object_encryption: None,
             require_pushed_requests: false,
             backchannel_delivery_mode,
             backchannel_signing_algorithm: None,
@@ -1558,10 +1695,41 @@ impl ClientSettings {
             }
         }
         if let Some(uri) = &self.jwks_uri {
-            if !self.authentication_method.uses_keys() {
+            if client_type == ClientType::Public {
                 return Err(jwks_uri_not_allowed());
             }
             check_jwks_uri(uri)?;
+        }
+        let encrypts = [
+            ("id_token_encrypted_response", self.id_token_encryption),
+            ("userinfo_encrypted_response", self.userinfo_encryption),
+            (
+                "authorization_encrypted_response",
+                self.authorization_encryption,
+            ),
+            (
+                "introspection_encrypted_response",
+                self.introspection_encryption,
+            ),
+            ("request_object_encryption", self.request_object_encryption),
+        ];
+        for (prefix, choice) in encrypts {
+            if choice.is_some() && client_type == ClientType::Public {
+                return Err(encryption_invalid(format!(
+                    "a public client has no `{prefix}_alg`"
+                )));
+            }
+        }
+        if let Some(choice) = self.request_object_encryption
+            && !matches!(
+                choice.key_management,
+                KeyManagement::RsaOaep256 | KeyManagement::EcdhEs
+            )
+        {
+            return Err(encryption_invalid(
+                "`request_object_encryption_alg` is `RSA-OAEP-256` or `ECDH-ES`, the algorithms \
+                 of the tenant's keys",
+            ));
         }
         check_identities(
             self.authentication_method,
@@ -1604,6 +1772,11 @@ impl ClientSettings {
             authorization_algorithm: self.authorization_algorithm,
             introspection_algorithm: self.introspection_algorithm,
             request_object_algorithm: self.request_object_algorithm,
+            id_token_encryption: self.id_token_encryption,
+            userinfo_encryption: self.userinfo_encryption,
+            authorization_encryption: self.authorization_encryption,
+            introspection_encryption: self.introspection_encryption,
+            request_object_encryption: self.request_object_encryption,
             require_pushed_requests: self.require_pushed_requests,
             backchannel_delivery_mode,
             backchannel_signing_algorithm: self.backchannel_signing_algorithm,
@@ -1829,9 +2002,9 @@ impl Client {
             .map(|kept| kept.key_id.clone())
             .collect();
         for key_id in dropped {
-            events.push(self.remove_key(&key_id, now)?);
+            events.push(self.take_key(&key_id, now)?);
         }
-        let mut changed = self.change(settings, now)?;
+        let mut changed = self.change_settings(settings, now, false)?;
         // `change` names the client changed first.
         if !changed.is_empty() {
             events.splice(0..0, changed.drain(..1));
@@ -1842,6 +2015,7 @@ impl Client {
                 events.push(self.add_key(key, now)?);
             }
         }
+        self.check_encryption_keys()?;
         if !events.is_empty() {
             self.state.updated_at = now;
         }
@@ -2086,19 +2260,51 @@ impl Client {
         self.state.settings.browser_access_tokens.as_ref()
     }
 
-    /// Replaces the settings. Moving away from a secret method drops the
-    /// secrets, and moving away from `private_key_jwt` drops the keys.
-    /// Returns the events of the change, none if nothing changed.
+    /// Whether the client has a key for every answer it asks to be
+    /// encrypted: a key set address, or a kept key that fits each
+    /// algorithm. A client is checked so when it is made with its keys and
+    /// whenever its settings or keys change.
     ///
     /// # Errors
     ///
-    /// Returns an `Invalid` error if a setting breaks its rule, and
-    /// `oauth.client_jwks_uri_with_keys` for a key set address given to a
-    /// client that has keys; nothing changes then.
+    /// Returns `oauth.client_encryption_key_required`, naming the member.
+    pub fn check_encryption_keys(&self) -> Result<(), DomainError> {
+        check_encryption_keys(&self.state.settings, &self.state.keys)
+    }
+
+    /// The key to encrypt an answer to with `algorithm`, among the keys
+    /// Hodor keeps for the client. For a client with a key set address,
+    /// the keys at the address are chosen from the same way.
+    #[must_use]
+    pub fn kept_recipient(&self, algorithm: KeyManagement) -> Option<hodor_kernel::RecipientKey> {
+        recipient_among(&self.state.keys, algorithm)
+    }
+
+    /// Replaces the settings. Moving away from a secret method drops the
+    /// secrets, and moving away from `private_key_jwt` drops the keys but
+    /// those of `use` `enc`. Returns the events of the change, none if
+    /// nothing changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an `Invalid` error if a setting breaks its rule,
+    /// `oauth.client_encryption_key_required` for encrypted answers without
+    /// a key left to encrypt them to, and `oauth.client_jwks_uri_with_keys`
+    /// for a key set address given to a client that has keys; nothing
+    /// changes then.
     pub fn change(
         &mut self,
         settings: ClientSettings,
         now: Timestamp,
+    ) -> Result<Vec<OauthEvent>, DomainError> {
+        self.change_settings(settings, now, true)
+    }
+
+    fn change_settings(
+        &mut self,
+        settings: ClientSettings,
+        now: Timestamp,
+        check_keys: bool,
     ) -> Result<Vec<OauthEvent>, DomainError> {
         let settings = settings.checked(self.state.client_type)?;
         if settings == self.state.settings {
@@ -2113,6 +2319,17 @@ impl Client {
             ));
         }
         let method = settings.authentication_method;
+        let keeps = |key: &ClientKey| method.uses_keys() || key.is_for_encryption_only();
+        if check_keys {
+            let kept: Vec<ClientKey> = self
+                .state
+                .keys
+                .iter()
+                .filter(|key| keeps(key))
+                .cloned()
+                .collect();
+            check_encryption_keys(&settings, &kept)?;
+        }
         let mut events = vec![];
         if !method.uses_secret() {
             events.extend(self.state.secrets.drain(..).map(|secret| {
@@ -2122,17 +2339,13 @@ impl Client {
                 }
             }));
         }
-        if !method.uses_keys() {
-            events.extend(
-                self.state
-                    .keys
-                    .drain(..)
-                    .map(|key| OauthEvent::ClientKeyRemoved {
-                        client_id: self.state.id,
-                        key_id: key.key_id,
-                    }),
-            );
-        }
+        let (kept, dropped): (Vec<ClientKey>, Vec<ClientKey>) =
+            self.state.keys.drain(..).partition(|key| keeps(key));
+        self.state.keys = kept;
+        events.extend(dropped.into_iter().map(|key| OauthEvent::ClientKeyRemoved {
+            client_id: self.state.id,
+            key_id: key.key_id,
+        }));
         let marked_before = self.state.settings.browser_access_tokens.clone();
         self.state.settings = settings;
         self.state.updated_at = now;
@@ -2244,19 +2457,25 @@ impl Client {
         })
     }
 
-    /// Adds a public key, for `private_key_jwt`.
+    /// Adds a public key: of any use for `private_key_jwt`, of `use` `enc`
+    /// for any other confidential client.
     ///
     /// # Errors
     ///
-    /// Returns `oauth.client_key_not_allowed` for a client that does not
-    /// use `private_key_jwt`, `oauth.client_keys_at_address` for one with
+    /// Returns `oauth.client_key_not_allowed` for a public client and for
+    /// a key that is not of `use` `enc` on a client that does not use
+    /// `private_key_jwt`, `oauth.client_keys_at_address` for one with
     /// a key set address, `oauth.client_key_taken` if it has a key
     /// with the same `kid`, and `oauth.client_too_many_keys` if it has 5.
     pub fn add_key(&mut self, key: ClientKey, now: Timestamp) -> Result<OauthEvent, DomainError> {
-        if !self.state.settings.authentication_method.uses_keys() {
+        let method = self.state.settings.authentication_method;
+        let allowed = method.uses_keys()
+            || (self.state.client_type == ClientType::Confidential && key.is_for_encryption_only());
+        if !allowed {
             return Err(DomainError::invalid(
                 "oauth.client_key_not_allowed",
-                "only a client using `private_key_jwt` or `self_signed_tls_client_auth` has keys",
+                "a client using `private_key_jwt` or `self_signed_tls_client_auth` has keys, and \
+                 another confidential client only keys of `use` `enc`",
             ));
         }
         if self.state.settings.jwks_uri.is_some() {
@@ -2290,8 +2509,25 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns `oauth.client_key_not_found` if the client has none.
+    /// Returns `oauth.client_key_not_found` if the client has none, and
+    /// `oauth.client_encryption_key_required` when it is the last key an
+    /// answer the client asks to be encrypted could be encrypted to;
+    /// nothing changes then.
     pub fn remove_key(&mut self, key_id: &str, now: Timestamp) -> Result<OauthEvent, DomainError> {
+        let left: Vec<ClientKey> = self
+            .state
+            .keys
+            .iter()
+            .filter(|key| key.key_id != key_id)
+            .cloned()
+            .collect();
+        if left.len() < self.state.keys.len() {
+            check_encryption_keys(&self.state.settings, &left)?;
+        }
+        self.take_key(key_id, now)
+    }
+
+    fn take_key(&mut self, key_id: &str, now: Timestamp) -> Result<OauthEvent, DomainError> {
         let before = self.state.keys.len();
         self.state.keys.retain(|key| key.key_id != key_id);
         if self.state.keys.len() == before {
@@ -3630,6 +3866,182 @@ mod tests {
         );
     }
 
+    fn encryption_key(kid: &str) -> ClientKey {
+        ClientKey::parse(
+            &format!(
+                r#"{{"kty":"EC","crv":"P-256","kid":"{kid}","use":"enc","x":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","y":"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI"}}"#
+            ),
+            NOW,
+        )
+        .expect("key")
+    }
+
+    fn signing_key(kid: &str) -> ClientKey {
+        ClientKey::parse(
+            &format!(
+                r#"{{"kty":"EC","crv":"P-256","kid":"{kid}","use":"sig","x":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","y":"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI"}}"#
+            ),
+            NOW,
+        )
+        .expect("key")
+    }
+
+    fn choice(key_management: KeyManagement) -> Option<EncryptionChoice> {
+        Some(EncryptionChoice {
+            key_management,
+            content: ContentEncryption::DEFAULT,
+        })
+    }
+
+    #[test]
+    fn a_client_asking_for_encrypted_answers_keeps_a_key_to_encrypt_them_to() {
+        // A client of a secret method has keys for encryption only.
+        let (mut client, _) = create(ClientType::Confidential, web()).expect("client");
+        assert_eq!(
+            client
+                .add_key(signing_key("sign"), NOW)
+                .expect_err("a key for signatures")
+                .code(),
+            "oauth.client_key_not_allowed"
+        );
+        client
+            .add_key(encryption_key("one"), NOW)
+            .expect("a key for encryption");
+
+        // It asks for encrypted ID tokens with an algorithm its key fits.
+        let mut asking = web();
+        asking.id_token_encryption = choice(KeyManagement::EcdhEs);
+        client.change(asking.clone(), NOW).expect("a key fits");
+        let mut rsa = asking.clone();
+        rsa.userinfo_encryption = choice(KeyManagement::RsaOaep);
+        assert_eq!(
+            client.change(rsa, NOW).expect_err("no RSA key").code(),
+            "oauth.client_encryption_key_required"
+        );
+        // Its JARM answers too, by the same rule.
+        let mut jarm = asking.clone();
+        jarm.authorization_encryption = choice(KeyManagement::RsaOaep256);
+        let refused = client.change(jarm, NOW).expect_err("no RSA key");
+        assert_eq!(refused.code(), "oauth.client_encryption_key_required");
+        assert_eq!(
+            refused.detail(),
+            Some("`authorization_encrypted_response_alg`")
+        );
+        let mut jarm = asking.clone();
+        jarm.authorization_encryption = choice(KeyManagement::EcdhEsA128Kw);
+        client.change(jarm, NOW).expect("a key on P-256 fits");
+        // And its introspection answers.
+        let mut introspection = asking.clone();
+        introspection.introspection_encryption = choice(KeyManagement::RsaOaep);
+        let refused = client.change(introspection, NOW).expect_err("no RSA key");
+        assert_eq!(
+            refused.detail(),
+            Some("`introspection_encrypted_response_alg`")
+        );
+        // Its last key cannot be removed while it asks.
+        assert_eq!(
+            client
+                .remove_key("one", NOW)
+                .expect_err("the last key")
+                .code(),
+            "oauth.client_encryption_key_required"
+        );
+        client.add_key(encryption_key("two"), NOW).expect("another");
+        client.remove_key("one", NOW).expect("another is left");
+
+        // Moving to `private_key_jwt` and back keeps the key for
+        // encryption, and drops the key for signatures.
+        let mut jwt = asking.clone();
+        jwt.authentication_method = AuthenticationMethod::PrivateKeyJwt;
+        client.change(jwt, NOW).expect("to private_key_jwt");
+        client.add_key(signing_key("sign"), NOW).expect("any key");
+        let events = client.change(asking, NOW).expect("back to a secret");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            OauthEvent::ClientKeyRemoved { key_id, .. } if key_id == "sign"
+        )));
+        let kept: Vec<&str> = client
+            .snapshot()
+            .keys
+            .iter()
+            .map(|key| key.key_id.as_str())
+            .collect();
+        assert_eq!(kept, ["two"]);
+
+        // A public client encrypts nothing, and a key set address takes the
+        // place of keys.
+        let mut public = web();
+        public.authentication_method = AuthenticationMethod::None;
+        public.id_token_encryption = choice(KeyManagement::EcdhEs);
+        assert_eq!(
+            create(ClientType::Public, public)
+                .expect_err("a public client")
+                .code(),
+            "oauth.client_encryption_invalid"
+        );
+        let mut public = web();
+        public.authentication_method = AuthenticationMethod::None;
+        public.authorization_encryption = choice(KeyManagement::EcdhEs);
+        assert_eq!(
+            create(ClientType::Public, public)
+                .expect_err("a public client")
+                .code(),
+            "oauth.client_encryption_invalid"
+        );
+        let mut at_address = web();
+        at_address.jwks_uri = Some("https://payroll.example.com/jwks".to_owned());
+        at_address.userinfo_encryption = choice(KeyManagement::RsaOaep256);
+        let (made, _) = create(ClientType::Confidential, at_address).expect("at its address");
+        made.check_encryption_keys().expect("the address is enough");
+    }
+
+    #[test]
+    fn a_client_encrypts_its_request_objects_with_an_algorithm_of_the_tenants_keys() {
+        for (algorithm, accepted) in [
+            (KeyManagement::RsaOaep256, true),
+            (KeyManagement::EcdhEs, true),
+            (KeyManagement::RsaOaep, false),
+            (KeyManagement::EcdhEsA128Kw, false),
+            (KeyManagement::EcdhEsA256Kw, false),
+        ] {
+            let mut settings = web();
+            settings.request_object_encryption = choice(algorithm);
+            assert_eq!(
+                create(ClientType::Confidential, settings).is_ok(),
+                accepted,
+                "{algorithm:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_encryption_is_read_by_its_names_and_takes_the_default_content() {
+        let read = EncryptionChoice::parse("id_token_encrypted_response", Some("RSA-OAEP"), None)
+            .expect("read")
+            .expect("given");
+        assert_eq!(read.content, ContentEncryption::A128CbcHs256);
+        assert_eq!(
+            EncryptionChoice::parse("userinfo_encrypted_response", None, None).expect("read"),
+            None
+        );
+        for (algorithm, content) in [
+            (Some("RSA1_5"), None),
+            (Some("dir"), None),
+            (Some("RSA-OAEP"), Some("A192GCM")),
+            (None, Some("A128GCM")),
+        ] {
+            let error = EncryptionChoice::parse("id_token_encrypted_response", algorithm, content)
+                .expect_err("refused");
+            assert_eq!(error.code(), "oauth.client_encryption_invalid");
+            assert!(
+                error
+                    .detail()
+                    .is_some_and(|detail| detail.contains("id_token_encrypted_response")),
+                "the detail names the member"
+            );
+        }
+    }
+
     #[test]
     fn a_client_has_its_keys_kept_by_hodor_or_at_its_address_never_both() {
         const ADDRESS: &str = "https://payroll.example.com/jwks";
@@ -3638,15 +4050,19 @@ mod tests {
             NOW,
         )
         .expect("key");
-        // Only a client using `private_key_jwt` has an address.
-        let mut secret_with_address = web();
-        secret_with_address.jwks_uri = Some(ADDRESS.to_owned());
+        // Only a confidential client has an address.
+        let mut public_with_address = web();
+        public_with_address.authentication_method = AuthenticationMethod::None;
+        public_with_address.jwks_uri = Some(ADDRESS.to_owned());
         assert_eq!(
-            create(ClientType::Confidential, secret_with_address)
-                .expect_err("a secret method")
+            create(ClientType::Public, public_with_address)
+                .expect_err("a public client")
                 .code(),
             "oauth.client_jwks_uri_invalid"
         );
+        let mut secret_with_address = web();
+        secret_with_address.jwks_uri = Some(ADDRESS.to_owned());
+        create(ClientType::Confidential, secret_with_address).expect("for its encryption keys");
         let mut jwt = web();
         jwt.authentication_method = AuthenticationMethod::PrivateKeyJwt;
         let mut bad = jwt.clone();

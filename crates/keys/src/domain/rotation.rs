@@ -1,6 +1,6 @@
-//! Rotation of a tenant's signing keys: the policy every installation
-//! sets, and the plan of one step, decided from the key set and the time
-//! alone.
+//! Rotation of a tenant's signing and encryption keys: the policy every
+//! installation sets, and the plan of one step, decided from the key set
+//! and the time alone.
 
 use crate::domain::key::{KeyAlgorithm, KeyState, KeyUse, KeyVersion, KeyVersionId};
 use crate::domain::key_set::KeySet;
@@ -119,13 +119,16 @@ pub enum RotationChange {
 }
 
 impl KeySet {
-    /// What one step of rotation changes in this signing key set at `now`,
-    /// in the order to change it. `docs/architecture/contexts/keys.md`,
-    /// "One step of rotation", is the specification. A key set of another
-    /// use has nothing to rotate.
+    /// What one step of rotation changes in this signing or encryption key
+    /// set at `now`, in the order to change it.
+    /// `docs/architecture/contexts/keys.md`, "One step of rotation", is the
+    /// specification. A data key set has nothing to rotate. An encryption
+    /// set has no default algorithm: each of its algorithms rotates while
+    /// it has an active version, as a signing algorithm other than the
+    /// default does.
     #[must_use]
     pub fn rotation_plan(&self, policy: &RotationPolicy, now: Timestamp) -> Vec<RotationChange> {
-        if self.key_use() != KeyUse::Signing {
+        if !matches!(self.key_use(), KeyUse::Signing | KeyUse::Encryption) {
             return Vec::new();
         }
         let mut plan: Vec<RotationChange> = self
@@ -142,7 +145,7 @@ impl KeySet {
             .collect();
 
         for algorithm in KeyAlgorithm::ALL {
-            if algorithm.key_use() != KeyUse::Signing {
+            if algorithm.key_use() != self.key_use() {
                 continue;
             }
             let pending = self.oldest_pending(algorithm);
@@ -185,21 +188,25 @@ impl KeySet {
             .find(|v| v.algorithm() == algorithm && v.state() == KeyState::Pending)
     }
 
-    /// The signing versions that are published: pending, active and
-    /// retiring, newest first. Retired and revoked versions are not.
+    /// The versions that are published, newest first. Of a signing set:
+    /// pending, active and retiring, so that a signature is checked before
+    /// and after its key signs. Of an encryption set: active only, since a
+    /// client encrypts to what it finds, and a pending version does not
+    /// decrypt yet, while a retiring one should receive nothing new.
+    /// Retired and revoked versions never are, nor data keys.
     #[must_use]
     pub fn published(&self) -> Vec<&KeyVersion> {
-        if self.key_use() != KeyUse::Signing {
-            return Vec::new();
-        }
+        let published = |state: KeyState| match self.key_use() {
+            KeyUse::Signing => matches!(
+                state,
+                KeyState::Pending | KeyState::Active | KeyState::Retiring
+            ),
+            KeyUse::Encryption => state == KeyState::Active,
+            KeyUse::Data => false,
+        };
         self.versions()
             .iter()
-            .filter(|version| {
-                matches!(
-                    version.state(),
-                    KeyState::Pending | KeyState::Active | KeyState::Retiring
-                )
-            })
+            .filter(|version| published(version.state()))
             .collect()
     }
 }
@@ -218,8 +225,16 @@ mod tests {
                 x: vec![1; 32],
                 y: vec![2; 32],
             }),
+            KeyAlgorithm::EcdhEs => Some(PublicKey::P256 {
+                x: vec![1; 32],
+                y: vec![2; 32],
+            }),
             KeyAlgorithm::A256Gcm => None,
             KeyAlgorithm::EdDsa => Some(PublicKey::Ed25519 { x: vec![3; 32] }),
+            KeyAlgorithm::RsaOaep256 => Some(PublicKey::Rsa {
+                modulus: vec![1; 384],
+                exponent: vec![1, 0, 1],
+            }),
             _ => Some(PublicKey::Rsa {
                 modulus: vec![1; 256],
                 exponent: vec![1, 0, 1],
@@ -448,6 +463,62 @@ mod tests {
 
         let published: Vec<KeyVersionId> = keys.published().iter().map(|v| v.id()).collect();
         assert_eq!(published, vec![third.id(), second.id()]);
+    }
+
+    #[test]
+    fn an_encryption_set_rotates_each_algorithm_while_it_is_active_and_publishes_the_active_only() {
+        let rsa = made(KeyAlgorithm::RsaOaep256, NOW);
+        let point = made(KeyAlgorithm::EcdhEs, NOW);
+        let mut keys = KeySet::from_versions(KeyUse::Encryption, vec![rsa.clone(), point.clone()])
+            .expect("consistent");
+        assert!(
+            keys.rotation_plan(&policy(), NOW).is_empty(),
+            "nothing is made unless asked for"
+        );
+        assert!(
+            keys.published().is_empty(),
+            "a pending key is not published"
+        );
+
+        keys.activate(rsa.id(), Duration::ZERO, NOW).expect("rsa");
+        keys.activate(point.id(), Duration::ZERO, NOW)
+            .expect("point");
+        let due = NOW + policy().period() - policy().publication();
+        assert_eq!(
+            keys.rotation_plan(&policy(), due),
+            vec![
+                RotationChange::Prepare(KeyAlgorithm::RsaOaep256),
+                RotationChange::Prepare(KeyAlgorithm::EcdhEs),
+            ]
+        );
+
+        let next = made(KeyAlgorithm::EcdhEs, due);
+        let mut versions = keys.versions().to_vec();
+        versions.push(next.clone());
+        keys = KeySet::from_versions(KeyUse::Encryption, versions).expect("consistent");
+        let published: Vec<KeyVersionId> = keys.published().iter().map(|v| v.id()).collect();
+        assert!(
+            !published.contains(&next.id()),
+            "the next key is not published yet"
+        );
+
+        let at = NOW + policy().period();
+        assert!(
+            keys.rotation_plan(&policy(), at)
+                .contains(&RotationChange::Activate(next.id()))
+        );
+        keys.activate(next.id(), policy().overlap(), at)
+            .expect("next");
+        let published: Vec<KeyVersionId> = keys.published().iter().map(|v| v.id()).collect();
+        assert_eq!(
+            published,
+            vec![next.id(), rsa.id()],
+            "the replaced key is not published"
+        );
+        assert!(
+            keys.version(point.id()).is_some_and(KeyVersion::checks),
+            "the replaced key still decrypts"
+        );
     }
 
     #[test]

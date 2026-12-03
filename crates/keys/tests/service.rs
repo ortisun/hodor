@@ -469,7 +469,7 @@ async fn rotating_by_hand_signs_at_once_with_the_published_key_if_there_is_one()
 }
 
 #[tokio::test]
-async fn only_a_signing_key_is_rotated_by_hand() {
+async fn a_data_key_is_not_rotated_by_hand() {
     let world = world();
     let error = world
         .service
@@ -569,4 +569,160 @@ async fn an_algorithm_other_than_the_default_gets_its_first_key_when_something_m
         .await
         .expect_err("does not sign");
     assert_eq!(error.code(), "keys.algorithm_unsuitable");
+}
+
+#[tokio::test]
+async fn an_encryption_key_is_made_active_when_first_needed_and_published_while_active() {
+    let world = world();
+    for algorithm in KeyAlgorithm::ENCRYPTION {
+        let made = world
+            .service
+            .ensure_active(&world.tenant, algorithm, Caller::system())
+            .await
+            .expect("made");
+        assert_eq!(made.state(), KeyState::Active);
+        assert_eq!(made.key_use(), KeyUse::Encryption);
+        let again = world
+            .service
+            .ensure_active(&world.tenant, algorithm, Caller::system())
+            .await
+            .expect("the same");
+        assert_eq!(again.id(), made.id());
+    }
+    world.rotate_due().await;
+    let published = world
+        .service
+        .published_keys(&world.tenant)
+        .await
+        .expect("published");
+    let mut algorithms: Vec<KeyAlgorithm> = published.iter().map(KeyVersion::algorithm).collect();
+    assert_eq!(
+        algorithms.first(),
+        Some(&KeyAlgorithm::Es256),
+        "the signing keys first, then the encryption keys"
+    );
+    algorithms.sort();
+    assert_eq!(
+        algorithms,
+        vec![
+            KeyAlgorithm::Es256,
+            KeyAlgorithm::RsaOaep256,
+            KeyAlgorithm::EcdhEs
+        ]
+    );
+    let error = world
+        .service
+        .ensure_active(&world.tenant, KeyAlgorithm::A256Gcm, Caller::system())
+        .await
+        .expect_err("a data key is not ensured");
+    assert_eq!(error.code(), "keys.algorithm_unsuitable");
+}
+
+#[tokio::test]
+async fn an_encryption_key_rotates_on_schedule_and_by_hand_and_the_replaced_one_is_no_longer_published()
+ {
+    let world = world();
+    let first = world
+        .service
+        .ensure_active(&world.tenant, KeyAlgorithm::EcdhEs, Caller::system())
+        .await
+        .expect("made");
+    let encryption_keys = |published: Vec<KeyVersion>| -> Vec<KeyVersionId> {
+        published
+            .iter()
+            .filter(|version| version.key_use() == KeyUse::Encryption)
+            .map(KeyVersion::id)
+            .collect()
+    };
+
+    world
+        .clock
+        .advance(policy().period() - policy().publication());
+    let report = world.rotate_due().await;
+    assert!(report.created >= 1, "the next encryption key is made");
+    let published = world
+        .service
+        .published_keys(&world.tenant)
+        .await
+        .expect("published");
+    assert_eq!(
+        encryption_keys(published),
+        vec![first.id()],
+        "not published while pending"
+    );
+
+    world.clock.advance(policy().publication());
+    world.rotate_due().await;
+    let published = world
+        .service
+        .published_keys(&world.tenant)
+        .await
+        .expect("published");
+    let now_published = encryption_keys(published);
+    assert_eq!(now_published.len(), 1);
+    assert_ne!(
+        now_published[0],
+        first.id(),
+        "the replaced key is not published"
+    );
+    let set = world
+        .service
+        .key_set(&world.tenant, KeyUse::Encryption)
+        .await
+        .expect("set");
+    assert_eq!(
+        set.version(first.id()).map(KeyVersion::state),
+        Some(KeyState::Retiring),
+        "it still decrypts"
+    );
+
+    let by_hand = world
+        .service
+        .rotate_now(
+            &world.tenant,
+            KeyAlgorithm::EcdhEs,
+            &policy(),
+            Caller::system(),
+        )
+        .await
+        .expect("rotated by hand");
+    assert_eq!(by_hand.state(), KeyState::Active);
+    assert_ne!(by_hand.id(), now_published[0]);
+}
+
+#[tokio::test]
+async fn an_object_that_does_not_read_is_refused_with_one_error() {
+    struct Nothing;
+    impl hodor_kernel::JsonWebEncryption for Nothing {
+        fn encrypt(
+            &self,
+            _: &[u8],
+            _: &hodor_kernel::RecipientKey,
+            _: hodor_kernel::KeyManagement,
+            _: hodor_kernel::ContentEncryption,
+            _: Option<&str>,
+        ) -> Result<String, hodor_kernel::DomainError> {
+            Err(hodor_kernel::encryption::undecryptable())
+        }
+        fn read(
+            &self,
+            _: &str,
+        ) -> Result<hodor_kernel::EncryptedObject, hodor_kernel::DomainError> {
+            Err(hodor_kernel::encryption::undecryptable())
+        }
+        fn open(
+            &self,
+            _: &hodor_kernel::EncryptedObject,
+            _: Option<&Secret<Vec<u8>>>,
+        ) -> Result<Secret<Vec<u8>>, hodor_kernel::DomainError> {
+            Err(hodor_kernel::encryption::undecryptable())
+        }
+    }
+    let world = world();
+    let error = world
+        .service
+        .decrypt(&world.tenant, &Nothing, "a.b.c.d.e")
+        .await
+        .expect_err("refused");
+    assert_eq!(error.code(), "keys.undecryptable");
 }
