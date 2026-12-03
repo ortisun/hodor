@@ -229,7 +229,11 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   request with `request` is checked by `check_request_object` first, its
   refusal sent to the redirect address outside or inside it when that is
   one of the client's, in the mode named beside that address, otherwise
-  `oauth.authorization_request_object_invalid`; inside the crate,
+  `oauth.authorization_request_object_invalid`; the crate-visible
+  `unread_error_mode(response_type, response_mode, client)` gives that
+  mode, and that of a refused pushed reference: `error_mode`, but
+  `query.jwt` for `code` with no mode of a client held to FAPI 1.0
+  Advanced (Decision 0103); inside the crate,
   `check_arrived(…, Arrival { pushed_only, pushed, object })`, which
   `check_request` and `check_pushed_request` call, so that a profile that
   `requires_request_objects` refuses a request without one and its
