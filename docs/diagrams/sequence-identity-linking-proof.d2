@@ -1,0 +1,34 @@
+# Identity linking, first part: the two ways a link starts, and how each
+# proves that the person controls both identities. The numbers are the steps
+# of the numbered list under the diagram. Shown in
+# docs/protocols/sequences.md, section "5. Identity linking".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+browser: Browser {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+server: hodor-server {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+federation: federation {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+authentication: authentication {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+provider: External identity provider {class: [actor; participant]; icon: ../../site/diagrams/icons/identity-provider.svg}
+
+console: "A. Linking from the account console" {
+  class: sequence-group
+  browser -> server: "① link a provider" {class: flow}
+  server -> authentication: "② require a recent authentication" {class: flow}
+  server -> federation: "③ begin the link" {class: flow}
+  federation."create the link request and a\npending authorization to link" {class: note}
+  browser -> provider: "④ authorize" {class: flow}
+  provider -> browser: "⑤ the callback, with a code" {class: reply}
+  browser -> server: "⑥ the callback" {class: flow}
+  federation."validate the tokens: the\nprovider and the subject" {class: note}
+  federation."proof: an active session and a\nfresh sign-in at the provider" {class: note}
+}
+
+collision: "B. Collision during social login" {
+  class: sequence-group
+  federation."create a pending link request:\nthe outside identity and\nthe candidate user" {class: note}
+  server -> browser: "⑦ sign in to the existing\naccount to link it" {class: reply}
+  browser -> server: "⑧ authenticate as the\nexisting user" {class: flow}
+  federation."proof: the provider's sign-in in this\ntransaction and a local authentication" {class: note}
+}

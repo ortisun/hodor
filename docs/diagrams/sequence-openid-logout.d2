@@ -1,0 +1,29 @@
+# OpenID Provider, third part: logout initiated by the relying party, with the
+# front-channel frames when a client of the session has them, and the
+# back-channel logout token. The numbers are the steps of the numbered list
+# under the diagram. Shown in docs/protocols/sequences.md, section "3. OpenID
+# Provider".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+relying: Relying party {class: [actor; participant]; icon: ../../site/diagrams/icons/web-application.svg}
+browser: Browser {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+server: hodor-server {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+oauth: oauth {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+
+relying -> browser: "① redirect to /logout" {class: flow}
+browser -> server: "② the logout request" {class: flow}
+server -> oauth: "③ validate the hint\nand the address" {class: flow}
+server."revoke the single sign-on session,\nqueue the back-channel logout" {class: note}
+
+frames: "A client of the session has a frontchannel_logout_uri" {
+  class: sequence-group
+  server."keep the frames, each with iss and\nthe session identifier that client knows" {class: note}
+  server -> browser: "④ 302 to the signed-out page" {class: reply}
+  browser -> relying: "⑤ the front-channel address,\nin a hidden frame" {class: flow}
+  browser -> server: "⑥ finish the logout" {class: flow}
+}
+
+server -> browser: "⑦ 302 to the post-logout address" {class: reply}
+server -> relying: "⑧ the logout token, from the worker" {class: flow}

@@ -1,0 +1,37 @@
+# Social login over OpenID Connect, second part: Hodor finds the user of the
+# outside identity, creates one, or asks for linking, then starts the
+# session. The numbers are the steps of the numbered list under the diagram.
+# Shown in docs/protocols/sequences.md, section "4. Social login over OpenID
+# Connect".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+browser: Browser and hosted pages {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+server: hodor-server {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+authentication: authentication {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+federation: federation {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+identity: identity {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+session: session {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+
+federation -> identity: "① find the user of\nthis outside identity" {class: flow}
+
+linked: "Already linked" {
+  class: sequence-group
+  identity -> federation: "② the user" {class: reply}
+  federation -> identity: "③ synchronize the profile" {class: flow}
+}
+created: "Not linked, just-in-time allowed,\nno identifier collision" {
+  class: sequence-group
+  federation -> identity: "④ create the user and link" {class: flow}
+}
+collision: "Not linked, an existing user holds the same email" {
+  class: sequence-group
+  federation -> authentication: "⑤ linking required" {class: reply}
+  federation."sequence 5" {class: note}
+}
+
+federation -> authentication: "⑥ step satisfied" {class: reply}
+authentication."continue the flow: the\nmulti-factor authentication\npolicy for this provider" {class: note}
+authentication -> session: "⑦ start a session" {class: flow}
+server -> browser: "⑧ 302 back, with the cookie" {class: reply}

@@ -1,0 +1,27 @@
+# OpenID Provider, first part: a relying party reads the discovery document
+# and the key set, signs a person in through sequence 2 and checks the ID
+# token. The numbers are the steps of the numbered list under the diagram.
+# Shown in docs/protocols/sequences.md, section "3. OpenID Provider".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+relying: Relying party {class: [actor; participant]; icon: ../../site/diagrams/icons/web-application.svg}
+browser: Browser {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+server: hodor-server {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+oauth: oauth {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+keys: keys {class: [hodor; participant]; icon: ../../site/diagrams/icons/key.svg}
+
+relying -> server: "① read the discovery document" {class: flow}
+server -> relying: "② the metadata" {class: reply}
+relying -> server: "③ read the key set" {class: flow}
+server -> relying: "④ the JWKS" {class: reply}
+relying -> browser: "⑤ redirect to /authorize" {class: flow}
+browser -> server: "⑥ the authorization request" {class: flow}
+server."sequence 2, the session checked\nagainst max_age and acr_values" {class: note}
+server -> browser: "⑦ 302 with the code" {class: reply}
+relying -> server: "⑧ redeem the code" {class: flow}
+oauth."subject: the user identifier\n(public subjects)" {class: note}
+oauth -> keys: "⑨ sign the ID token" {class: flow}
+server -> relying: "⑩ the ID, access and\nrefresh tokens" {class: reply}
+relying."validate the signature,\niss, aud, exp and nonce" {class: note}
