@@ -13,7 +13,7 @@ use crate::domain::dpop::KeyThumbprint;
 use crate::domain::event::OauthEvent;
 use crate::domain::logout::IdTokenHint;
 use crate::domain::openid::asks_for_openid;
-use crate::domain::profile::RequestShape;
+use crate::domain::profile::{RequestShape, SecurityProfile};
 use crate::domain::request_object::{
     RequestObjectCheck, RequestObjectRefusal, check_request_object, unchecked_claims,
 };
@@ -437,10 +437,31 @@ pub(crate) fn trusted_client<'c>(
     }
 }
 
+/// The mode of an error answered before the request could be read, from
+/// the response type and mode named beside the redirect address it goes
+/// to: the one named, or the default of the response type; for `code` of
+/// a client held to FAPI 1.0 Advanced, which is never answered with `code`
+/// in plain `query`, `query.jwt` (Decision 0103).
+pub(crate) fn unread_error_mode(
+    response_type: Option<&str>,
+    response_mode: Option<&str>,
+    client: &Client,
+) -> ResponseMode {
+    let mode = error_mode(response_type, response_mode);
+    let jarm_only = client
+        .security_profile()
+        .is_some_and(|profile| profile == SecurityProfile::Fapi1Advanced);
+    if jarm_only && mode == ResponseMode::Query && response_mode.is_none() {
+        ResponseMode::QueryJwt
+    } else {
+        mode
+    }
+}
+
 /// Where a refused request object is answered: the redirect address
 /// outside it when it is one of the client's, otherwise the object's own
-/// when it is, each with the `state` given beside it; otherwise Hodor's
-/// own page.
+/// when it is, each with the `state` given beside it, in the mode named
+/// there (`unread_error_mode`); otherwise Hodor's own page.
 fn refused_object(
     outside: &AuthorizationParameters,
     object: Option<&str>,
@@ -459,7 +480,11 @@ fn refused_object(
             (
                 uri.to_owned(),
                 readable(outside.once("state")),
-                error_mode(outside.once("response_type"), outside.once("response_mode")),
+                unread_error_mode(
+                    outside.once("response_type"),
+                    outside.once("response_mode"),
+                    client,
+                ),
             )
         });
     let target = from_outside.or_else(|| {
@@ -470,7 +495,7 @@ fn refused_object(
             (
                 uri.to_owned(),
                 readable(text("state")),
-                error_mode(text("response_type"), text("response_mode")),
+                unread_error_mode(text("response_type"), text("response_mode"), client),
             )
         })
     });

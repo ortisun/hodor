@@ -752,6 +752,71 @@ async fn a_client_pushes_a_request_for_code_and_is_answered_with_jarm() {
     );
 }
 
+/// A request object refused by value, of a client answered in JARM that
+/// names `code` and no mode outside it, as the plan's variant by value
+/// with JARM sends it: the error goes back in `query.jwt`, never in plain
+/// `query`, whatever the object lacks (Decision 0103).
+#[tokio::test]
+async fn a_refused_request_object_of_a_client_answered_in_jarm_is_answered_in_jarm() {
+    let world = world().await;
+    let client = world.advanced_client().await;
+    let mut browser = world.signed_in().await;
+    let mut claims = client.claims();
+    claims["response_type"] = json!("code");
+    claims["response_mode"] = json!("jwt");
+    let mut without_exp = claims.clone();
+    without_exp
+        .as_object_mut()
+        .expect("an object")
+        .remove("exp");
+    let objects = [
+        ("no exp", client.object(&without_exp)),
+        ("RS256", client.object_as("RS256", &claims)),
+    ];
+    for (case, object) in &objects {
+        let location = world
+            .authorize(
+                &mut browser,
+                &client,
+                &[
+                    ("request", object),
+                    ("response_type", "code"),
+                    ("redirect_uri", REDIRECT),
+                    ("scope", "openid accounts"),
+                ],
+            )
+            .await;
+        assert!(
+            location.starts_with(&format!("{REDIRECT}?response=")),
+            "{case}: {location}"
+        );
+        let answer = read_answer(&location);
+        assert_eq!(
+            answer["error"], "invalid_request_object",
+            "{case}: {answer:?}"
+        );
+        assert_eq!(answer["iss"], issuer(), "{case}: {answer:?}");
+    }
+
+    // A mode named outside is kept.
+    let location = world
+        .authorize(
+            &mut browser,
+            &client,
+            &[
+                ("request", &objects[0].1),
+                ("response_type", "code"),
+                ("response_mode", "fragment.jwt"),
+                ("redirect_uri", REDIRECT),
+            ],
+        )
+        .await;
+    assert!(
+        location.starts_with(&format!("{REDIRECT}#response=")),
+        "{location}"
+    );
+}
+
 /// A request refused at the authorization endpoint: what it breaks, its
 /// parameters beside the client's identifier, and the `error` and a part
 /// of the description it is refused with.
