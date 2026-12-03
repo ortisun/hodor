@@ -1049,8 +1049,11 @@ async function seedCiba(browser, mode, auth) {
   const bootstrapped = cli("admin", "bootstrap", "--tenant", CIBA_TENANT, "--email", OPERATOR);
   const token = printed(bootstrapped, "token");
   const operator = printed(bootstrapped, "user");
+  // Requests of a minute: those the tests leave unanswered expire before
+  // five of one client wait for the person, beyond which a sixth is
+  // refused.
   await cibaAdmin(token, "PUT", "/backchannel-authentication", {
-    enabled: true, lifetime_seconds: 180, interval_seconds: 5,
+    enabled: true, lifetime_seconds: 60, interval_seconds: 5,
     device_service_assurance: "multi_factor",
   });
   const users = await cibaAdmin(token, "GET", "/users");
