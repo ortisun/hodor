@@ -397,6 +397,11 @@ fn world() -> World {
             digest: Arc::new(FakeDigest),
             clock: clock.clone(),
         }),
+        tenant_purge: hodor_tenant::testing::in_memory_purge(
+            Arc::new(units_of_work.clone()),
+            InMemoryTenants::default(),
+            clock.clone(),
+        ),
     };
     let router = public_router(
         Arc::new(Tenants {

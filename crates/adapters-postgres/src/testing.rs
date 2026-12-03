@@ -263,3 +263,60 @@ pub async fn schema_violations(owner: &PgPool) -> Vec<String> {
     }
     found
 }
+
+/// Every table the schema rules hold to tenant isolation: every table of
+/// the database that is not on the platform list, as `schema.table`.
+///
+/// # Panics
+///
+/// Panics if the catalog cannot be read.
+pub async fn tenant_tables(owner: &PgPool) -> Vec<String> {
+    let tables: Vec<(String,)> = sqlx::query_as(
+        r"
+        SELECT n.nspname || '.' || c.relname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relkind IN ('r', 'p')
+          AND NOT c.relispartition
+          AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND n.nspname NOT LIKE 'pg\_%'
+        ORDER BY 1
+        ",
+    )
+    .fetch_all(owner)
+    .await
+    .expect("catalog query");
+    tables
+        .into_iter()
+        .map(|(table,)| table)
+        .filter(|table| !PLATFORM_TABLES.contains(&table.as_str()))
+        .collect()
+}
+
+/// The catalog check of a purge: how many rows of `tenant` each tenant
+/// table holds, for every table that holds any. `owner` must see every
+/// tenant's rows, as the owner of a test database does.
+///
+/// # Panics
+///
+/// Panics if a table cannot be counted.
+pub async fn tenant_rows(owner: &PgPool, tenant: hodor_kernel::TenantId) -> Vec<(String, i64)> {
+    let mut found = Vec::new();
+    for table in tenant_tables(owner).await {
+        let (schema, name) = table.split_once('.').expect("schema and table");
+        let statement = format!(
+            "SELECT count(*) FROM \"{}\".\"{}\" WHERE tenant_id = $1",
+            schema.replace('"', "\"\""),
+            name.replace('"', "\"\"")
+        );
+        let (count,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(statement))
+            .bind(tenant.as_uuid())
+            .fetch_one(owner)
+            .await
+            .unwrap_or_else(|error| panic!("counting {table}: {error}"));
+        if count > 0 {
+            found.push((table, count));
+        }
+    }
+    found
+}

@@ -19,16 +19,17 @@ mod workloads;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use hodor_adapters_crypto::{
-    AwsLcHmacSha1, BundleSigningKey, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest,
+    AwsLcHmacSha1, AwsLcVerifier, BundleSigningKey, LocalKeyProvider, OsRandom, SecretKeys,
+    Sha256Digest,
 };
 use hodor_adapters_http::{OutboundPolicy, ServiceHttpClient};
 use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_postgres::{
-    Database, PgAccessTokenStore, PgAuditLog, PgBundleStore, PgGroupRepository,
+    Database, KeyReportSigner, PgAccessTokenStore, PgAuditLog, PgBundleStore, PgGroupRepository,
     PgInstanceStatusStore, PgInstanceStore, PgKeyStore, PgLinkStore, PgOrganizationRepository,
     PgPool, PgProviderStore, PgRecoveryCodeStore, PgRoleAssignmentStore, PgSealingStateStore,
-    PgTenantDirectory, PgTenantRepository, PgTotpStore, PgUploadedDecisionStore, PgUserRepository,
-    reseal_tenant,
+    PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore,
+    PgUploadedDecisionStore, PgUserRepository, reseal_tenant,
 };
 use hodor_audit::api::AuditService;
 use hodor_authorization::api::{AuthorizationService, Namespace, Role};
@@ -50,8 +51,9 @@ use hodor_keys::api::{
 };
 use hodor_tenant::api::{
     AssuranceLevel, AssuranceLevels, AssuranceRequirement, Bound, BreachedUnreachable, Caller,
-    CreateTenant, Deprovisioning, DirectoryEntry, LimitedEndpoint, RequestLimit,
-    RequestLimitPolicy, SecondFactorPolicy, TenantDirectory as _, TenantService,
+    CreateTenant, Deprovisioning, DirectoryEntry, LimitedEndpoint, PurgePorts, RequestLimit,
+    RequestLimitPolicy, SecondFactorPolicy, TenantDirectory as _, TenantPurgeService,
+    TenantService,
 };
 use std::error::Error;
 use std::io::{Read as _, Write as _};
@@ -1093,6 +1095,30 @@ enum TenantCommand {
         #[arg(long)]
         slug: String,
     },
+    /// Schedule a tenant's deletion. It stops serving requests at once, and
+    /// the worker purges it once the grace period is over.
+    Delete {
+        /// The tenant's slug. The system tenant is never deleted.
+        #[arg(long)]
+        slug: String,
+        /// Days before the purge, from 1 to 3650.
+        #[arg(long, default_value_t = 30)]
+        grace_days: i64,
+    },
+    /// Cancel a scheduled deletion before its date; the tenant becomes
+    /// suspended.
+    CancelDeletion {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+    },
+    /// Print the report of a deleted tenant's purge and check its
+    /// signature.
+    PurgeReport {
+        /// The deleted tenant's slug.
+        #[arg(long)]
+        slug: String,
+    },
     /// Say whether every sign-in to the tenant must prove a second factor.
     ///
     /// Turned on, a person without a second factor can no longer sign in:
@@ -1280,9 +1306,62 @@ async fn existing(service: &TenantService, slug: &str) -> Result<DirectoryEntry,
 
 async fn run_tenant(
     service: &TenantService,
+    purge: &TenantPurgeService,
     command: TenantCommand,
 ) -> Result<String, DomainError> {
     match command {
+        TenantCommand::Delete { slug, grace_days } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = service
+                .schedule_deletion(
+                    &TenantContext::assume(entry.tenant_id),
+                    Some(time::Duration::days(grace_days)),
+                    caller(),
+                )
+                .await?;
+            let date = tenant
+                .snapshot()
+                .deletion_scheduled_for
+                .and_then(|date| {
+                    date.format(&time::format_description::well_known::Rfc3339)
+                        .ok()
+                })
+                .unwrap_or_default();
+            Ok(format!(
+                "{} {} {date}",
+                entry.slug,
+                tenant.status().as_str()
+            ))
+        }
+        TenantCommand::CancelDeletion { slug } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = service
+                .cancel_deletion(&TenantContext::assume(entry.tenant_id), caller())
+                .await?;
+            Ok(format!("{} {}", entry.slug, tenant.status().as_str()))
+        }
+        TenantCommand::PurgeReport { slug } => {
+            let checked = purge.report(&slug).await?;
+            let report = serde_json::to_string(&checked.report).map_err(|_| {
+                DomainError::internal(
+                    "tenant.purge_report_unreadable",
+                    "the report could not be written",
+                )
+            })?;
+            if !checked.verified {
+                return Err(DomainError::conflict(
+                    "tenant.purge_report_not_verified",
+                    format!(
+                        "the signature of the report does not hold with key {}: {report}",
+                        checked.key_id
+                    ),
+                ));
+            }
+            Ok(format!(
+                "{report}\nsignature verified with key {}",
+                checked.key_id
+            ))
+        }
         TenantCommand::Create {
             slug,
             name,
@@ -2593,10 +2672,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let service = TenantService::new(
                 Arc::new(database.clone()),
                 Arc::new(PgTenantRepository),
-                Arc::new(PgTenantDirectory::new(database)),
+                Arc::new(PgTenantDirectory::new(database.clone())),
                 Arc::new(SystemClock),
             );
-            match run_tenant(&service, command).await {
+            // Reads reports and checks them; the worker alone purges and
+            // signs.
+            let purge = TenantPurgeService::new(PurgePorts {
+                units_of_work: Arc::new(database.clone()),
+                tenants: Arc::new(PgTenantRepository),
+                directory: Arc::new(PgTenantDirectory::new(database.clone())),
+                store: Arc::new(PgTenantPurgeStore::records_only()),
+                signer: Arc::new(KeyReportSigner::checking_only(database)),
+                verifier: Arc::new(AwsLcVerifier),
+                digest: Arc::new(Sha256Digest),
+                clock: Arc::new(SystemClock),
+            });
+            match run_tenant(&service, &purge, command).await {
                 Ok(output) if output.is_empty() => {}
                 Ok(output) => writeln!(std::io::stdout(), "{output}")?,
                 Err(error) => {

@@ -4,7 +4,7 @@
 
 use crate::database::Database;
 use crate::uow::{connection, database_error};
-use hodor_kernel::{DomainError, TenantId, Timestamp, UnitOfWork};
+use hodor_kernel::{Actor, DomainError, TenantId, Timestamp, UnitOfWork};
 use hodor_tenant::api::{
     DirectoryEntry, Slug, Tenant, TenantDirectory, TenantRepository, TenantSettings,
     TenantSnapshot, TenantStatus,
@@ -12,6 +12,9 @@ use hodor_tenant::api::{
 use sqlx::types::{Json, Uuid};
 
 const SLUG_CONSTRAINT: &str = "tenant_slug_unique";
+/// The directory keeps the slug of a deleted tenant after its row is
+/// purged, so a new tenant asking for it is refused by the directory.
+const DIRECTORY_SLUG_CONSTRAINT: &str = "tenant_directory_pkey";
 
 /// [`TenantRepository`] on `tenant.tenant`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -25,6 +28,7 @@ type TenantRow = (
     Option<String>,
     Json<TenantSettings>,
     Option<Timestamp>,
+    Option<Json<Actor>>,
     Timestamp,
     Timestamp,
     i32,
@@ -47,6 +51,7 @@ fn to_tenant(row: TenantRow) -> Result<Tenant, DomainError> {
         status_reason,
         settings,
         deletion,
+        requested_by,
         created,
         updated,
         version,
@@ -59,6 +64,7 @@ fn to_tenant(row: TenantRow) -> Result<Tenant, DomainError> {
         status_reason,
         settings: settings.0,
         deletion_scheduled_for: deletion,
+        deletion_requested_by: requested_by.map(|actor| actor.0),
         created_at: created,
         updated_at: updated,
         version: u32::try_from(version).map_err(|_| corrupted("negative version"))?,
@@ -77,8 +83,9 @@ impl TenantRepository for PgTenantRepository {
         let result = sqlx::query(
             "INSERT INTO tenant.tenant
                  (tenant_id, id, slug, display_name, status, status_reason, settings,
-                  deletion_scheduled_for, created_at, updated_at, version)
-             VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                  deletion_scheduled_for, deletion_requested_by, created_at, updated_at,
+                  version)
+             VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         )
         .bind(state.id.as_uuid())
         .bind(state.slug.as_str())
@@ -87,6 +94,7 @@ impl TenantRepository for PgTenantRepository {
         .bind(&state.status_reason)
         .bind(Json(&state.settings))
         .bind(state.deletion_scheduled_for)
+        .bind(state.deletion_requested_by.map(Json))
         .bind(state.created_at)
         .bind(state.updated_at)
         .bind(version)
@@ -95,7 +103,12 @@ impl TenantRepository for PgTenantRepository {
 
         match result {
             Ok(_) => Ok(()),
-            Err(sqlx::Error::Database(error)) if error.constraint() == Some(SLUG_CONSTRAINT) => {
+            Err(sqlx::Error::Database(error))
+                if matches!(
+                    error.constraint(),
+                    Some(SLUG_CONSTRAINT | DIRECTORY_SLUG_CONSTRAINT)
+                ) =>
+            {
                 Err(DomainError::conflict(
                     "tenant.slug_taken",
                     "another tenant already has this slug",
@@ -109,7 +122,8 @@ impl TenantRepository for PgTenantRepository {
         let tenant_id = uow.tenant().tenant_id();
         let row: Option<TenantRow> = sqlx::query_as(
             "SELECT id, slug, display_name, status, status_reason, settings,
-                    deletion_scheduled_for, created_at, updated_at, version
+                    deletion_scheduled_for, deletion_requested_by, created_at, updated_at,
+                    version
              FROM tenant.tenant
              WHERE tenant_id = $1 AND id = $1",
         )
@@ -131,8 +145,9 @@ impl TenantRepository for PgTenantRepository {
         let updated = sqlx::query(
             "UPDATE tenant.tenant
              SET display_name = $3, status = $4, status_reason = $5, settings = $6,
-                 deletion_scheduled_for = $7, updated_at = $8, version = version + 1
-             WHERE tenant_id = $1 AND id = $2 AND version = $9",
+                 deletion_scheduled_for = $7, deletion_requested_by = $8, updated_at = $9,
+                 version = version + 1
+             WHERE tenant_id = $1 AND id = $2 AND version = $10",
         )
         .bind(context_tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -141,6 +156,7 @@ impl TenantRepository for PgTenantRepository {
         .bind(&state.status_reason)
         .bind(Json(&state.settings))
         .bind(state.deletion_scheduled_for)
+        .bind(state.deletion_requested_by.map(Json))
         .bind(state.updated_at)
         .bind(version)
         .execute(&mut *connection)

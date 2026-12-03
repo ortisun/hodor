@@ -647,6 +647,11 @@ root, outside any tenant.
 - Page requests take `limit` from 1 to `PageRequest::MAX_LIMIT`, else
   `422 request.query_invalid`. Bodies that do not deserialize get
   `422 request.body_invalid`; the provider bodies reject unknown fields.
+- `DELETE /tenants/{slug}` and `GET /tenants/{slug}/purge-report`
+  (`admin/tenants.rs`) check the caller first like every route, then answer
+  `404 route.not_found` outside the system tenant
+  (`TenantPurgeService::is_system`); `grace_days` that is not a number gets
+  `422 request.query_invalid`.
 - Provider routes answer `503 federation.not_configured` when
   `AdminState.federation` is `None`. Provider responses never include the
   client secret.

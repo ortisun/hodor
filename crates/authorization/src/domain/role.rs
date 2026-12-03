@@ -94,11 +94,17 @@ pub enum Permission {
     /// person, and approving or denying one on the person's behalf, as the
     /// tenant's authentication device service does.
     BackchannelAuthenticationAnswer,
+    /// Reading the report of a deleted tenant's purge. Held in the system
+    /// tenant, the only one that serves it.
+    TenantsRead,
+    /// Scheduling a tenant's deletion. Held in the system tenant, the only
+    /// one that serves it.
+    TenantsWrite,
 }
 
 impl Permission {
     /// Every permission.
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 39] = [
         Self::UsersRead,
         Self::UsersWrite,
         Self::SessionsRead,
@@ -136,6 +142,8 @@ impl Permission {
         Self::CertificateAuthorityWrite,
         Self::CertificateAuthoritySign,
         Self::BackchannelAuthenticationAnswer,
+        Self::TenantsRead,
+        Self::TenantsWrite,
     ];
 
     /// The permission written as `resource:action`.
@@ -179,6 +187,8 @@ impl Permission {
             Self::CertificateAuthorityWrite => "certificate-authority:write",
             Self::CertificateAuthoritySign => "certificate-authority:sign",
             Self::BackchannelAuthenticationAnswer => "backchannel-authentication:answer",
+            Self::TenantsRead => "tenants:read",
+            Self::TenantsWrite => "tenants:write",
         }
     }
 
@@ -310,6 +320,7 @@ impl Role {
                 Permission::WebhooksRead,
                 Permission::AccessEntriesRead,
                 Permission::CertificateAuthorityRead,
+                Permission::TenantsRead,
             ],
             Self::CertificateSigner => &[Permission::CertificateAuthoritySign],
             Self::AuthenticationDeviceService => &[Permission::BackchannelAuthenticationAnswer],

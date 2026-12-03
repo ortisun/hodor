@@ -52,7 +52,26 @@ what routing needs to know about a tenant.
 | `find_by_slug(&self, slug: &str)` | `Option<DirectoryEntry>` | Delegates to `TenantDirectory::find_by_slug`. |
 | `list(&self)` | `Vec<DirectoryEntry>` | Delegates to `TenantDirectory::list`. |
 
-There is no service entry point for `Tenant::mark_deleted`.
+`Tenant::mark_deleted` is reached only through the purge.
+
+### The purge (`purge.rs`)
+
+- Ports (`ports.rs`): `TenantPurgeStore` (`due(now, limit)`, `tables()` in
+  purge order, `audit_chain_end(tenant)`, `keys_held_elsewhere(tenant)`,
+  and, in the system tenant's unit of work, `get`, `insert`, `update` and
+  `remove_rows(uow, tenant, table) -> u64`) and `ReportSigner`
+  (`sign(system, payload)` answering the compact signature,
+  `public_key(system, key_id)`).
+- `TenantPurgeService::new(PurgePorts { units_of_work, tenants, directory,
+  store, signer, verifier, digest, clock })`.
+
+| Entry point | Returns | Meaning |
+| --- | --- | --- |
+| `run(&self, limit)` | `PurgeRun { tenants, finished, removed, failures }` | Purges the tenants due, one after the other; a failure is kept and the run goes on. |
+| `purge(&self, tenant)` | `PurgeOutcome { finished, removed }` | Marks the tenant deleted, opens its record with `tenant.deleted` in the system tenant, empties every table, one transaction each, for up to `PASSES_PER_RUN` passes until one removes nothing, then signs the report and records `tenant.purged`. |
+| `report(&self, slug)` | `CheckedReport { report, signed_report, key_id, verified }` | The finished report, with whether its signature holds. |
+| `is_system(&self, from)` | `bool` | Whether `from` is the system tenant. |
+| `schedule_deletion(&self, from, slug, grace, caller)` | `Tenant` | From the system tenant only (`tenant.not_found` otherwise), the deletion of the tenant with that slug. |
 
 ### Guards of the administration interface (`guards.rs`)
 

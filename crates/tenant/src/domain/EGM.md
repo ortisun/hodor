@@ -14,15 +14,37 @@ about. The domain is pure; time is passed in. All modules are `pub(crate)` in
 - `TenantStatus { Provisioning, Active, Suspended, PendingDeletion, Deleted }`
   with `serves_requests()`, `as_str()` and `from_stored(&str)`.
 - `TenantSnapshot`: `id`, `slug`, `display_name`, `status`, `status_reason`,
-  `settings`, `deletion_scheduled_for`, `created_at`, `updated_at`,
+  `settings`, `deletion_scheduled_for`, `deletion_requested_by: Option<Actor>`,
+  `created_at`, `updated_at`,
   `version: u32` (for optimistic locking).
 - `Tenant`: `create(slug, display_name, now) -> Result<(Tenant, TenantEvent), DomainError>`,
-  `from_snapshot`, `snapshot`, `id`, `status`, and the transitions `activate`,
-  `suspend(reason, now)`, `reactivate`, `schedule_deletion(grace: Option<Duration>, now)`,
+  `from_snapshot`, `snapshot`, `id`, `status`, `is_system`, and the transitions `activate`,
+  `suspend(reason, now)`, `reactivate`, `schedule_deletion(grace: Option<Duration>, requested_by: Actor, now)`,
   `cancel_deletion`, `mark_deleted`, `change_settings(settings, now)`, each
   returning `Result<TenantEvent, DomainError>`.
   Constants: `MAX_DISPLAY_NAME_LENGTH = 100`,
-  `DEFAULT_DELETION_GRACE = 30 days`, `MIN_DELETION_GRACE = 1 day`.
+  `DEFAULT_DELETION_GRACE = 30 days`, `MIN_DELETION_GRACE = 1 day`,
+  `MAX_DELETION_GRACE = 3650 days`.
+
+### `purge.rs`
+
+The record and the report of a deleted tenant's purge (Decision 0110).
+
+- `TenantPurge { tenant_id, slug, deletion_requested_by, deleted_at,
+  started_at, finished_at, removed: BTreeMap<String, u64>, audit_chain:
+  Option<AuditChainEnd>, keys_held_elsewhere, report: Option<String>,
+  version }`: `start(&Tenant, chain, keys, now)` (only a deleted tenant
+  that is not the system tenant), `is_finished`, `add(table, rows)`,
+  `rows`, `report(tables, now) -> PurgeReport` (every table in purge
+  order, 0 where nothing was removed), `finish(signed, now)` (once,
+  `tenant.purge_finished` after).
+- `AuditChainEnd { sequence, hash }`; `PurgeReport`, `TableRows`,
+  `AuditChain { records, last_hash }` serialize as the report of
+  `docs/architecture/contexts/tenant.md`, "The report".
+- `signing_input(kid, payload)` and `compact(input, signature)` write the
+  JSON Web Signature (`alg` `ES256`, `typ` `REPORT_TYPE`);
+  `SignedReport::parse` (`tenant.purge_report_unreadable`) and
+  `verify(&PublicKey, &dyn SignatureVerifier)` read and check it; `hex`.
 
 ### `limits.rs`
 
@@ -108,7 +130,8 @@ The vocabulary of limits on requests (Decision 0105).
 | `Reactivated` | `tenant_id` | `tenant.reactivated` |
 | `DeletionScheduled` | `tenant_id`, `deletion_date` (RFC 3339) | `tenant.deletion_scheduled` |
 | `DeletionCancelled` | `tenant_id` | `tenant.deletion_cancelled` |
-| `Deleted` | `tenant_id` | `tenant.deleted` |
+| `Deleted` | `tenant_id`, `slug`, `deletion_requested_by`; recorded in the system tenant | `tenant.deleted` |
+| `Purged` | `tenant_id`, `slug`, `rows`, `report_sha256`; recorded in the system tenant | `tenant.purged` |
 | `SettingsChanged` | `tenant_id`, `settings: TenantSettings` | `tenant.settings_changed` |
 | `RequestLimitReached` | `endpoint`, `bound`, `per_minute`, `window_started_at` (RFC 3339), `client_id` when the bound is a client's; never the address | `tenant.request_limit_reached` |
 
@@ -121,14 +144,18 @@ The vocabulary of limits on requests (Decision 0105).
   `cancel_deletion` requires `PendingDeletion` and leads to `Suspended` (never
   `Active`) with reason `"deletion cancelled"`; `mark_deleted` requires
   `PendingDeletion` and a passed deletion date
-  (`tenant.deletion_date_not_reached` otherwise); `change_settings` is refused
+  (`tenant.deletion_date_not_reached` otherwise); `schedule_deletion` and
+  `mark_deleted` refuse the system tenant (`tenant.system_tenant_protected`),
+  and `deletion_requested_by` is kept from the scheduling to the deletion
+  and cleared by `cancel_deletion`; `change_settings` is refused
   only for `Deleted`. A wrong status gives `Conflict`
   `tenant.invalid_transition`.
 - Only `Active` serves requests (`TenantStatus::serves_requests`).
 - The display name is trimmed and must have 1 to 100 characters
   (`tenant.display_name_invalid`); a suspension reason is trimmed and must not
   be empty (`tenant.suspension_reason_missing`); a grace period under one day
-  gives `tenant.deletion_grace_too_short`.
+  gives `tenant.deletion_grace_too_short`, one over 3650 days
+  `tenant.deletion_grace_too_long`.
 - A slug has 2 to 63 bytes of lowercase letters, digits and hyphens, starts
   and ends with a letter or digit, and has no `--` (`tenant.slug_invalid`).
   `Slug::parse` also rejects the reserved slugs `system`, `platform`,

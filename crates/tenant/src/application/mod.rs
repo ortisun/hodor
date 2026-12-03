@@ -3,4 +3,5 @@
 pub(crate) mod guards;
 pub(crate) mod limits;
 pub(crate) mod ports;
+pub(crate) mod purge;
 pub(crate) mod service;

@@ -634,3 +634,132 @@ async fn the_scim_deprovisioning_policy_is_set_by_name() {
     );
     assert!(!refused.status.success(), "an unknown policy was accepted");
 }
+
+/// Purges what is due as the worker would, a year from now.
+async fn purge_as_the_worker(database: &TestDatabase) {
+    use hodor_adapters_crypto::{
+        AwsLcVerifier, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest,
+    };
+    use hodor_adapters_postgres::{
+        KeyReportSigner, PgKeyStore, PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository,
+        TenantPurgeJob,
+    };
+    use hodor_kernel::clock::testing::FixedClock;
+    use hodor_kernel::{Clock as _, Secret, SystemClock};
+    use hodor_keys::api::KeyService;
+    use hodor_tenant::api::{PurgePorts, TenantPurgeService};
+    use std::sync::Arc;
+
+    let clock = Arc::new(FixedClock::at(
+        SystemClock.now() + time::Duration::days(365),
+    ));
+    let root = Secret::new(format!("root:{}", SecretKeys::generate(&OsRandom).expose()));
+    let keys = KeyService::new(
+        Arc::new(database.app().clone()),
+        Arc::new(PgKeyStore),
+        Arc::new(LocalKeyProvider::new(Arc::new(
+            SecretKeys::parse(&root).expect("root keys"),
+        ))),
+        clock.clone(),
+    );
+    let purge = TenantPurgeService::new(PurgePorts {
+        units_of_work: Arc::new(database.app().clone()),
+        tenants: Arc::new(PgTenantRepository),
+        directory: Arc::new(PgTenantDirectory::new(database.app().clone())),
+        store: Arc::new(PgTenantPurgeStore::new(database.platform().clone())),
+        signer: Arc::new(KeyReportSigner::new(keys, database.app().clone())),
+        verifier: Arc::new(AwsLcVerifier),
+        digest: Arc::new(Sha256Digest),
+        clock,
+    });
+    let pass = TenantPurgeJob::new(database.platform().clone(), purge)
+        .run()
+        .await
+        .expect("pass");
+    assert!(pass.run.failures.is_empty(), "{:?}", pass.run.failures);
+    assert_eq!(pass.run.finished, 1);
+}
+
+#[tokio::test]
+async fn a_tenant_is_deleted_its_deletion_cancelled_and_its_purge_report_checked() {
+    let database = TestDatabase::start().await;
+    cli(&database, &["create-system"]);
+    cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+
+    let refused = cli(&database, &["delete", "--slug", "system"]);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("tenant.system_tenant_protected"),
+        "{}",
+        stderr(&refused)
+    );
+    let refused = cli(
+        &database,
+        &["delete", "--slug", "acme", "--grace-days", "3651"],
+    );
+    assert!(
+        stderr(&refused).contains("tenant.deletion_grace_too_long"),
+        "{}",
+        stderr(&refused)
+    );
+
+    let deleted = cli(
+        &database,
+        &["delete", "--slug", "acme", "--grace-days", "1"],
+    );
+    assert!(deleted.status.success(), "{}", stderr(&deleted));
+    assert!(
+        stdout(&deleted).starts_with("acme pending_deletion 20"),
+        "{}",
+        stdout(&deleted)
+    );
+    let cancelled = cli(&database, &["cancel-deletion", "--slug", "acme"]);
+    assert_eq!(stdout(&cancelled), "acme suspended");
+    let deleted = cli(&database, &["delete", "--slug", "acme"]);
+    assert!(deleted.status.success(), "{}", stderr(&deleted));
+
+    let early = cli(&database, &["purge-report", "--slug", "acme"]);
+    assert!(!early.status.success());
+    assert!(
+        stderr(&early).contains("tenant.purge_report_not_found"),
+        "{}",
+        stderr(&early)
+    );
+
+    purge_as_the_worker(&database).await;
+    let listed = stdout(&cli(&database, &["list"]));
+    assert!(
+        listed.contains("acme ") && listed.contains(" deleted"),
+        "{listed}"
+    );
+
+    let read = cli(&database, &["purge-report", "--slug", "acme"]);
+    assert!(read.status.success(), "{}", stderr(&read));
+    let printed = stdout(&read);
+    let (report, verdict) = printed.split_once('\n').expect("two lines");
+    let report: serde_json::Value = serde_json::from_str(report).expect("the report");
+    assert_eq!(report["slug"], "acme");
+    assert_eq!(report["deletion_requested_by"]["kind"], "system");
+    assert!(report["rows"].as_u64().expect("rows") > 0);
+    assert!(
+        verdict.starts_with("signature verified with key "),
+        "{verdict}"
+    );
+
+    // A report whose signature was changed does not verify.
+    sqlx::query(
+        "UPDATE tenant.purge
+         SET report = split_part(report, '.', 1) || '.' || split_part(report, '.', 2)
+                      || '.' || repeat('A', 86)",
+    )
+    .execute(database.owner())
+    .await
+    .expect("tampered");
+    let forged = cli(&database, &["purge-report", "--slug", "acme"]);
+    assert!(!forged.status.success());
+    assert!(
+        stderr(&forged).contains("tenant.purge_report_not_verified"),
+        "{}",
+        stderr(&forged)
+    );
+}

@@ -51,6 +51,7 @@ mod request_limit;
 mod resealing;
 mod session;
 mod tenant;
+mod tenant_purge;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod trust_domain;
@@ -122,6 +123,10 @@ pub use session::PgSessionStore;
 pub use sqlx::migrate::MigrateError;
 pub use sqlx::{Error, PgPool};
 pub use tenant::{PgTenantDirectory, PgTenantRepository};
+pub use tenant_purge::{
+    KeyReportSigner, PgTenantPurgeStore, PurgePass, TENANTS_PER_PASS, TenantPurgeJob,
+    children_first, tenant_tables_in_purge_order,
+};
 pub use trust_domain::{PgDueRefreshes, PgTrustDomainStore};
 pub use uow::{PgUnitOfWork, connection};
 pub use webhooks::{PgDeliveryStore, PgDueDeliveries, PgEndpointStore};

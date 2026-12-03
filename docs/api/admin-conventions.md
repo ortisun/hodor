@@ -111,7 +111,7 @@ Every change of a resource in the table above takes `If-Match`, and its successf
 
 A `PUT` that makes a role or a binding that does not exist yet has no version to match: it is answered as the operation answers, without `If-Match` being compared.
 
-These changes add or remove an entry that no read of one resource shows, and take no `If-Match`: ending a session; removing a person's factor or withdrawing their consent; answering a backchannel authentication request; declaring or removing a permission; giving or taking away a role; adding or taking out a member of a group; the units, members and invitations of an organization; delivering a webhook again; and the API keys of service accounts and agents. Each is only ever added or removed whole.
+These changes add or remove an entry that no read of one resource shows, and take no `If-Match`: ending a session; removing a person's factor or withdrawing their consent; answering a backchannel authentication request; declaring or removing a permission; giving or taking away a role; adding or taking out a member of a group; the units, members and invitations of an organization; delivering a webhook again; and the API keys of service accounts and agents. Each is only ever added or removed whole. Scheduling another tenant's deletion, `DELETE /tenants/{slug}` of the system tenant, takes none either: no read of one resource shows that tenant, and its own state refuses a second deletion with `409` and `tenant.invalid_transition`.
 
 #### One change at a time
 
