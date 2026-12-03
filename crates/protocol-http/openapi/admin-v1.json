@@ -14590,6 +14590,7 @@
           "require_pkce",
           "id_token_signed_response_alg",
           "userinfo_signed_response_alg",
+          "authorization_signed_response_alg",
           "request_object_signing_alg",
           "require_pushed_authorization_requests",
           "request_uris",
@@ -14737,6 +14738,16 @@
               null
             ],
             "description": "How the client's UserInfo answers are signed (`userinfo_signed_response_alg` of OpenID Connect Registration): with one of the four, UserInfo answers a JSON Web Token signed with it, as application/jwt; with null, the default, it answers JSON. Any other name, none among them, is refused with oauth.client_userinfo_algorithm_invalid."
+          },
+          "authorization_signed_response_alg": {
+            "type": "string",
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256",
+              "EdDSA"
+            ],
+            "description": "How the authorization endpoint's signed answers to the client are signed, when a request asks for a mode of JWT Secured Authorization Response Mode (`authorization_signed_response_alg`). ES256 unless given; any other name, none among them, is refused with oauth.client_authorization_algorithm_invalid."
           },
           "request_object_signing_alg": {
             "type": [
@@ -15189,6 +15200,16 @@
             ],
             "description": "How the client's UserInfo answers are signed (`userinfo_signed_response_alg` of OpenID Connect Registration): with one of the four, UserInfo answers a JSON Web Token signed with it, as application/jwt; with null, the default, it answers JSON. Any other name, none among them, is refused with oauth.client_userinfo_algorithm_invalid."
           },
+          "authorization_signed_response_alg": {
+            "type": "string",
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256",
+              "EdDSA"
+            ],
+            "description": "How the authorization endpoint's signed answers to the client are signed, when a request asks for a mode of JWT Secured Authorization Response Mode (`authorization_signed_response_alg`). ES256 unless given; any other name, none among them, is refused with oauth.client_authorization_algorithm_invalid."
+          },
           "request_object_signing_alg": {
             "type": "string",
             "enum": [
@@ -15447,6 +15468,16 @@
               null
             ],
             "description": "How the client's UserInfo answers are signed (`userinfo_signed_response_alg` of OpenID Connect Registration): with one of the four, UserInfo answers a JSON Web Token signed with it, as application/jwt; with null, the default, it answers JSON. Any other name, none among them, is refused with oauth.client_userinfo_algorithm_invalid. `null` removes it."
+          },
+          "authorization_signed_response_alg": {
+            "type": "string",
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256",
+              "EdDSA"
+            ],
+            "description": "How the authorization endpoint's signed answers to the client are signed, when a request asks for a mode of JWT Secured Authorization Response Mode (`authorization_signed_response_alg`). ES256 unless given; any other name, none among them, is refused with oauth.client_authorization_algorithm_invalid."
           },
           "request_object_signing_alg": {
             "type": [

@@ -287,7 +287,8 @@ const CLIENT_COLUMNS: &str = "id, application_id, name, client_type, authenticat
      request_uris, jwks_uri, response_types, application_type, client_uri, logo_uri, policy_uri, \
      tos_uri, registered, registered_from, \
      frontchannel_logout_uri, frontchannel_logout_session_required, browser_access_tokens, \
-     initiate_login_uri, registration_token_hash, dpop_bound_access_tokens, security_profile, certificate_subject_kind, certificate_subject";
+     initiate_login_uri, registration_token_hash, dpop_bound_access_tokens, security_profile, certificate_subject_kind, certificate_subject, \
+     authorization_signed_response_alg";
 
 /// A client's subject value, from its two columns.
 fn subject_of(row: &PgRow) -> Result<Option<CertificateSubject>, DomainError> {
@@ -402,6 +403,11 @@ async fn load_client(
                         .map_err(|_| corrupted("UserInfo algorithm"))
                 })
                 .transpose()?,
+            authorization_algorithm: IdTokenAlgorithm::parse_for_authorization(
+                &row.try_get::<String, _>("authorization_signed_response_alg")
+                    .map_err(get)?,
+            )
+            .map_err(|_| corrupted("authorization response algorithm"))?,
             request_object_algorithm: row
                 .try_get::<Option<String>, _>("request_object_signing_alg")
                 .map_err(get)?
@@ -635,11 +641,12 @@ impl ClientStore for PgClientStore {
                   registered_from, frontchannel_logout_uri, frontchannel_logout_session_required,
                   browser_access_tokens, initiate_login_uri, registration_token_hash,
                   dpop_bound_access_tokens, security_profile,
-                  certificate_subject_kind, certificate_subject, version)
+                  certificate_subject_kind, certificate_subject,
+                  authorization_signed_response_alg, version)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
                      $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
                      $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42,
-                     $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, 0)",
+                     $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, 0)",
         )
         .bind(tenant)
         .bind(state.id.as_uuid())
@@ -719,6 +726,7 @@ impl ClientStore for PgClientStore {
                 .as_ref()
                 .map(CertificateSubject::value),
         )
+        .bind(settings.authorization_algorithm.as_str())
         .execute(&mut *connection)
         .await;
         match inserted {
@@ -766,6 +774,7 @@ impl ClientStore for PgClientStore {
                  initiate_login_uri = $45, registration_token_hash = $46,
                  dpop_bound_access_tokens = $47, security_profile = $48,
                  certificate_subject_kind = $49, certificate_subject = $50,
+                 authorization_signed_response_alg = $51,
                  version = version + 1
              WHERE tenant_id = $1 AND id = $2 AND version = $17",
         )
@@ -838,6 +847,7 @@ impl ClientStore for PgClientStore {
                 .as_ref()
                 .map(CertificateSubject::value),
         )
+        .bind(settings.authorization_algorithm.as_str())
         .execute(&mut *connection)
         .await
         .map_err(get)?;

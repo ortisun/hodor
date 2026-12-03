@@ -971,6 +971,9 @@ async fn a_client_change_replaces_its_secrets_and_keys(ports: Ports<'_>) {
     // with EdDSA, both kept too.
     settings.id_token_algorithm = crate::api::IdTokenAlgorithm::Rs256;
     settings.userinfo_algorithm = Some(crate::api::IdTokenAlgorithm::EdDsa);
+    // And its signed answers of the authorization endpoint with PS256,
+    // kept too.
+    settings.authorization_algorithm = crate::api::IdTokenAlgorithm::Ps256;
     // And it signs its request objects with PS256 only, which is kept.
     settings.request_object_algorithm = Some(crate::api::RequestObjectAlgorithm::Ps256);
     // And it must push its requests, which is kept.
@@ -1026,6 +1029,10 @@ async fn a_client_change_replaces_its_secrets_and_keys(ports: Ports<'_>) {
     assert_eq!(
         stored.snapshot().settings.userinfo_algorithm,
         Some(crate::api::IdTokenAlgorithm::EdDsa)
+    );
+    assert_eq!(
+        stored.snapshot().settings.authorization_algorithm,
+        crate::api::IdTokenAlgorithm::Ps256
     );
     assert!(stored.snapshot().settings.require_pushed_requests);
     assert_eq!(

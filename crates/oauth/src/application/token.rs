@@ -35,6 +35,9 @@ use crate::domain::refresh::{
 };
 use crate::domain::resource_server::{GROUPS_SCOPE, OPENID_SCOPES};
 use crate::domain::response::ResponseType;
+use crate::domain::signed_response::{
+    signed_answer_algorithm, signed_answer_claims, signed_answer_header,
+};
 use crate::domain::spiffe::{CheckedSvid, check_svid};
 use crate::domain::token::{
     AssertionAudience, GrantRequest, PresentedClient, TokenError, TokenRequest, TokenSubject,
@@ -1136,6 +1139,55 @@ impl TokenService {
             .of(ClaimTarget::IdToken);
         self.finish_id_token(tenant, &client, claims, person.user_id, &asked, &mapped)
             .await
+    }
+
+    /// Signs the answer of the authorization endpoint to `client_id`,
+    /// `parameters` as they would go to its redirect address, as one JSON
+    /// Web Token: the claims of the answer with `iss`, `aud` and `exp`,
+    /// signed with the tenant's active key of the client's authorization
+    /// response algorithm, read in `tenant`. Specified in
+    /// `docs/architecture/contexts/oauth.md`, "Signed answers".
+    ///
+    /// # Errors
+    ///
+    /// The outer error is a failure of storage or of signing; the inner
+    /// one the reason, for Hodor's logs, that nothing may be sent: the
+    /// client is gone, its security profile does not accept its algorithm,
+    /// or the tenant has no key to sign with. An unsigned answer is never
+    /// sent in its place.
+    pub async fn signed_authorization_response(
+        &self,
+        tenant: &TenantContext,
+        issuer: &str,
+        client_id: ClientId,
+        parameters: &[(&str, &str)],
+    ) -> Result<Result<String, &'static str>, DomainError> {
+        let mut uow = self.ports.units_of_work.begin(tenant).await?;
+        let client = self.ports.clients.get(uow.as_mut(), client_id).await?;
+        drop(uow);
+        let Some(client) = client else {
+            return Ok(Err("the client is gone"));
+        };
+        let algorithm = match signed_answer_algorithm(&client) {
+            Ok(algorithm) => algorithm,
+            Err(reason) => return Ok(Err(reason)),
+        };
+        let claims = signed_answer_claims(
+            issuer,
+            &client_id.to_string(),
+            parameters,
+            self.ports.clock.now(),
+        );
+        let signed = self
+            .signed(tenant, algorithm.key_algorithm(), |key_id| {
+                let header = signed_answer_header(algorithm, &key_id.to_string());
+                signing_input(&header, &claims).into_bytes()
+            })
+            .await?;
+        Ok(match signed {
+            Some((message, signature)) => Ok(compact(&message, &signature.bytes)),
+            None => Err("the tenant has no key to sign the answer with"),
+        })
     }
 
     /// Signs `message` with the tenant's active key of `algorithm`, as

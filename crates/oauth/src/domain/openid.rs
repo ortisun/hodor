@@ -863,6 +863,10 @@ pub fn discovery_document(issuer: &str, acr_values: &[&str], pushed_required: bo
         // wants no signature gets JSON.
         "userinfo_signing_alg_values_supported":
             IdTokenAlgorithm::ALL.map(IdTokenAlgorithm::as_str),
+        // Signed answers of the authorization endpoint (JARM, section 3);
+        // never `none`.
+        "authorization_signing_alg_values_supported":
+            IdTokenAlgorithm::ALL.map(IdTokenAlgorithm::as_str),
         "subject_types_supported": ["public", "pairwise"],
         "scopes_supported": ["openid", "profile", "email", "address", "phone", "groups"],
         "claims_supported": [

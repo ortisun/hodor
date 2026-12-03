@@ -251,6 +251,9 @@ pub struct AuthorizationRequest {
 /// An error that may be sent back to the client at its redirect address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthorizationError {
+    /// The client it is sent to, whose redirect address is trusted: the
+    /// audience of the error when it is signed.
+    pub client_id: ClientId,
     /// The trusted redirect address it is sent to.
     pub redirect_uri: String,
     /// The `error` of RFC 6749.
@@ -370,6 +373,7 @@ fn refused_object(
     });
     match target {
         Some((redirect_uri, state, mode)) => AuthorizationRefusal::Redirect(AuthorizationError {
+            client_id: client.id(),
             redirect_uri,
             error: refusal.error(),
             description: refusal.description(),
@@ -480,6 +484,7 @@ pub fn still_answerable(
     }
     browser_access_refusal(client, request.response_type, &request.scopes).map(
         |(error, description)| AuthorizationError {
+            client_id: request.client_id,
             redirect_uri: request.redirect_uri.clone(),
             error,
             description,
@@ -525,6 +530,7 @@ fn check_parameters(
     );
     let refuse = |error: &'static str, description: &'static str| {
         AuthorizationRefusal::Redirect(AuthorizationError {
+            client_id: client.id(),
             redirect_uri: redirect_uri.clone(),
             error,
             description,
@@ -567,12 +573,14 @@ fn check_parameters(
     if let Some((error, description)) = browser_access_refusal(client, response_type, &[]) {
         return Err(refuse(error, description));
     }
+    // `jwt` is read as the signed default of the type, and kept so.
     let response_mode = match parameters.once("response_mode") {
         None => response_type.default_mode(),
-        Some(given) => match ResponseMode::read(given) {
+        Some(given) => match ResponseMode::read(given).map(|asked| response_type.mode_for(asked)) {
             None => {
                 return Err(invalid(
-                    "the response modes are query, fragment and form_post",
+                    "the response modes are query, fragment, form_post, query.jwt, \
+                     fragment.jwt, form_post.jwt and jwt",
                 ));
             }
             Some(asked) if !response_type.allows(asked) => {
@@ -899,6 +907,7 @@ impl AuthorizationRequest {
     #[must_use]
     pub fn registration_refusal(&self, registration_open: bool) -> Option<AuthorizationError> {
         (self.asks_to_register() && !registration_open).then(|| AuthorizationError {
+            client_id: self.client_id,
             redirect_uri: self.redirect_uri.clone(),
             error: "invalid_request",
             description: "prompt=create is not supported: this tenant does not accept \
@@ -930,6 +939,7 @@ impl AuthorizationRequest {
         };
         Err((
             AuthorizationRefusal::Redirect(AuthorizationError {
+                client_id: self.client_id,
                 redirect_uri: self.redirect_uri,
                 error: "invalid_request",
                 description: "id_token_hint is not an ID token this tenant issued to this client",

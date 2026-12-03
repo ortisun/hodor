@@ -644,7 +644,7 @@ async fn the_endpoint_answers_none_with_the_state_and_refuses_what_breaks_the_ru
             "a mode not offered",
             clients.every,
             "code",
-            vec![("response_mode", "form_post.jwt")],
+            vec![("response_mode", "web_message")],
             "query",
             "invalid_request",
         ),

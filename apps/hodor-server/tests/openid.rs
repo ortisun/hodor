@@ -366,11 +366,24 @@ async fn the_discovery_document_names_what_answers() {
     assert_eq!(document["claims_parameter_supported"], true);
     assert_eq!(document["request_parameter_supported"], true);
     // The authorization endpoint answers in the query, in the fragment and
-    // with the page of `form_post`, with a code, an ID token, both, or
-    // nothing, and for a marked client with an access token beside them.
+    // with the page of `form_post`, each plain or signed, with a code, an
+    // ID token, both, or nothing, and for a marked client with an access
+    // token beside them.
     assert_eq!(
         document["response_modes_supported"],
-        serde_json::json!(["query", "fragment", "form_post"])
+        serde_json::json!([
+            "query",
+            "fragment",
+            "form_post",
+            "query.jwt",
+            "fragment.jwt",
+            "form_post.jwt",
+            "jwt"
+        ])
+    );
+    assert_eq!(
+        document["authorization_signing_alg_values_supported"],
+        serde_json::json!(["ES256", "RS256", "PS256", "EdDSA"])
     );
     assert_eq!(
         document["response_types_supported"],

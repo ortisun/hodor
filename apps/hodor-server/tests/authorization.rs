@@ -894,7 +894,7 @@ async fn errors_are_posted_in_the_mode_asked_for_and_other_modes_are_refused() {
 
     // A mode Hodor does not offer is refused in the query, the default of
     // the type.
-    for mode in ["jwt", "form_post.jwt", "anything"] {
+    for mode in ["JWT", "form_post.jwe", "anything"] {
         let answer = fetch(
             &mut browser,
             &server,
@@ -912,7 +912,7 @@ async fn errors_are_posted_in_the_mode_asked_for_and_other_modes_are_refused() {
         assert_eq!(back["error"], "invalid_request", "{mode}");
         assert_eq!(
             back["error_description"],
-            "the response modes are query, fragment and form_post"
+            "the response modes are query, fragment, form_post, query.jwt, fragment.jwt, form_post.jwt and jwt"
         );
         assert!(!back.contains_key("code"));
     }

@@ -181,8 +181,9 @@ fn request(client: ClientId, object: &str) -> AuthorizationParameters {
     ])
 }
 
-fn refused_object(description: &'static str) -> AuthorizationRefusal {
+fn refused_object(client_id: ClientId, description: &'static str) -> AuthorizationRefusal {
     AuthorizationRefusal::Redirect(AuthorizationError {
+        client_id,
         redirect_uri: REDIRECT.to_owned(),
         error: "invalid_request_object",
         description,
@@ -275,6 +276,7 @@ async fn an_object_signed_by_another_client_s_key_is_refused() {
     assert_eq!(
         answer,
         Err(refused_object(
+            client,
             "the request object's signature does not verify"
         ))
     );
@@ -302,6 +304,7 @@ async fn an_unsigned_object_is_refused_only_for_a_client_that_chose_an_algorithm
     assert_eq!(
         answer,
         Err(refused_object(
+            names_one,
             "this client's request objects must be signed"
         ))
     );

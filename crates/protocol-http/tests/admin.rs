@@ -3203,6 +3203,77 @@ async fn a_client_names_how_its_id_tokens_and_userinfo_answers_are_signed() {
 }
 
 #[tokio::test]
+async fn a_client_names_how_its_signed_answers_are_signed() {
+    let world = world().await;
+    let application = new_application(&world, "Billing", true).await;
+    let path = format!("/applications/{application}/clients");
+
+    // ES256 unless given.
+    let created = world
+        .as_administrator(Method::POST, &path, Some(web_client()))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(created.body["authorization_signed_response_alg"], "ES256");
+    let client = created.body["id"].as_str().expect("id").to_owned();
+    let client_path = format!("/clients/{client}");
+
+    // Each of the four, when the client is made.
+    for algorithm in ["ES256", "RS256", "PS256", "EdDSA"] {
+        let mut body = web_client();
+        body["authorization_signed_response_alg"] = algorithm.into();
+        let named = world
+            .as_administrator(Method::POST, &path, Some(body))
+            .await;
+        assert_eq!(named.status, StatusCode::CREATED, "{}", named.body);
+        assert_eq!(named.body["authorization_signed_response_alg"], algorithm);
+    }
+
+    // Changed, and kept through a change of something else.
+    let changed = world
+        .as_administrator(
+            Method::PATCH,
+            &client_path,
+            Some(serde_json::json!({ "authorization_signed_response_alg": "PS256" })),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    assert_eq!(changed.body["authorization_signed_response_alg"], "PS256");
+    let renamed = world
+        .as_administrator(
+            Method::PATCH,
+            &client_path,
+            Some(serde_json::json!({ "name": "Billing site" })),
+        )
+        .await;
+    assert_eq!(renamed.body["authorization_signed_response_alg"], "PS256");
+
+    // An algorithm no tenant signs with, `none` among them, is refused,
+    // when the client is made and when it is changed, and changes nothing.
+    for refused in ["none", "HS256", "ES384", "rs256"] {
+        let mut body = web_client();
+        body["authorization_signed_response_alg"] = refused.into();
+        let reply = world
+            .as_administrator(Method::POST, &path, Some(body))
+            .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert_eq!(reply.code(), "oauth.client_authorization_algorithm_invalid");
+        let reply = world
+            .as_administrator(
+                Method::PATCH,
+                &client_path,
+                Some(serde_json::json!({ "authorization_signed_response_alg": refused })),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert_eq!(reply.code(), "oauth.client_authorization_algorithm_invalid");
+    }
+    let read = world
+        .as_administrator(Method::GET, &client_path, None)
+        .await;
+    assert_eq!(read.body["authorization_signed_response_alg"], "PS256");
+}
+
+#[tokio::test]
 async fn a_client_gets_a_back_channel_logout_address_checked_as_a_webhook_endpoint() {
     let world = world().await;
     let application = new_application(&world, "Billing", true).await;
@@ -7630,6 +7701,13 @@ async fn an_administrator_holds_a_client_to_the_fapi_2_0_security_profile_and_it
         ),
         (
             breaking("id_token_signed_response_alg", serde_json::json!("RS256")),
+            "`PS256`, `ES256` or `EdDSA`",
+        ),
+        (
+            breaking(
+                "authorization_signed_response_alg",
+                serde_json::json!("RS256"),
+            ),
             "`PS256`, `ES256` or `EdDSA`",
         ),
         (

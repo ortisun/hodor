@@ -1,11 +1,12 @@
 //! What the authorization endpoint answers with, and where: the response
 //! types a client registers and a request asks for, and the response modes
 //! that carry the answer (OAuth 2.0 Multiple Response Type Encoding
-//! Practices, and OAuth 2.0 Form Post Response Mode).
+//! Practices, OAuth 2.0 Form Post Response Mode, and JWT Secured
+//! Authorization Response Mode).
 //!
 //! Specified in `docs/architecture/contexts/oauth.md`, "Response types of
-//! a client", "Response types and modes" and "Response modes", and
-//! Decisions 0046 and 0072.
+//! a client", "Response types and modes", "Response modes" and "Signed
+//! answers", and Decisions 0046, 0072 and 0093.
 
 use crate::domain::client::GrantType;
 use hodor_kernel::DomainError;
@@ -172,11 +173,21 @@ impl ResponseType {
     }
 
     /// Whether its answer may come in `mode`: a token never goes into a
-    /// query, and every type may come in the fragment or as a form.
+    /// query, signed or not, since Hodor does not encrypt the signed
+    /// answer; every type may come in the fragment or as a form. `jwt` is
+    /// read as the mode [`ResponseType::mode_for`] gives first.
     #[must_use]
     pub const fn allows(self, mode: ResponseMode) -> bool {
         !((self.returns_id_token() || self.returns_access_token())
-            && matches!(mode, ResponseMode::Query))
+            && matches!(mode, ResponseMode::Query | ResponseMode::QueryJwt))
+    }
+
+    /// The mode a request that names `asked` is answered in: `asked`
+    /// itself, but `jwt` read as the signed form of the type's default,
+    /// `query.jwt` or `fragment.jwt`.
+    #[must_use]
+    pub const fn mode_for(self, asked: ResponseMode) -> ResponseMode {
+        asked.read_against(self.default_mode())
     }
 }
 
@@ -227,7 +238,7 @@ pub fn response_types_kept(
     }
 }
 
-/// Where the parameters of an answer go.
+/// Where the parameters of an answer go, and whether they are signed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ResponseMode {
     /// The query of the redirect address, by a redirect.
@@ -241,11 +252,33 @@ pub enum ResponseMode {
     /// address.
     #[serde(rename = "form_post")]
     FormPost,
+    /// A signed answer in the query, as `response`.
+    #[serde(rename = "query.jwt")]
+    QueryJwt,
+    /// A signed answer in the fragment, as `response`.
+    #[serde(rename = "fragment.jwt")]
+    FragmentJwt,
+    /// A signed answer posted by the page of `form_post`, as `response`.
+    #[serde(rename = "form_post.jwt")]
+    FormPostJwt,
+    /// A signed answer in the default mode of the response type. Read as
+    /// `query.jwt` or `fragment.jwt` when the request is checked, so a
+    /// checked request never holds it.
+    #[serde(rename = "jwt")]
+    Jwt,
 }
 
 impl ResponseMode {
     /// Every mode Hodor offers, as discovery lists them.
-    pub const ALL: [Self; 3] = [Self::Query, Self::Fragment, Self::FormPost];
+    pub const ALL: [Self; 7] = [
+        Self::Query,
+        Self::Fragment,
+        Self::FormPost,
+        Self::QueryJwt,
+        Self::FragmentJwt,
+        Self::FormPostJwt,
+        Self::Jwt,
+    ];
 
     /// The name OAuth gives it.
     #[must_use]
@@ -254,33 +287,75 @@ impl ResponseMode {
             Self::Query => "query",
             Self::Fragment => "fragment",
             Self::FormPost => "form_post",
+            Self::QueryJwt => "query.jwt",
+            Self::FragmentJwt => "fragment.jwt",
+            Self::FormPostJwt => "form_post.jwt",
+            Self::Jwt => "jwt",
         }
     }
 
     /// The mode a request names, if Hodor offers it.
     #[must_use]
     pub fn read(value: &str) -> Option<Self> {
-        match value {
-            "query" => Some(Self::Query),
-            "fragment" => Some(Self::Fragment),
-            "form_post" => Some(Self::FormPost),
-            _ => None,
+        Self::ALL.into_iter().find(|mode| mode.as_str() == value)
+    }
+
+    /// Whether the answer is one JSON Web Token signed by the tenant, as
+    /// JWT Secured Authorization Response Mode writes it.
+    #[must_use]
+    pub const fn is_signed(self) -> bool {
+        matches!(
+            self,
+            Self::QueryJwt | Self::FragmentJwt | Self::FormPostJwt | Self::Jwt
+        )
+    }
+
+    /// How the parameters, or the one signed answer, reach the redirect
+    /// address: in the query, in the fragment, or posted as a form. A
+    /// `jwt` not yet read against a response type goes in the query, as
+    /// for a type that cannot be read.
+    #[must_use]
+    pub const fn carrier(self) -> Self {
+        match self {
+            Self::Query | Self::QueryJwt | Self::Jwt => Self::Query,
+            Self::Fragment | Self::FragmentJwt => Self::Fragment,
+            Self::FormPost | Self::FormPostJwt => Self::FormPost,
+        }
+    }
+
+    /// The mode itself, but `jwt` read as the signed form of `default`,
+    /// the default mode of a response type: `fragment.jwt` for the
+    /// fragment, `query.jwt` otherwise.
+    #[must_use]
+    pub const fn read_against(self, default: Self) -> Self {
+        match (self, default) {
+            (Self::Jwt, Self::Fragment) => Self::FragmentJwt,
+            (Self::Jwt, _) => Self::QueryJwt,
+            (mode, _) => mode,
         }
     }
 }
 
 /// The mode an error goes back in, given the `response_type` and the
 /// `response_mode` a request names, as they were given: the mode it names
-/// when Hodor offers it and the type allows it; else the default of the
-/// type when the type can be read; else the query.
+/// when Hodor offers it and the type allows it, `jwt` read against the
+/// type; the fragment, signed or not, in place of the query for a type that
+/// returns a token; else the default of the type when the type can be
+/// read; else the query.
 #[must_use]
 pub fn error_mode(response_type: Option<&str>, response_mode: Option<&str>) -> ResponseMode {
     let default = match response_type.map(ResponseType::read) {
         Some(ReadResponseType::Offered(kind)) => kind.default_mode(),
         Some(ReadResponseType::Unknown) | None => ResponseMode::Query,
     };
-    match response_mode.and_then(ResponseMode::read) {
+    match response_mode
+        .and_then(ResponseMode::read)
+        .map(|asked| asked.read_against(default))
+    {
         Some(ResponseMode::Query) if default == ResponseMode::Fragment => default,
+        Some(ResponseMode::QueryJwt) if default == ResponseMode::Fragment => {
+            ResponseMode::FragmentJwt
+        }
         Some(asked) => asked,
         None => default,
     }
@@ -468,12 +543,23 @@ mod tests {
             ResponseMode::read("form_post"),
             Some(ResponseMode::FormPost)
         );
+        for (written, mode) in [
+            ("query.jwt", ResponseMode::QueryJwt),
+            ("fragment.jwt", ResponseMode::FragmentJwt),
+            ("form_post.jwt", ResponseMode::FormPostJwt),
+            ("jwt", ResponseMode::Jwt),
+        ] {
+            assert_eq!(ResponseMode::read(written), Some(mode));
+            assert!(mode.is_signed(), "{written}");
+        }
         for other in [
             "",
-            "jwt",
-            "query.jwt",
-            "fragment.jwt",
-            "form_post.jwt",
+            "JWT",
+            "query.JWT",
+            "form_post.jwt ",
+            "query.jwt.jwt",
+            "fragment.jwe",
+            "web_message",
             "Query",
             "FORM_POST",
             "form-post",
@@ -483,6 +569,61 @@ mod tests {
         }
         for mode in ResponseMode::ALL {
             assert_eq!(ResponseMode::read(mode.as_str()), Some(mode));
+        }
+        for plain in [
+            ResponseMode::Query,
+            ResponseMode::Fragment,
+            ResponseMode::FormPost,
+        ] {
+            assert!(!plain.is_signed(), "{plain:?}");
+            assert_eq!(plain.carrier(), plain);
+        }
+    }
+
+    #[test]
+    fn a_signed_answer_is_carried_as_its_plain_mode() {
+        assert_eq!(ResponseMode::QueryJwt.carrier(), ResponseMode::Query);
+        assert_eq!(ResponseMode::FragmentJwt.carrier(), ResponseMode::Fragment);
+        assert_eq!(ResponseMode::FormPostJwt.carrier(), ResponseMode::FormPost);
+    }
+
+    #[test]
+    fn jwt_is_the_signed_default_of_the_response_type() {
+        assert_eq!(
+            ResponseType::Code.mode_for(ResponseMode::Jwt),
+            ResponseMode::QueryJwt
+        );
+        assert_eq!(
+            ResponseType::None.mode_for(ResponseMode::Jwt),
+            ResponseMode::QueryJwt
+        );
+        for kind in ResponseType::ALL {
+            let read = kind.mode_for(ResponseMode::Jwt);
+            assert!(read.is_signed() && read != ResponseMode::Jwt, "{kind:?}");
+            assert!(kind.allows(read), "{kind:?}: jwt is always allowed");
+            if kind.returns_id_token() || kind.returns_access_token() {
+                assert_eq!(read, ResponseMode::FragmentJwt, "{kind:?}");
+            }
+            // Every other mode is kept as it was asked.
+            for mode in ResponseMode::ALL {
+                if mode != ResponseMode::Jwt {
+                    assert_eq!(kind.mode_for(mode), mode, "{kind:?} {mode:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_token_is_never_signed_into_the_query() {
+        for kind in ResponseType::ALL {
+            let returns_token = kind.returns_id_token() || kind.returns_access_token();
+            assert_eq!(
+                kind.allows(ResponseMode::QueryJwt),
+                !returns_token,
+                "{kind:?}"
+            );
+            assert!(kind.allows(ResponseMode::FragmentJwt), "{kind:?}");
+            assert!(kind.allows(ResponseMode::FormPostJwt), "{kind:?}");
         }
     }
 
@@ -500,12 +641,42 @@ mod tests {
             (Some("token"), None, ResponseMode::Fragment),
             (Some("token"), Some("query"), ResponseMode::Fragment),
             // A mode Hodor does not offer: the default of the type.
-            (Some("code"), Some("form_post.jwt"), ResponseMode::Query),
-            (Some("id_token"), Some("jwt"), ResponseMode::Fragment),
+            (Some("code"), Some("web_message"), ResponseMode::Query),
+            (
+                Some("id_token"),
+                Some("form_post.jwe"),
+                ResponseMode::Fragment,
+            ),
+            // The signed modes, `jwt` read against the type, and never a
+            // token signed into the query.
+            (
+                Some("code"),
+                Some("form_post.jwt"),
+                ResponseMode::FormPostJwt,
+            ),
+            (Some("code"), Some("jwt"), ResponseMode::QueryJwt),
+            (Some("none"), Some("jwt"), ResponseMode::QueryJwt),
+            (Some("id_token"), Some("jwt"), ResponseMode::FragmentJwt),
+            (Some("code"), Some("query.jwt"), ResponseMode::QueryJwt),
+            (
+                Some("code token"),
+                Some("query.jwt"),
+                ResponseMode::FragmentJwt,
+            ),
+            (
+                Some("id_token"),
+                Some("fragment.jwt"),
+                ResponseMode::FragmentJwt,
+            ),
             // A type that cannot be read: the mode, when it can be.
             (Some("device"), Some("form_post"), ResponseMode::FormPost),
             (None, Some("form_post"), ResponseMode::FormPost),
-            (None, Some("jwt"), ResponseMode::Query),
+            (None, Some("jwt"), ResponseMode::QueryJwt),
+            (
+                Some("device"),
+                Some("fragment.jwt"),
+                ResponseMode::FragmentJwt,
+            ),
             (None, None, ResponseMode::Query),
         ];
         for (kind, mode, expected) in cases {
@@ -522,6 +693,10 @@ mod tests {
         assert_eq!(read, (ResponseType::CodeIdToken, ResponseMode::Fragment));
         let written = serde_json::to_string(&ResponseMode::FormPost).expect("JSON");
         assert_eq!(written, r#""form_post""#);
+        let written = serde_json::to_string(&ResponseMode::FormPostJwt).expect("JSON");
+        assert_eq!(written, r#""form_post.jwt""#);
+        let read: ResponseMode = serde_json::from_str(r#""fragment.jwt""#).expect("read");
+        assert_eq!(read, ResponseMode::FragmentJwt);
         assert_eq!(ResponseMode::default(), ResponseMode::Query);
     }
 }

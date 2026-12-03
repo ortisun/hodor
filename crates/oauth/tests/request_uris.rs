@@ -230,8 +230,13 @@ async fn check(
         .expect("storage")
 }
 
-fn refused(error: &'static str, description: &'static str) -> AuthorizationRefusal {
+fn refused(
+    client_id: ClientId,
+    error: &'static str,
+    description: &'static str,
+) -> AuthorizationRefusal {
     AuthorizationRefusal::Redirect(AuthorizationError {
+        client_id,
         redirect_uri: REDIRECT.to_owned(),
         error,
         description,
@@ -312,6 +317,7 @@ async fn an_address_the_client_did_not_register_is_never_fetched() {
         assert_eq!(
             answer,
             Err(refused(
+                client,
                 "invalid_request_uri",
                 "the request_uri is not at an address the client registered"
             )),
@@ -360,6 +366,7 @@ async fn a_refused_address_is_answered_in_the_response_mode_named_beside_it() {
     assert_eq!(
         answer,
         Err(AuthorizationRefusal::Redirect(AuthorizationError {
+            client_id: client,
             redirect_uri: REDIRECT.to_owned(),
             error: "invalid_request_uri",
             description: "the request_uri is not at an address the client registered",
@@ -399,6 +406,7 @@ async fn nothing_is_fetched_for_a_request_that_is_refused_anyway() {
     assert_eq!(
         answer,
         Err(refused(
+            client,
             "invalid_request",
             "request and request_uri cannot be given together"
         ))
@@ -414,6 +422,7 @@ async fn nothing_is_fetched_for_a_request_that_is_refused_anyway() {
     assert_eq!(
         answer,
         Err(refused(
+            pushes,
             "invalid_request",
             "this client must push its authorization requests"
         ))
@@ -434,6 +443,7 @@ async fn nothing_is_fetched_for_a_request_that_is_refused_anyway() {
     assert_eq!(
         answer,
         Err(refused(
+            client,
             "invalid_request",
             "this client must push its authorization requests"
         ))
@@ -511,6 +521,7 @@ async fn an_address_that_leads_to_a_private_network_is_refused() {
         assert_eq!(
             answer,
             Err(refused(
+                client,
                 "invalid_request_uri",
                 "the request_uri could not be fetched"
             )),
@@ -537,6 +548,7 @@ async fn an_address_that_leads_to_a_private_network_is_refused() {
     assert_eq!(
         answer,
         Err(refused(
+            client,
             "invalid_request_uri",
             "the request_uri could not be fetched"
         ))
@@ -632,7 +644,7 @@ async fn an_address_is_read_within_its_bounds_and_never_followed() {
                 &by_reference(client, &address, &[])
             )
             .await,
-            Err(refused("invalid_request_uri", description)),
+            Err(refused(client, "invalid_request_uri", description)),
             "{path}"
         );
     }
@@ -673,6 +685,7 @@ async fn what_was_fetched_is_checked_as_a_request_object() {
     assert_eq!(
         answer,
         Err(refused(
+            client,
             "invalid_request_object",
             "the request object's signature does not verify"
         ))
@@ -694,6 +707,7 @@ async fn what_was_fetched_is_checked_as_a_request_object() {
     assert_eq!(
         answer,
         Err(refused(
+            client,
             "invalid_request",
             "scope outside the request object is not the one inside"
         ))
@@ -716,6 +730,7 @@ async fn without_an_outbound_client_an_address_is_not_supported() {
     assert_eq!(
         answer,
         Err(refused(
+            client,
             "request_uri_not_supported",
             "references at a client's address are not supported"
         ))

@@ -211,6 +211,7 @@ pub(crate) fn refused_reference(
         .filter(|uri| client.accepts_redirect_uri(uri))
     {
         Some(redirect_uri) => AuthorizationRefusal::Redirect(AuthorizationError {
+            client_id: client.id(),
             redirect_uri: redirect_uri.to_owned(),
             error,
             description,
@@ -285,6 +286,7 @@ pub fn check_reference(
     let request = pushed.request;
     let refused = |error: &'static str, description: &'static str| {
         AuthorizationRefusal::Redirect(AuthorizationError {
+            client_id: request.client_id,
             redirect_uri: request.redirect_uri.clone(),
             error,
             description,
