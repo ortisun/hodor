@@ -1476,11 +1476,7 @@ async fn a_client_may_be_held_to_the_fapi_2_0_security_profile() {
         said.contains("oauth.client_security_profile_unkept") && said.contains("binds its tokens"),
         "{unbound:?}"
     );
-    let unknown = client(&[
-        "--dpop-bound-tokens",
-        "--security-profile",
-        "fapi2_message_signing",
-    ]);
+    let unknown = client(&["--dpop-bound-tokens", "--security-profile", "fapi2"]);
     assert!(!unknown.status.success());
     assert!(
         text(&unknown.stderr).contains("oauth.client_security_profile_invalid"),

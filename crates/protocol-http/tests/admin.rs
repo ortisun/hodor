@@ -8134,10 +8134,7 @@ async fn an_administrator_holds_a_client_to_the_fapi_2_0_security_profile_and_it
         .as_administrator(
             Method::POST,
             &path,
-            Some(breaking(
-                "security_profile",
-                serde_json::json!("fapi2_message_signing"),
-            )),
+            Some(breaking("security_profile", serde_json::json!("fapi2"))),
         )
         .await;
     assert_eq!(unknown.status, StatusCode::UNPROCESSABLE_ENTITY);
