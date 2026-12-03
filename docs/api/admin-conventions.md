@@ -44,7 +44,7 @@ These reads answer `ETag`, and so does every successful change of what they read
 | A group, an organization | `GET /groups/{group_id}`, `GET /organizations/{organization_id}` |
 | A service account, an agent | `GET /service-accounts/{service_account_id}`, `GET /agents/{agent_id}` |
 | A webhook endpoint, with its subscriptions | `GET /webhook-endpoints/{endpoint_id}` |
-| Each of the tenant's settings | `GET /scim-deprovisioning`, `GET /email-sign-in`, `GET /pushed-authorization-requests`, `GET /dpop`, `GET /session-management`, `GET /backchannel-authentication`, `GET /request-limits`, `GET /assurance-levels`, `GET /decision-log` |
+| Each of the tenant's settings | `GET /scim-deprovisioning`, `GET /breached-passwords`, `GET /email-sign-in`, `GET /pushed-authorization-requests`, `GET /dpop`, `GET /session-management`, `GET /backchannel-authentication`, `GET /request-limits`, `GET /assurance-levels`, `GET /decision-log` |
 
 A page of a list is not a version of anything and carries no tag.
 
@@ -105,7 +105,7 @@ Every change of a resource in the table above takes `If-Match`, and its successf
 | `PATCH`, `DELETE`, `:disable` and `:enable` of `/service-accounts/{service_account_id}` and `/agents/{agent_id}` | The service account or the agent |
 | `DELETE /webhook-endpoints/{endpoint_id}`, `PUT /webhook-endpoints/{endpoint_id}/subscriptions`, `POST /webhook-endpoints/{endpoint_id}:rotate-secret` | The endpoint |
 | `PUT /assurance-levels`, `PUT /request-limits` | The setting. **Required** |
-| `PUT` of every other setting: `/scim-deprovisioning`, `/email-sign-in`, `/pushed-authorization-requests`, `/dpop`, `/session-management`, `/backchannel-authentication`, `/decision-log` | The setting |
+| `PUT` of every other setting: `/scim-deprovisioning`, `/breached-passwords`, `/email-sign-in`, `/pushed-authorization-requests`, `/dpop`, `/session-management`, `/backchannel-authentication`, `/decision-log` | The setting |
 
 **Required** means a change without `If-Match` is refused with `428`. These three documents hold a list of entries and are replaced whole, so a caller builds the new one from what it read; without a tag, it would silently remove an entry another administrator added in between. Every other change is made without `If-Match` when none is sent, as before.
 

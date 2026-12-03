@@ -958,6 +958,12 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         "/pushed-authorization-requests",
         IfMatch::Taken,
     ),
+    (
+        "PUT",
+        "/breached-passwords",
+        "/breached-passwords",
+        IfMatch::Taken,
+    ),
     ("PUT", "/dpop", "/dpop", IfMatch::Taken),
     (
         "PUT",

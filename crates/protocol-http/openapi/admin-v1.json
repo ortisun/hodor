@@ -4649,9 +4649,22 @@
                   "$ref": "#/components/schemas/BreachedPasswords"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ]
       },
       "put": {
         "operationId": "setBreachedPasswords",
@@ -4703,6 +4716,11 @@
                   "$ref": "#/components/schemas/BreachedPasswords"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "422": {
@@ -4714,8 +4732,19 @@
                 }
               }
             }
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
       }
     },
     "/email-sign-in": {
