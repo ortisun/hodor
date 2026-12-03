@@ -63,8 +63,11 @@ curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/applications -H "Autho
 4. Choose the **Type**: **Confidential** or **Public**. It never changes afterwards.
 5. Choose **How it proves who it is**, and **What it may ask for**, such as **Authorization code: a person signs in**.
 6. Type the **Redirect addresses**, one a line, and the **Scopes it may ask for**, separated by spaces, such as `openid email`.
-7. Choose **Save client**.
-8. For a client with a secret, copy the secret from **Keep this secret now**. It is shown this once.
+7. For a client that needs more protection, such as one of a bank, choose whether its **Tokens are bound to a key with DPoP**, whether it **Requires pushed requests**, and its **Security profile**. A client of a profile must keep every [rule of the profile](../../architecture/contexts/oauth.md#security-profiles); one that does not is refused, and the console says which rule.
+8. Choose **Save client**.
+9. For a client with a secret, copy the secret from **Keep this secret now**. It is shown this once.
+
+To have the client's answers encrypted, add a key of `use` `enc` on the client's page first, then choose **Change settings** and, under **Encryption**, an algorithm for its ID tokens, its UserInfo answers, its signed authorization answers or its signed introspection answers. Hodor encrypts each to the client's key ([encrypted answers](../../architecture/contexts/oauth.md#encrypted-answers)).
 
 #### With hodor-cli
 

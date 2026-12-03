@@ -508,6 +508,52 @@ export const ptBR: Messages = {
   introspectionAlgorithmLabel: "Respostas de introspecção assinadas",
   introspectionAlgorithmHint:
     "O algoritmo com que o Hodor assina as respostas de introspecção quando o cliente as pede assinadas. ES256 se nenhum for escolhido; um cliente sujeito ao FAPI 2.0 Security Profile não usa RS256.",
+  dpopBoundLabel: "Vincular seus tokens a uma chave com DPoP",
+  dpopBoundHint:
+    "Cada requisição de token deve vir com uma prova DPoP da chave do cliente, e seus tokens só valem com uma prova nova da mesma chave.",
+  dpopBoundTitle: "Tokens vinculados a uma chave",
+  dpopBound: "Vinculados a uma chave com DPoP",
+  dpopNotBound: "Não vinculados a uma chave",
+  pushedRequestsLabel: "Exige requisições enviadas antes",
+  pushedRequestsHint:
+    "Cada requisição de autorização do cliente é enviada antes, pela sua própria conexão, e uma requisição que vem só pelo navegador é recusada.",
+  pushedRequestsTitle: "Requisições de autorização",
+  pushedRequired: "Sempre enviadas antes",
+  pushedNotRequired: "Enviadas antes ou pelo navegador",
+  securityProfileLabel: "Perfil de segurança",
+  securityProfiles: {
+    none: "Nenhum",
+    fapi2_security: "FAPI 2.0 Security Profile",
+    fapi2_message_signing: "FAPI 2.0 Message Signing",
+    fapi1_advanced: "FAPI 1.0 Advanced",
+    fapi_ciba: "FAPI-CIBA",
+  },
+  securityProfileHints: {
+    none: "O cliente segue as regras de todo cliente, e nada mais.",
+    fapi2_security:
+      "Requisições enviadas antes com PKCE, só o código, tokens vinculados por DPoP ou ao seu certificado, uma asserção assinada ou o seu certificado para provar quem é, e PS256, ES256 ou EdDSA em toda assinatura.",
+    fapi2_message_signing:
+      "Toda regra do FAPI 2.0 Security Profile, e cada requisição enviada antes um objeto de requisição assinado com aud, exp e nbf.",
+    fapi1_advanced:
+      "Um objeto de requisição assinado em toda requisição, code id_token ou uma resposta assinada, tokens vinculados ao seu certificado, uma asserção assinada ou o seu certificado para provar quem é, e PS256 ou ES256 em toda assinatura.",
+    fapi_ciba:
+      "Só autenticação pelo canal de retorno, consultada ou avisada, toda requisição assinada com PS256 ou ES256, tokens vinculados ao seu certificado, uma asserção assinada ou o seu certificado para provar quem é, e PS256 ou ES256 em toda assinatura.",
+  },
+  encryptionTitle: "Criptografia",
+  encryptionLead:
+    "O Hodor criptografa estas respostas para uma chave do próprio cliente, de uso enc: adicione a chave na página do cliente antes. Criptografar seus objetos de requisição faz o Hodor recusar todo objeto de requisição do cliente que não venha criptografado assim para o tenant.",
+  encryptionKinds: {
+    id_token: "tokens de ID",
+    userinfo: "respostas do UserInfo",
+    authorization: "respostas de autorização assinadas",
+    introspection: "respostas de introspecção assinadas",
+    request_object: "objetos de requisição que envia",
+  },
+  notEncrypted: "Sem criptografia",
+  encryptionLabel: (kind) => `Criptografia de ${kind}`,
+  contentEncryptionLabel: (kind) => `Criptografia do conteúdo de ${kind}`,
+  securityProfileUnkept: (rule) =>
+    `Esta mudança quebra uma regra do perfil de segurança do cliente. O servidor a descreve em inglês: ${rule}.`,
 
   // A secret shown once
   nameLabel: "Nome",
@@ -966,6 +1012,11 @@ export const ptBR: Messages = {
       "As respostas de introspecção são assinadas com ES256, RS256, PS256 ou EdDSA.",
     "oauth.client_security_profile_unkept":
       "Esta mudança quebra uma regra do perfil de segurança do cliente; a interface de administração nomeia a regra.",
+    "oauth.client_security_profile_invalid": "Um cliente segue o FAPI 2.0 Security Profile, o FAPI 2.0 Message Signing, o FAPI 1.0 Advanced, o FAPI-CIBA, ou nenhum.",
+    "oauth.client_encryption_invalid":
+      "Uma criptografia é um dos algoritmos oferecidos, e só um cliente confidencial tem uma.",
+    "oauth.client_encryption_key_required":
+      "O cliente não tem chave própria para a qual criptografar com este algoritmo. Adicione uma chave de uso enc na página dele, ou escolha outro algoritmo.",
     "oauth.token_policy_invalid":
       "Tokens de acesso e ID tokens duram de 1 minuto a 1 hora; um token de renovação, de 1 hora a 365 dias.",
     "oauth.client_secret_not_allowed": "Este cliente prova quem é sem segredo, então não tem nenhum.",

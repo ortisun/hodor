@@ -545,7 +545,7 @@ Three of Hodor's own interfaces are resource servers a tenant registers like any
 | Change a client | Replaces its settings, all checked again |
 | Rotate a client's secret | Makes a new secret, returned once, and shortens or ends the old ones as [the rules](#secrets) say |
 | Revoke a client's secret | Ends one secret at once |
-| Add and remove a client's key | Only for `private_key_jwt` and `self_signed_tls_client_auth`, and only without a key set address |
+| Add and remove a client's key | For a confidential client without a key set address: keys of any use for `private_key_jwt` and `self_signed_tls_client_auth`, keys of `use` `enc` alone for any other method ([keys](#keys)) |
 | Add, read, list and remove an [authority for client certificates](#authorities-for-client-certificates) | The tenant's authorities; at most 20 |
 | Enable and disable a client | |
 | Create and change a resource server | Name and scopes; the audience is fixed |
@@ -1360,7 +1360,7 @@ Issue-108. A client may ask for access tokens bound to the certificate its reque
 
 ### DPoP
 
-Issue-144, in part. A client may bind its tokens to a key it holds by sending a proof of that key with its requests, as [OAuth 2.0 Demonstrating Proof of Possession (DPoP), RFC 9449](https://www.rfc-editor.org/rfc/rfc9449), writes it, with the choices of [Decision 0053](../../decisions/0053-dpop.md), [Decision 0086](../../decisions/0086-dpop-as-built-first.md) and [Decision 0090](../../decisions/0090-dpop-nonces-and-proofs-at-hodor-s-own-resource-servers.md). A bound token is worth nothing without the key: whoever accepts it checks a fresh proof of the same key with each request.
+Issue-144. A client may bind its tokens to a key it holds by sending a proof of that key with its requests, as [OAuth 2.0 Demonstrating Proof of Possession (DPoP), RFC 9449](https://www.rfc-editor.org/rfc/rfc9449), writes it, with the choices of [Decision 0053](../../decisions/0053-dpop.md), [Decision 0086](../../decisions/0086-dpop-as-built-first.md), [Decision 0090](../../decisions/0090-dpop-nonces-and-proofs-at-hodor-s-own-resource-servers.md) and [Decision 0102](../../decisions/0102-finishing-dpop-security-profiles-and-encryption.md). A bound token is worth nothing without the key: whoever accepts it checks a fresh proof of the same key with each request.
 
 **A proof** is a JSON Web Token the client signs with its key and sends in the `DPoP` header. One header, at most 4 kibibytes; a request with two `DPoP` headers is refused. It is checked in this order, and the first check that fails refuses it:
 
@@ -1381,7 +1381,7 @@ Issue-144, in part. A client may bind its tokens to a key it holds by sending a 
 
 **The key's thumbprint** names the key in everything a proof binds: the SHA-256 of the key's required members written as RFC 7638 says, in base64url, 43 characters. `{"crv","kty","x","y"}` for an elliptic curve key, `{"e","kty","n"}` for an RSA key.
 
-**Remembered by their `jti`.** Every proof that passes is remembered with its key's thumbprint until it can no longer be accepted, 60 seconds after its `iat`, in `oauth.dpop_proof` under row-level security. Remembering is one conditional insert: of two requests with the same proof at the same moment, exactly one goes on. The worker removes what has expired, as `dpop_proofs`. A proof of one tenant is remembered in that tenant, and a proof made for another tenant's address is refused by its `htu` before it is remembered.
+**Remembered by their `jti`.** Every proof that passes is remembered with its key's thumbprint until it can no longer be accepted, 60 seconds after its `iat`, in `oauth.dpop_proof` under row-level security. Remembering is one conditional insert: of two requests with the same proof at the same moment, exactly one goes on. The worker removes what has expired, as `dpop_proofs`. A proof of one tenant is remembered in that tenant, and a proof made for another tenant's address is refused by its `htu` before it is remembered. Every server of an installation shares the record, so a proof replayed at another server is refused there too. Redis, when an installation has it, will take the record off PostgreSQL with [Issue-236](../../product/epics.md#milestone-35-keys-held-elsewhere-and-high-availability), PostgreSQL staying the record whenever Redis is missing or fails ([Decision 0102](../../decisions/0102-finishing-dpop-security-profiles-and-encryption.md)).
 
 **Nonces.** A tenant may ask every proof to carry a nonce Hodor gave, so that a proof cannot be made ahead of time. It asks with `nonces_required` of its [DPoP policy](tenant.md#dpop-policy), off by default.
 
@@ -3693,7 +3693,6 @@ A partial index on `next_attempt_at` of the pending notifications serves the wor
 | Client assertions, request objects and JWT-SVIDs signed with `ES384` or `EdDSA`, which client keys on P-384 and Ed25519 would need. The kernel's signature checking covers `EdDSA` since Issue-130, for the tenant's own signatures; no header of another's is read as `EdDSA` yet | When a client needs it; `ES384` when the kernel's signature checking covers it |
 | Choosing a client's ID token and UserInfo algorithms from the console | With the console pages of clients |
 | An `id_token_hint` encrypted to the tenant, which OpenID Connect RP-Initiated Logout lets a client send: it is refused as a hint that does not read | When a client needs it |
-| Choosing a client's encryption from the console | With the console pages of clients |
 | A claim in more than one language, asked with a language tag such as `name#fr` or chosen by `claims_locales`: a person's claims have one language each | When a tenant needs claims in several languages |
 | The `value` and `values` of a claim of the `claims` parameter checked against the person's, but for `acr` and `sub` | Not planned: OpenID Connect leaves it to the provider, and the client checks what it gets |
 | A page where a person sees the history of their consents | The account console, Phase 2 |
@@ -3703,8 +3702,8 @@ A partial index on `next_attempt_at` of the pending notifications serves the wor
 | A limit on the number of requests to the pushed request endpoint, per client | With the limits of the token endpoint ([limits](#limits)) |
 | FAPI 1.0 Advanced as a [security profile](#security-profiles) | 0.6.0, [Milestone 18](../../product/epics.md#milestone-18-fapi-20-message-signing-and-fapi-10-advanced) |
 | A tenant's default security profile for the clients made after it ([Decision 0052](../../decisions/0052-security-profiles.md)) | When a tenant asks for it |
-| A security profile chosen at the registration endpoint, or from the console | With the console pages of clients |
-| Requiring pushed requests, and the tenant's life of a pushed request, from the console | With the console pages of clients and of the tenant's settings |
+| A security profile chosen at the registration endpoint: a client that registers itself is never held to one, and an administrator may hold it to one afterwards ([Decision 0102](../../decisions/0102-finishing-dpop-security-profiles-and-encryption.md#a-security-profile-is-never-chosen-at-the-registration-endpoint)) | With the registration of FAPI ecosystems, when a tenant needs it |
+| The tenant's life of a pushed request from the console: the client's form sets whether it requires pushed requests | With the console pages of the tenant's settings |
 | Signing keys at the key set address of a client that uses neither `private_key_jwt` nor `self_signed_tls_client_auth`, to sign its request objects: only its keys of `use` `enc` are read there | When a client needs it |
 | The key set address in the console's client screens: it is set through the administration interface and the command-line tool | With the console pages of clients |
 | One kept key set for every server of an installation, so that a burst of unknown `kid` values causes one fetch a minute in all: each server keeps its own | Not planned ([Decision 0079](../../decisions/0079-keys-at-a-client-s-address-kept-in-memory.md)) |

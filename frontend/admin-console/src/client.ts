@@ -11,6 +11,8 @@ export class Failure {
     readonly status: number,
     /** The identifier to quote when reporting the problem. */
     readonly requestId: string | null = null,
+    /** The `detail` of the problem document, in English; `null` when there was none. */
+    readonly detail: string | null = null,
   ) {}
 
   /** The session is gone, or too old for the console: the person signs in again. */
@@ -265,6 +267,26 @@ export interface TokenPolicy {
   refreshIdleSeconds: number;
 }
 
+/** What of a client may be encrypted: its answers of four kinds, and its request objects. */
+export const ENCRYPTED = ["id_token", "userinfo", "authorization", "introspection", "request_object"] as const;
+export type Encrypted = (typeof ENCRYPTED)[number];
+
+/** How one of them is encrypted: the key management algorithm and the content encryption. */
+export interface Encryption {
+  algorithm: string;
+  content: string;
+}
+
+/** The content encryption a client takes when it names none. */
+export const DEFAULT_CONTENT_ENCRYPTION = "A128CBC-HS256";
+
+/** The members of the administration interface that hold one encryption: its `_alg` and its `_enc`. */
+function encryptionMembers(what: Encrypted): [string, string] {
+  return what === "request_object"
+    ? ["request_object_encryption_alg", "request_object_encryption_enc"]
+    : [`${what}_encrypted_response_alg`, `${what}_encrypted_response_enc`];
+}
+
 /**
  * A client of an application: what talks to Hodor's endpoints. Its
  * secrets are named by identifier and expiry; the server never gives a
@@ -299,6 +321,14 @@ export interface ApplicationClient {
   certificateBoundAccessTokens: boolean;
   /** How its signed introspection answers are signed: `ES256`, `RS256`, `PS256` or `EdDSA`. */
   introspectionAlgorithm: string;
+  /** Whether every token request must come with a DPoP proof, its tokens bound to the proof's key. */
+  dpopBoundAccessTokens: boolean;
+  /** Whether every authorization request of the client must be pushed first. */
+  requirePushedRequests: boolean;
+  /** The security profile it is held to, `fapi2_security`, `fapi2_message_signing`, `fapi1_advanced` or `fapi_ciba`; `null` for none. */
+  securityProfile: string | null;
+  /** How each of its answers is encrypted to it, and how its request objects must be; `null` for none. */
+  encryption: Record<Encrypted, Encryption | null>;
   status: string;
   createdAt: string;
   updatedAt: string;
@@ -330,6 +360,16 @@ export interface ClientSettings {
    * which leaves a changed client's as it is and gives a new one `ES256`.
    */
   introspectionAlgorithm: string | null;
+  dpopBoundAccessTokens: boolean;
+  requirePushedRequests: boolean;
+  /** The security profile; `null` for none, which removes a changed client's. */
+  securityProfile: string | null;
+  /**
+   * How each is encrypted, `null` for one not encrypted, which removes a
+   * changed client's; the whole `null` to send none, for a public client,
+   * which has no keys to encrypt to.
+   */
+  encryption: Record<Encrypted, Encryption | null> | null;
 }
 
 /** A new client, with its first secret when it has one: shown once. */
@@ -769,10 +809,43 @@ function applicationClient(body: Fields): ApplicationClient {
     linkerdIdentity: text(body["linkerd_identity"]),
     certificateBoundAccessTokens: body["tls_client_certificate_bound_access_tokens"] === true,
     introspectionAlgorithm: text(body["introspection_signed_response_alg"]) ?? "ES256",
+    dpopBoundAccessTokens: body["dpop_bound_access_tokens"] === true,
+    requirePushedRequests: body["require_pushed_authorization_requests"] === true,
+    securityProfile: text(body["security_profile"]),
+    encryption: encryptionOf(body),
     status: required(body["status"]),
     createdAt: required(body["created_at"]),
     updatedAt: required(body["updated_at"]),
   };
+}
+
+function encryptionOf(body: Fields): Record<Encrypted, Encryption | null> {
+  const each = (what: Encrypted): Encryption | null => {
+    const [algorithm, content] = encryptionMembers(what);
+    const chosen = text(body[algorithm]);
+    return chosen === null ? null : { algorithm: chosen, content: text(body[content]) ?? DEFAULT_CONTENT_ENCRYPTION };
+  };
+  return {
+    id_token: each("id_token"),
+    userinfo: each("userinfo"),
+    authorization: each("authorization"),
+    introspection: each("introspection"),
+    request_object: each("request_object"),
+  };
+}
+
+/** The members of each encryption; one not encrypted is `null`, which removes it. */
+function encryptionBody(encryption: Record<Encrypted, Encryption | null>): Fields {
+  const body: Fields = {};
+  for (const what of ENCRYPTED) {
+    const [algorithm, content] = encryptionMembers(what);
+    const chosen = encryption[what];
+    body[algorithm] = chosen === null ? null : chosen.algorithm;
+    if (chosen !== null) {
+      body[content] = chosen.content;
+    }
+  }
+  return body;
 }
 
 function resourceServer(body: Fields): ResourceServer {
@@ -861,6 +934,10 @@ function clientBody(settings: ClientSettings): Fields {
     ...(settings.introspectionAlgorithm === null
       ? {}
       : { introspection_signed_response_alg: settings.introspectionAlgorithm }),
+    dpop_bound_access_tokens: settings.dpopBoundAccessTokens,
+    require_pushed_authorization_requests: settings.requirePushedRequests,
+    security_profile: settings.securityProfile,
+    ...(settings.encryption === null ? {} : encryptionBody(settings.encryption)),
   };
 }
 
@@ -1048,6 +1125,7 @@ export class Client {
         text(answer["code"]),
         response.status,
         text(answer["request_id"]) ?? response.headers.get("X-Request-Id"),
+        text(answer["detail"]),
       );
     }
     return answer;

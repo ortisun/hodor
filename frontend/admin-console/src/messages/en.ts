@@ -517,6 +517,51 @@ export const en = {
   introspectionAlgorithmLabel: "Signed introspection answers",
   introspectionAlgorithmHint:
     "The algorithm Hodor signs its introspection answers with when it asks for them signed. ES256 unless chosen; a client held to the FAPI 2.0 Security Profile does not use RS256.",
+  dpopBoundLabel: "Bind its tokens to a key with DPoP",
+  dpopBoundHint:
+    "Every token request must come with a DPoP proof of the client's key, and its tokens are good only with a fresh proof of the same key.",
+  dpopBoundTitle: "Tokens bound to a key",
+  dpopBound: "Bound to a key with DPoP",
+  dpopNotBound: "Not bound to a key",
+  pushedRequestsLabel: "Requires pushed requests",
+  pushedRequestsHint:
+    "Every authorization request of the client is pushed first, over its own connection, and a request sent through the browser alone is refused.",
+  pushedRequestsTitle: "Authorization requests",
+  pushedRequired: "Always pushed first",
+  pushedNotRequired: "Pushed or sent through the browser",
+  securityProfileLabel: "Security profile",
+  securityProfiles: {
+    none: "None",
+    fapi2_security: "FAPI 2.0 Security Profile",
+    fapi2_message_signing: "FAPI 2.0 Message Signing",
+    fapi1_advanced: "FAPI 1.0 Advanced",
+    fapi_ciba: "FAPI-CIBA",
+  } as Record<string, string>,
+  securityProfileHints: {
+    none: "The client keeps the rules of every client, and no more.",
+    fapi2_security:
+      "Pushed requests with PKCE, the code alone, tokens bound by DPoP or to its certificate, a signed assertion or its certificate to prove who it is, and PS256, ES256 or EdDSA for every signature.",
+    fapi2_message_signing:
+      "Every rule of the FAPI 2.0 Security Profile, and each pushed request a signed request object with aud, exp and nbf.",
+    fapi1_advanced:
+      "A signed request object at every request, code id_token or a signed answer, tokens bound to its certificate, a signed assertion or its certificate to prove who it is, and PS256 or ES256 for every signature.",
+    fapi_ciba:
+      "Backchannel authentication alone, polled or pinged, every request signed with PS256 or ES256, tokens bound to its certificate, a signed assertion or its certificate to prove who it is, and PS256 or ES256 for every signature.",
+  } as Record<string, string>,
+  encryptionTitle: "Encryption",
+  encryptionLead:
+    "Hodor encrypts these answers to a key of the client's own, of use enc: add the key on the client's page first. Encrypting its request objects makes Hodor refuse every request object of the client that is not encrypted to the tenant so.",
+  encryptionKinds: {
+    id_token: "ID tokens",
+    userinfo: "UserInfo answers",
+    authorization: "signed authorization answers",
+    introspection: "signed introspection answers",
+    request_object: "request objects it sends",
+  } as Record<string, string>,
+  notEncrypted: "Not encrypted",
+  encryptionLabel: (kind: string) => `Encryption of ${kind}`,
+  contentEncryptionLabel: (kind: string) => `Content encryption of ${kind}`,
+  securityProfileUnkept: (rule: string) => `This change breaks a rule of the client's security profile: ${rule}.`,
 
   // Groups and organizations alike
   nameLabel: "Name",
@@ -965,6 +1010,11 @@ export const en = {
       "Introspection answers are signed with ES256, RS256, PS256 or EdDSA.",
     "oauth.client_security_profile_unkept":
       "This change breaks a rule of the client's security profile; the administration interface names the rule.",
+    "oauth.client_security_profile_invalid": "A client is held to the FAPI 2.0 Security Profile, to FAPI 2.0 Message Signing, to FAPI 1.0 Advanced, to FAPI-CIBA, or to none.",
+    "oauth.client_encryption_invalid":
+      "An encryption is one of the algorithms offered, and only a confidential client has one.",
+    "oauth.client_encryption_key_required":
+      "The client has no key of its own to encrypt to with this algorithm. Add a key of use enc on its page, or choose another algorithm.",
     "oauth.token_policy_invalid":
       "Access and ID tokens live 1 minute to 1 hour; a refresh token 1 hour to 365 days.",
     "oauth.client_secret_not_allowed": "This client proves itself without a secret, so it has none.",
