@@ -150,8 +150,8 @@
   },
   "fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds": {
     "WARNING": {
-      "why": "A pushed request's reference is used once, whatever comes after it, as RFC 9126, section 7.3, recommends: the second visit is answered `invalid_request_uri` at the client's redirect address with its `state`, which the test accepts with a warning, since FAPI 2.0 only recommends accepting it until the person has signed in.",
-      "plans": ["fapi2-private-key-dpop", "fapi2-private-key-mtls", "fapi2-mtls-dpop", "fapi2-mtls-mtls", "fapi2-message-signing"]
+      "why": "A pushed request's reference is used once, whatever comes after it, as RFC 9126, section 7.3, recommends: the second visit is answered `invalid_request_uri` at the client's redirect address with its `state`, in the mode the pushed request named, which the test accepts with a warning, since FAPI 2.0 only recommends accepting it until the person has signed in.",
+      "plans": ["fapi2-private-key-dpop", "fapi2-private-key-mtls", "fapi2-mtls-dpop", "fapi2-mtls-mtls", "fapi2-message-signing", "fapi2-message-signing-jarm"]
     }
   },
   "fapi2-security-profile-final-happy-flow": {

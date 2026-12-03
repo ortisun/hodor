@@ -168,6 +168,17 @@ impl PushedAuthorization {
     }
 }
 
+/// A pushed request found by its reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TakenReference {
+    /// Taken by this use: the request goes on.
+    First(PushedAuthorization),
+    /// Taken by an earlier use and kept until its life ends, so that this
+    /// use is refused where and how the pushed request named
+    /// ([Decision 0103](../../../../docs/decisions/0103-what-the-fapi-plans-asked-of-hodor.md)).
+    Again(PushedAuthorization),
+}
+
 /// What the `request_uri` of a request at the authorization endpoint is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reference<'a> {
@@ -239,12 +250,15 @@ fn scopes(value: &str) -> BTreeSet<&str> {
 /// Reads a request that names a pushed request by reference, for
 /// `client`, the trusted client its `client_id` names. `taken` is the
 /// pushed request the reference named, of this client and tenant, already
-/// taken from storage so that it is used once; `None` when there was none.
+/// taken in storage so that it is used once, or found taken before; `None`
+/// when there was none.
 ///
 /// # Errors
 ///
-/// Returns the refusal: `invalid_request_uri` for a reference that cannot
-/// be used, `request_uri_not_supported` for an address of the client's,
+/// Returns the refusal: `invalid_request_uri` at the pushed request's
+/// redirect address, with its state, in its mode, for a reference used
+/// before whose pushed request is still live; `invalid_request_uri` for
+/// any other reference that cannot be used, `request_uri_not_supported` for an address of the client's,
 /// which only a service that cannot fetch one brings here,
 /// and `invalid_request` for `request` beside it, each at the redirect
 /// address outside when it is the client's, otherwise on Hodor's own page;
@@ -253,7 +267,7 @@ fn scopes(value: &str) -> BTreeSet<&str> {
 pub fn check_reference(
     outside: &AuthorizationParameters,
     client: &Client,
-    taken: Option<PushedAuthorization>,
+    taken: Option<TakenReference>,
     now: Timestamp,
 ) -> Result<AuthorizationRequest, AuthorizationRefusal> {
     let refuse = |error, description| refused_reference(outside, client, error, description);
@@ -278,11 +292,29 @@ pub fn check_reference(
             ));
         }
     }
-    let Some(pushed) = taken.filter(|pushed| pushed.request.client_id == client.id()) else {
-        return Err(refuse(
-            "invalid_request_uri",
-            "the request_uri is unknown, used before or of another client",
-        ));
+    let pushed = match taken {
+        Some(TakenReference::First(pushed)) if pushed.request.client_id == client.id() => pushed,
+        // Used before: refused at the pushed request's own address, with its
+        // state, in its mode, which the browser's request does not repeat.
+        Some(TakenReference::Again(pushed))
+            if pushed.request.client_id == client.id() && pushed.is_live_at(now) =>
+        {
+            let request = pushed.request;
+            return Err(AuthorizationRefusal::Redirect(AuthorizationError {
+                client_id: request.client_id,
+                redirect_uri: request.redirect_uri,
+                error: "invalid_request_uri",
+                description: "the request_uri was used before",
+                state: request.state,
+                mode: request.response_mode,
+            }));
+        }
+        _ => {
+            return Err(refuse(
+                "invalid_request_uri",
+                "the request_uri is unknown, used before or of another client",
+            ));
+        }
     };
     if !pushed.is_live_at(now) {
         return Err(refuse(

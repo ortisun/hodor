@@ -435,7 +435,7 @@ impl AuthorizationCodeService {
                 Some(hash) => {
                     self.ports
                         .requests
-                        .take_pushed(uow.as_mut(), client.id(), &hash)
+                        .take_pushed(uow.as_mut(), client.id(), &hash, now)
                         .await?
                 }
                 None => None,

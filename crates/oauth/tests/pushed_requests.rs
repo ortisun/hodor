@@ -329,17 +329,27 @@ async fn a_pushed_request_is_kept_and_its_reference_brings_it_once() {
         "taken"
     );
 
-    // Used once: a second time, it is unknown.
-    assert_eq!(
-        error_of(bring(&world, &tenant, client, answer.reference.expose(), &OUTSIDE).await),
-        "invalid_request_uri"
-    );
+    // Used once: a second time, it is refused at its own address, with
+    // its own state, whatever is outside or not.
+    for outside in [&OUTSIDE[..], &[]] {
+        match bring(&world, &tenant, client, answer.reference.expose(), outside).await {
+            Err(AuthorizationRefusal::Redirect(error)) => {
+                assert_eq!(error.error, "invalid_request_uri");
+                assert_eq!(error.redirect_uri, REDIRECT);
+                assert_eq!(error.state.as_deref(), Some("pushed"));
+            }
+            other => panic!("refused as it was pushed, got {other:?}"),
+        }
+    }
+
+    // Past its life, a reference used before goes nowhere without an
+    // address of the client's outside: Hodor's own page.
+    world.clock.advance(Duration::seconds(60));
     assert_eq!(
         bring(&world, &tenant, client, answer.reference.expose(), &[]).await,
         Err(AuthorizationRefusal::NotRedirectable(
             "oauth.authorization_request_uri_invalid"
         )),
-        "without an address of the client's outside, Hodor's own page"
     );
 }
 

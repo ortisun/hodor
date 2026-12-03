@@ -7877,8 +7877,24 @@ async fn a_reference_pushed_at_one_tenant_is_refused_by_another_and_used_once() 
     assert!(
         location
             .as_deref()
-            .is_some_and(|to| to.contains("error=invalid_request_uri") && !to.contains("code=")),
-        "used twice: {location:?}"
+            .is_some_and(|to| to.contains("error=invalid_request_uri")
+                && to.contains("state=pushed")
+                && !to.contains("code=")),
+        "used twice, refused as it was pushed: {location:?}"
+    );
+
+    // Taken and kept at Acme, it is still nothing at Globex: nothing of
+    // Acme's pushed request, its state included, is answered there.
+    let (status, location) =
+        with_reference(&mut at_globex, globex, &globex_client, &reference).await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert!(
+        location
+            .as_deref()
+            .is_some_and(|to| to.contains("error=invalid_request_uri")
+                && !to.contains("state=")
+                && !to.contains("code=")),
+        "{location:?}"
     );
 }
 

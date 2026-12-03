@@ -365,7 +365,8 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `ReferenceHash` (`of_presented`
   only for `REFERENCE_PREFIX` followed by 43 base64url characters);
   `RequestReference`, redacted; `PushedAuthorization` with `push(request,
-  lifetime, now, random, digest)` and `is_live_at`;
+  lifetime, now, random, digest)` and `is_live_at`; `TakenReference`
+  (`First`, taken by this use, `Again`, taken by an earlier use);
   `AuthorizationParameters::reference()`, a `Reference` (`Absent`,
   `Pushed`, `Address(value)` for `https://` and `http://`, `Unknown`); `check_reference(outside,
   client, taken, now)`, the pushed request as the request, with
@@ -374,7 +375,9 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `error_mode` of what is outside, otherwise
   `oauth.authorization_request_uri_invalid`, and `response_type` and
   `scope` repeated outside checked against the pushed request, refused in
-  its own response mode;
+  its own response mode; a live `TakenReference::Again` of the client is
+  `invalid_request_uri` at the pushed request's redirect address, with its
+  state, in its response mode;
   `PushedRequest::parse(basic, pairs)` (a parameter twice but `resource`
   is `invalid_request`; the client by `presented_client`; the
   authentication parameters left out of the request);

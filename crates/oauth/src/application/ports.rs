@@ -13,7 +13,7 @@ use crate::domain::initial_access_token::{
     InitialAccessToken, InitialAccessTokenHash, InitialAccessTokenId,
 };
 use crate::domain::introspection::AccessTokenRecord;
-use crate::domain::pushed::{PushedAuthorization, ReferenceHash};
+use crate::domain::pushed::{PushedAuthorization, ReferenceHash, TakenReference};
 use crate::domain::refresh::{
     RefreshAsk, RefreshFamily, RefreshFamilyId, RefreshTokenHash, RefreshTokenRecord,
 };
@@ -374,9 +374,13 @@ pub trait AuthorizationRequestStore: Send + Sync {
     ) -> Result<(), DomainError>;
 
     /// Takes the pushed request of `client` whose reference has this hash:
-    /// removes it and answers it, only if this call removed it, so that of
-    /// two uses at the same moment exactly one has it. An expired one is
-    /// taken too. A request of another client stays where it is.
+    /// marks it taken at `now` and answers it as
+    /// [`TakenReference::First`], only if this call marked it, so that of
+    /// two uses at the same moment exactly one has it. One taken before is
+    /// answered as [`TakenReference::Again`] and left as it is; it is kept
+    /// until it expires, so that a second use is refused in its mode. An
+    /// expired one is taken too. A request of another client stays where
+    /// it is.
     ///
     /// # Errors
     ///
@@ -386,7 +390,8 @@ pub trait AuthorizationRequestStore: Send + Sync {
         uow: &mut dyn UnitOfWork,
         client: ClientId,
         hash: &ReferenceHash,
-    ) -> Result<Option<PushedAuthorization>, DomainError>;
+        now: Timestamp,
+    ) -> Result<Option<TakenReference>, DomainError>;
 }
 
 /// Stores grants.

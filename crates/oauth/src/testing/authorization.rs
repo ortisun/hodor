@@ -7,7 +7,7 @@ use crate::api::{
     AuthorizationRequest, AuthorizationRequestStore, Client, ClientId, ClientSecret,
     ClientSettings, ClientStore, ClientType, CodeHash, ConsentAnswer, Grant, GrantId, GrantStatus,
     GrantStore, GrantType, PendingAuthorization, PendingAuthorizationId, PushedAuthorization,
-    ReferenceHash, SignedInPerson,
+    ReferenceHash, SignedInPerson, TakenReference,
 };
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{
@@ -27,13 +27,17 @@ fn grant_not_found() -> DomainError {
     DomainError::not_found("oauth.grant_not_found", "there is no such grant")
 }
 
+/// Each pushed request by tenant and reference hash, with whether its
+/// reference was taken.
+type PushedRows = BTreeMap<(TenantId, ReferenceHash), (PushedAuthorization, bool)>;
+
 /// Pending requests kept in memory. They know the clients they are stored
 /// against, as the database knows its references.
 #[derive(Debug, Clone)]
 pub struct InMemoryAuthorizationRequests {
     clients: InMemoryClients,
     rows: Arc<Mutex<BTreeMap<(TenantId, PendingAuthorizationId), PendingAuthorization>>>,
-    pushed: Arc<Mutex<BTreeMap<(TenantId, ReferenceHash), PushedAuthorization>>>,
+    pushed: Arc<Mutex<PushedRows>>,
 }
 
 impl InMemoryAuthorizationRequests {
@@ -53,8 +57,8 @@ impl InMemoryAuthorizationRequests {
     pub fn pushed(&self, tenant: TenantId) -> Vec<PushedAuthorization> {
         lock(&self.pushed)
             .iter()
-            .filter(|((owner, _), _)| *owner == tenant)
-            .map(|(_, pushed)| pushed.clone())
+            .filter(|((owner, _), (_, taken))| *owner == tenant && !taken)
+            .map(|(_, (pushed, _))| pushed.clone())
             .collect()
     }
 }
@@ -127,15 +131,17 @@ impl AuthorizationRequestStore for InMemoryAuthorizationRequests {
         let mut rows = lock(&self.pushed);
         let mut waiting: Vec<(Timestamp, ReferenceHash)> = rows
             .iter()
-            .filter(|((owner, _), row)| *owner == tenant && row.request.client_id == client)
-            .map(|((_, hash), row)| (row.received_at, *hash))
+            .filter(|((owner, _), (row, taken))| {
+                *owner == tenant && row.request.client_id == client && !taken
+            })
+            .map(|((_, hash), (row, _))| (row.received_at, *hash))
             .collect();
         waiting.sort();
         let beyond = (waiting.len() + 1).saturating_sub(keep);
         for (_, hash) in waiting.into_iter().take(beyond) {
             rows.remove(&(tenant, hash));
         }
-        rows.insert((tenant, pushed.reference_hash), pushed.clone());
+        rows.insert((tenant, pushed.reference_hash), (pushed.clone(), false));
         Ok(())
     }
 
@@ -144,16 +150,20 @@ impl AuthorizationRequestStore for InMemoryAuthorizationRequests {
         uow: &mut dyn UnitOfWork,
         client: ClientId,
         hash: &ReferenceHash,
-    ) -> Result<Option<PushedAuthorization>, DomainError> {
+        _now: Timestamp,
+    ) -> Result<Option<TakenReference>, DomainError> {
         let key = (uow.tenant().tenant_id(), *hash);
         let mut rows = lock(&self.pushed);
-        if rows
-            .get(&key)
-            .is_some_and(|pushed| pushed.request.client_id == client)
-        {
-            Ok(rows.remove(&key))
-        } else {
-            Ok(None)
+        match rows.get_mut(&key) {
+            Some((pushed, taken)) if pushed.request.client_id == client => {
+                if *taken {
+                    Ok(Some(TakenReference::Again(pushed.clone())))
+                } else {
+                    *taken = true;
+                    Ok(Some(TakenReference::First(pushed.clone())))
+                }
+            }
+            _ => Ok(None),
         }
     }
 }
@@ -552,11 +562,11 @@ async fn take(
     tenant: &TenantContext,
     client: ClientId,
     hash: &ReferenceHash,
-) -> Option<PushedAuthorization> {
+) -> Option<TakenReference> {
     let mut uow = ports.units_of_work.begin(tenant).await.expect("begin");
     let taken = ports
         .requests
-        .take_pushed(uow.as_mut(), client, hash)
+        .take_pushed(uow.as_mut(), client, hash, moment())
         .await
         .expect("take");
     uow.commit().await.expect("commit");
@@ -610,13 +620,23 @@ async fn a_pushed_request_is_taken_once_by_its_client(ports: AuthorizationStoreP
 
     assert_eq!(
         take(ports, &tenant, client.id(), &pushed.reference_hash).await,
-        Some(pushed.clone()),
+        Some(TakenReference::First(pushed.clone())),
         "taken whole by its client"
     );
     assert_eq!(
         take(ports, &tenant, client.id(), &pushed.reference_hash).await,
+        Some(TakenReference::Again(pushed.clone())),
+        "taken once, then kept to say how it is refused"
+    );
+    assert_eq!(
+        take(ports, &tenant, other_client.id(), &pushed.reference_hash).await,
         None,
-        "taken once"
+        "taken, still another client's to know nothing of"
+    );
+    assert_eq!(
+        take(ports, &elsewhere, client.id(), &pushed.reference_hash).await,
+        None,
+        "taken, still another tenant's to know nothing of"
     );
 
     // A pushed request of a client that does not exist is refused.
@@ -657,15 +677,40 @@ async fn a_client_keeps_only_its_newest_pushed_requests(ports: AuthorizationStor
     for (index, pushed) in kept.iter().enumerate() {
         let taken = take(ports, &tenant, client.id(), &pushed.reference_hash).await;
         assert_eq!(
-            taken.is_some(),
+            matches!(taken, Some(TakenReference::First(_))),
             index >= 2,
             "the two oldest went, the newest five wait: {index}"
         );
     }
+    // Taken requests are kept beside them, and are not counted among the
+    // five that wait.
+    let newest = pushed_for(client.id(), moment() + Duration::seconds(10));
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    ports
+        .requests
+        .push(uow.as_mut(), &newest, 5)
+        .await
+        .expect("push");
+    uow.commit().await.expect("commit");
     assert!(
-        take(ports, &tenant, other_client.id(), &others.reference_hash)
-            .await
-            .is_some(),
+        matches!(
+            take(ports, &tenant, client.id(), &kept[6].reference_hash).await,
+            Some(TakenReference::Again(_))
+        ),
+        "a taken request stays until it expires"
+    );
+    assert!(
+        matches!(
+            take(ports, &tenant, client.id(), &newest.reference_hash).await,
+            Some(TakenReference::First(_))
+        ),
+        "the newest waits"
+    );
+    assert!(
+        matches!(
+            take(ports, &tenant, other_client.id(), &others.reference_hash).await,
+            Some(TakenReference::First(_))
+        ),
         "another client's request stays"
     );
 }
