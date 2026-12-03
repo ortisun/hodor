@@ -100,7 +100,7 @@ fn a_secret_is_refused_as_the_way_it_proves_who_it_is() {
         settings.authentication_method = method;
         let rule = refused(ClientType::Confidential, settings);
         assert!(
-            rule.contains("`private_key_jwt` or `tls_client_auth`"),
+            rule.contains("`private_key_jwt`, `tls_client_auth` or `self_signed_tls_client_auth`"),
             "{rule}"
         );
     }
@@ -271,4 +271,27 @@ fn a_pushed_request_lives_under_600_seconds() {
     let mut stored = client.snapshot().clone();
     stored.settings.require_pushed_requests = false;
     assert!(policy(60).requires(Some(&Client::from_snapshot(stored))));
+}
+
+#[test]
+fn a_client_of_mutual_tls_that_is_not_a_workload_keeps_the_profile_when_saved_and_used() {
+    use crate::domain::client_certificate::{CertificateSubject, SubjectKind};
+    let subject =
+        CertificateSubject::parse(SubjectKind::SanDns, "bank.example.com").expect("a name");
+    let mut by_name = kept();
+    by_name.authentication_method = AuthenticationMethod::TlsClientAuth;
+    by_name.certificate_subject = Some(subject);
+    by_name.dpop_bound_access_tokens = false;
+    by_name.certificate_bound_access_tokens = true;
+    let mut by_key = kept();
+    by_key.authentication_method = AuthenticationMethod::SelfSignedTlsClientAuth;
+    for settings in [by_name, by_key] {
+        let method = settings.authentication_method;
+        // Saved...
+        let client = create(settings);
+        // ...and found keeping the profile when it is used.
+        assert_eq!(client.profile_breach(), None, "{method:?}");
+        let stored = Client::from_snapshot(client.snapshot().clone());
+        assert_eq!(stored.profile_breach(), None, "{method:?}");
+    }
 }

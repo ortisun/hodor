@@ -11,15 +11,21 @@
 use crate::certificates::{check_path, trust_anchor};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use hodor_kernel::Timestamp;
+use hodor_kernel::{DomainError, Timestamp};
+use hodor_keys::api::hexadecimal;
 use hodor_oauth::api::{
-    CertificateCheck, CertificateNames, MAX_FORWARDED_CERTIFICATE_BYTES, MAX_FORWARDED_CHAIN,
+    AuthorityCertificate, CertificateCheck, CertificateDetails, CertificateNames,
+    MAX_FORWARDED_CERTIFICATE_BYTES, MAX_FORWARDED_CHAIN, authority_invalid,
 };
 use serde_json::Value;
+use sha2::{Digest as _, Sha256};
+use std::net::IpAddr;
 use webpki::aws_lc_rs;
 use x509_parser::certificate::X509Certificate;
 use x509_parser::extensions::GeneralName;
-use x509_parser::oid_registry::{OID_EC_P256, OID_NIST_EC_P384, OID_NIST_EC_P521, Oid};
+use x509_parser::oid_registry::{
+    OID_EC_P256, OID_NIST_EC_P384, OID_NIST_EC_P521, OID_SIG_ED25519, Oid,
+};
 use x509_parser::prelude::FromDer as _;
 use x509_parser::public_key::PublicKey;
 
@@ -105,6 +111,10 @@ fn holds_key(certificate: &X509Certificate<'_>, jwk: &Value) -> bool {
             uncompressed.extend_from_slice(&y);
             curve.is_some_and(|curve| curve == expected) && point.data() == uncompressed.as_slice()
         }
+        (Some("OKP"), _) if info.algorithm.algorithm == OID_SIG_ED25519 => {
+            jwk.get("crv").and_then(Value::as_str) == Some("Ed25519")
+                && field("x").is_some_and(|x| x.as_slice() == &*info.subject_public_key.data)
+        }
         (Some("RSA"), Ok(PublicKey::RSA(key))) => {
             let (Some(modulus), Some(exponent)) = (field("n"), field("e")) else {
                 return false;
@@ -114,6 +124,17 @@ fn holds_key(certificate: &X509Certificate<'_>, jwk: &Value) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether `certificate` is within its validity at `now`.
+fn valid_at(certificate: &X509Certificate<'_>, now: Timestamp) -> bool {
+    let validity = certificate.validity();
+    let now = now.unix_timestamp();
+    validity.not_before.timestamp() <= now && now <= validity.not_after.timestamp()
+}
+
+fn timestamp_of(time: x509_parser::time::ASN1Time) -> Option<Timestamp> {
+    Timestamp::from_unix_timestamp(time.timestamp()).ok()
 }
 
 fn without_leading_zeros(bytes: &[u8]) -> &[u8] {
@@ -170,5 +191,117 @@ impl CertificateCheck for X509CertificateCheck {
             .cloned()
             .collect();
         check_path(certificate, &intermediates, &anchors, withdrawn, now).is_ok()
+    }
+
+    fn details(&self, certificate: &[u8]) -> Option<CertificateDetails> {
+        let parsed = read(certificate)?;
+        let mut details = CertificateDetails {
+            subject: parsed
+                .subject()
+                .iter()
+                .map(|name| {
+                    name.iter()
+                        .filter_map(|attribute| {
+                            Some((
+                                attribute.attr_type().to_id_string(),
+                                attribute.as_str().ok()?.to_owned(),
+                            ))
+                        })
+                        .collect()
+                })
+                .collect(),
+            ..CertificateDetails::default()
+        };
+        let alternative = parsed.subject_alternative_name().ok()?;
+        for name in alternative
+            .iter()
+            .flat_map(|extension| extension.value.general_names.iter())
+        {
+            match name {
+                GeneralName::URI(uri) => details.uris.push((*uri).to_owned()),
+                GeneralName::DNSName(dns) => details.dns_names.push((*dns).to_owned()),
+                GeneralName::RFC822Name(email) => details.emails.push((*email).to_owned()),
+                GeneralName::IPAddress(bytes) => match bytes.len() {
+                    4 => details
+                        .ip_addresses
+                        .push(IpAddr::from(<[u8; 4]>::try_from(*bytes).ok()?)),
+                    16 => details
+                        .ip_addresses
+                        .push(IpAddr::from(<[u8; 16]>::try_from(*bytes).ok()?)),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        Some(details)
+    }
+
+    fn issued_by(
+        &self,
+        certificate: &[u8],
+        chain: &[Vec<u8>],
+        authorities: &[Vec<u8>],
+        now: Timestamp,
+    ) -> bool {
+        if chain.len() > MAX_FORWARDED_CHAIN || read(certificate).is_none() {
+            return false;
+        }
+        let anchors: Vec<Vec<u8>> = authorities
+            .iter()
+            .filter(|authority| trust_anchor(authority).is_ok())
+            .cloned()
+            .collect();
+        if anchors.is_empty() {
+            return false;
+        }
+        let intermediates: Vec<Vec<u8>> = chain
+            .iter()
+            .filter(|der| der.len() <= MAX_FORWARDED_CERTIFICATE_BYTES)
+            .cloned()
+            .collect();
+        check_path(certificate, &intermediates, &anchors, &[], now).is_ok()
+    }
+
+    fn holds_key(&self, certificate: &[u8], jwk: &str, now: Timestamp) -> bool {
+        let Some(parsed) = read(certificate) else {
+            return false;
+        };
+        let Ok(jwk) = serde_json::from_str::<Value>(jwk) else {
+            return false;
+        };
+        valid_at(&parsed, now) && holds_key(&parsed, &jwk)
+    }
+
+    fn authority(&self, certificate: &[u8]) -> Result<AuthorityCertificate, DomainError> {
+        let parsed = read(certificate)
+            .ok_or_else(|| authority_invalid("it does not read as one certificate"))?;
+        let is_authority = parsed
+            .basic_constraints()
+            .ok()
+            .flatten()
+            .is_some_and(|constraints| constraints.value.ca);
+        if !is_authority {
+            return Err(authority_invalid(
+                "it does not have the basic constraint of an authority",
+            ));
+        }
+        if trust_anchor(certificate).is_err() {
+            return Err(authority_invalid("it cannot anchor a path"));
+        }
+        let validity = parsed.validity();
+        let (Some(not_before), Some(not_after)) = (
+            timestamp_of(validity.not_before),
+            timestamp_of(validity.not_after),
+        ) else {
+            return Err(authority_invalid("its validity does not read"));
+        };
+        Ok(AuthorityCertificate {
+            der: certificate.to_vec(),
+            subject: parsed.subject().to_string(),
+            issuer: parsed.issuer().to_string(),
+            not_before,
+            not_after,
+            fingerprint: hexadecimal(&Sha256::digest(certificate)),
+        })
     }
 }

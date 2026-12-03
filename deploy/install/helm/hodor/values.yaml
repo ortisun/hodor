@@ -107,6 +107,10 @@ forwardedHeader: x-forwarded-for
 # client-cert, x-forwarded-client-cert or l5d-client-id. Read only from trustedProxies. Empty: none is read, or,
 # with mesh.provider, the header of that mesh.
 clientIdentityHeader: ""
+# The second address, where the web server in front asks for client certificates of clients of mutual TLS, as
+# https://<host>, no path; discovery names the token endpoint and its kin there as mtls_endpoint_aliases. Empty:
+# none.
+mtlsPublicUrl: ""
 # The identities of the ingress gateways of a service mesh, whose forwarded address is believed: SPIFFE
 # identifiers, such as spiffe://cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account, or
 # Linkerd identities, such as gateway.edge.serviceaccount.identity.linkerd.cluster.local. Set: the forwarded

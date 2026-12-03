@@ -2431,3 +2431,256 @@ async fn the_database_holds_a_client_to_a_profile_it_knows() {
     assert!(known.contains("fapi2_security"), "{known}");
     assert!(!known.contains("fapi1_advanced"), "{known}");
 }
+
+#[tokio::test]
+async fn a_client_of_a_subject_value_and_one_of_its_own_keys_keep_them_on_postgres() {
+    use hodor_oauth::api::{AuthenticationMethod, CertificateSubject, SubjectKind};
+
+    let database = TestDatabase::start().await;
+    let now = Timestamp::UNIX_EPOCH + Duration::days(20_000);
+    let applications = ApplicationService::new(ApplicationPorts {
+        units_of_work: Arc::new(database.app().clone()),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        digest: Arc::new(FakeDigest),
+        random: Arc::new(DistinctRandom),
+        clock: Arc::new(FixedClock::at(now)),
+    });
+    let tenant = TenantContext::assume(TenantId::generate());
+    let application = applications
+        .create_application(
+            &tenant,
+            ApplicationSettings {
+                name: "Billing".to_owned(),
+                first_party: true,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("application");
+    for kind in SubjectKind::ALL {
+        let value = match kind {
+            SubjectKind::SubjectDn => "CN=billing, O=Example Corp, C=GB",
+            SubjectKind::SanDns => "billing.example.com",
+            SubjectKind::SanUri => "https://example.com/clients/billing",
+            SubjectKind::SanIp => "2001:0db8::1",
+            SubjectKind::SanEmail => "billing@example.com",
+        };
+        let mut settings = ClientSettings::new(
+            "Billing",
+            ClientType::Confidential,
+            vec![GrantType::ClientCredentials],
+            Vec::new(),
+        );
+        settings.authentication_method = AuthenticationMethod::TlsClientAuth;
+        settings.certificate_subject = Some(CertificateSubject::parse(kind, value).expect("value"));
+        let (client, secret) = applications
+            .create_client(
+                &tenant,
+                CreateClient {
+                    application_id: application.id(),
+                    client_type: ClientType::Confidential,
+                    settings: settings.clone(),
+                    secret_lifetime: None,
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("client");
+        assert!(secret.is_none());
+        let read = applications
+            .client(&tenant, client.id())
+            .await
+            .expect("read back");
+        assert_eq!(read.snapshot().settings, client.snapshot().settings);
+        assert_eq!(
+            read.snapshot().settings.certificate_subject,
+            settings.certificate_subject
+        );
+        // Moved to a certificate of its own keys.
+        settings.authentication_method = AuthenticationMethod::SelfSignedTlsClientAuth;
+        settings.certificate_subject = None;
+        let changed = applications
+            .change_client(&tenant, client.id(), settings, Caller::system())
+            .await
+            .expect("changed");
+        let read = applications
+            .client(&tenant, client.id())
+            .await
+            .expect("read back");
+        assert_eq!(read.snapshot().settings, changed.snapshot().settings);
+        assert_eq!(read.snapshot().settings.certificate_subject, None);
+    }
+}
+
+#[tokio::test]
+async fn the_database_holds_a_subject_value_to_tls_client_auth_alone() {
+    let database = TestDatabase::start().await;
+    let tenant = sqlx::types::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO oauth.application VALUES ($1, $1, 'Shop', false, 'enabled', now(), now(), 0)",
+    )
+    .bind(tenant)
+    .execute(database.owner())
+    .await
+    .expect("application");
+    let insert = |method: &'static str,
+                  spiffe: Option<&'static str>,
+                  kind: Option<&'static str>,
+                  subject: Option<&'static str>,
+                  jwks_uri: Option<&'static str>| {
+        sqlx::query(
+            "INSERT INTO oauth.client
+                 (tenant_id, id, application_id, name, client_type, authentication_method,
+                  grant_types, redirect_uris, allowed_scopes, require_pkce,
+                  access_token_seconds, id_token_seconds, refresh_token_seconds,
+                  refresh_idle_seconds, status, created_at, updated_at, spiffe_id,
+                  certificate_subject_kind, certificate_subject, jwks_uri, principal_id)
+             VALUES ($1, gen_random_uuid(), $1, 'Billing', 'confidential', $2,
+                     ARRAY['client_credentials'], ARRAY[]::text[], ARRAY[]::text[], true,
+                     300, 300, 2592000, 604800, 'enabled', now(), now(), $3, $4, $5, $6,
+                     CASE WHEN $3 IS NOT NULL THEN gen_random_uuid() END)",
+        )
+        .bind(tenant)
+        .bind(method)
+        .bind(spiffe)
+        .bind(kind)
+        .bind(subject)
+        .bind(jwks_uri)
+        .execute(database.owner())
+    };
+    let dns = (Some("san_dns"), Some("billing.example.com"));
+    for (method, spiffe, (kind, subject), jwks_uri) in [
+        ("tls_client_auth", None, dns, None),
+        (
+            "tls_client_auth",
+            None,
+            (Some("subject_dn"), Some("CN=billing")),
+            None,
+        ),
+        ("self_signed_tls_client_auth", None, (None, None), None),
+        (
+            "self_signed_tls_client_auth",
+            None,
+            (None, None),
+            Some("https://billing.example.com/jwks"),
+        ),
+    ] {
+        let kept = insert(method, spiffe, kind, subject, jwks_uri).await;
+        assert!(kept.is_ok(), "{method} {kind:?}: {kept:?}");
+    }
+    let web = Some("spiffe://cluster.local/ns/shop/sa/web");
+    for (method, spiffe, (kind, subject), jwks_uri) in [
+        // A subject value with a workload's identity, or on another method.
+        ("tls_client_auth", web, dns, None),
+        ("self_signed_tls_client_auth", None, dns, None),
+        ("private_key_jwt", None, dns, None),
+        // A member without its value, a value without its member, an
+        // unknown member.
+        ("tls_client_auth", None, (Some("san_dns"), None), None),
+        (
+            "tls_client_auth",
+            None,
+            (None, Some("billing.example.com")),
+            None,
+        ),
+        (
+            "tls_client_auth",
+            None,
+            (Some("tls_client_auth_san_dns"), Some("billing.example.com")),
+            None,
+        ),
+        // A key set address on a method without keys.
+        (
+            "tls_client_auth",
+            None,
+            dns,
+            Some("https://billing.example.com/jwks"),
+        ),
+    ] {
+        let refused = insert(method, spiffe, kind, subject, jwks_uri).await;
+        assert!(
+            refused.is_err(),
+            "{method} {spiffe:?} {kind:?} {jwks_uri:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_tenant_s_authorities_for_client_certificates_are_its_own_on_postgres() {
+    use hodor_adapters_postgres::PgClientCertificateAuthorityStore;
+    use hodor_kernel::UnitOfWorkFactory;
+    use hodor_oauth::api::{
+        AuthorityCertificate, ClientCertificateAuthority, ClientCertificateAuthorityStore as _,
+    };
+
+    let database = TestDatabase::start().await;
+    let now = Timestamp::UNIX_EPOCH + Duration::days(20_000);
+    let store = PgClientCertificateAuthorityStore;
+    let acme = TenantContext::assume(TenantId::generate());
+    let globex = TenantContext::assume(TenantId::generate());
+    let certificate = |fingerprint: &str| AuthorityCertificate {
+        der: vec![0x30, 0x00],
+        subject: "CN=Example Corp".to_owned(),
+        issuer: "CN=Example Corp".to_owned(),
+        not_before: now - Duration::days(1),
+        not_after: now + Duration::days(1),
+        fingerprint: fingerprint.repeat(64),
+    };
+    let (first, _) =
+        ClientCertificateAuthority::new("Example Corp", certificate("a"), now).expect("first");
+    let (second, _) = ClientCertificateAuthority::new(
+        "Example Corp 2",
+        certificate("b"),
+        now + Duration::seconds(1),
+    )
+    .expect("second");
+    let mut uow = UnitOfWorkFactory::begin(database.app(), &acme)
+        .await
+        .expect("uow");
+    store.lock(uow.as_mut()).await.expect("lock");
+    store.insert(uow.as_mut(), &first).await.expect("first");
+    store.insert(uow.as_mut(), &second).await.expect("second");
+    uow.commit().await.expect("commit");
+
+    let mut uow = UnitOfWorkFactory::begin(database.app(), &acme)
+        .await
+        .expect("uow");
+    assert_eq!(
+        store.list(uow.as_mut()).await.expect("list"),
+        vec![first.clone(), second.clone()]
+    );
+    assert_eq!(
+        store.get(uow.as_mut(), first.id).await.expect("get"),
+        Some(first.clone())
+    );
+    let (again, _) =
+        ClientCertificateAuthority::new("Again", certificate("a"), now).expect("again");
+    assert_eq!(
+        store
+            .insert(uow.as_mut(), &again)
+            .await
+            .expect_err("the same certificate")
+            .code(),
+        "oauth.client_certificate_authority_taken"
+    );
+    drop(uow);
+
+    // The other tenant sees none of them, cannot remove them, and may add
+    // the same certificate.
+    let mut uow = UnitOfWorkFactory::begin(database.app(), &globex)
+        .await
+        .expect("uow");
+    assert!(store.list(uow.as_mut()).await.expect("list").is_empty());
+    assert_eq!(store.get(uow.as_mut(), first.id).await.expect("get"), None);
+    assert!(!store.delete(uow.as_mut(), first.id).await.expect("delete"));
+    store.insert(uow.as_mut(), &again).await.expect("its own");
+    uow.commit().await.expect("commit");
+
+    let mut uow = UnitOfWorkFactory::begin(database.app(), &acme)
+        .await
+        .expect("uow");
+    assert!(store.delete(uow.as_mut(), first.id).await.expect("delete"));
+    assert_eq!(store.list(uow.as_mut()).await.expect("list"), vec![second]);
+}

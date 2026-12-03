@@ -33,6 +33,9 @@ pub mod api {
     pub use crate::application::claim_mapper::{
         ClaimMapperPorts, ClaimMapperService, ClaimMapping, MappedClaims, MappedToken,
     };
+    pub use crate::application::client_certificate_authority::{
+        ClientCertificateAuthorityPorts, ClientCertificateAuthorityService,
+    };
     pub use crate::application::client_keys::{ClientKeySets, MAX_KEPT_KEY_SETS};
     pub use crate::application::consent::{
         AskedScope, ConsentPorts, ConsentQuestion, ConsentService, ListedConsent, SelfDescription,
@@ -47,9 +50,10 @@ pub mod api {
     pub use crate::application::ports::{
         AccessTokenRecordStore, ApplicationStore, AuthorizationCodeStore,
         AuthorizationRequestStore, CertificateCheck, ClaimMapperStore, ClientAssertionStore,
-        ClientRegistrationStore, ClientStore, ConsentStore, DpopNoncePolicy, DpopProofStore,
-        GrantStore, InitialAccessTokenStore, PairwiseSecretStore, PersonClaimSources,
-        PersonMemberships, PersonStanding, RefreshTokenStore, ResourceServerStore,
+        ClientCertificateAuthorityStore, ClientRegistrationStore, ClientStore, ConsentStore,
+        DpopNoncePolicy, DpopProofStore, GrantStore, InitialAccessTokenStore, PairwiseSecretStore,
+        PersonClaimSources, PersonMemberships, PersonStanding, RefreshTokenStore,
+        ResourceServerStore,
     };
     pub use crate::application::registration::{
         Admission, AllowedBy, ClientRegistrationPorts, ClientRegistrationService,
@@ -64,7 +68,7 @@ pub mod api {
         ManageRegistration, REGISTRATION_WINDOW, RegisterClient, RegisteredClient, RotateSecret,
     };
     pub use crate::application::token::{
-        BrowserAccessToken, IssuedTokens, Issuer, TokenPorts, TokenService,
+        BrowserAccessToken, EndpointAliases, IssuedTokens, Issuer, TokenPorts, TokenService,
     };
     pub use crate::application::userinfo::{
         DpopPresentation, UserInfoAnswer, UserInfoPorts, UserInfoService,
@@ -110,6 +114,12 @@ pub mod api {
         MAX_REDIRECT_URIS, MAX_SCOPES, RequestObjectAlgorithm, SelfRegistration,
         TOKEN_EXCHANGE_GRANT, TokenPolicy,
     };
+    pub use crate::domain::client_certificate::{
+        Attribute, AuthorityCertificate, CertificateDetails, CertificateSubject,
+        ClientCertificateAuthority, ClientCertificateAuthorityId, MAX_AUTHORITY_CERTIFICATE_BYTES,
+        MAX_AUTHORITY_NAME_LENGTH, MAX_CLIENT_CERTIFICATE_AUTHORITIES, SubjectKind,
+        authority_invalid, certificate_der, pem_of,
+    };
     pub use crate::domain::client_metadata::{
         ClientMetadata, DEFAULT_REGISTERED_CLIENT_NAME, Management, read_change,
         read_client_metadata, registration_answer,
@@ -132,8 +142,8 @@ pub mod api {
     pub use crate::domain::forwarded::{
         CertificateNames, ForwardedIdentity, LinkerdIdentity, MAX_FORWARDED_CERTIFICATE_BYTES,
         MAX_FORWARDED_CHAIN, MAX_LINKERD_IDENTITY_LENGTH, WorkloadIdentity,
-        advertise_certificate_bound_tokens, advertise_forwarded_methods, names_match,
-        presented_thumbprint,
+        advertise_certificate_bound_tokens, advertise_forwarded_methods,
+        advertise_mtls_endpoint_aliases, names_match, presented_thumbprint,
     };
     pub use crate::domain::frontchannel::{
         FRAMES_LIFETIME, FRAMES_WAIT, FrontChannelLogout, FrontChannelLogoutId, HandleHash,

@@ -269,6 +269,7 @@ fn check(assertion: &str, client: &Client) -> Result<CheckedAssertion, &'static 
             issuer: ISSUER,
             token_endpoint: ENDPOINT,
             endpoint: ENDPOINT,
+            aliases: &[],
         },
         now(),
         &FakeVerifier,

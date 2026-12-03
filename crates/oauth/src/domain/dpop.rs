@@ -124,6 +124,10 @@ pub struct ProofExpectation<'a> {
     /// The address of the endpoint the request reached, built from the
     /// public address, without query or fragment.
     pub address: &'a str,
+    /// The same endpoint at the second public address, of the endpoints
+    /// for mutual TLS, when the operator gives one: a proof may name either,
+    /// since Hodor does not tell the two apart.
+    pub alias: Option<&'a str>,
     /// At a resource, the access token presented with the proof, whose
     /// hash `ath` must be. `None` at the token and pushed request
     /// endpoints, where `ath` is not read.
@@ -249,7 +253,12 @@ pub fn check_proof(
         .get("htu")
         .and_then(Value::as_str)
         .ok_or("the proof names no address")?;
-    if without_query(address) != without_query(expected.address) {
+    let named = without_query(address);
+    if named != without_query(expected.address)
+        && expected
+            .alias
+            .is_none_or(|alias| named != without_query(alias))
+    {
         return Err("the proof is for another address");
     }
     let issued_at = claims

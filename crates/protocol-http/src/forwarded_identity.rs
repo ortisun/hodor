@@ -54,6 +54,7 @@ impl IdentityHeader {
         match self {
             Self::ClientCert | Self::XForwardedClientCert => &[
                 AuthenticationMethod::TlsClientAuth,
+                AuthenticationMethod::SelfSignedTlsClientAuth,
                 AuthenticationMethod::SpiffeX509,
             ],
             Self::LinkerdClientId => &[AuthenticationMethod::LinkerdIdentity],

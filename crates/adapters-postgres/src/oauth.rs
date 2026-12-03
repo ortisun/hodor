@@ -6,13 +6,13 @@ use crate::uow::{connection, database_error};
 use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
 use hodor_oauth::api::{
     Application, ApplicationId, ApplicationSettings, ApplicationSnapshot, ApplicationStore,
-    ApplicationType, Audience, AuthenticationMethod, BrowserAccessTokens, Client, ClientId,
-    ClientKey, ClientSecret, ClientSecretHash, ClientSecretId, ClientSettings, ClientSnapshot,
-    ClientStore, ClientType, ExchangeRule, GrantType, IdTokenAlgorithm, LinkerdIdentity,
-    RegistrationAccessTokenHash, RequestObjectAlgorithm, ResourceServer, ResourceServerId,
-    ResourceServerSettings, ResourceServerSnapshot, ResourceServerStore, ResponseType,
-    ScopeDefinition, SecurityProfile, SelfRegistration, SpiffeId, Status, SubjectType, TokenPolicy,
-    WorkloadIdentity,
+    ApplicationType, Audience, AuthenticationMethod, BrowserAccessTokens, CertificateSubject,
+    Client, ClientId, ClientKey, ClientSecret, ClientSecretHash, ClientSecretId, ClientSettings,
+    ClientSnapshot, ClientStore, ClientType, ExchangeRule, GrantType, IdTokenAlgorithm,
+    LinkerdIdentity, RegistrationAccessTokenHash, RequestObjectAlgorithm, ResourceServer,
+    ResourceServerId, ResourceServerSettings, ResourceServerSnapshot, ResourceServerStore,
+    ResponseType, ScopeDefinition, SecurityProfile, SelfRegistration, SpiffeId, Status,
+    SubjectKind, SubjectType, TokenPolicy, WorkloadIdentity,
 };
 use sqlx::PgConnection;
 use sqlx::Row as _;
@@ -287,7 +287,21 @@ const CLIENT_COLUMNS: &str = "id, application_id, name, client_type, authenticat
      request_uris, jwks_uri, response_types, application_type, client_uri, logo_uri, policy_uri, \
      tos_uri, registered, registered_from, \
      frontchannel_logout_uri, frontchannel_logout_session_required, browser_access_tokens, \
-     initiate_login_uri, registration_token_hash, dpop_bound_access_tokens, security_profile";
+     initiate_login_uri, registration_token_hash, dpop_bound_access_tokens, security_profile, certificate_subject_kind, certificate_subject";
+
+/// A client's subject value, from its two columns.
+fn subject_of(row: &PgRow) -> Result<Option<CertificateSubject>, DomainError> {
+    let kind: Option<String> = row.try_get("certificate_subject_kind").map_err(get)?;
+    let value: Option<String> = row.try_get("certificate_subject").map_err(get)?;
+    match (kind, value) {
+        (None, None) => Ok(None),
+        (Some(kind), Some(value)) => SubjectKind::parse(&kind)
+            .and_then(|kind| CertificateSubject::parse(kind, &value))
+            .map(Some)
+            .map_err(|_| corrupted("subject value")),
+        _ => Err(corrupted("subject value")),
+    }
+}
 
 /// A client's default max age, as the column holds it.
 fn default_max_age_of(settings: &ClientSettings) -> Result<Option<i32>, DomainError> {
@@ -448,6 +462,7 @@ async fn load_client(
                     LinkerdIdentity::parse(&text).map_err(|_| corrupted("Linkerd identity"))
                 })
                 .transpose()?,
+            certificate_subject: subject_of(row)?,
             certificate_bound_access_tokens: row
                 .try_get("certificate_bound_access_tokens")
                 .map_err(get)?,
@@ -619,11 +634,12 @@ impl ClientStore for PgClientStore {
                   application_type, client_uri, logo_uri, policy_uri, tos_uri, registered,
                   registered_from, frontchannel_logout_uri, frontchannel_logout_session_required,
                   browser_access_tokens, initiate_login_uri, registration_token_hash,
-                  dpop_bound_access_tokens, security_profile, version)
+                  dpop_bound_access_tokens, security_profile,
+                  certificate_subject_kind, certificate_subject, version)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
                      $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
                      $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42,
-                     $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, 0)",
+                     $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, 0)",
         )
         .bind(tenant)
         .bind(state.id.as_uuid())
@@ -691,6 +707,18 @@ impl ClientStore for PgClientStore {
         .bind(token_hash_of(client))
         .bind(settings.dpop_bound_access_tokens)
         .bind(settings.security_profile.map(SecurityProfile::as_str))
+        .bind(
+            settings
+                .certificate_subject
+                .as_ref()
+                .map(|subject| subject.kind().as_str()),
+        )
+        .bind(
+            settings
+                .certificate_subject
+                .as_ref()
+                .map(CertificateSubject::value),
+        )
         .execute(&mut *connection)
         .await;
         match inserted {
@@ -737,6 +765,7 @@ impl ClientStore for PgClientStore {
                  browser_access_tokens = $44,
                  initiate_login_uri = $45, registration_token_hash = $46,
                  dpop_bound_access_tokens = $47, security_profile = $48,
+                 certificate_subject_kind = $49, certificate_subject = $50,
                  version = version + 1
              WHERE tenant_id = $1 AND id = $2 AND version = $17",
         )
@@ -797,6 +826,18 @@ impl ClientStore for PgClientStore {
         .bind(token_hash_of(client))
         .bind(settings.dpop_bound_access_tokens)
         .bind(settings.security_profile.map(SecurityProfile::as_str))
+        .bind(
+            settings
+                .certificate_subject
+                .as_ref()
+                .map(|subject| subject.kind().as_str()),
+        )
+        .bind(
+            settings
+                .certificate_subject
+                .as_ref()
+                .map(CertificateSubject::value),
+        )
         .execute(&mut *connection)
         .await
         .map_err(get)?;

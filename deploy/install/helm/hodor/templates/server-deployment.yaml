@@ -95,6 +95,10 @@ spec:
             - name: HODOR_CLIENT_IDENTITY_HEADER
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.mtlsPublicUrl }}
+            - name: HODOR_MTLS_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
             {{- include "hodor.authoritiesEnvironment" . | nindent 12 }}
             {{- with include "hodor.gatewayIdentities" . }}
             - name: HODOR_GATEWAY_IDENTITIES

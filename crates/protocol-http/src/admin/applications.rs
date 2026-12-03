@@ -20,11 +20,11 @@ use hodor_identity::api::{UserKind, UserStatus};
 use hodor_kernel::{DomainError, ErrorKind, TenantContext, UserId};
 use hodor_oauth::api::{
     Application, ApplicationId, ApplicationSettings, ApplicationType, AuthenticationMethod,
-    BrowserAccessTokens, Client, ClientId, ClientSecret, ClientSecretId, ClientSettings,
-    ClientType, CreateClient, CreateResourceServer, ExchangeRule, GrantType, IdTokenAlgorithm,
-    LinkerdIdentity, RequestObjectAlgorithm, ResourceServer, ResourceServerId,
+    BrowserAccessTokens, CertificateSubject, Client, ClientId, ClientSecret, ClientSecretId,
+    ClientSettings, ClientType, CreateClient, CreateResourceServer, ExchangeRule, GrantType,
+    IdTokenAlgorithm, LinkerdIdentity, RequestObjectAlgorithm, ResourceServer, ResourceServerId,
     ResourceServerSettings, ResponseType, RotateSecret, ScopeDefinition, SecurityProfile, SpiffeId,
-    Status, SubjectType, TokenPolicy, response_types_kept,
+    Status, SubjectKind, SubjectType, TokenPolicy, response_types_kept,
 };
 use serde::{Deserialize, Serialize};
 use time::Duration;
@@ -443,6 +443,14 @@ struct ClientBody {
     /// The Linkerd identity of a client using `linkerd_identity`, or of
     /// one using `tls_client_auth`, or `null`.
     linkerd_identity: Option<String>,
+    /// The subject value of a client using `tls_client_auth` that is not a
+    /// workload's, in the one member of RFC 8705 it names; the others are
+    /// `null`.
+    tls_client_auth_subject_dn: Option<String>,
+    tls_client_auth_san_dns: Option<String>,
+    tls_client_auth_san_uri: Option<String>,
+    tls_client_auth_san_ip: Option<String>,
+    tls_client_auth_san_email: Option<String>,
     /// Whether its access tokens are bound to its certificate (RFC 8705).
     tls_client_certificate_bound_access_tokens: bool,
     /// Whether every token request must come with a DPoP proof, binding
@@ -529,6 +537,11 @@ impl From<&Client> for ClientBody {
                 .linkerd_identity
                 .as_ref()
                 .map(|identity| identity.as_str().to_owned()),
+            tls_client_auth_subject_dn: subject_member(settings, SubjectKind::SubjectDn),
+            tls_client_auth_san_dns: subject_member(settings, SubjectKind::SanDns),
+            tls_client_auth_san_uri: subject_member(settings, SubjectKind::SanUri),
+            tls_client_auth_san_ip: subject_member(settings, SubjectKind::SanIp),
+            tls_client_auth_san_email: subject_member(settings, SubjectKind::SanEmail),
             tls_client_certificate_bound_access_tokens: settings.certificate_bound_access_tokens,
             dpop_bound_access_tokens: settings.dpop_bound_access_tokens,
             security_profile: settings.security_profile.map(SecurityProfile::as_str),
@@ -620,6 +633,11 @@ struct NewClientBody {
     exchange_rules: Option<Vec<ExchangeRuleBody>>,
     spiffe_id: Option<String>,
     linkerd_identity: Option<String>,
+    tls_client_auth_subject_dn: Option<String>,
+    tls_client_auth_san_dns: Option<String>,
+    tls_client_auth_san_uri: Option<String>,
+    tls_client_auth_san_ip: Option<String>,
+    tls_client_auth_san_email: Option<String>,
     tls_client_certificate_bound_access_tokens: Option<bool>,
     dpop_bound_access_tokens: Option<bool>,
     security_profile: Option<String>,
@@ -716,6 +734,20 @@ struct ClientChangesBody {
     /// identity: replaced.
     #[serde(default, deserialize_with = "present")]
     linkerd_identity: Option<Option<String>>,
+    /// The five members of RFC 8705 that name a subject value. Left out:
+    /// unchanged, unless the change gives another member, an identity, or
+    /// a method other than `tls_client_auth`; `null`: removed; a value:
+    /// replaced.
+    #[serde(default, deserialize_with = "present")]
+    tls_client_auth_subject_dn: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    tls_client_auth_san_dns: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    tls_client_auth_san_uri: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    tls_client_auth_san_ip: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    tls_client_auth_san_email: Option<Option<String>>,
     tls_client_certificate_bound_access_tokens: Option<bool>,
     dpop_bound_access_tokens: Option<bool>,
     /// Left out: unchanged; `null`: held to none; a name: replaced.
@@ -726,6 +758,49 @@ struct ClientChangesBody {
     /// its scopes are the same.
     #[serde(default, deserialize_with = "present")]
     browser_access_tokens: Option<Option<MarkBody>>,
+}
+
+/// The value of one subject member of a client, if it names that one.
+fn subject_member(settings: &ClientSettings, kind: SubjectKind) -> Option<String> {
+    settings
+        .certificate_subject
+        .as_ref()
+        .filter(|subject| subject.kind() == kind)
+        .map(|subject| subject.value().to_owned())
+}
+
+/// The subject value a change leaves a client with: the member it gives,
+/// or the one the client had unless the change removes it, gives the
+/// client a workload's identity, or moves it away from `tls_client_auth`.
+fn changed_subject(
+    changes: &ClientChangesBody,
+    now: &ClientSettings,
+    method: AuthenticationMethod,
+    identities: (bool, bool),
+) -> Result<Option<CertificateSubject>, Box<Response>> {
+    let members = [
+        &changes.tls_client_auth_subject_dn,
+        &changes.tls_client_auth_san_dns,
+        &changes.tls_client_auth_san_uri,
+        &changes.tls_client_auth_san_ip,
+        &changes.tls_client_auth_san_email,
+    ];
+    let given = members.map(|member| member.as_ref().and_then(Option::as_deref));
+    if let Some(subject) = CertificateSubject::from_members(given).map_err(failed)? {
+        return Ok(Some(subject));
+    }
+    let removed = now.certificate_subject.as_ref().is_some_and(|subject| {
+        SubjectKind::ALL
+            .iter()
+            .zip(members)
+            .any(|(kind, member)| *kind == subject.kind() && matches!(member, Some(None)))
+    });
+    let (spiffe, linkerd) = identities;
+    if removed || method != AuthenticationMethod::TlsClientAuth || spiffe || linkerd {
+        Ok(None)
+    } else {
+        Ok(now.certificate_subject.clone())
+    }
 }
 
 /// The identities a change leaves a client bound to. A field left out keeps
@@ -950,6 +1025,14 @@ async fn create_client(
                 settings.linkerd_identity =
                     Some(LinkerdIdentity::parse(linkerd_identity).map_err(failed)?);
             }
+            settings.certificate_subject = CertificateSubject::from_members([
+                new.tls_client_auth_subject_dn.as_deref(),
+                new.tls_client_auth_san_dns.as_deref(),
+                new.tls_client_auth_san_uri.as_deref(),
+                new.tls_client_auth_san_ip.as_deref(),
+                new.tls_client_auth_san_email.as_deref(),
+            ])
+            .map_err(failed)?;
             settings.certificate_bound_access_tokens = new
                 .tls_client_certificate_bound_access_tokens
                 .unwrap_or_default();
@@ -1041,7 +1124,32 @@ async fn change_client(
                 Some(method) => AuthenticationMethod::parse(method).map_err(failed)?,
                 None => now.authentication_method,
             };
-            let (spiffe_id, linkerd_identity) = changed_identities(&changes, &now, method)?;
+            let (mut spiffe_id, mut linkerd_identity) = changed_identities(&changes, &now, method)?;
+            // A subject value given replaces an identity the change does not
+            // give, as one identity replaces the other.
+            let subject_given = [
+                &changes.tls_client_auth_subject_dn,
+                &changes.tls_client_auth_san_dns,
+                &changes.tls_client_auth_san_uri,
+                &changes.tls_client_auth_san_ip,
+                &changes.tls_client_auth_san_email,
+            ]
+            .iter()
+            .any(|member| matches!(member, Some(Some(_))));
+            if subject_given {
+                if changes.spiffe_id.is_none() {
+                    spiffe_id = None;
+                }
+                if changes.linkerd_identity.is_none() {
+                    linkerd_identity = None;
+                }
+            }
+            let certificate_subject = changed_subject(
+                &changes,
+                &now,
+                method,
+                (spiffe_id.is_some(), linkerd_identity.is_some()),
+            )?;
             let grants = match changes.grant_types {
                 Some(given) => grant_types(&given)?,
                 None => now.grant_types.clone(),
@@ -1119,7 +1227,7 @@ async fn change_client(
                 // address, as it loses its keys.
                 jwks_uri: match changes.jwks_uri {
                     Some(given) => given,
-                    None if method == AuthenticationMethod::PrivateKeyJwt => now.jwks_uri,
+                    None if method.uses_keys() => now.jwks_uri,
                     None => None,
                 },
                 default_max_age: changes.default_max_age.unwrap_or(now.default_max_age),
@@ -1153,6 +1261,7 @@ async fn change_client(
                     .map_or(now.exchange_rules, exchange_rules),
                 spiffe_id,
                 linkerd_identity,
+                certificate_subject,
                 certificate_bound_access_tokens: changes
                     .tls_client_certificate_bound_access_tokens
                     .unwrap_or(now.certificate_bound_access_tokens),

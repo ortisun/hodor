@@ -53,7 +53,9 @@ pub fn check_jwks_uri(value: &str) -> Result<(), DomainError> {
 /// The refusal of an address on a client that does not use
 /// `private_key_jwt`.
 pub(crate) fn jwks_uri_not_allowed() -> DomainError {
-    jwks_uri_invalid("only a client using `private_key_jwt` has a key set address")
+    jwks_uri_invalid(
+        "only a client using `private_key_jwt` or `self_signed_tls_client_auth` has a key set address",
+    )
 }
 
 /// The keys of a set an address answered: a JSON object with a list

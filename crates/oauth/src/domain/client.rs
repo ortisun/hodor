@@ -3,6 +3,7 @@
 use crate::domain::application::{ApplicationId, Status, stored_data_invalid};
 use crate::domain::backchannel::check_backchannel_logout_uri;
 use crate::domain::browser_access::{BrowserAccessTokens, mark_invalid};
+use crate::domain::client_certificate::{CertificateSubject, subject_invalid};
 use crate::domain::consent::{
     DEFAULT_CONSENT_LIFETIME, LONGEST_CONSENT_LIFETIME, SHORTEST_CONSENT_LIFETIME,
 };
@@ -380,6 +381,9 @@ pub enum AuthenticationMethod {
     /// The certificate it presented to the proxy in front of Hodor, as the
     /// proxy forwards it (RFC 8705, section 2.1).
     TlsClientAuth,
+    /// A certificate of one of its own keys, as the proxy in front of
+    /// Hodor forwards it (RFC 8705, section 2.2).
+    SelfSignedTlsClientAuth,
     /// Its X509-SVID, as the proxy in front of Hodor forwards it
     /// (draft-ietf-oauth-spiffe-client-auth-03, section 3.3).
     SpiffeX509,
@@ -400,6 +404,7 @@ impl AuthenticationMethod {
             Self::PrivateKeyJwt => "private_key_jwt",
             Self::SpiffeJwt => "spiffe_jwt",
             Self::TlsClientAuth => "tls_client_auth",
+            Self::SelfSignedTlsClientAuth => "self_signed_tls_client_auth",
             Self::SpiffeX509 => "spiffe_x509",
             Self::LinkerdIdentity => "linkerd_identity",
             Self::None => "none",
@@ -419,6 +424,7 @@ impl AuthenticationMethod {
             "private_key_jwt" => Ok(Self::PrivateKeyJwt),
             "spiffe_jwt" => Ok(Self::SpiffeJwt),
             "tls_client_auth" => Ok(Self::TlsClientAuth),
+            "self_signed_tls_client_auth" => Ok(Self::SelfSignedTlsClientAuth),
             "spiffe_x509" => Ok(Self::SpiffeX509),
             "linkerd_identity" => Ok(Self::LinkerdIdentity),
             "none" => Ok(Self::None),
@@ -446,16 +452,32 @@ impl AuthenticationMethod {
     pub const fn uses_forwarded_identity(self) -> bool {
         matches!(
             self,
-            Self::TlsClientAuth | Self::SpiffeX509 | Self::LinkerdIdentity
+            Self::TlsClientAuth
+                | Self::SelfSignedTlsClientAuth
+                | Self::SpiffeX509
+                | Self::LinkerdIdentity
         )
     }
 
-    /// Whether the method binds the client to a workload's identity, a
+    /// Whether the method may bind the client to a workload's identity, a
     /// SPIFFE identifier or a Linkerd identity, so that it acts as a
-    /// service account.
+    /// service account. `tls_client_auth` may instead name a subject
+    /// value.
     #[must_use]
     pub const fn uses_workload_identity(self) -> bool {
-        self.uses_spiffe_id() || self.uses_forwarded_identity()
+        self.uses_spiffe_id()
+            || matches!(
+                self,
+                Self::TlsClientAuth | Self::SpiffeX509 | Self::LinkerdIdentity
+            )
+    }
+
+    /// Whether the method proves who the client is with one of its own
+    /// keys, those Hodor keeps or those at its key set address: an
+    /// assertion it signed, or a certificate of the key.
+    #[must_use]
+    pub const fn uses_keys(self) -> bool {
+        matches!(self, Self::PrivateKeyJwt | Self::SelfSignedTlsClientAuth)
     }
 }
 
@@ -475,8 +497,19 @@ fn check_identities(
     method: AuthenticationMethod,
     spiffe: bool,
     linkerd: bool,
+    subject: bool,
     principal: bool,
 ) -> Result<(), DomainError> {
+    if subject && method != AuthenticationMethod::TlsClientAuth {
+        return Err(subject_invalid(
+            "only a client using `tls_client_auth` names a subject value",
+        ));
+    }
+    if subject && (spiffe || linkerd) {
+        return Err(subject_invalid(
+            "a client with a subject value is bound to no workload's identity",
+        ));
+    }
     const NO_SPIFFE_ID: &str = "only a client using `spiffe_jwt`, `spiffe_x509` or `tls_client_auth` has a SPIFFE \
          identifier";
     const NO_LINKERD_IDENTITY: &str =
@@ -495,13 +528,20 @@ fn check_identities(
             "a client using `linkerd_identity` has a Linkerd identity",
         )),
         AuthenticationMethod::LinkerdIdentity if spiffe => Err(spiffe_id_required(NO_SPIFFE_ID)),
-        AuthenticationMethod::TlsClientAuth if spiffe == linkerd => Err(spiffe_id_required(
+        AuthenticationMethod::TlsClientAuth if spiffe && linkerd => Err(spiffe_id_required(
             "a client using `tls_client_auth` has a SPIFFE identifier or a Linkerd identity, \
              not both",
         )),
+        AuthenticationMethod::TlsClientAuth if !spiffe && !linkerd && !subject => {
+            Err(spiffe_id_required(
+                "a client using `tls_client_auth` has a SPIFFE identifier, a Linkerd identity \
+                 or a subject value",
+            ))
+        }
         AuthenticationMethod::ClientSecretBasic
         | AuthenticationMethod::ClientSecretPost
         | AuthenticationMethod::PrivateKeyJwt
+        | AuthenticationMethod::SelfSignedTlsClientAuth
         | AuthenticationMethod::None
             if spiffe =>
         {
@@ -510,6 +550,7 @@ fn check_identities(
         AuthenticationMethod::ClientSecretBasic
         | AuthenticationMethod::ClientSecretPost
         | AuthenticationMethod::PrivateKeyJwt
+        | AuthenticationMethod::SelfSignedTlsClientAuth
         | AuthenticationMethod::None
             if linkerd =>
         {
@@ -540,7 +581,8 @@ fn method_invalid() -> DomainError {
         "oauth.client_authentication_method_invalid",
         "a confidential client proves who it is with `client_secret_basic`, \
          `client_secret_post`, `private_key_jwt`, `spiffe_jwt`, `tls_client_auth`, \
-         `spiffe_x509` or `linkerd_identity`; a public client with `none`",
+         `self_signed_tls_client_auth`, `spiffe_x509` or `linkerd_identity`; a public client \
+         with `none`",
     )
 }
 
@@ -771,6 +813,11 @@ pub struct ClientSettings {
     /// forwards, must name, for a client using `linkerd_identity`, or
     /// `tls_client_auth` without a SPIFFE identifier.
     pub linkerd_identity: Option<LinkerdIdentity>,
+    /// The one subject value its certificate must hold, for a client using
+    /// `tls_client_auth` that is not a workload's: it then proves who it is
+    /// with a certificate of one of the tenant's authorities for client
+    /// certificates.
+    pub certificate_subject: Option<CertificateSubject>,
     /// Whether its access tokens, and a public client's refresh tokens, are
     /// bound to the certificate its requests come with: its
     /// `tls_client_certificate_bound_access_tokens` of RFC 8705.
@@ -1037,6 +1084,7 @@ impl ClientSettings {
             exchange_rules: Vec::new(),
             spiffe_id: None,
             linkerd_identity: None,
+            certificate_subject: None,
             certificate_bound_access_tokens: false,
             dpop_bound_access_tokens: false,
             security_profile: None,
@@ -1309,7 +1357,7 @@ impl ClientSettings {
             }
         }
         if let Some(uri) = &self.jwks_uri {
-            if self.authentication_method != AuthenticationMethod::PrivateKeyJwt {
+            if !self.authentication_method.uses_keys() {
                 return Err(jwks_uri_not_allowed());
             }
             check_jwks_uri(uri)?;
@@ -1318,6 +1366,7 @@ impl ClientSettings {
             self.authentication_method,
             self.spiffe_id.is_some(),
             self.linkerd_identity.is_some(),
+            self.certificate_subject.is_some(),
             self.principal.is_some(),
         )?;
         if self.certificate_bound_access_tokens
@@ -1369,6 +1418,7 @@ impl ClientSettings {
             exchange_rules,
             spiffe_id: self.spiffe_id,
             linkerd_identity: self.linkerd_identity,
+            certificate_subject: self.certificate_subject,
             certificate_bound_access_tokens: self.certificate_bound_access_tokens,
             dpop_bound_access_tokens: self.dpop_bound_access_tokens,
             security_profile: self.security_profile,
@@ -1867,7 +1917,7 @@ impl Client {
                 }
             }));
         }
-        if method != AuthenticationMethod::PrivateKeyJwt {
+        if !method.uses_keys() {
             events.extend(
                 self.state
                     .keys
@@ -1998,10 +2048,10 @@ impl Client {
     /// a key set address, `oauth.client_key_taken` if it has a key
     /// with the same `kid`, and `oauth.client_too_many_keys` if it has 5.
     pub fn add_key(&mut self, key: ClientKey, now: Timestamp) -> Result<OauthEvent, DomainError> {
-        if self.state.settings.authentication_method != AuthenticationMethod::PrivateKeyJwt {
+        if !self.state.settings.authentication_method.uses_keys() {
             return Err(DomainError::invalid(
                 "oauth.client_key_not_allowed",
-                "only a client using `private_key_jwt` has keys",
+                "only a client using `private_key_jwt` or `self_signed_tls_client_auth` has keys",
             ));
         }
         if self.state.settings.jwks_uri.is_some() {

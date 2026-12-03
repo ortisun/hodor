@@ -471,6 +471,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
                 .replace("{entry_id}", &globex.ana.to_string())
                 .replace("{trust_domain_id}", &globex.ana.to_string())
                 .replace("{intermediate_id}", &globex.ana.to_string())
+                .replace("{authority_id}", &globex.ana.to_string())
                 .replace("{token_id}", &globex.ana.to_string())
                 .replace("{issuer_id}", &globex.ana.to_string());
             let method: Method = method.to_uppercase().parse().expect("method");
@@ -491,7 +492,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 170, "every documented operation was tried");
+    assert_eq!(tried, 174, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -5312,6 +5313,210 @@ async fn a_certificate_of_one_tenants_trust_domain_is_refused_by_another_under_t
             StatusCode::UNAUTHORIZED
         );
     }
+}
+
+/// The tenant's signing keys, an application `Shop` and a resource server
+/// with the scope `read`; the application's identifier.
+async fn shop(world: &World, tenant: &Tenant) -> String {
+    let token = &tenant.administrator_token;
+    let (status, _) = world
+        .admin(tenant, token, Method::POST, "/keys/sig:rotate", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, application) = world
+        .admin(
+            tenant,
+            token,
+            Method::POST,
+            "/applications",
+            Some(serde_json::json!({ "name": "Shop", "first_party": true })),
+        )
+        .await;
+    let (status, _) = world
+        .admin(
+            tenant,
+            token,
+            Method::POST,
+            "/resource-servers",
+            Some(serde_json::json!({
+                "application_id": application["id"],
+                "audience": "https://api.shop.example",
+                "name": "Shop interface",
+                "scopes": [{ "name": "read", "description": "Reads orders" }]
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    application["id"].as_str().expect("id").to_owned()
+}
+
+/// A client of the client credentials grant of `application`, allowed
+/// `read`, with `fields` besides.
+async fn client_with(
+    world: &World,
+    tenant: &Tenant,
+    application: &str,
+    fields: serde_json::Value,
+) -> String {
+    let mut body = serde_json::json!({
+        "name": "Billing server",
+        "type": "confidential",
+        "grant_types": ["client_credentials"],
+        "allowed_scopes": ["read"],
+    });
+    for (field, value) in fields.as_object().expect("an object") {
+        body[field] = value.clone();
+    }
+    let (status, client) = world
+        .admin(
+            tenant,
+            &tenant.administrator_token,
+            Method::POST,
+            &format!("/applications/{application}/clients"),
+            Some(body),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{client}");
+    client["id"].as_str().expect("id").to_owned()
+}
+
+#[tokio::test]
+async fn one_tenants_authorities_for_client_certificates_and_clients_keys_authenticate_nothing_in_another()
+ {
+    use hodor_adapters_crypto::testing::certificates::{Leaf, TestAuthority, self_signed};
+    let world = world_with(&[
+        ("HODOR_SECRET_KEYS", ROOT_KEY),
+        ("HODOR_TRUSTED_PROXIES", "127.0.0.1"),
+        ("HODOR_FORWARDED_HEADER", "none"),
+        ("HODOR_CLIENT_IDENTITY_HEADER", "client-cert"),
+    ])
+    .await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let (acme_shop, globex_shop) = (shop(&world, acme).await, shop(&world, globex).await);
+    let company = TestAuthority::root("Example Corp");
+    let other = TestAuthority::root("Example Corp");
+    let (status, added) = world
+        .admin(
+            acme,
+            &acme.administrator_token,
+            Method::POST,
+            "/client-certificate-authorities",
+            Some(serde_json::json!({ "name": "Example Corp", "certificate": company.pem() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{added}");
+    let acme_authority = added["id"].as_str().expect("id").to_owned();
+    // Both tenants have a client of the same subject value; only Acme
+    // trusts the company's authority.
+    let subject = serde_json::json!({
+        "authentication_method": "tls_client_auth",
+        "tls_client_auth_san_dns": "billing.example.com",
+    });
+    let acme_client = client_with(&world, acme, &acme_shop, subject.clone()).await;
+    let globex_client = client_with(&world, globex, &globex_shop, subject).await;
+    let certificate = company.issue(&Leaf::dns("billing.example.com"));
+    assert_eq!(
+        token_with_certificate(&world, acme, &acme_client, &certificate).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        token_with_certificate(&world, globex, &globex_client, &certificate).await,
+        StatusCode::UNAUTHORIZED,
+        "Globex trusts no authority"
+    );
+    // Globex trusts an authority of its own, of the same name: the
+    // company's certificate is still nothing there, and Globex's certificate
+    // nothing at Acme.
+    let (status, _) = world
+        .admin(
+            globex,
+            &globex.administrator_token,
+            Method::POST,
+            "/client-certificate-authorities",
+            Some(serde_json::json!({ "name": "Example Corp", "certificate": other.pem() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let globex_certificate = other.issue(&Leaf::dns("billing.example.com"));
+    assert_eq!(
+        token_with_certificate(&world, globex, &globex_client, &globex_certificate).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        token_with_certificate(&world, globex, &globex_client, &certificate).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        token_with_certificate(&world, acme, &acme_client, &globex_certificate).await,
+        StatusCode::UNAUTHORIZED
+    );
+    // Acme's client is unknown at Globex.
+    assert_eq!(
+        token_with_certificate(&world, globex, &acme_client, &certificate).await,
+        StatusCode::UNAUTHORIZED
+    );
+    // Acme's authority, read and removed by Globex's administrator, is not
+    // found, and still authenticates where it belongs.
+    for method in [Method::GET, Method::DELETE] {
+        let (status, answer) = world
+            .admin(
+                globex,
+                &globex.administrator_token,
+                method,
+                &format!("/client-certificate-authorities/{acme_authority}"),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+        assert_eq!(
+            answer["code"],
+            "oauth.client_certificate_authority_not_found"
+        );
+    }
+    assert_eq!(
+        token_with_certificate(&world, acme, &acme_client, &certificate).await,
+        StatusCode::OK
+    );
+
+    // A certificate of one tenant's client's key, presented for the other
+    // tenant's client of the same method and its own key.
+    let mut clients = Vec::new();
+    for (tenant, application) in [(acme, &acme_shop), (globex, &globex_shop)] {
+        let (own, jwk) = self_signed(&Leaf::dns("billing.example.com"), "billing");
+        let client = client_with(
+            &world,
+            tenant,
+            application,
+            serde_json::json!({ "authentication_method": "self_signed_tls_client_auth" }),
+        )
+        .await;
+        let (status, answer) = world
+            .admin(
+                tenant,
+                &tenant.administrator_token,
+                Method::POST,
+                &format!("/clients/{client}/keys"),
+                Some(serde_json::json!({ "jwk": jwk })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+        clients.push((tenant, client, own));
+    }
+    let (acme_own, globex_own) = (&clients[0], &clients[1]);
+    for (tenant, client, own) in [acme_own, globex_own] {
+        assert_eq!(
+            token_with_certificate(&world, tenant, client, own).await,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(
+        token_with_certificate(&world, globex, &globex_own.1, &acme_own.2).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        token_with_certificate(&world, acme, &acme_own.1, &globex_own.2).await,
+        StatusCode::UNAUTHORIZED
+    );
 }
 
 /// A first-party client of `tenant` that signs its request objects with a

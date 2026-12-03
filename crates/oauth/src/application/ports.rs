@@ -919,6 +919,99 @@ pub trait CertificateCheck: Send + Sync {
         withdrawn: &[String],
         now: Timestamp,
     ) -> bool;
+
+    /// The subject and the subject alternative names of `certificate`, in
+    /// DER, that a client's subject value is matched against; `None` when
+    /// it does not read as a certificate.
+    fn details(
+        &self,
+        certificate: &[u8],
+    ) -> Option<crate::domain::client_certificate::CertificateDetails>;
+
+    /// Whether `certificate`, in DER, has a path to one of `authorities`,
+    /// each an authority's certificate in DER, at `now`, through any of
+    /// `chain`, for a TLS client. Anything that does not read is `false`.
+    fn issued_by(
+        &self,
+        certificate: &[u8],
+        chain: &[Vec<u8>],
+        authorities: &[Vec<u8>],
+        now: Timestamp,
+    ) -> bool;
+
+    /// Whether `certificate`, in DER, is within its validity at `now` and
+    /// holds the public key of `jwk`, a JSON Web Key: the same curve and
+    /// point, or the same modulus and exponent.
+    fn holds_key(&self, certificate: &[u8], jwk: &str, now: Timestamp) -> bool;
+
+    /// Reads `certificate`, in DER, as an authority an administrator
+    /// gives: exactly one certificate, with the basic constraint of an
+    /// authority, usable as the anchor of a path.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_certificate_authority_invalid`, with the
+    /// reason.
+    fn authority(
+        &self,
+        certificate: &[u8],
+    ) -> Result<crate::domain::client_certificate::AuthorityCertificate, DomainError>;
+}
+
+/// Stores a tenant's authorities for client certificates.
+#[async_trait::async_trait]
+pub trait ClientCertificateAuthorityStore: Send + Sync {
+    /// Holds the tenant's authorities against another addition until the
+    /// unit of work ends, so that two at once cannot pass the bound.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn lock(&self, uow: &mut dyn UnitOfWork) -> Result<(), DomainError>;
+
+    /// Stores a new authority.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_certificate_authority_taken` for a
+    /// certificate the tenant has, or an error if storage fails.
+    async fn insert(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        authority: &crate::domain::client_certificate::ClientCertificateAuthority,
+    ) -> Result<(), DomainError>;
+
+    /// The tenant's authorities, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn list(
+        &self,
+        uow: &mut dyn UnitOfWork,
+    ) -> Result<Vec<crate::domain::client_certificate::ClientCertificateAuthority>, DomainError>;
+
+    /// One authority of the tenant.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn get(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: crate::domain::client_certificate::ClientCertificateAuthorityId,
+    ) -> Result<Option<crate::domain::client_certificate::ClientCertificateAuthority>, DomainError>;
+
+    /// Removes one authority of the tenant; whether there was one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn delete(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: crate::domain::client_certificate::ClientCertificateAuthorityId,
+    ) -> Result<bool, DomainError>;
 }
 
 /// Stores the client registration settings of a tenant: none, or one.

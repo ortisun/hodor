@@ -17,6 +17,7 @@ use time::Duration;
 mod authorization;
 mod backchannel;
 mod claim_mapper;
+mod client_certificate_authority;
 mod consent;
 mod dpop;
 mod frontchannel;
@@ -38,6 +39,7 @@ pub use backchannel::{
 pub use claim_mapper::{
     ClaimMapperStorePorts, ClaimSourcesOf, InMemoryClaimMappers, run_claim_mapper_contract,
 };
+pub use client_certificate_authority::InMemoryClientCertificateAuthorities;
 pub use consent::{ConsentStorePorts, InMemoryConsents, consent_service, run_consent_contract};
 pub use dpop::{DpopProofStorePorts, InMemoryDpopProofs, TestDpopKey, run_dpop_proof_contract};
 pub use frontchannel::{
