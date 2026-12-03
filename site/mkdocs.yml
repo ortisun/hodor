@@ -20,6 +20,7 @@ site_dir: build
 # Contracts for coding agents, not pages for readers.
 exclude_docs: |
   EGM.md
+  /diagrams/
 
 hooks:
   - hooks.py
@@ -95,6 +96,8 @@ markdown_extensions:
   - attr_list
   - def_list
   - footnotes
+  # GitHub's alerts, > [!NOTE] and the like, drawn as the theme's callouts: one text for both places.
+  - github-callouts
   - md_in_html
   - tables
   - toc:

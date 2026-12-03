@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- single-page-application: the Lucide glyph "monitor-smartphone" (ISC licence) on a tile of the category "application". Written by make_icons.py. -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#c7511f"/>
+      <stop offset="1" stop-color="#f58536"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="8" fill="url(#g)"/>
+  <g transform="translate(14 14) scale(1.5)" fill="none" stroke="#ffffff" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 14v4" />
+    <path d="M18 5a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h7" />
+    <path d="M7 18h4" />
+    <rect x="15" y="9" width="7" height="12" rx="2" />
+  </g>
+</svg>
