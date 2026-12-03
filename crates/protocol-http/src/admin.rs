@@ -46,8 +46,8 @@ use hodor_oauth::api::{ApplicationService, ClientId, ConsentActor, ConsentServic
 use hodor_session::api::{Session, SessionId, SessionService};
 use hodor_tenant::api::{
     AssuranceLevel, AssuranceLevels, AssuranceRequirement, BackchannelAuthenticationPolicy,
-    Deprovisioning, DpopPolicy, EmailSignInPolicy, PushedRequestPolicy, SessionManagementPolicy,
-    TenantService,
+    BreachedUnreachable, Deprovisioning, DpopPolicy, EmailSignInPolicy, PasswordPolicy,
+    PushedRequestPolicy, SessionManagementPolicy, TenantService,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -388,6 +388,8 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     ),
     ("GET", "/scim-deprovisioning", Permission::UsersRead),
     ("PUT", "/scim-deprovisioning", Permission::UsersWrite),
+    ("GET", "/breached-passwords", Permission::UsersRead),
+    ("PUT", "/breached-passwords", Permission::UsersWrite),
     ("GET", "/email-sign-in", Permission::UsersRead),
     ("PUT", "/email-sign-in", Permission::UsersWrite),
     (
@@ -935,6 +937,10 @@ fn shared_routes() -> Router<Shared> {
             get(read_scim_deprovisioning).put(set_scim_deprovisioning),
         )
         .route(
+            "/breached-passwords",
+            get(read_breached_passwords).put(set_breached_passwords),
+        )
+        .route(
             "/email-sign-in",
             get(read_email_sign_in).put(set_email_sign_in),
         )
@@ -1097,6 +1103,70 @@ async fn set_scim_deprovisioning(
             Ok(Json(ScimDeprovisioningBody {
                 deprovisioning: changed.snapshot().settings.provisioning.deprovisioning,
             })
+            .into_response())
+        }
+        .await,
+    )
+}
+
+/// The tenant's policy on breached passwords, as the interface writes it:
+/// both fields, always (Decision 0107).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BreachedPasswordsBody {
+    reject: bool,
+    when_unreachable: BreachedUnreachable,
+}
+
+impl From<&PasswordPolicy> for BreachedPasswordsBody {
+    fn from(policy: &PasswordPolicy) -> Self {
+        Self {
+            reject: policy.reject_breached,
+            when_unreachable: policy.breached_unreachable,
+        }
+    }
+}
+
+async fn read_breached_passwords(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        async {
+            authorize(&state, &tenant, &headers, "GET", "/breached-passwords").await?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            Ok(Json(BreachedPasswordsBody::from(
+                &found.snapshot().settings.password,
+            ))
+            .into_response())
+        }
+        .await,
+    )
+}
+
+async fn set_breached_passwords(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(&state, &tenant, &headers, "PUT", "/breached-passwords").await?;
+            let asked: BreachedPasswordsBody = body(&bytes)?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            let mut settings = found.snapshot().settings.clone();
+            settings.password.reject_breached = asked.reject;
+            settings.password.breached_unreachable = asked.when_unreachable;
+            let changed = state
+                .tenants
+                .change_settings(&tenant, settings, caller)
+                .await
+                .map_err(failed)?;
+            Ok(Json(BreachedPasswordsBody::from(
+                &changed.snapshot().settings.password,
+            ))
             .into_response())
         }
         .await,

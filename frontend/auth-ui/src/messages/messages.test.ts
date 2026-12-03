@@ -69,4 +69,14 @@ group("fieldProblem", () => {
     expect(fieldProblem(new Failure("identity.display_name_invalid", 422), en)?.field).toBe("displayName");
     expect(fieldProblem(new Failure("authentication.too_many_attempts", 429), en)).toBeNull();
   });
+
+  it("puts a breached password next to its field, and an unchecked one in the page", () => {
+    expect(fieldProblem(new Failure("credential.password_breached", 422), en)).toEqual({
+      field: "password",
+      message: en.passwordBreached,
+    });
+    const unchecked = new Failure("credential.breach_check_unavailable", 503);
+    expect(fieldProblem(unchecked, en)).toBeNull();
+    expect(describe(unchecked, ptBR)).toBe(ptBR.passwordNotChecked);
+  });
 });

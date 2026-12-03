@@ -197,6 +197,8 @@ async fn world_with_flow(
             min_length: 12,
             max_length: 128,
             history_depth: 5,
+            reject_breached: false,
+            refuse_when_unreachable: false,
         },
         own_names: &[],
     };

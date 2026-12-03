@@ -16,7 +16,9 @@ pub mod testing;
 pub mod api {
     pub use crate::application::access_tokens::{AccessTokenService, AccessTokenStore};
     pub use crate::application::api_keys::{ApiKeyService, ApiKeyStore};
-    pub use crate::application::ports::{PasswordHasher, PasswordStore, PasswordVerification};
+    pub use crate::application::ports::{
+        BreachedPasswords, PasswordHasher, PasswordStore, PasswordVerification,
+    };
     pub use crate::application::recovery_codes::{
         RecoveryCodeCheck, RecoveryCodeService, RecoveryCodeStore,
     };
@@ -39,7 +41,7 @@ pub mod api {
     pub use crate::domain::event::PasswordEvent;
     pub use crate::domain::password::{
         HistoricHash, MAX_PASSWORD_BYTES, PasswordHash, PasswordRecord, PasswordRules,
-        check_acceptable,
+        breach_check_unavailable, check_acceptable, password_breached,
     };
     pub use crate::domain::recovery_code::{
         CODE_CHARACTERS as RECOVERY_CODE_CHARACTERS, CODES_PER_SET as RECOVERY_CODES_PER_SET,

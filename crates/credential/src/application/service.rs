@@ -5,10 +5,11 @@
 //! transaction, hashes, and then writes in a second transaction guarded by
 //! the record's version.
 
-use crate::application::ports::{PasswordHasher, PasswordStore};
+use crate::application::ports::{BreachedPasswords, PasswordHasher, PasswordStore};
 use crate::domain::event::PasswordEvent;
 use crate::domain::password::{
-    MAX_PASSWORD_BYTES, PasswordRecord, PasswordRules, check_acceptable,
+    MAX_PASSWORD_BYTES, PasswordRecord, PasswordRules, breach_check_unavailable, check_acceptable,
+    password_breached,
 };
 use hodor_kernel::{
     Caller, Clock, DomainError, ErrorKind, EventEnvelope, EventMetadata, Secret, TenantContext,
@@ -47,6 +48,7 @@ pub struct CredentialService {
     passwords: Arc<dyn PasswordStore>,
     hasher: Arc<dyn PasswordHasher>,
     clock: Arc<dyn Clock>,
+    breached: Option<Arc<dyn BreachedPasswords>>,
 }
 
 impl std::fmt::Debug for CredentialService {
@@ -77,7 +79,17 @@ impl CredentialService {
             passwords,
             hasher,
             clock,
+            breached: None,
         }
+    }
+
+    /// Looks every new password up in `list` when the tenant's rules
+    /// refuse breached passwords. Without a list, nothing is looked up;
+    /// the server always gives one.
+    #[must_use]
+    pub fn with_breached_passwords(mut self, list: Arc<dyn BreachedPasswords>) -> Self {
+        self.breached = Some(list);
+        self
     }
 
     /// Gives a user a password without asking for the current one: at
@@ -85,8 +97,10 @@ impl CredentialService {
     ///
     /// # Errors
     ///
-    /// Returns `Invalid` if the password breaks a rule or repeats a recent
-    /// one, and `Unavailable` if hashing is overloaded.
+    /// Returns `Invalid` if the password breaks a rule, is in the list of
+    /// breached passwords or repeats a recent one, and `Unavailable` if
+    /// hashing is overloaded or the list cannot be read and the tenant
+    /// refuses then.
     pub async fn set_password(
         &self,
         tenant: &TenantContext,
@@ -118,16 +132,46 @@ impl CredentialService {
     ///
     /// # Errors
     ///
-    /// Returns `Invalid` if the password breaks a rule or repeats a recent
-    /// one, and `Unavailable` if hashing is overloaded.
+    /// Returns `Invalid` if the password breaks a rule, is in the list of
+    /// breached passwords or repeats a recent one, and `Unavailable` if
+    /// hashing is overloaded or the list cannot be read and the tenant
+    /// refuses then.
     pub async fn check_new_password(
         &self,
         tenant: &TenantContext,
         user_id: UserId,
         new: NewPassword<'_>,
+        caller: Caller,
     ) -> Result<(), DomainError> {
         let existing = self.read(tenant, user_id).await?;
-        self.check_new(existing.as_ref(), &new).await
+        self.check_new(
+            tenant,
+            Some(user_id),
+            existing.as_ref(),
+            &new,
+            false,
+            caller,
+        )
+        .await
+    }
+
+    /// Says whether a password would be accepted for a person not created
+    /// yet, at registration or on accepting an invitation: every rule but
+    /// the history, which such a person has none of. Stores nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` if the password breaks a rule or is in the list
+    /// of breached passwords, and `Unavailable` if the list cannot be read
+    /// and the tenant refuses then.
+    pub async fn check_password(
+        &self,
+        tenant: &TenantContext,
+        new: NewPassword<'_>,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        self.check_new(tenant, None, None, &new, false, caller)
+            .await
     }
 
     /// Replaces a user's own password after checking the current one.
@@ -136,8 +180,9 @@ impl CredentialService {
     ///
     /// Returns `Unauthenticated` with code `credential.current_password_wrong`
     /// if the current password does not verify or the user has none,
-    /// `Invalid` if the new one breaks a rule or repeats a recent one, and
-    /// `Unavailable` if hashing is overloaded.
+    /// `Invalid` if the new one breaks a rule, is in the list of breached
+    /// passwords or repeats a recent one, and `Unavailable` if hashing is
+    /// overloaded or the list cannot be read and the tenant refuses then.
     pub async fn change_password(
         &self,
         tenant: &TenantContext,
@@ -261,14 +306,23 @@ impl CredentialService {
         self.passwords.get(uow.as_mut(), user_id).await
     }
 
-    /// Checks a new password against every rule, including the user's
-    /// previous passwords.
+    /// Checks a new password against every rule: its length and the
+    /// user's names, the list of breached passwords, then the user's
+    /// previous passwords. `stores` says whether the password is stored
+    /// next, which decides whether an unreachable list that let it through
+    /// is recorded now or by the step that stores it.
     async fn check_new(
         &self,
+        tenant: &TenantContext,
+        user_id: Option<UserId>,
         existing: Option<&PasswordRecord>,
         new: &NewPassword<'_>,
+        stores: bool,
+        caller: Caller,
     ) -> Result<(), DomainError> {
         check_acceptable(new.password, &new.rules, new.own_names)?;
+        self.check_breached(tenant, user_id, new, stores, caller)
+            .await?;
         if let Some(record) = existing {
             for barred in record.hashes_barred_from_reuse(new.rules.history_depth) {
                 if self.hasher.verify(new.password, barred).await?.matches {
@@ -280,6 +334,46 @@ impl CredentialService {
             }
         }
         Ok(())
+    }
+
+    /// Looks a new password up in the list of breached passwords, when
+    /// there is a list and the tenant's rules refuse breached passwords.
+    /// When the list cannot be read, the tenant's rules decide, and the
+    /// event says so: at once for a refusal, and only when `stores` for a
+    /// password let through, so that a password is recorded once.
+    async fn check_breached(
+        &self,
+        tenant: &TenantContext,
+        user_id: Option<UserId>,
+        new: &NewPassword<'_>,
+        stores: bool,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        let Some(list) = self.breached.as_ref().filter(|_| new.rules.reject_breached) else {
+            return Ok(());
+        };
+        match list.contains(new.password).await {
+            Ok(false) => Ok(()),
+            Ok(true) => Err(password_breached()),
+            Err(error) if error.kind() == ErrorKind::Unavailable => {
+                let refused = new.rules.refuse_when_unreachable;
+                if refused || stores {
+                    let mut uow = self.units_of_work.begin(tenant).await?;
+                    self.record_event(
+                        uow.as_mut(),
+                        caller,
+                        &PasswordEvent::BreachCheckUnavailable { user_id, refused },
+                    )?;
+                    uow.commit().await?;
+                }
+                if refused {
+                    Err(breach_check_unavailable())
+                } else {
+                    Ok(())
+                }
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Checks a new password against every rule, hashes it and stores it.
@@ -294,7 +388,8 @@ impl CredentialService {
         caller: Caller,
         event: PasswordEvent,
     ) -> Result<(), DomainError> {
-        self.check_new(existing.as_ref(), new).await?;
+        self.check_new(tenant, Some(user_id), existing.as_ref(), new, true, caller)
+            .await?;
         let hash = self.hasher.hash(new.password).await?;
         let now = self.clock.now();
         match existing {

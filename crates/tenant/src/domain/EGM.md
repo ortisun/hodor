@@ -79,7 +79,7 @@ The vocabulary of limits on requests (Decision 0105).
 - `ProvisioningPolicy { deprovisioning: Deprovisioning }`, where
   `Deprovisioning` is `Deactivate` (the default) or `Delete`, stored as
   `deactivate` and `delete`: what SCIM deprovisioning does.
-- `PasswordPolicy { min_length, max_length, history_depth, reject_breached }`.
+- `PasswordPolicy { min_length, max_length, history_depth, reject_breached, breached_unreachable }`; `BreachedUnreachable` is `Allow` (the default, also for settings stored before it) or `Refuse`, written `allow` and `refuse`.
 - `SessionPolicy { idle_timeout_seconds, absolute_timeout_seconds }` with
   `idle_timeout()` and `absolute_timeout()` as `time::Duration`.
 - `LockoutPolicy { max_failures, window_seconds, first_lockout_seconds, longest_lockout_seconds }`.

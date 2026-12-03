@@ -2,16 +2,22 @@
 //! hasher.
 
 use hodor_credential::api::{CredentialService, NewPassword, PasswordCheck, PasswordRules};
-use hodor_credential::testing::{FakeHasher, InMemoryPasswords, Ports, run_contract};
+use hodor_credential::testing::{
+    FakeBreachedPasswords, FakeHasher, InMemoryPasswords, Ports, run_contract,
+};
 use hodor_kernel::clock::testing::FixedClock;
 use hodor_kernel::uow::testing::InMemoryUnitOfWorkFactory;
-use hodor_kernel::{Caller, ErrorKind, Secret, TenantContext, TenantId, Timestamp, UserId};
+use hodor_kernel::{
+    Caller, DomainError, ErrorKind, Secret, TenantContext, TenantId, Timestamp, UserId,
+};
 use std::sync::Arc;
 
 const RULES: PasswordRules = PasswordRules {
     min_length: 12,
     max_length: 128,
     history_depth: 2,
+    reject_breached: false,
+    refuse_when_unreachable: false,
 };
 
 struct World {
@@ -242,7 +248,7 @@ async fn a_password_can_be_checked_by_every_rule_without_being_stored() {
             };
             world
                 .service
-                .check_new_password(&world.tenant, world.user, new)
+                .check_new_password(&world.tenant, world.user, new, Caller::system())
                 .await
         }
     };
@@ -430,4 +436,202 @@ async fn passwords_of_different_tenants_are_independent() {
         .await
         .expect("verify");
     assert_eq!(check, PasswordCheck::Rejected);
+}
+
+/// The rules of a tenant that refuses breached passwords, and allows or
+/// refuses a password when the list cannot be read.
+const fn refusing(refuse_when_unreachable: bool) -> PasswordRules {
+    PasswordRules {
+        reject_breached: true,
+        refuse_when_unreachable,
+        ..RULES
+    }
+}
+
+fn world_with_list(list: &Arc<FakeBreachedPasswords>) -> World {
+    let mut world = world();
+    world.service = world.service.clone().with_breached_passwords(list.clone());
+    world
+}
+
+impl World {
+    async fn set_with(&self, password: &str, rules: PasswordRules) -> Result<(), DomainError> {
+        let password = secret(password);
+        let new = NewPassword {
+            password: &password,
+            rules,
+            own_names: &["ana@example.com"],
+        };
+        self.service
+            .set_password(&self.tenant, self.user, new, false, Caller::system())
+            .await
+    }
+
+    fn unavailable_events(&self) -> Vec<serde_json::Value> {
+        self.units_of_work
+            .committed_events()
+            .into_iter()
+            .filter(|event| event.event_type == "credential.breach_check_unavailable")
+            .map(|event| event.payload)
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn a_breached_password_is_refused_wherever_a_password_is_given() {
+    let list = Arc::new(FakeBreachedPasswords::listing(&["a breached password"]));
+    let world = world_with_list(&list);
+    let rules = refusing(false);
+
+    // Set: registration, invitation, recovery, an administrator.
+    let refused = world
+        .set_with("a breached password", rules)
+        .await
+        .expect_err("breached");
+    assert_eq!(refused.code(), "credential.password_breached");
+    assert_eq!(refused.kind(), ErrorKind::Invalid);
+    assert_eq!(world.hasher.hashes(), 0, "refused before any hash");
+
+    world
+        .set_with("a good long password", rules)
+        .await
+        .expect("set");
+    let password = secret("a breached password");
+    let new = || NewPassword {
+        password: &password,
+        rules,
+        own_names: &[],
+    };
+    // Change.
+    let refused = world
+        .service
+        .change_password(
+            &world.tenant,
+            world.user,
+            &secret("a good long password"),
+            new(),
+            Caller::system(),
+        )
+        .await
+        .expect_err("breached");
+    assert_eq!(refused.code(), "credential.password_breached");
+    // The checks made before a token is used up.
+    let refused = world
+        .service
+        .check_new_password(&world.tenant, world.user, new(), Caller::system())
+        .await
+        .expect_err("breached");
+    assert_eq!(refused.code(), "credential.password_breached");
+    let refused = world
+        .service
+        .check_password(&world.tenant, new(), Caller::system())
+        .await
+        .expect_err("breached");
+    assert_eq!(refused.code(), "credential.password_breached");
+    // An administrator's, which must be changed.
+    let refused = world
+        .service
+        .set_password(&world.tenant, world.user, new(), true, Caller::system())
+        .await
+        .expect_err("breached");
+    assert_eq!(refused.code(), "credential.password_breached");
+    assert_eq!(list.lookups(), 6);
+}
+
+#[tokio::test]
+async fn a_tenant_that_does_not_refuse_breached_passwords_looks_nothing_up() {
+    let list = Arc::new(FakeBreachedPasswords::listing(&["a breached password"]));
+    let world = world_with_list(&list);
+    world
+        .set_with("a breached password", RULES)
+        .await
+        .expect("not refused");
+    assert_eq!(list.lookups(), 0);
+}
+
+#[tokio::test]
+async fn an_unacceptable_password_is_refused_before_the_list_is_asked() {
+    let list = Arc::new(FakeBreachedPasswords::listing(&[]));
+    let world = world_with_list(&list);
+    world
+        .set_with("short", refusing(false))
+        .await
+        .expect_err("too short");
+    world
+        .set_with("ana@example.com", refusing(false))
+        .await
+        .expect_err("own name");
+    assert_eq!(list.lookups(), 0);
+}
+
+#[tokio::test]
+async fn when_the_list_cannot_be_read_the_tenant_allows_and_it_is_recorded_once() {
+    let list = Arc::new(FakeBreachedPasswords::unreachable());
+    let world = world_with_list(&list);
+    let password = secret("a password nobody checked");
+    let new = || NewPassword {
+        password: &password,
+        rules: refusing(false),
+        own_names: &[],
+    };
+    // A check before a token is used up allows it and records nothing...
+    world
+        .service
+        .check_new_password(&world.tenant, world.user, new(), Caller::system())
+        .await
+        .expect("allowed");
+    assert!(world.unavailable_events().is_empty());
+    // ...and storing it records that it was allowed, once.
+    world
+        .service
+        .set_password(&world.tenant, world.user, new(), false, Caller::system())
+        .await
+        .expect("allowed");
+    assert_eq!(
+        world.unavailable_events(),
+        [serde_json::json!({ "user_id": world.user, "refused": false })]
+    );
+    assert_eq!(
+        world
+            .check(Some(world.user), "a password nobody checked")
+            .await,
+        PasswordCheck::Verified { must_change: false }
+    );
+}
+
+#[tokio::test]
+async fn when_the_list_cannot_be_read_the_tenant_may_refuse_and_it_is_recorded() {
+    let list = Arc::new(FakeBreachedPasswords::unreachable());
+    let world = world_with_list(&list);
+    let refused = world
+        .set_with("a password nobody checked", refusing(true))
+        .await
+        .expect_err("refused");
+    assert_eq!(refused.code(), "credential.breach_check_unavailable");
+    assert_eq!(refused.kind(), ErrorKind::Unavailable);
+    assert_eq!(world.hasher.hashes(), 0);
+    let password = secret("a password nobody checked");
+    let refused = world
+        .service
+        .check_password(
+            &world.tenant,
+            NewPassword {
+                password: &password,
+                rules: refusing(true),
+                own_names: &[],
+            },
+            Caller::system(),
+        )
+        .await
+        .expect_err("refused");
+    assert_eq!(refused.code(), "credential.breach_check_unavailable");
+    assert_eq!(
+        world.unavailable_events(),
+        [
+            serde_json::json!({ "user_id": world.user, "refused": true }),
+            serde_json::json!({ "user_id": null, "refused": true }),
+        ]
+    );
+    let published = format!("{:?}", world.units_of_work.committed_events());
+    assert!(!published.contains("nobody checked"), "{published}");
 }

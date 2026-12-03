@@ -26,6 +26,14 @@ pub enum PasswordEvent {
         /// The user.
         user_id: UserId,
     },
+    /// A new password could not be looked up in the list of breached
+    /// passwords, and was refused or allowed as the tenant chose.
+    BreachCheckUnavailable {
+        /// The user, when there is one already.
+        user_id: Option<UserId>,
+        /// Whether the password was refused.
+        refused: bool,
+    },
 }
 
 impl DomainEvent for PasswordEvent {
@@ -34,6 +42,7 @@ impl DomainEvent for PasswordEvent {
             Self::Set { .. } => "credential.password_set",
             Self::Changed { .. } => "credential.password_changed",
             Self::Removed { .. } => "credential.password_removed",
+            Self::BreachCheckUnavailable { .. } => "credential.breach_check_unavailable",
         }
     }
 }

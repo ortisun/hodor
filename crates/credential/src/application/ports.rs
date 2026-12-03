@@ -13,6 +13,22 @@ pub struct PasswordVerification {
     pub needs_renewal: bool,
 }
 
+/// A list of passwords found in breaches, where a new password is looked
+/// up: a range service, or a list file the operator gives.
+///
+/// An implementation never logs the password, anything derived from it,
+/// or the address it asked.
+#[async_trait::async_trait]
+pub trait BreachedPasswords: Send + Sync {
+    /// Whether `password` is in the list.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Unavailable` with the code
+    /// `credential.breach_list_unreachable` when the list cannot be read.
+    async fn contains(&self, password: &Secret<String>) -> Result<bool, DomainError>;
+}
+
 /// Hashes and verifies passwords.
 ///
 /// Hashing is deliberately slow and memory-hungry, so implementations

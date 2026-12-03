@@ -2,8 +2,8 @@
 //! passes.
 
 use crate::api::{
-    AccessToken, AccessTokenHash, AccessTokenId, AccessTokenStore, HistoricHash, PasswordHash,
-    PasswordHasher, PasswordRecord, PasswordStore, PasswordVerification,
+    AccessToken, AccessTokenHash, AccessTokenId, AccessTokenStore, BreachedPasswords, HistoricHash,
+    PasswordHash, PasswordHasher, PasswordRecord, PasswordStore, PasswordVerification,
 };
 use hodor_kernel::{
     DomainError, ErrorKind, Secret, TenantContext, TenantId, Timestamp, UnitOfWork,
@@ -2163,4 +2163,57 @@ pub async fn run_api_key_contract(ports: ApiKeyPorts<'_>) {
         .await
         .expect("get"));
     assert!(missing.is_none());
+}
+
+/// A list of breached passwords held in memory, that can also be made
+/// unreachable, and counts how often it was asked.
+#[derive(Debug, Default)]
+pub struct FakeBreachedPasswords {
+    listed: Vec<String>,
+    unreachable: bool,
+    lookups: AtomicUsize,
+}
+
+impl FakeBreachedPasswords {
+    /// A list holding `passwords`.
+    #[must_use]
+    pub fn listing(passwords: &[&str]) -> Self {
+        Self {
+            listed: passwords
+                .iter()
+                .map(|&password| password.to_owned())
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    /// A list that cannot be read.
+    #[must_use]
+    pub fn unreachable() -> Self {
+        Self {
+            unreachable: true,
+            ..Self::default()
+        }
+    }
+
+    /// How many passwords were looked up.
+    #[must_use]
+    pub fn lookups(&self) -> usize {
+        self.lookups.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl BreachedPasswords for FakeBreachedPasswords {
+    async fn contains(&self, password: &Secret<String>) -> Result<bool, DomainError> {
+        self.lookups.fetch_add(1, Ordering::SeqCst);
+        if self.unreachable {
+            return Err(DomainError::new(
+                ErrorKind::Unavailable,
+                "credential.breach_list_unreachable",
+                "the list of breached passwords could not be read",
+            ));
+        }
+        Ok(self.listed.iter().any(|listed| listed == password.expose()))
+    }
 }

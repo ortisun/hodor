@@ -4,6 +4,7 @@
 //! ports that contexts define to audited libraries; replacing a library is
 //! a change to this crate only. See `docs/decisions/0008-cryptography.md`.
 
+mod breached_passwords;
 mod bundle_signing;
 mod certificate;
 mod certificates;
@@ -18,6 +19,10 @@ mod signature;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
+pub use breached_passwords::{
+    BreachedPasswordFile, BreachedPasswordRange, DEFAULT_RANGE_ADDRESS, RANGE_LENGTH,
+    RANGE_TIME_LIMIT,
+};
 pub use bundle_signing::BundleSigningKey;
 pub use certificate::X509CertificateCheck;
 pub use certificates::{UriConstraints, X509Certificates, check_path, trust_anchor};

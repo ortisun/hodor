@@ -39,15 +39,17 @@ words (comment on `index.ts:describe`).
   - `FieldProblem` - `{ field: "password" | "displayName"; message }`.
   - `fieldProblem(failure, text): FieldProblem | null` - maps
     `credential.password_too_short`, `credential.password_too_long`,
-    `credential.password_is_own_name`, `credential.password_reused` to the
+    `credential.password_is_own_name`, `credential.password_reused`,
+    `credential.password_breached` to the
     password field and `identity.display_name_invalid` to the display name
     field; `null` for any other code.
   - `describe(failure, text): string` - `unreachable` when the server could
     not be reached; `authentication.too_many_attempts` gives `tooManyAttempts`
     plus a wait (`tryAgainLater` without a `Retry-After`, seconds below 60,
     minutes otherwise, rounded up); `authentication.registration_closed`,
-    `authentication.verification_token_invalid` and
-    `credential.hashing_overloaded` have their own words; anything else is
+    `authentication.verification_token_invalid`,
+    `credential.hashing_overloaded` and `credential.breach_check_unavailable`
+    (`passwordNotChecked`) have their own words; anything else is
     `somethingWentWrong`, followed by `requestIdentifier(requestId)` when the
     failure carries one.
   - Re-exports `type Messages`.

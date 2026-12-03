@@ -395,6 +395,13 @@ with `with_backchannel_authentication` while it is on.
 `require_pushed_authorization_requests`, `false` unless given, and
 `request_uris`, empty unless given and replaced as a list by `PATCH`.
 
+`GET` and `PUT /breached-passwords` (`read_breached_passwords`,
+`set_breached_passwords` in `admin.rs`, `users:read` and `users:write`)
+read and replace the tenant's `password.reject_breached` and
+`password.breached_unreachable` as `{ "reject", "when_unreachable" }`,
+`allow` or `refuse`, both required and nothing else (`422`
+`request.body_invalid`).
+
 `GET` and `PUT /email-sign-in` (`read_email_sign_in`, `set_email_sign_in`
 in `admin.rs`, `users:read` and `users:write`) read and replace the
 tenant's `authentication.email_sign_in` as `{ "code", "link" }`, both

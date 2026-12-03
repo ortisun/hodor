@@ -28,6 +28,16 @@ const READY_WITHIN: Duration = Duration::from_secs(30);
 const LINES_KEPT: usize = 200;
 const LINES_SHOWN: usize = 40;
 
+/// The list of breached passwords the server reads in the tests. Among
+/// them is [`BREACHED_PASSWORD`].
+pub(crate) const BREACHED_PASSWORDS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/support/breached-passwords.txt"
+);
+
+/// A password of [`BREACHED_PASSWORDS`].
+pub(crate) const BREACHED_PASSWORD: &str = "a breached password of the tests";
+
 pub(crate) struct Server {
     process: Child,
     /// Where the public listener answers.
@@ -36,6 +46,19 @@ pub(crate) struct Server {
     readers: Vec<JoinHandle<()>>,
     /// Whether a panic already showed what the server wrote.
     shown: bool,
+}
+
+impl Server {
+    /// The last lines the server wrote, on both of its outputs.
+    pub(crate) fn lines(&self) -> Vec<String> {
+        self.output
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .lines
+            .iter()
+            .cloned()
+            .collect()
+    }
 }
 
 impl Drop for Server {
@@ -125,8 +148,19 @@ pub(crate) async fn start_server_with(
     database: &TestDatabase,
     settings: &[(&str, &str)],
 ) -> Server {
-    let mut process = Command::new(env!("CARGO_BIN_EXE_hodor-server"))
-        .envs(settings.iter().copied())
+    // The tests' own short list of breached passwords, never a service
+    // outside; a test that names it empty asks a range service instead.
+    let (list, settings): (Vec<_>, Vec<_>) = settings
+        .iter()
+        .copied()
+        .partition(|(name, _)| *name == "HODOR_BREACHED_PASSWORDS_FILE");
+    let list = list.first().map_or(BREACHED_PASSWORDS, |(_, value)| *value);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hodor-server"));
+    if !list.is_empty() {
+        command.env("HODOR_BREACHED_PASSWORDS_FILE", list);
+    }
+    let mut process = command
+        .envs(settings)
         .env("HODOR_DATABASE_URL", database.app_url())
         .env("HODOR_LISTEN_ADDR", "127.0.0.1:0")
         .env("HODOR_OPS_ADDR", "127.0.0.1:0")

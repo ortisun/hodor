@@ -15,7 +15,8 @@ use cases that drive this model are described in
 ### `password.rs`
 
 - `MAX_PASSWORD_BYTES: usize = 4096`.
-- `PasswordRules { min_length: u16, max_length: u16, history_depth: u8 }`: supplied by the caller from the tenant's password policy.
+- `PasswordRules { min_length: u16, max_length: u16, history_depth: u8, reject_breached: bool, refuse_when_unreachable: bool }`: supplied by the caller from the tenant's password policy.
+- `password_breached()` (`credential.password_breached`, `Invalid`) and `breach_check_unavailable()` (`credential.breach_check_unavailable`, `Unavailable`): the refusals of a password found in, or not looked up in, the list of breached passwords.
 - `check_acceptable(password: &Secret<String>, rules: &PasswordRules, own_names: &[&str]) -> Result<(), DomainError>`.
 - `PasswordHash`: opaque encoded hash. `new(String)`, `as_str()`.
 - `HistoricHash { hash: PasswordHash, replaced_at: Timestamp }`.
@@ -75,6 +76,7 @@ The four enums implement `hodor_kernel::DomainEvent` and serialize untagged.
 | `PasswordEvent` (`event.rs`) | `Set` | `user_id`, `must_change` | `credential.password_set` |
 | `PasswordEvent` (`event.rs`) | `Changed` | `user_id` | `credential.password_changed` |
 | `PasswordEvent` (`event.rs`) | `Removed` | `user_id` | `credential.password_removed` |
+| `PasswordEvent` (`event.rs`) | `BreachCheckUnavailable` | `user_id` (or `null`), `refused` | `credential.breach_check_unavailable` |
 | `AccessTokenEvent` (`access_token.rs`) | `Issued` | `user_id`, `token_id`, `expires_at` (serialized as RFC 3339) | `credential.access_token_issued` |
 | `AccessTokenEvent` (`access_token.rs`) | `Revoked` | `user_id`, `token_id` | `credential.access_token_revoked` |
 | `WebAuthnEvent` (`webauthn/mod.rs`) | `Registered` | `user_id`, `credential_id` (Hodor's) | `credential.webauthn_registered` |

@@ -28,6 +28,22 @@ pub struct PasswordPolicy {
     pub history_depth: u8,
     /// Whether passwords found in breach lists are rejected.
     pub reject_breached: bool,
+    /// What happens to a new password when the list of breached passwords
+    /// cannot be read. Settings stored before it read as `Allow`.
+    #[serde(default)]
+    pub breached_unreachable: BreachedUnreachable,
+}
+
+/// What happens to a new password when the list of breached passwords
+/// cannot be read. Either way the audit log records it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BreachedUnreachable {
+    /// The password is accepted as if it were not in the list.
+    #[default]
+    Allow,
+    /// The password is refused, and the person can try again.
+    Refuse,
 }
 
 impl Default for PasswordPolicy {
@@ -37,6 +53,7 @@ impl Default for PasswordPolicy {
             max_length: 128,
             history_depth: 5,
             reject_breached: true,
+            breached_unreachable: BreachedUnreachable::Allow,
         }
     }
 }
@@ -637,6 +654,10 @@ mod tests {
         assert_eq!(settings.password.max_length, 128);
         assert_eq!(settings.password.history_depth, 5);
         assert!(settings.password.reject_breached);
+        assert_eq!(
+            settings.password.breached_unreachable,
+            BreachedUnreachable::Allow
+        );
         assert_eq!(settings.session.idle_timeout(), Duration::minutes(30));
         assert_eq!(settings.session.absolute_timeout(), Duration::hours(12));
         assert_eq!(settings.lockout.max_failures, 5);
@@ -660,6 +681,24 @@ mod tests {
             .remove("authentication");
         let read: TenantSettings = serde_json::from_value(stored).expect("still reads");
         assert_eq!(read, TenantSettings::default());
+    }
+
+    #[test]
+    fn a_password_policy_stored_before_the_breach_choice_allows_when_unreachable() {
+        let mut stored = serde_json::to_value(TenantSettings::default()).expect("serializes");
+        stored["password"]
+            .as_object_mut()
+            .expect("an object")
+            .remove("breached_unreachable");
+        stored["password"]["reject_breached"] = serde_json::json!(false);
+        let read: TenantSettings = serde_json::from_value(stored).expect("still reads");
+        assert!(!read.password.reject_breached);
+        assert_eq!(
+            read.password.breached_unreachable,
+            BreachedUnreachable::Allow
+        );
+        let refusing = serde_json::to_value(BreachedUnreachable::Refuse).expect("serializes");
+        assert_eq!(refusing, serde_json::json!("refuse"));
     }
 
     #[test]

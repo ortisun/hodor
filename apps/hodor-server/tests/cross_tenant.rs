@@ -118,6 +118,8 @@ async fn create_tenant(database: &TestDatabase, slug: &'static str) -> Tenant {
                 min_length: 12,
                 max_length: 128,
                 history_depth: 5,
+                reject_breached: false,
+                refuse_when_unreachable: false,
             },
             own_names: &[],
         },
@@ -493,7 +495,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 183, "every documented operation was tried");
+    assert_eq!(tried, 185, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -11058,4 +11060,95 @@ async fn one_tenants_allowed_origins_are_never_answered_by_another() {
         allowed_origin(&world, acme, "/token", &acme_client, GLOBEX_APP).await,
         (None, None)
     );
+}
+
+/// Sets what a tenant does with a new password when the list of breached
+/// passwords cannot be read.
+async fn when_unreachable(world: &World, tenant: &Tenant, choice: &str) {
+    let (status, body) = world
+        .admin(
+            tenant,
+            &tenant.administrator_token,
+            Method::PUT,
+            "/breached-passwords",
+            Some(serde_json::json!({ "reject": true, "when_unreachable": choice })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn one_tenants_choice_for_an_unreachable_breach_list_holds_for_its_people_alone() {
+    // A range service on this machine where nothing listens.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let host = closed.local_addr().expect("address").to_string();
+    drop(closed);
+    let address = format!("http://{host}/range/");
+    let world = world_with(&[
+        ("HODOR_SECRET_KEYS", ROOT_KEY),
+        ("HODOR_BREACHED_PASSWORDS_FILE", ""),
+        ("HODOR_BREACHED_PASSWORDS_RANGE_URL", &address),
+        ("HODOR_OUTBOUND_DEVELOPMENT_HOSTS", &host),
+    ])
+    .await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    when_unreachable(&world, acme, "refuse").await;
+    when_unreachable(&world, globex, "allow").await;
+
+    // The same address registers in both, with the same password.
+    for tenant in [acme, globex] {
+        let (status, _) = world
+            .post(
+                tenant,
+                "registration",
+                serde_json::json!({ "email": "bia@example.com" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+    }
+    let acme_link = world.newest_link_token(acme).await;
+    let globex_link = world.newest_link_token(globex).await;
+    let (status, body) = world
+        .post(
+            acme,
+            "registration/complete",
+            serde_json::json!({ "token": acme_link, "password": PASSWORD }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["code"], "credential.breach_check_unavailable");
+    let (status, body) = world
+        .post(
+            globex,
+            "registration/complete",
+            serde_json::json!({ "token": globex_link, "password": PASSWORD }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    // Each tenant's audit log holds its own decision, and not the other's.
+    world.record_events().await;
+    for (tenant, refused) in [(acme, true), (globex, false)] {
+        let (_, log) = world
+            .admin(
+                tenant,
+                &tenant.administrator_token,
+                Method::GET,
+                "/audit-records?limit=200",
+                None,
+            )
+            .await;
+        let unavailable: Vec<&serde_json::Value> = log["items"]
+            .as_array()
+            .expect("records")
+            .iter()
+            .filter(|record| record["action"] == "credential.breach_check_unavailable")
+            .collect();
+        assert_eq!(unavailable.len(), 1, "{}: {unavailable:?}", tenant.slug);
+        assert_eq!(
+            unavailable[0]["details"]["refused"], refused,
+            "{}",
+            tenant.slug
+        );
+    }
 }
