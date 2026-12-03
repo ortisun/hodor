@@ -17,6 +17,8 @@ address.
 
 - `shared.ts:PageProps` - `{ tenant, client: Client, text: Messages, go(page,
   notice?), leave(url), path(page) }`.
+- `shared.ts:wordsFor(scope, text)` - what a scope lets an application do,
+  in the person's language, for the consent page and the account page.
 - `shared.ts:asFailure(thrown): Failure` - a thrown `Failure` as is, anything
   else as `new Failure(null, 500)`. `shared.ts:grouped(secret)` writes the
   key of an authenticator application in groups of four, for `SecurityPage`
@@ -119,7 +121,17 @@ address.
   matching field.
 - `AccountPage.tsx:AccountPage(PageProps)` - `client.session()`: none means
   `go("sign-in")`; else it shows `signedInSince` (the `signedInAt` time
-  formatted with `Intl.DateTimeFormat` in `text.locale`), the applications
+  formatted with `Intl.DateTimeFormat` in `text.locale`); the sign-ins
+  waiting for the person from `client.backchannelRequests()`, a section
+  (`backchannelRequestsTitle`) shown only when one waits or one was just
+  answered, each with the application, when it expires, the binding message
+  (`backchannelBindingMessage`), the scopes worded by `wordsFor` and
+  "Approve" and "Deny" `Action`s calling `client.answerBackchannelRequest`:
+  `step_up` `leave`s to the sign-in page, which comes back here, where the
+  request is approved again; `approved` and `denied` take it off the list
+  and say so; `oauth.backchannel_request_not_waiting` takes it off and
+  says `backchannelGone`, `oauth.backchannel_assurance_unreachable` says
+  `backchannelUnreachable` (Issue-155, Decision 0100); the applications
   the person let in from `client.consents()`, each with a "withdraw" `Action`
   that calls `client.withdrawConsent(clientId)` and says so
   (`consentWithdrawn`), and, for one with a `signInUri`, a link

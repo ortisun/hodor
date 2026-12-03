@@ -56,6 +56,7 @@ pub const CATALOG: &[&str] = &[
     "oauth.consent_given",
     "oauth.consent_withdrawn",
     "oauth.grant_revoked",
+    "oauth.backchannel_authentication_requested",
 ];
 
 /// Whether events of this type are published.
@@ -125,6 +126,8 @@ mod tests {
             "federation.provider_created",
             "keys.version_created",
             "oauth.access_token_issued",
+            "oauth.backchannel_authentication_approved",
+            "oauth.backchannel_authentication_denied",
             "identity.user_created ",
             "",
         ] {

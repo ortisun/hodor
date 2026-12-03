@@ -88,6 +88,19 @@ fn person(user: UserId) -> SignedInPerson {
     }
 }
 
+/// An approval on the account page by a sign-in that reached
+/// multi-factor, where multi-factor is demanded.
+fn on_the_page(person: &SignedInPerson) -> Approval<'_> {
+    Approval {
+        person,
+        reached: Some(Assurance::MultiFactor),
+        demanded: Assurance::MultiFactor,
+        through: AnswerChannel::AccountPage,
+    }
+}
+
+const PAGE: AnswerChannel = AnswerChannel::AccountPage;
+
 #[test]
 fn a_request_is_pending_and_its_identifier_is_kept_only_as_a_hash() {
     let client = ClientId::generate();
@@ -173,7 +186,9 @@ fn an_approved_request_gives_its_tokens_once() {
     let client = ClientId::generate();
     let (mut request, _) = request(client, 120);
     let user = request.snapshot().user_id;
-    let event = request.approve(&person(user), now()).expect("approved");
+    let event = request
+        .approve(on_the_page(&person(user)), now())
+        .expect("approved");
     assert!(matches!(
         event,
         OauthEvent::BackchannelAuthenticationApproved { .. }
@@ -182,12 +197,12 @@ fn an_approved_request_gives_its_tokens_once() {
     // Answered once: no second answer of either kind.
     assert_eq!(
         request
-            .approve(&person(user), now())
+            .approve(on_the_page(&person(user)), now())
             .expect_err("again")
             .code(),
         "oauth.backchannel_request_not_waiting"
     );
-    assert!(request.deny(user, now()).is_err());
+    assert!(request.deny(user, PAGE, now()).is_err());
 
     let at = now() + Duration::seconds(10);
     assert_eq!(request.poll(client, at), PollAnswer::Approved);
@@ -220,7 +235,7 @@ fn a_denied_request_is_access_denied_until_it_expires() {
     let (mut request, _) = request(client, 120);
     let user = request.snapshot().user_id;
     assert!(matches!(
-        request.deny(user, now()).expect("denied"),
+        request.deny(user, PAGE, now()).expect("denied"),
         OauthEvent::BackchannelAuthenticationDenied { .. }
     ));
     assert_eq!(request.poll(client, now()), PollAnswer::Denied);
@@ -240,11 +255,15 @@ fn only_the_person_named_answers_and_only_before_it_expires() {
     let client = ClientId::generate();
     let (mut request, _) = request(client, 120);
     let user = request.snapshot().user_id;
-    assert!(request.approve(&person(UserId::generate()), now()).is_err());
-    assert!(request.deny(UserId::generate(), now()).is_err());
+    assert!(
+        request
+            .approve(on_the_page(&person(UserId::generate())), now())
+            .is_err()
+    );
+    assert!(request.deny(UserId::generate(), PAGE, now()).is_err());
     let late = now() + Duration::seconds(120);
-    assert!(request.approve(&person(user), late).is_err());
-    assert!(request.deny(user, late).is_err());
+    assert!(request.approve(on_the_page(&person(user)), late).is_err());
+    assert!(request.deny(user, PAGE, late).is_err());
     assert_eq!(request.status(), BackchannelStatus::Pending);
     assert_eq!(request.poll(client, late), PollAnswer::Expired);
     assert_eq!(
@@ -254,11 +273,186 @@ fn only_the_person_named_answers_and_only_before_it_expires() {
 }
 
 #[test]
+fn an_approval_below_the_assurance_demanded_changes_nothing() {
+    let client = ClientId::generate();
+    let (mut request, _) = request(client, 120);
+    let user = request.snapshot().user_id;
+    let signed_in = person(user);
+    let before = request.clone();
+    for reached in [
+        None,
+        Some(Assurance::SingleFactor),
+        Some(Assurance::MultiFactor),
+    ] {
+        let approval = Approval {
+            person: &signed_in,
+            reached,
+            demanded: Assurance::PhishingResistant,
+            through: PAGE,
+        };
+        assert_eq!(
+            request.approve(approval, now()).expect_err("unmet").code(),
+            "oauth.backchannel_assurance_unmet",
+            "{reached:?}"
+        );
+        assert_eq!(request, before);
+    }
+    // Denying demands nothing.
+    let mut denied = request.clone();
+    denied.deny(user, PAGE, now()).expect("denied");
+    // The assurance demanded, or more, approves.
+    let approval = Approval {
+        person: &signed_in,
+        reached: Some(Assurance::PhishingResistant),
+        demanded: Assurance::PhishingResistant,
+        through: PAGE,
+    };
+    request.approve(approval, now()).expect("approved");
+}
+
+#[test]
+fn the_assurance_demanded_is_the_stronger_of_the_request_and_the_tenant() {
+    assert_eq!(
+        demanded_assurance(None, Assurance::MultiFactor),
+        Assurance::MultiFactor
+    );
+    assert_eq!(
+        demanded_assurance(Some(Assurance::SingleFactor), Assurance::MultiFactor),
+        Assurance::MultiFactor
+    );
+    assert_eq!(
+        demanded_assurance(Some(Assurance::PhishingResistant), Assurance::MultiFactor),
+        Assurance::PhishingResistant
+    );
+    assert_eq!(
+        demanded_assurance(Some(Assurance::MultiFactor), Assurance::SingleFactor),
+        Assurance::MultiFactor
+    );
+}
+
+#[test]
+fn where_an_answer_came_from_is_recorded_and_in_its_event() {
+    let client = ClientId::generate();
+    let (mut approved, _) = request(client, 120);
+    let user = approved.snapshot().user_id;
+    let vouched = vouched_sign_in(
+        user,
+        Assurance::MultiFactor,
+        Some(Assurance::MultiFactor),
+        Some("urn:acme:mfa".to_owned()),
+        now(),
+    )
+    .expect("vouched");
+    let event = approved
+        .approve(
+            Approval {
+                person: &vouched,
+                reached: Some(Assurance::MultiFactor),
+                demanded: Assurance::MultiFactor,
+                through: AnswerChannel::DeviceService,
+            },
+            now(),
+        )
+        .expect("approved");
+    assert!(matches!(
+        event,
+        OauthEvent::BackchannelAuthenticationApproved {
+            through: "device_service",
+            ..
+        }
+    ));
+    assert_eq!(
+        approved.snapshot().answered_through,
+        Some(AnswerChannel::DeviceService)
+    );
+    // The service's sign-in: a session no browser holds, no method, the
+    // level its claim reaches.
+    let code = approved
+        .redeem(now())
+        .map(|grant| grant.id)
+        .and_then(|id| approved.as_code(id));
+    let code = code.expect("as a code");
+    assert!(code.methods.is_empty());
+    assert_eq!(code.acr.as_deref(), Some("urn:acme:mfa"));
+    assert_eq!(code.signed_in_at, now());
+
+    let (mut denied, _) = request(client, 120);
+    let user = denied.snapshot().user_id;
+    assert!(matches!(
+        denied.deny(user, PAGE, now()).expect("denied"),
+        OauthEvent::BackchannelAuthenticationDenied {
+            through: "account_page",
+            ..
+        }
+    ));
+    assert_eq!(denied.snapshot().answered_through, Some(PAGE));
+    for channel in [AnswerChannel::AccountPage, AnswerChannel::DeviceService] {
+        assert_eq!(AnswerChannel::parse(channel.as_str()), Some(channel));
+    }
+    assert_eq!(AnswerChannel::parse("telephone"), None);
+}
+
+#[test]
+fn a_service_vouches_only_within_the_tenants_bound() {
+    let user = UserId::generate();
+    for (claimed, bound) in [
+        (Assurance::SingleFactor, None),
+        (Assurance::MultiFactor, Some(Assurance::SingleFactor)),
+        (Assurance::PhishingResistant, Some(Assurance::MultiFactor)),
+    ] {
+        assert_eq!(
+            vouched_sign_in(user, claimed, bound, None, now())
+                .expect_err("not allowed")
+                .code(),
+            "oauth.backchannel_assurance_not_allowed",
+            "{claimed:?} within {bound:?}"
+        );
+    }
+    let first = vouched_sign_in(
+        user,
+        Assurance::SingleFactor,
+        Some(Assurance::MultiFactor),
+        None,
+        now(),
+    )
+    .expect("within");
+    let second = vouched_sign_in(
+        user,
+        Assurance::SingleFactor,
+        Some(Assurance::MultiFactor),
+        None,
+        now(),
+    )
+    .expect("within");
+    assert_ne!(
+        first.session_id, second.session_id,
+        "a new session each time"
+    );
+    assert_eq!(first.user_id, user);
+    assert!(first.methods.is_empty());
+}
+
+#[test]
+fn a_person_waits_for_at_most_five_requests_of_a_client_and_twenty_in_all() {
+    assert_eq!(too_many_waiting(0, 0), None);
+    assert_eq!(too_many_waiting(4, 19), None);
+    for (of_client, in_all) in [(5, 5), (0, 20), (5, 20)] {
+        assert_eq!(
+            too_many_waiting(of_client, in_all).map(|error| error.error),
+            Some("access_denied"),
+            "{of_client} {in_all}"
+        );
+    }
+}
+
+#[test]
 fn an_approved_request_that_expired_is_expired() {
     let client = ClientId::generate();
     let (mut request, _) = request(client, 30);
     let user = request.snapshot().user_id;
-    request.approve(&person(user), now()).expect("approved");
+    request
+        .approve(on_the_page(&person(user)), now())
+        .expect("approved");
     assert_eq!(
         request.poll(client, now() + Duration::seconds(30)),
         PollAnswer::Expired

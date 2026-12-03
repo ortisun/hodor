@@ -90,11 +90,15 @@ pub enum Permission {
     /// Signing the intermediates of the tenant's meshes with its
     /// certificate authority, and nothing else.
     CertificateAuthoritySign,
+    /// Listing the backchannel authentication requests waiting for a
+    /// person, and approving or denying one on the person's behalf, as the
+    /// tenant's authentication device service does.
+    BackchannelAuthenticationAnswer,
 }
 
 impl Permission {
     /// Every permission.
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 37] = [
         Self::UsersRead,
         Self::UsersWrite,
         Self::SessionsRead,
@@ -131,6 +135,7 @@ impl Permission {
         Self::CertificateAuthorityRead,
         Self::CertificateAuthorityWrite,
         Self::CertificateAuthoritySign,
+        Self::BackchannelAuthenticationAnswer,
     ];
 
     /// The permission written as `resource:action`.
@@ -173,6 +178,7 @@ impl Permission {
             Self::CertificateAuthorityRead => "certificate-authority:read",
             Self::CertificateAuthorityWrite => "certificate-authority:write",
             Self::CertificateAuthoritySign => "certificate-authority:sign",
+            Self::BackchannelAuthenticationAnswer => "backchannel-authentication:answer",
         }
     }
 
@@ -240,14 +246,19 @@ pub enum Role {
     /// The workload that signs the intermediates of the tenant's meshes,
     /// and does nothing else.
     CertificateSigner,
+    /// The tenant's authentication device service, which reports a
+    /// person's answer to a backchannel authentication request, and does
+    /// nothing else.
+    AuthenticationDeviceService,
 }
 
 impl Role {
     /// Every role.
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 4] = [
         Self::TenantAdministrator,
         Self::TenantAuditor,
         Self::CertificateSigner,
+        Self::AuthenticationDeviceService,
     ];
 
     /// The name the role is stored and reported under.
@@ -257,6 +268,7 @@ impl Role {
             Self::TenantAdministrator => "tenant_administrator",
             Self::TenantAuditor => "tenant_auditor",
             Self::CertificateSigner => "certificate_signer",
+            Self::AuthenticationDeviceService => "authentication_device_service",
         }
     }
 
@@ -300,6 +312,7 @@ impl Role {
                 Permission::CertificateAuthorityRead,
             ],
             Self::CertificateSigner => &[Permission::CertificateAuthoritySign],
+            Self::AuthenticationDeviceService => &[Permission::BackchannelAuthenticationAnswer],
         }
     }
 

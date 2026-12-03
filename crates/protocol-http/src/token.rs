@@ -103,6 +103,7 @@ pub(crate) fn backchannel_bounds(settings: &TenantSettings) -> Option<Backchanne
     policy.enabled.then(|| BackchannelBounds {
         lifetime: time::Duration::seconds(i64::from(policy.lifetime_seconds)),
         interval: time::Duration::seconds(i64::from(policy.interval_seconds)),
+        email: policy.email,
     })
 }
 
@@ -531,6 +532,14 @@ async fn backchannel_authenticate(
         .await;
     match answer {
         Ok(Ok(answer)) => backchannel_answered(&answer),
+        // At this endpoint, unlike at the token endpoint, `access_denied`
+        // is answered `403` (OpenID Connect Client-Initiated Backchannel
+        // Authentication Flow - Core 1.0, section 13).
+        Ok(Err(error)) if error.error == "access_denied" => {
+            let mut response = refused(error, used_basic, &issuer);
+            *response.status_mut() = StatusCode::FORBIDDEN;
+            response
+        }
         Ok(Err(error)) => refused(error, used_basic, &issuer),
         Err(error) => {
             tracing::error!(%error, "the backchannel authentication endpoint could not answer");

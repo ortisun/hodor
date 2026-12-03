@@ -30,7 +30,7 @@ through `crate::api`.
 
 ### `template.rs`
 
-- `Template { EmailVerification, AlreadyRegistered, PasswordRecovery, PasswordChanged, OrganizationInvitation, SignInCode, SignInLink }`
+- `Template { EmailVerification, AlreadyRegistered, PasswordRecovery, PasswordChanged, OrganizationInvitation, SignInCode, SignInLink, BackchannelAuthenticationRequest }`
   with `ALL`, `key()`, `from_key(&str)`, `variables()` and
   `render(recipient, locale, variables) -> Result<Email, DomainError>`.
 
@@ -43,6 +43,7 @@ through `crate::api`.
 | `OrganizationInvitation` | `organization_invitation` | `link`, `tenant_name`, `organization_name`, `expires_at` |
 | `SignInCode` | `sign_in_code` | `code`, `tenant_name`, `expires_at` |
 | `SignInLink` | `sign_in_link` | `link`, `tenant_name`, `expires_at` |
+| `BackchannelAuthenticationRequest` | `backchannel_authentication_request` | `link`, `tenant_name`, `application_name`, `expires_at` |
 
 - `Email { recipient, subject, body }`; its `Debug` shows only the subject.
 

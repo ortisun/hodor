@@ -653,7 +653,8 @@ struct RoleArgs {
     /// The user's identifier.
     #[arg(long)]
     user: hodor_kernel::UserId,
-    /// `tenant_administrator`, `tenant_auditor` or `certificate_signer`.
+    /// `tenant_administrator`, `tenant_auditor`, `certificate_signer` or
+    /// `authentication_device_service`.
     #[arg(long)]
     role: String,
 }
@@ -970,6 +971,58 @@ const fn on_off(value: bool) -> &'static str {
     if value { "on" } else { "off" }
 }
 
+/// An assurance requirement, as the command-line tool writes it.
+#[derive(Clone, Copy, ValueEnum)]
+enum AssuranceArg {
+    /// One factor.
+    SingleFactor,
+    /// Two kinds of factor.
+    MultiFactor,
+    /// Two kinds of factor, one of them a key bound to the tenant's
+    /// address.
+    PhishingResistant,
+}
+
+impl AssuranceArg {
+    const fn requirement(self) -> AssuranceRequirement {
+        match self {
+            Self::SingleFactor => AssuranceRequirement::SingleFactor,
+            Self::MultiFactor => AssuranceRequirement::MultiFactor,
+            Self::PhishingResistant => AssuranceRequirement::PhishingResistant,
+        }
+    }
+}
+
+/// An assurance requirement, or none.
+#[derive(Clone, Copy, ValueEnum)]
+enum BoundArg {
+    /// No requirement: nothing is allowed.
+    None,
+    /// One factor.
+    SingleFactor,
+    /// Two kinds of factor.
+    MultiFactor,
+    /// Two kinds of factor, one of them a key bound to the tenant's
+    /// address.
+    PhishingResistant,
+}
+
+impl BoundArg {
+    const fn requirement(self) -> Option<AssuranceRequirement> {
+        match self {
+            Self::None => None,
+            Self::SingleFactor => Some(AssuranceRequirement::SingleFactor),
+            Self::MultiFactor => Some(AssuranceRequirement::MultiFactor),
+            Self::PhishingResistant => Some(AssuranceRequirement::PhishingResistant),
+        }
+    }
+}
+
+/// A requirement as the command-line tool writes it: `multi-factor`.
+fn requirement_name(requirement: AssuranceRequirement) -> String {
+    requirement.as_str().replace('_', "-")
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum DeprovisioningArg {
     /// Deactivate the person: they can be restored.
@@ -1061,8 +1114,10 @@ enum TenantCommand {
         required: Option<OnOffArg>,
     },
     /// Set whether the tenant offers client-initiated backchannel
-    /// authentication, how long a request lives and how long a client
-    /// waits between two polls; what is not given stays as it was.
+    /// authentication, how long a request lives, how long a client waits
+    /// between two polls, what an approval must reach, whether the person
+    /// is sent a message by email and what an authentication device
+    /// service may vouch for; what is not given stays as it was.
     BackchannelAuthentication {
         /// The tenant's slug.
         #[arg(long)]
@@ -1076,6 +1131,16 @@ enum TenantCommand {
         /// How long a client waits between two polls, in seconds: 5 to 60.
         #[arg(long)]
         interval: Option<u16>,
+        /// The least an approval must reach, whatever the request asks.
+        #[arg(long, value_enum)]
+        approval_assurance: Option<AssuranceArg>,
+        /// Whether the person a request names is sent a message by email.
+        #[arg(long, value_enum)]
+        email: Option<OnOffArg>,
+        /// The most an authentication device service may vouch for;
+        /// `none` lets no service approve.
+        #[arg(long, value_enum)]
+        device_service_assurance: Option<BoundArg>,
     },
     /// Set whether every DPoP proof sent to the tenant must carry a nonce
     /// Hodor gave.
@@ -1294,6 +1359,9 @@ async fn run_tenant(
             enabled,
             seconds,
             interval,
+            approval_assurance,
+            email,
+            device_service_assurance,
         } => {
             let entry = existing(service, &slug).await?;
             let tenant = TenantContext::assume(entry.tenant_id);
@@ -1308,18 +1376,39 @@ async fn run_tenant(
             if let Some(interval) = interval {
                 policy.interval_seconds = interval;
             }
-            let now = if enabled.is_some() || seconds.is_some() || interval.is_some() {
+            if let Some(approval_assurance) = approval_assurance {
+                policy.approval_assurance = approval_assurance.requirement();
+            }
+            if let Some(email) = email {
+                policy.email = email.is_on();
+            }
+            if let Some(bound) = device_service_assurance {
+                policy.device_service_assurance = bound.requirement();
+            }
+            let changed = enabled.is_some()
+                || seconds.is_some()
+                || interval.is_some()
+                || approval_assurance.is_some()
+                || email.is_some()
+                || device_service_assurance.is_some();
+            let now = if changed {
                 service.change_settings(&tenant, settings, caller()).await?
             } else {
                 service.get(&tenant).await?
             };
             let policy = now.snapshot().settings.backchannel_authentication;
             Ok(format!(
-                "{} backchannel-authentication enabled {} seconds {} interval {}",
+                "{} backchannel-authentication enabled {} seconds {} interval {} \
+                 approval-assurance {} email {} device-service-assurance {}",
                 entry.slug,
                 on_off(policy.enabled),
                 policy.lifetime_seconds,
-                policy.interval_seconds
+                policy.interval_seconds,
+                requirement_name(policy.approval_assurance),
+                on_off(policy.email),
+                policy
+                    .device_service_assurance
+                    .map_or_else(|| "none".to_owned(), requirement_name)
             ))
         }
         TenantCommand::Dpop { slug, nonces } => {

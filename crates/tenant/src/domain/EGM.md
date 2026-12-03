@@ -46,11 +46,16 @@ about. The domain is pure; time is passed in. All modules are `pub(crate)` in
 - `SessionManagementPolicy { enabled: bool }`, `false` by default: whether
   the tenant answers with `session_state`, keeps a browser state and serves
   the `check_session_iframe` (Decision 0088).
-- `BackchannelAuthenticationPolicy { enabled: bool, lifetime_seconds: u16, interval_seconds: u16 }`,
-  off, 120 and 5 by default, the life 10 to 600 and the interval 5 to 60
+- `BackchannelAuthenticationPolicy { enabled: bool, lifetime_seconds: u16, interval_seconds: u16,
+  approval_assurance: AssuranceRequirement, email: bool, device_service_assurance:
+  Option<AssuranceRequirement> }`, off, 120, 5, `MultiFactor`, off and none by
+  default, the life 10 to 600 and the interval 5 to 60
   (`SHORTEST_`/`LONGEST_LIFETIME_SECONDS`, `SHORTEST_`/`LONGEST_INTERVAL_SECONDS`,
   else `tenant.settings_invalid`): whether the tenant offers client-initiated
-  backchannel authentication (Decision 0095).
+  backchannel authentication (Decision 0095); the least an approval must
+  reach, whether the person is told by email, and the most the tenant's
+  authentication device service may vouch for, none letting no service
+  approve (Decision 0100). The three later members are `#[serde(default)]`.
 - `ProvisioningPolicy { deprovisioning: Deprovisioning }`, where
   `Deprovisioning` is `Deactivate` (the default) or `Delete`, stored as
   `deactivate` and `delete`: what SCIM deprovisioning does.

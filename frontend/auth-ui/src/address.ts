@@ -77,13 +77,14 @@ export function noticeOf(search: string): NoticeName | null {
 
 /**
  * What a sign-in started from this address continues: an application's
- * request, or a change on the security page that needs the person to sign
- * in again. Either way the person signs in even when they are signed in
- * already.
+ * request, a change on the security page that needs the person to sign
+ * in again, or an approval on the account page that needs more than the
+ * session has. Either way the person signs in even when they are signed
+ * in already.
  */
-export function continuationOf(search: string): "authorization" | "security" | null {
+export function continuationOf(search: string): "authorization" | "security" | "account" | null {
   const named = new URLSearchParams(search).get("continue");
-  return named === "authorization" || named === "security" ? named : null;
+  return named === "authorization" || named === "security" || named === "account" ? named : null;
 }
 
 /**

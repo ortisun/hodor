@@ -345,7 +345,7 @@ async fn a_tenant_offers_backchannel_authentication_within_its_bounds() {
     assert!(shown.status.success(), "{}", stderr(&shown));
     assert_eq!(
         stdout(&shown),
-        "acme backchannel-authentication enabled off seconds 120 interval 5",
+        "acme backchannel-authentication enabled off seconds 120 interval 5 approval-assurance multi-factor email off device-service-assurance none",
         "off by default"
     );
     let set = cli(
@@ -363,7 +363,7 @@ async fn a_tenant_offers_backchannel_authentication_within_its_bounds() {
     assert!(set.status.success(), "{}", stderr(&set));
     assert_eq!(
         stdout(&set),
-        "acme backchannel-authentication enabled on seconds 300 interval 5"
+        "acme backchannel-authentication enabled on seconds 300 interval 5 approval-assurance multi-factor email off device-service-assurance none"
     );
     let set = cli(
         &database,
@@ -377,7 +377,7 @@ async fn a_tenant_offers_backchannel_authentication_within_its_bounds() {
     );
     assert_eq!(
         stdout(&set),
-        "acme backchannel-authentication enabled on seconds 300 interval 10",
+        "acme backchannel-authentication enabled on seconds 300 interval 10 approval-assurance multi-factor email off device-service-assurance none",
         "what is not given stays as it was"
     );
     for (flag, value) in [
@@ -397,6 +397,55 @@ async fn a_tenant_offers_backchannel_authentication_within_its_bounds() {
             stderr(&refused)
         );
     }
+    let set = cli(
+        &database,
+        &[
+            "backchannel-authentication",
+            "--slug",
+            "acme",
+            "--approval-assurance",
+            "phishing-resistant",
+            "--email",
+            "on",
+            "--device-service-assurance",
+            "multi-factor",
+        ],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(
+        stdout(&set),
+        "acme backchannel-authentication enabled on seconds 300 interval 10 \
+         approval-assurance phishing-resistant email on device-service-assurance multi-factor"
+    );
+    let set = cli(
+        &database,
+        &[
+            "backchannel-authentication",
+            "--slug",
+            "acme",
+            "--device-service-assurance",
+            "none",
+        ],
+    );
+    assert_eq!(
+        stdout(&set),
+        "acme backchannel-authentication enabled on seconds 300 interval 10 \
+         approval-assurance phishing-resistant email on device-service-assurance none"
+    );
+    let refused = cli(
+        &database,
+        &[
+            "backchannel-authentication",
+            "--slug",
+            "acme",
+            "--approval-assurance",
+            "none",
+        ],
+    );
+    assert!(
+        !refused.status.success(),
+        "an approval assurance of none was accepted"
+    );
 }
 
 #[tokio::test]

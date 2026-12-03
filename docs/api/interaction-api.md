@@ -307,7 +307,7 @@ Only then is the answer used: the person is signed in, or the reason it was refu
 
 When an application asks for more than the session has, the [authorization endpoint](../architecture/contexts/oauth.md#assurance-and-step-up) starts a [step-up](../architecture/contexts/authentication.md#step-up) itself: it gives the browser the sign-in cookie of the step-up and sends it to the sign-in page. The page finds the step-up with `GET /interaction/sign-in`, as it finds any sign-in in progress, and shows the step it names: the WebAuthn step, the code of the application, or the password when only the identifier is still known. The steps are submitted to the same routes as any sign-in.
 
-Nothing starts a step-up through this interface: `POST /interaction/sign-in` always starts a new sign-in, from the first step, and replaces the cookie of a step-up in progress. When a step-up completes, the answer is the answer of a completed sign-in: the session cookie carries the session's new token, and `continue` names the authorization endpoint's resume address.
+Allowing a [backchannel authentication request](#backchannel-authentication-requests) with a session that is not enough starts a step-up the same way, and sends the browser to `/account/sign-in?continue=account`. Nothing else starts a step-up through this interface: `POST /interaction/sign-in` always starts a new sign-in, from the first step, and replaces the cookie of a step-up in progress. When a step-up completes, the answer is the answer of a completed sign-in: the session cookie carries the session's new token, and `continue` names the authorization endpoint's resume address when the browser holds a pending authorization request; otherwise the page goes to the account page.
 
 ## How a sign-in is tied to one browser
 
@@ -703,6 +703,59 @@ The page goes there, and the authorization endpoint answers the application: wit
 `sign_in_uri` is there only for a client that named a [login initiation address](../architecture/contexts/oauth.md#the-login-initiation-address): the address with `iss`, the tenant's issuer, added to its query, where the page links to start a sign-in at the client ([Decision 0084](../decisions/0084-managing-a-registration.md)). It is always an HTTPS address, and carries nothing of the person.
 
 `DELETE /interaction/consents/{client_id}` withdraws the person's consent for that client and revokes the grants made under it: `204`. A consent the person does not have, of another person, or already withdrawn, is `404` with `oauth.consent_not_found`, all alike, so that a person learns nothing about another's.
+
+## Backchannel authentication requests
+
+When an application asks, through the backchannel, for a person's approval of a sign-in, the request waits for the person ([approving and denying](../architecture/contexts/oauth.md#approving-and-denying)). These routes are what the account page uses to show the requests and answer them. Issue-155.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /interaction/backchannel-requests` | The requests waiting for the person signed in |
+| `POST /interaction/backchannel-requests/{request_id}` | The person's answer to one |
+
+Each needs a valid session cookie, and is answered `401` with `session.not_authenticated` without one. The answer needs the session's CSRF token in `X-CSRF-Token`, and passes the origin check, as [for a signed-in person](#protection-for-these-requests).
+
+### The waiting requests
+
+`GET /interaction/backchannel-requests` lists the requests that name the person signed in, pending and not expired, newest first:
+
+```json
+{
+  "requests": [
+    {
+      "id": "0193f3a1-…",
+      "application": "Call centre",
+      "scopes": [
+        { "scope": "openid", "kind": "openid" },
+        { "scope": "invoices:read", "kind": "resource", "description": "Read your invoices", "resource_server": "Invoices" }
+      ],
+      "offline_access": false,
+      "binding_message": "Call 4471",
+      "expires_at": "2026-12-03T14:05:00Z"
+    }
+  ]
+}
+```
+
+`application` and `scopes` are written as [the consent page's](#what-the-request-asks-for) are, `offline_access` apart; `binding_message` is left out when the request has none. Only the person's own requests are listed, and only those of the tenant of the address.
+
+### The answer
+
+`POST /interaction/backchannel-requests/{request_id}` with `{ "decision": "allow" }` or `{ "decision": "deny" }`. The answer is `200`, with one of:
+
+| Answer | When |
+|---|---|
+| `{ "status": "denied" }` | The person denied: the client's next poll gets `access_denied` |
+| `{ "status": "approved" }` | The person allowed, and the session reaches [the level of the approval](../architecture/contexts/oauth.md#the-level-of-an-approval): the client's next poll gets the tokens |
+| `{ "status": "step_up", "continue": "/t/acme/account/sign-in?continue=account" }` | The person allowed, and the session does not reach the level: a [step-up](#a-step-up) was started, and the answer sets its sign-in cookie. The page goes to `continue`, where the person gives what the session lacks, and comes back to the account page, where the request still waits to be allowed again |
+
+| Situation | Status | Code |
+|---|---|---|
+| A request that is not pending, has expired, names another person, is of another tenant or does not exist, alike | `409` | `oauth.backchannel_request_not_waiting` |
+| The person allowed, and cannot reach the level with the factors they have | `403` | `oauth.backchannel_assurance_unreachable` |
+| A body that is not one of the two | `422` | `request.body_invalid` |
+
+Nothing is answered for the person before a button is pressed, and an answer is recorded once: `oauth.backchannel_authentication_approved` or `…_denied`, with `through` `account_page` and the person as the actor.
 
 ## Registering and recovering a password
 

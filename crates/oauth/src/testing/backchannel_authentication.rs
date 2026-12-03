@@ -3,16 +3,16 @@
 
 use super::{DistinctRandom, lock};
 use crate::api::{
-    Application, ApplicationSettings, ApplicationStore, AuthRequestHash, BackchannelRequest,
-    BackchannelRequestId, BackchannelRequestStore, BackchannelStatus, Client, ClientSecret,
-    ClientSettings, ClientStore, ClientType, GrantType, HintedPersons, NewBackchannelRequest,
-    SignedInPerson,
+    AnswerChannel, Application, ApplicationSettings, ApplicationStore, Approval, AuthRequestHash,
+    BackchannelRequest, BackchannelRequestId, BackchannelRequestStore, BackchannelStatus, Client,
+    ClientId, ClientSecret, ClientSettings, ClientStore, ClientType, GrantType, HintedPersons,
+    NewBackchannelRequest, SignedInPerson, WaitingCount,
 };
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{
     DomainError, TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
 };
-use hodor_session::api::SessionId;
+use hodor_session::api::{Assurance, SessionId};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use time::Duration;
@@ -111,6 +111,23 @@ impl BackchannelRequestStore for InMemoryBackchannelRequests {
             .collect();
         waiting.sort_by_key(|request| std::cmp::Reverse(request.snapshot().received_at));
         Ok(waiting)
+    }
+
+    async fn count_waiting(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user: UserId,
+        client: ClientId,
+        now: Timestamp,
+    ) -> Result<WaitingCount, DomainError> {
+        let waiting = self.waiting_for(uow, user, now).await?;
+        Ok(WaitingCount {
+            of_client: waiting
+                .iter()
+                .filter(|request| request.snapshot().client_id == client)
+                .count(),
+            in_all: waiting.len(),
+        })
     }
 }
 
@@ -306,6 +323,86 @@ pub async fn run_backchannel_request_contract(ports: BackchannelRequestStorePort
     every_state_reads_back(ports).await;
     a_request_is_found_only_in_its_tenant(ports).await;
     the_requests_waiting_for_a_person(ports).await;
+    the_requests_waiting_are_counted_per_client_and_in_all(ports).await;
+}
+
+async fn counted(
+    ports: BackchannelRequestStorePorts<'_>,
+    tenant: &TenantContext,
+    user: UserId,
+    client: &Client,
+    now: Timestamp,
+) -> WaitingCount {
+    let mut uow = ports.units_of_work.begin(tenant).await.expect("begin");
+    ports
+        .requests
+        .count_waiting(uow.as_mut(), user, client.id(), now)
+        .await
+        .expect("count")
+}
+
+async fn the_requests_waiting_are_counted_per_client_and_in_all(
+    ports: BackchannelRequestStorePorts<'_>,
+) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let elsewhere = TenantContext::assume(TenantId::generate());
+    let first = a_client(ports, &tenant).await;
+    let second = a_client(ports, &tenant).await;
+    let user = UserId::generate();
+    let now = moment() + Duration::seconds(60);
+    assert_eq!(
+        counted(ports, &tenant, user, &first, now).await,
+        WaitingCount::default()
+    );
+    let mut denied = received(&first, user, moment());
+    for request in [
+        &received(&first, user, moment()),
+        &received(&first, user, moment() + Duration::seconds(30)),
+        &received(&second, user, moment()),
+        &received(&first, UserId::generate(), moment()),
+        &denied,
+    ] {
+        store(ports, &tenant, request).await;
+    }
+    denied
+        .deny(user, AnswerChannel::DeviceService, moment())
+        .expect("denied");
+    update(ports, &tenant, &denied).await;
+    assert_eq!(
+        counted(ports, &tenant, user, &first, now).await,
+        WaitingCount {
+            of_client: 2,
+            in_all: 3
+        },
+        "pending and not expired: not the denied one, nor another person's"
+    );
+    assert_eq!(
+        counted(ports, &tenant, user, &second, now).await,
+        WaitingCount {
+            of_client: 1,
+            in_all: 3
+        }
+    );
+    assert_eq!(
+        counted(
+            ports,
+            &tenant,
+            user,
+            &first,
+            moment() + Duration::seconds(130)
+        )
+        .await,
+        WaitingCount {
+            of_client: 1,
+            in_all: 1
+        },
+        "the older ones expired"
+    );
+    assert_eq!(
+        counted(ports, &elsewhere, user, &first, now).await,
+        WaitingCount::default(),
+        "another tenant counts none"
+    );
 }
 
 async fn a_request_reads_back_as_it_was_stored(ports: BackchannelRequestStorePorts<'_>) {
@@ -358,7 +455,9 @@ async fn every_state_reads_back(ports: BackchannelRequestStorePorts<'_>) {
     // Denied.
     let mut denied = received(&client, user, moment());
     store(ports, &tenant, &denied).await;
-    denied.deny(user, moment()).expect("denied");
+    denied
+        .deny(user, AnswerChannel::AccountPage, moment())
+        .expect("denied");
     update(ports, &tenant, &denied).await;
     assert_eq!(
         by_id(ports, &tenant, denied.id()).await,
@@ -370,12 +469,17 @@ async fn every_state_reads_back(ports: BackchannelRequestStorePorts<'_>) {
     store(ports, &tenant, &approved).await;
     approved
         .approve(
-            &SignedInPerson {
-                user_id: user,
-                session_id: SessionId::generate(),
-                signed_in_at: moment(),
-                methods: vec!["pwd".to_owned(), "otp".to_owned()],
-                acr: Some("multi_factor".to_owned()),
+            Approval {
+                person: &SignedInPerson {
+                    user_id: user,
+                    session_id: SessionId::generate(),
+                    signed_in_at: moment(),
+                    methods: vec!["pwd".to_owned(), "otp".to_owned()],
+                    acr: Some("multi_factor".to_owned()),
+                },
+                reached: Some(Assurance::MultiFactor),
+                demanded: Assurance::MultiFactor,
+                through: AnswerChannel::DeviceService,
             },
             moment(),
         )
@@ -392,6 +496,11 @@ async fn every_state_reads_back(ports: BackchannelRequestStorePorts<'_>) {
         .await
         .expect("redeemed request");
     assert_eq!(read.status(), BackchannelStatus::Redeemed);
+    assert_eq!(
+        read.snapshot().answered_through,
+        Some(AnswerChannel::DeviceService),
+        "where the answer came from"
+    );
     assert_eq!(read, approved);
 }
 
@@ -425,7 +534,9 @@ async fn the_requests_waiting_for_a_person(ports: BackchannelRequestStorePorts<'
     for request in [&older, &newer, &someone_else, &denied] {
         store(ports, &tenant, request).await;
     }
-    denied.deny(user, moment()).expect("denied");
+    denied
+        .deny(user, AnswerChannel::AccountPage, moment())
+        .expect("denied");
     update(ports, &tenant, &denied).await;
     assert_eq!(
         waiting(ports, &tenant, user, moment() + Duration::seconds(60)).await,

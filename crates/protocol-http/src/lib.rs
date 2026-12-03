@@ -13,6 +13,7 @@ mod admin;
 mod authority_bundle;
 mod authorization_api;
 mod authorize;
+mod backchannel_requests;
 mod bearer;
 mod check_session;
 mod claims;
@@ -47,6 +48,7 @@ pub use authorization_api::{
     AuthorizationApiState, EVALUATE_SCOPE, EXPLAIN_SCOPE, SIMULATE_SCOPE, authorization_api_routes,
 };
 pub use authorize::{AuthorizationState, authorization_routes};
+pub use backchannel_requests::{BackchannelRequestsState, backchannel_request_routes};
 pub use check_session::{BROWSER_STATE_COOKIE, CHECK_SESSION_CONTENT_SECURITY_POLICY};
 pub use client_address::{
     AddressRange, ForwardedHeader, Ignored, InvalidGateway, InvalidRange, MAX_FORWARDED_HOPS,

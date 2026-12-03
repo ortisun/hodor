@@ -110,6 +110,17 @@ export const en = {
   signInAt: (application: string) => `Sign in at ${application}`,
   consentWithdrawn: (application: string) =>
     `${application} no longer has access. It will ask you again if it needs it.`,
+  backchannelRequestsTitle: "Sign-ins waiting for you",
+  backchannelRequest: (application: string, until: string) =>
+    `${application} asks you to sign in there. You can answer until ${until}.`,
+  backchannelBindingMessage: "It shows this message:",
+  backchannelApprove: (application: string) => `Approve ${application}`,
+  backchannelDeny: (application: string) => `Deny ${application}`,
+  backchannelApproved: (application: string) => `You approved ${application}. You can go back to it.`,
+  backchannelDenied: (application: string) => `You denied ${application}.`,
+  backchannelUnreachable:
+    "This request needs a stronger sign-in than your account can make. Add a second factor on the security page, or deny it.",
+  backchannelGone: "This request was already answered or has expired.",
 
   consentTitle: (application: string) => `${application} wants to access your account`,
   consentLead: "If you allow it, it will be able to:",

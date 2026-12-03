@@ -172,6 +172,21 @@ watched page and the steps a person repeats.
     to that `session_state`, `changed` to one altered and `error` to a
     message of another shape; asked by the page of the other site, `error`;
     once the person signs out on the account page, `changed`.
+  - `backchannel-authentication.spec.ts` - a tenant of its own that offers
+    backchannel authentication and tells the person by email
+    (`newTenant(["backchannel-authentication", "--enabled", "on", "--email",
+    "on"])`), with its key rotated and a confidential client of the grant
+    `urn:openid:params:grant-type:ciba` added by `hodor-cli`. A person
+    registered and signed in there sets up an authenticator application; the
+    client asks at `bc-authorize` with the person's address as
+    `login_hint` and a binding message; the second message to the person
+    links to the account page and carries neither the binding message nor
+    `auth_req_id`; the account page lists the request with its binding
+    message and passes the accessibility check; "Approve" goes to
+    `sign-in?continue=account` while the client's poll still answers
+    `authorization_pending`; after the code, back on the account page,
+    "Approve" approves, and the client's poll after its interval gets an
+    ID token (Issue-155, Decision 0100).
   - `step-up.spec.ts` - an application of the tenant, registered with
     `hodor-cli application add --first-party` and `client add` after
     `keys rotate`, waits for the browser at a page of its own on

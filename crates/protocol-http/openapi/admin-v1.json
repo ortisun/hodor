@@ -4577,7 +4577,7 @@
     "/backchannel-authentication": {
       "get": {
         "operationId": "readBackchannelAuthentication",
-        "summary": "Read whether the tenant offers client-initiated backchannel authentication, how long a request lives and how long a client waits between polls",
+        "summary": "Read whether the tenant offers client-initiated backchannel authentication, how long a request lives, how long a client waits between polls, what an approval must reach, whether the person is sent a message and what an authentication device service may vouch for",
         "x-hodor-permission": "applications:read",
         "responses": {
           "401": {
@@ -4608,7 +4608,7 @@
             }
           },
           "200": {
-            "description": "The policy in force, off, `120` and `5` when none was set.",
+            "description": "The policy in force, off, `120`, `5`, `multi_factor`, `false` and `null` when none was set.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4621,7 +4621,7 @@
       },
       "put": {
         "operationId": "setBackchannelAuthentication",
-        "summary": "Set whether the tenant offers client-initiated backchannel authentication, how long a request lives and how long a client waits between polls",
+        "summary": "Set whether the tenant offers client-initiated backchannel authentication, how long a request lives, how long a client waits between polls, what an approval must reach, whether the person is sent a message and what an authentication device service may vouch for",
         "x-hodor-permission": "applications:write",
         "requestBody": {
           "required": true,
@@ -4662,7 +4662,7 @@
             }
           },
           "200": {
-            "description": "The policy now in force. A change applies to requests that arrive after it, and is recorded as `tenant.settings_changed`.",
+            "description": "The policy now in force. A change applies to requests that arrive after it and to approvals given after it, and is recorded as `tenant.settings_changed`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4672,7 +4672,281 @@
             }
           },
           "422": {
-            "description": "A life outside 10 to 600 seconds, or an interval outside 5 to 60 (`tenant.settings_invalid`), or a body that is not this document (`request.body_invalid`).",
+            "description": "A life outside 10 to 600 seconds, or an interval outside 5 to 60 (`tenant.settings_invalid`), or a body that is not this document, or an assurance other than the three (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/{user_id}/backchannel-authentication-requests": {
+      "get": {
+        "operationId": "listBackchannelAuthenticationRequests",
+        "summary": "List the backchannel authentication requests waiting for a person, newest first: what the tenant's authentication device service reads",
+        "x-hodor-permission": "backchannel-authentication:answer",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The requests waiting for the person, pending and not expired. A user who is not of the tenant has none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/BackchannelAuthenticationRequest"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/backchannel-authentication-requests/{request_id}:approve": {
+      "post": {
+        "operationId": "approveBackchannelAuthenticationRequest",
+        "summary": "Report that the person a backchannel authentication request names approved it, vouching for the assurance they reached",
+        "x-hodor-permission": "backchannel-authentication:answer",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "user_id",
+                  "assurance"
+                ],
+                "properties": {
+                  "user_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "The person the request names."
+                  },
+                  "assurance": {
+                    "type": "string",
+                    "enum": [
+                      "single_factor",
+                      "multi_factor",
+                      "phishing_resistant"
+                    ],
+                    "description": "The assurance the service vouches the person reached: no more than the tenant's device service assurance, and at least the level of the approval."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The request, approved: the client's next poll gets the tokens. Recorded as `oauth.backchannel_authentication_approved` with `through` `device_service`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackchannelAuthenticationRequest"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request that is not pending, has expired, names another person, is of another tenant or does not exist, alike (`oauth.backchannel_request_not_waiting`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The tenant lets no service vouch, or the claim is more than it lets (`oauth.backchannel_assurance_not_allowed`); the claim is less than the level of the approval (`oauth.backchannel_assurance_unmet`); or the body is not this document (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/backchannel-authentication-requests/{request_id}:deny": {
+      "post": {
+        "operationId": "denyBackchannelAuthenticationRequest",
+        "summary": "Report that the person a backchannel authentication request names denied it",
+        "x-hodor-permission": "backchannel-authentication:answer",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "user_id"
+                ],
+                "properties": {
+                  "user_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "The person the request names."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The request, denied: the client's next poll gets `access_denied`. Recorded as `oauth.backchannel_authentication_denied` with `through` `device_service`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackchannelAuthenticationRequest"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request that is not pending, has expired, names another person, is of another tenant or does not exist, alike (`oauth.backchannel_request_not_waiting`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body is not this document (`request.body_invalid`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20055,8 +20329,104 @@
             "minimum": 5,
             "maximum": 60,
             "description": "How long a client waits between two polls of the token endpoint. `5` unless set."
+          },
+          "approval_assurance": {
+            "type": "string",
+            "enum": [
+              "single_factor",
+              "multi_factor",
+              "phishing_resistant"
+            ],
+            "description": "The least an approval must reach, whatever the request asks: the approval must reach the stronger of this and the level the request's `acr_values` name. `multi_factor` unless set; left out of a change, `multi_factor`."
+          },
+          "email": {
+            "type": "boolean",
+            "description": "Whether the person a request names is sent a message by email when it arrives, naming the application and linking to the account page, never carrying the hint, the binding message or `auth_req_id`. `false` unless set; left out of a change, `false`."
+          },
+          "device_service_assurance": {
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "single_factor",
+                  "multi_factor",
+                  "phishing_resistant"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The most an authentication device service may vouch for when it approves a request through the administration interface. `null` unless set: no service may approve. Left out of a change, `null`."
           }
         }
+      },
+      "BackchannelAuthenticationRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "client_id",
+          "application",
+          "user_id",
+          "scopes",
+          "binding_message",
+          "acr_values",
+          "status",
+          "expires_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The request's identifier, never the `auth_req_id` the client holds."
+          },
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "application": {
+            "type": "string",
+            "description": "The client's application's name, or a registered client's own name."
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The person the request names."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "binding_message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The message the client asked to show the person with the request."
+          },
+          "acr_values": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The levels the request asks for, as given."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "denied"
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "A backchannel authentication request as the tenant's authentication device service reads it. Never the hint the client named the person with, nor `auth_req_id`."
       }
     }
   }

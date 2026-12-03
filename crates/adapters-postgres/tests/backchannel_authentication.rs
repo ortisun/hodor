@@ -10,15 +10,15 @@ use hodor_adapters_postgres::{
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{Clock as _, SystemClock, TenantContext, TenantId, UnitOfWorkFactory, UserId};
 use hodor_oauth::api::{
-    Application, ApplicationSettings, ApplicationStore as _, BackchannelDeliveryMode,
-    BackchannelRequest, BackchannelRequestStore as _, BackchannelSigningAlgorithm,
-    BackchannelStatus, Client, ClientSecret, ClientSettings, ClientStore as _, ClientType,
-    GrantType, NewBackchannelRequest, SignedInPerson,
+    AnswerChannel, Application, ApplicationSettings, ApplicationStore as _, Approval,
+    BackchannelDeliveryMode, BackchannelRequest, BackchannelRequestStore as _,
+    BackchannelSigningAlgorithm, BackchannelStatus, Client, ClientSecret, ClientSettings,
+    ClientStore as _, ClientType, GrantType, NewBackchannelRequest, SignedInPerson,
 };
 use hodor_oauth::testing::{
     BackchannelRequestStorePorts, DistinctRandom, run_backchannel_request_contract,
 };
-use hodor_session::api::SessionId;
+use hodor_session::api::{Assurance, SessionId};
 use time::Duration;
 
 #[tokio::test]
@@ -118,12 +118,17 @@ async fn an_approved_request(
         .expect("insert");
     request
         .approve(
-            &SignedInPerson {
-                user_id: user,
-                session_id: SessionId::generate(),
-                signed_in_at: now,
-                methods: vec!["pwd".to_owned()],
-                acr: None,
+            Approval {
+                person: &SignedInPerson {
+                    user_id: user,
+                    session_id: SessionId::generate(),
+                    signed_in_at: now,
+                    methods: vec!["pwd".to_owned()],
+                    acr: None,
+                },
+                reached: Some(Assurance::SingleFactor),
+                demanded: Assurance::SingleFactor,
+                through: AnswerChannel::AccountPage,
             },
             now,
         )
@@ -238,6 +243,14 @@ async fn the_database_keeps_the_rules_of_requests_and_clients() {
         (
             "answered_at = NULL",
             "backchannel_authentication_request_answered",
+        ),
+        (
+            "answered_through = NULL",
+            "backchannel_authentication_request_answered_through",
+        ),
+        (
+            "answered_through = 'telephone'",
+            "backchannel_authentication_request_answered_through",
         ),
         (
             "session_id = NULL",

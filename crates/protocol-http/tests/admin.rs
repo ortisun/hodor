@@ -463,6 +463,17 @@ async fn world_with_keys(with_keys: bool) -> World {
             Arc::new(SequentialRandom::default()),
             clock.clone(),
         ),
+        backchannel_answers: {
+            let stores = hodor_oauth::testing::InMemoryStores::default();
+            hodor_oauth::api::BackchannelAnswers::new(hodor_oauth::api::BackchannelAnswerPorts {
+                units_of_work: units(),
+                requests: Arc::new(hodor_oauth::testing::InMemoryBackchannelRequests::default()),
+                clients: Arc::new(stores.clients),
+                applications: Arc::new(stores.applications),
+                resource_servers: Arc::new(stores.resource_servers),
+                clock: clock.clone(),
+            })
+        },
     };
     let router = public_router(
         Arc::new(Tenants {
@@ -688,6 +699,7 @@ impl Operation {
                 .replace("{trust_domain_id}", &UserId::generate().to_string())
                 .replace("{intermediate_id}", &UserId::generate().to_string())
                 .replace("{token_id}", &UserId::generate().to_string())
+                .replace("{request_id}", &UserId::generate().to_string())
         )
     }
 }
@@ -734,7 +746,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 178);
+    assert_eq!(served.len(), 181);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -1016,7 +1028,11 @@ async fn every_operation_is_refused_to_a_user_without_the_permission() {
             assert_eq!(operation.method, Method::GET, "{label}");
         } else {
             assert_eq!(reply.status, StatusCode::FORBIDDEN, "{label}");
-            assert_ne!(operation.method, Method::GET, "{label}");
+            // The one read an auditor may not make: the requests waiting
+            // for a person, which only who answers them reads.
+            if operation.permission != Permission::BackchannelAuthenticationAnswer {
+                assert_ne!(operation.method, Method::GET, "{label}");
+            }
         }
     }
 }

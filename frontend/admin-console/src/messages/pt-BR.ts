@@ -88,6 +88,7 @@ export const ptBR: Messages = {
     tenant_administrator: "Administrador do tenant",
     tenant_auditor: "Auditor do tenant",
     certificate_signer: "Assinante de certificados",
+    authentication_device_service: "Serviço de dispositivo de autenticação",
   },
   sessionUntil: (time) => `Sessão do console até ${time}`,
   sessionUntilHint: "O console pede que você entre de novo 12 horas depois de ter entrado.",

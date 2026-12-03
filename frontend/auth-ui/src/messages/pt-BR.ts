@@ -112,6 +112,17 @@ export const ptBR: Messages = {
   signInAt: (application: string) => `Entrar em ${application}`,
   consentWithdrawn: (application: string) =>
     `${application} não tem mais acesso. Ele vai pedir de novo se precisar.`,
+  backchannelRequestsTitle: "Entradas esperando por você",
+  backchannelRequest: (application: string, until: string) =>
+    `${application} pede que você entre nele. Você pode responder até ${until}.`,
+  backchannelBindingMessage: "Ele mostra esta mensagem:",
+  backchannelApprove: (application: string) => `Aprovar ${application}`,
+  backchannelDeny: (application: string) => `Recusar ${application}`,
+  backchannelApproved: (application: string) => `Você aprovou ${application}. Pode voltar para ele.`,
+  backchannelDenied: (application: string) => `Você recusou ${application}.`,
+  backchannelUnreachable:
+    "Este pedido precisa de uma entrada mais forte do que a sua conta consegue fazer. Adicione um segundo fator na página de segurança, ou recuse.",
+  backchannelGone: "Este pedido já foi respondido ou expirou.",
 
   consentTitle: (application: string) => `${application} quer acessar a sua conta`,
   consentLead: "Se você permitir, ele vai poder:",

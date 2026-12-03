@@ -135,6 +135,9 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `PUT /pushed-authorization-requests` | `applications:write` |
 | `GET /backchannel-authentication` | `applications:read` |
 | `PUT /backchannel-authentication` | `applications:write` |
+| `GET /users/{user_id}/backchannel-authentication-requests` | `backchannel-authentication:answer` |
+| `POST /backchannel-authentication-requests/{request_id}:approve` | `backchannel-authentication:answer` |
+| `POST /backchannel-authentication-requests/{request_id}:deny` | `backchannel-authentication:answer` |
 | `GET /webhook-event-types` | `webhooks:read` |
 | `GET /webhook-endpoints` | `webhooks:read` |
 | `POST /webhook-endpoints` | `webhooks:write` |
