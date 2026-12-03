@@ -308,7 +308,7 @@ Issue-145. A client may be held to a security profile: a set of rules from a spe
 | Rule | What the client must be |
 |---|---|
 | Confidential | Not a public client |
-| How it proves who it is | `private_key_jwt` or `tls_client_auth`. Never a secret, and never `spiffe_jwt`, `spiffe_x509` or `linkerd_identity` |
+| How it proves who it is | `private_key_jwt`, `tls_client_auth`, with a SPIFFE identifier, a Linkerd identity or a [subject value](#the-certificate-of-a-client-of-mutual-tls), or `self_signed_tls_client_auth`. Never a secret, and never `spiffe_jwt`, `spiffe_x509` or `linkerd_identity` |
 | Grants | Only `authorization_code`, `refresh_token` and `client_credentials`: never token exchange |
 | Response types | `code` only |
 | PKCE | `require_pkce`, with the `authorization_code` grant |
@@ -1177,7 +1177,7 @@ Issue-144, in part. A client may bind its tokens to a key it holds by sending a 
 | `jwk` | The header holds no `jwk`, or one Hodor would not accept as a client's key ([keys](#keys)): a key with a private part above all, a key of another kind than the algorithm needs, an RSA key under 2048 bits |
 | Signature | It does not verify with that `jwk` |
 | `htm` | It is not the request's method, `POST` or `GET`, compared exactly |
-| `htu` | Without its query and fragment, it is not the address of the endpoint the request reached, built from `HODOR_PUBLIC_URL`, never from the request's `Host` |
+| `htu` | Without its query and fragment, it is not the address of the endpoint the request reached, built from `HODOR_PUBLIC_URL`, never from the request's `Host`; or, when the operator gives [the endpoints for mutual TLS](#the-endpoints-for-mutual-tls) a second address, the same endpoint under `HODOR_MTLS_PUBLIC_URL` |
 | `iat` | It is not a number, or more than 60 seconds away from Hodor's clock, either way |
 | `jti` | It is not text of 1 to 64 characters |
 | `ath` | At a resource, it is not the SHA-256 of the access token presented, in base64url. At the token and pushed request endpoints it is not read |
@@ -1203,7 +1203,7 @@ Issue-144, in part. A client may bind its tokens to a key it holds by sending a 
 - A client that asks for bound tokens, with `dpop_bound_access_tokens` set (RFC 9449, section 5.2), must send a proof with every token request; without one the request is refused with `invalid_request`, before the code is redeemed or the refresh token used.
 - A request without a proof, of a client that does not ask, gets tokens as before.
 - **A public client's refresh tokens** are bound to the key of the proof that redeemed the code: the family keeps the thumbprint, and a refresh of that family must come with a proof of the same key. One without a proof, or with a proof of another key, is refused with `invalid_grant`, and the family is not revoked. A confidential client's refresh tokens are bound by its authentication; its family keeps no thumbprint, and each access token is bound to the key of its own request.
-- **A client bound to its certificate too** ([certificate-bound access tokens](#certificate-bound-access-tokens)) that sends a proof gets tokens bound to both: `cnf` holds `x5t#S256` and `jkt`, and each is checked wherever the token is presented.
+- **A client bound to its certificate too** ([certificate-bound access tokens](#certificate-bound-access-tokens)) that sends a proof gets tokens bound to both: `cnf` holds `x5t#S256` and `jkt`, and each is checked wherever the token is presented. A client of [a certificate of the tenant's authorities, or of the client's keys](#a-certificate-of-the-tenants-authorities-or-of-the-clients-keys) is bound to its certificate as a workload's client is.
 
 **The authorization code** is bound to a key in one of two ways, and then is redeemed only with a proof of that key; a redemption with another key or without a proof is `invalid_grant`, as every refusal of a code is:
 
@@ -1229,6 +1229,7 @@ Issue-146. A browser that is asked for a client certificate may show a person a 
 - **Hodor does not tell the two addresses apart.** Both reach the same server, which reads a certificate only from the header a trusted proxy writes. The web server asks for a certificate at the second address and forwards it, and at the first asks for none and removes the header a client could send: [the web server in front](../../operations/install-with-docker.md#clients-of-mutual-tls) says how.
 - **A request without a certificate** is answered as at any address: a client of mutual TLS is `invalid_client`, and a client that asked for [certificate-bound access tokens](#certificate-bound-access-tokens) is refused with `invalid_request`.
 - **A client assertion** may name the token endpoint at the second address, or the endpoint it was sent to there, in its `aud` ([checking a client assertion](#checking-a-client-assertion)).
+- **A DPoP proof** may name, in `htu`, the endpoint it was sent to at either address: the same endpoint, never another ([DPoP](#dpop)).
 
 The server refuses to start with a value that is not such an address, and says when it starts which address it names.
 
