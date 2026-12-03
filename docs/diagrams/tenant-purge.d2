@@ -1,0 +1,32 @@
+# How a deleted tenant is purged: the worker marks the tenant deleted, opens
+# the purge's record in the system tenant, removes the tenant's rows table by
+# table from the catalog, then signs the report with the system tenant's key.
+# The numbers are the steps of the numbered list under the diagram. Shown in
+# docs/architecture/contexts/tenant.md, section "Deletion and the purge", and
+# docs/guide/tenants/delete-a-tenant.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+worker: hodor-worker {class: hodor; icon: ../../site/diagrams/icons/hodor-worker.svg}
+
+deleted: The deleted tenant {
+  class: tenant-area
+  directory: Its directory row {class: actor; icon: ../../site/diagrams/icons/tenant.svg}
+  tables: Every tenant table {class: actor; icon: ../../site/diagrams/icons/postgresql.svg}
+}
+
+system: The system tenant {
+  class: tenant-area
+  record: The purge's record {class: actor; icon: ../../site/diagrams/icons/document.svg}
+  keys: Its signing key {class: actor; icon: ../../site/diagrams/icons/key.svg}
+  audit: Its audit log {class: actor; icon: ../../site/diagrams/icons/audit.svg}
+  administrators: Platform administrators {class: actor; icon: ../../site/diagrams/icons/administrator.svg}
+}
+
+worker -> deleted.directory: ① {class: step}
+worker -> system.record: ② {class: step}
+worker -> deleted.tables: ③ {class: step}
+worker -> system.keys: ④ {class: step}
+worker -> system.audit: ⑤ {class: step}
+system.administrators -> system.record: ⑥ {class: step}

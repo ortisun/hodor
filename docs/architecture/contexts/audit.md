@@ -95,7 +95,7 @@ Three independent things keep a record from being changed:
 2. **A trigger refuses every update and delete** of a record, whoever asks, so that a mistake in a migration or by an operator fails loudly instead of quietly rewriting history.
 3. **The chain** shows what the first two did not prevent.
 
-Removing a tenant's records when the tenant is deleted or when retention ends is done by the owner of the schema, deliberately, with the trigger disabled for that one operation. That is not built yet.
+Removing a deleted tenant's records is done by [the purge](tenant.md#deletion-and-the-purge), through one function owned by the schema's owner, `platform.purge_tenant_rows`. The function names the tenant it purges in a setting of its own transaction, `hodor.purged_tenant`, and the trigger lets through the deletion of a record of that tenant and of no other (migration 0153); the application's roles still have no right to delete a record, so the setting means nothing to them, and `TRUNCATE` is refused whoever asks. The end of the tenant's chain, its last sequence and hash, is kept in the purge's report, and `tenant.deleted` and `tenant.purged` are recorded in the system tenant's own chain ([Decision 0110](../../decisions/0110-deleting-a-tenant.md)). Removing the records of a tenant that still exists, when its retention ends, is Issue-166's.
 
 ## Operations
 

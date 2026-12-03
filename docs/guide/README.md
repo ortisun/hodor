@@ -14,6 +14,7 @@ The [architecture overview](../architecture/overview.md#c4-level-1-context) name
 
 - [How Hodor works](how-hodor-works.md)
 - [Applications: signing people in with OAuth 2.0 and OpenID Connect](applications/README.md)
+- [Tenants](tenants/README.md)
 
 ## Features of Hodor
 
@@ -69,7 +70,7 @@ Each capability has a guide of its own, shaped the same way: what it is, how it 
 | Guide | What it covers | Status |
 |---|---|---|
 | [Applications](applications/README.md) | Applications that sign people in with OAuth 2.0 and OpenID Connect, and services that get tokens for themselves | Available |
-| Tenants | Creating a tenant, its address and its settings | Coming |
+| [Tenants](tenants/README.md) | Creating a tenant, its address and its settings, and deleting it | In part: deleting a tenant |
 | People and sign-in | Registering, signing in, sessions and accounts | Coming |
 | OpenID Connect | ID tokens, UserInfo, discovery, logout and the claims of a person | Coming |
 | Federation | Signing in through other identity providers and directories | Coming |

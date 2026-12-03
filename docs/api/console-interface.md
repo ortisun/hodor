@@ -148,6 +148,8 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `GET /webhook-deliveries` | `webhooks:read` |
 | `POST /webhook-deliveries/{delivery_id}:redeliver` | `webhooks:write` |
 | `GET /service-accounts/{service_account_id}/api-keys` | `workloads:read` |
+| `DELETE /tenants/{slug}` | `tenants:write` |
+| `GET /tenants/{slug}/purge-report` | `tenants:read` |
 | `POST /service-accounts/{service_account_id}/api-keys` | `workloads:write` |
 | `POST /service-accounts/{service_account_id}/api-keys/{api_key_id}:rotate` | `workloads:write` |
 | `DELETE /service-accounts/{service_account_id}/api-keys/{api_key_id}` | `workloads:write` |
