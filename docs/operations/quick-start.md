@@ -544,6 +544,30 @@ The rest of the milestone's demonstration script is run elsewhere. The OpenID co
 
 It ends with `The demonstration of Milestone 16 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 15. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_WEBHOOK_RECEIVER_URL` where the receiver is, `http://localhost:9600` unless given.
 
+## The demonstration of Milestone 19
+
+[Milestone 19](../product/epics.md#milestone-19-client-initiated-backchannel-authentication) lets a client ask for a person's sign-in without a browser: a call centre's terminal names the person, and the person approves on her own device. Its demonstration plays an administrator, the call centre's clients, a person and the tenant's authentication device service:
+
+```bash
+python3 deploy/demo/backchannel_authentication.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants, their administrators, Ana and Bruno | Two tenants, each with a signing key and a first administrator made with the command-line tool; Ana in the first and Bruno in the second, each choosing a password through a recovery link |
+| The administrator turns backchannel authentication on | Discovery names neither the endpoint nor the grant until the administrator sets the tenant's policy through the administration interface: approvals at multi-factor, the device service allowed to vouch for it; then it names the endpoint, the grant and `poll`, `ping` and `push` |
+| A terminal client polls | A client with a secret asks for Ana by her address with a binding message and is given `auth_req_id`; its first poll is `authorization_pending`, and a poll before the interval passed `slow_down` |
+| Ana approves on her account page | She signs in with her password and sets up an authenticator application; her account page shows the request with the application's name and the binding message; her approval asks her to raise her sign-in, which the code does, and then she approves. The next poll answers the tokens, the ID token saying multi-factor with a code, and the poll after it is `invalid_grant` |
+| The authentication device service | A service account given `authentication_device_service` with the command-line tool, and its API key of one scope |
+| A ping client | Its notification address is a path of the stack's receiver of webhooks; the device service approves for Ana, and the worker calls the address with the client's own bearer token and the `auth_req_id` alone; the client then polls and gets the tokens |
+| A webhook tells the device service | The device service subscribes to `oauth.backchannel_authentication_requested`; a request arrives, the webhook names it without the hint or `auth_req_id`, the device service approves that request through the administration interface, and the client gets its tokens |
+| What is refused | Bruno, a person of the other tenant, is `unknown_user_id`, and the client is nobody there; a request of five seconds polled after it expired is `expired_token` |
+| A client held to FAPI-CIBA | Refused with `oauth.client_security_profile_unkept` with a secret, with requests that need not be signed and with tokens bound to nothing, the detail naming the rule; made once it keeps them, with a P-256 key the script makes. An unsigned request and a signed one written for seventy minutes are `invalid_request`; one signed as the profile asks is approved by the device service, and its poll without a client certificate is `invalid_request`, since its tokens are bound to one |
+
+Ana approves with an authenticator application rather than a passkey; the script plays both factors as [the demonstration of Milestone 4](#the-demonstration-of-milestone-4) does. The development stack forwards no client certificate, so the FAPI-CIBA client's tokens are not issued here: the server's tests bind them ([FAPI-CIBA](../architecture/contexts/oauth.md#fapi-ciba)), and the OpenID conformance suite's FAPI-CIBA plan, in poll and ping, is written in [the conformance stack](conformance.md#the-fapi-ciba-plan), where it waits for the address for mutual TLS.
+
+It ends with `The demonstration of Milestone 19 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 16. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_WEBHOOK_RECEIVER_URL` where the receiver of webhooks is.
+
 ## Stop
 
 Stop the stack and delete its data:
