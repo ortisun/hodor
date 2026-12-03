@@ -319,6 +319,13 @@ impl ClientStore for InMemoryClients {
         Ok(found)
     }
 
+    async fn holds_security_profile(&self, uow: &mut dyn UnitOfWork) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(lock(&self.rows)
+            .iter()
+            .any(|((owner, _), client)| *owner == tenant && client.security_profile().is_some()))
+    }
+
     async fn list_for_application(
         &self,
         uow: &mut dyn UnitOfWork,
@@ -839,11 +846,25 @@ async fn a_client_is_stored_with_its_security_profile(ports: Ports<'_>) {
     settings.id_token_algorithm = IdTokenAlgorithm::Ps256;
     settings.security_profile = Some(SecurityProfile::Fapi2Security);
     held.change(settings, MOMENT).expect("held to the profile");
+    // A client held to none does not count.
+    store_client(ports, &tenant, &client(owner.id(), MOMENT)).await;
+    assert!(
+        !holds_security_profile(ports, &tenant).await,
+        "no client of the tenant is held to a profile yet"
+    );
     store_client(ports, &tenant, &held).await;
     assert_eq!(
         load_client(ports, &tenant, held.id()).await,
         Some(held.clone()),
         "the profile reads back"
+    );
+    assert!(
+        holds_security_profile(ports, &tenant).await,
+        "the tenant holds a client of a profile"
+    );
+    assert!(
+        !holds_security_profile(ports, &self::tenant()).await,
+        "another tenant holds none"
     );
 
     // Moved to FAPI 2.0 Message Signing, which keeps the same rules.
@@ -936,6 +957,19 @@ async fn a_client_is_stored_with_its_security_profile(ports: Ports<'_>) {
     uow.commit().await.expect("commit");
     let found = load_client(ports, &tenant, held.id()).await.expect("there");
     assert_eq!(found.security_profile(), None, "the profile is removed");
+    assert!(
+        !holds_security_profile(ports, &tenant).await,
+        "a client released from its profile no longer counts"
+    );
+}
+
+async fn holds_security_profile(ports: Ports<'_>, tenant: &TenantContext) -> bool {
+    let mut uow = ports.units_of_work.begin(tenant).await.expect("begin");
+    ports
+        .clients
+        .holds_security_profile(uow.as_mut())
+        .await
+        .expect("read")
 }
 
 async fn a_marked_client_is_stored_with_its_mark_and_found_in_its_tenant(ports: Ports<'_>) {

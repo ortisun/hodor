@@ -1,6 +1,8 @@
 //! The use cases of applications, clients and resource servers.
 
-use crate::application::ports::{ApplicationStore, ClientStore, ResourceServerStore};
+use crate::application::ports::{
+    ApplicationStore, ClientRegistrationStore, ClientStore, ResourceServerStore,
+};
 use crate::domain::application::{
     Application, ApplicationId, ApplicationSettings, MAX_APPLICATIONS, Status,
 };
@@ -12,6 +14,8 @@ use crate::domain::key::ClientKey;
 use crate::domain::pairwise::{
     MAX_SECTOR_DOCUMENT_BYTES, SECTOR_DOCUMENT_TIME_LIMIT, SubjectType, check_sector_document,
 };
+use crate::domain::profile::profile_unkept;
+use crate::domain::registration::RegistrationWay;
 use crate::domain::resource_server::{
     Audience, ResourceServer, ResourceServerId, ResourceServerSettings,
 };
@@ -241,6 +245,7 @@ pub struct ApplicationService {
     clock: Arc<dyn Clock>,
     destinations: Option<Arc<dyn DestinationCheck>>,
     sector_documents: Option<Arc<dyn HttpClient>>,
+    registration: Option<Arc<dyn ClientRegistrationStore>>,
 }
 
 impl std::fmt::Debug for ApplicationService {
@@ -288,7 +293,48 @@ impl ApplicationService {
             clock: ports.clock,
             destinations: None,
             sector_documents: None,
+            registration: None,
         }
+    }
+
+    /// Reads the tenant's registration settings through `registration`, to
+    /// refuse a client held to a security profile while they allow open
+    /// registration (Decision 0102). Without it, they are not read.
+    #[must_use]
+    pub fn with_registration_settings(
+        mut self,
+        registration: Arc<dyn ClientRegistrationStore>,
+    ) -> Self {
+        self.registration = Some(registration);
+        self
+    }
+
+    /// Refuses `settings` that hold a client to a security profile while
+    /// the tenant's registration is on and allows `open`: open registration
+    /// stops beside a client of a profile. See
+    /// `docs/architecture/contexts/oauth.md`, "Security profiles".
+    async fn check_open_registration(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        settings: &ClientSettings,
+    ) -> Result<(), DomainError> {
+        let Some(registration) = &self.registration else {
+            return Ok(());
+        };
+        if settings.security_profile.is_none() {
+            return Ok(());
+        }
+        let open = registration.get(uow).await?.is_some_and(|stored| {
+            let settings = stored.settings();
+            settings.enabled && settings.allows(RegistrationWay::Open)
+        });
+        if open {
+            return Err(profile_unkept(
+                "a client is held to a security profile only while the tenant's \
+                 registration does not allow open registration",
+            ));
+        }
+        Ok(())
     }
 
     /// Checks back-channel logout addresses through `destinations`, the
@@ -674,6 +720,8 @@ impl ApplicationService {
         {
             return Err(application_not_found());
         }
+        self.check_open_registration(uow.as_mut(), &client.snapshot().settings)
+            .await?;
         let existing = self
             .clients
             .list_for_application(uow.as_mut(), command.application_id)
@@ -742,6 +790,11 @@ impl ApplicationService {
         let settings = settings.checked(current.client_type())?;
         self.check_changed_addresses(&current.snapshot().settings, &settings)
             .await?;
+        {
+            let mut uow = self.units_of_work.begin(tenant).await?;
+            self.check_open_registration(uow.as_mut(), &settings)
+                .await?;
+        }
         let now = self.clock.now();
         self.change_client_with(tenant, id, caller, |client| {
             Ok(((), client.change(settings, now)?))

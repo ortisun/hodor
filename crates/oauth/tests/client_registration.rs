@@ -8,8 +8,10 @@ use hodor_kernel::uow::testing::InMemoryUnitOfWorkFactory;
 use hodor_kernel::{Caller, ErrorKind, TenantContext, TenantId, Timestamp, UnitOfWorkFactory as _};
 use hodor_oauth::api::{
     AllowedBy, ApplicationId, ApplicationPorts, ApplicationService, ApplicationSettings,
-    ClientRegistrationPorts, ClientRegistrationService, GrantType, InitialAccessTokenStatus,
-    NewInitialAccessToken, RegistrationPolicy, RegistrationSettings, RegistrationWay,
+    AuthenticationMethod, ClientId, ClientRegistrationPorts, ClientRegistrationService,
+    ClientSettings, ClientType, CreateClient, GrantType, IdTokenAlgorithm,
+    InitialAccessTokenStatus, NewInitialAccessToken, RegistrationPolicy, RegistrationSettings,
+    RegistrationWay, SecurityProfile,
 };
 use hodor_oauth::testing::{
     ClientRegistrationStorePorts, DistinctRandom, InMemoryClientRegistrations,
@@ -22,6 +24,9 @@ struct World {
     units: InMemoryUnitOfWorkFactory,
     clock: Arc<FixedClock>,
     applications: ApplicationService,
+    /// The same stores, without the registration settings read: a client
+    /// held to a profile before open registration was refused beside it.
+    unchecked: ApplicationService,
     registration: ClientRegistrationService,
 }
 
@@ -31,28 +36,34 @@ fn world() -> World {
     let clock = Arc::new(FixedClock::at(
         Timestamp::UNIX_EPOCH + Duration::days(20_000),
     ));
+    let registrations = InMemoryClientRegistrations::new(&stores.applications);
     let registration = ClientRegistrationService::new(ClientRegistrationPorts {
         units_of_work: Arc::new(units.clone()),
-        registrations: Arc::new(InMemoryClientRegistrations::new(&stores.applications)),
+        registrations: Arc::new(registrations.clone()),
         tokens: Arc::new(InMemoryInitialAccessTokens::default()),
         applications: Arc::new(stores.applications.clone()),
+        clients: Arc::new(stores.clients.clone()),
         digest: Arc::new(FakeDigest),
         random: Arc::new(DistinctRandom),
         clock: clock.clone(),
     });
-    let applications = ApplicationService::new(ApplicationPorts {
+    let unchecked = ApplicationService::new(ApplicationPorts {
         units_of_work: Arc::new(units.clone()),
-        applications: Arc::new(stores.applications),
-        clients: Arc::new(stores.clients),
-        resource_servers: Arc::new(stores.resource_servers),
+        applications: Arc::new(stores.applications.clone()),
+        clients: Arc::new(stores.clients.clone()),
+        resource_servers: Arc::new(stores.resource_servers.clone()),
         digest: Arc::new(FakeDigest),
         random: Arc::new(DistinctRandom),
         clock: clock.clone(),
     });
+    let applications = unchecked
+        .clone()
+        .with_registration_settings(Arc::new(registrations));
     World {
         units,
         clock,
         applications,
+        unchecked,
         registration,
     }
 }
@@ -718,4 +729,209 @@ async fn an_admission_answers_the_policy_the_registration_is_checked_against() {
         .expect("open");
     assert_eq!(admission.settings.policy, policy);
     assert_eq!(admission.settings.application_id, Some(application));
+}
+
+/// Settings of a confidential client held to the FAPI 2.0 Security Profile.
+fn profile_settings() -> ClientSettings {
+    let mut settings = ClientSettings::new(
+        "Open banking",
+        ClientType::Confidential,
+        vec![GrantType::AuthorizationCode],
+        vec!["https://bank.example.com/callback".to_owned()],
+    );
+    settings.authentication_method = AuthenticationMethod::PrivateKeyJwt;
+    settings.require_pushed_requests = true;
+    settings.dpop_bound_access_tokens = true;
+    settings.id_token_algorithm = IdTokenAlgorithm::Ps256;
+    settings.security_profile = Some(SecurityProfile::Fapi2Security);
+    settings
+}
+
+impl World {
+    /// Makes a client of `application` with `settings` through `service`.
+    async fn client_with(
+        service: &ApplicationService,
+        tenant: &TenantContext,
+        application: ApplicationId,
+        settings: ClientSettings,
+    ) -> Result<ClientId, hodor_kernel::DomainError> {
+        service
+            .create_client(
+                tenant,
+                CreateClient {
+                    application_id: application,
+                    client_type: ClientType::Confidential,
+                    settings,
+                    secret_lifetime: None,
+                },
+                Caller::system(),
+            )
+            .await
+            .map(|(client, _)| client.id())
+    }
+}
+
+#[tokio::test]
+async fn a_client_is_not_held_to_a_profile_while_the_tenant_allows_open_registration() {
+    let world = world();
+    let acme = tenant();
+    let application = world
+        .turned_on(
+            &acme,
+            &[RegistrationWay::Open, RegistrationWay::InitialAccessToken],
+        )
+        .await;
+    let error = World::client_with(&world.applications, &acme, application, profile_settings())
+        .await
+        .expect_err("open registration is allowed");
+    assert_eq!(error.code(), "oauth.client_security_profile_unkept");
+    assert!(error.message().contains("open registration"), "{error:?}");
+
+    // Nor changed to be held to one.
+    let mut plain = profile_settings();
+    plain.security_profile = None;
+    let id = World::client_with(&world.applications, &acme, application, plain)
+        .await
+        .expect("held to none");
+    let error = world
+        .applications
+        .change_client(&acme, id, profile_settings(), Caller::system())
+        .await
+        .expect_err("open registration is allowed");
+    assert_eq!(error.code(), "oauth.client_security_profile_unkept");
+
+    // Registration off may keep `open`; then the profile is taken.
+    world
+        .set(
+            &acme,
+            RegistrationSettings {
+                enabled: false,
+                application_id: Some(application),
+                ways: vec![RegistrationWay::Open],
+                ..RegistrationSettings::default()
+            },
+        )
+        .await;
+    world
+        .applications
+        .change_client(&acme, id, profile_settings(), Caller::system())
+        .await
+        .expect("registration is off");
+
+    // Another tenant that allows open registration holds its profile clients
+    // apart: its settings are its own.
+    let globex = tenant();
+    let theirs = world.application(&globex, false).await;
+    World::client_with(&world.applications, &globex, theirs, profile_settings())
+        .await
+        .expect("registration never turned on there");
+}
+
+#[tokio::test]
+async fn open_registration_is_not_turned_on_beside_a_client_of_a_profile() {
+    let world = world();
+    let acme = tenant();
+    let application = world
+        .turned_on(&acme, &[RegistrationWay::InitialAccessToken])
+        .await;
+    World::client_with(&world.applications, &acme, application, profile_settings())
+        .await
+        .expect("registration allows only tokens");
+
+    for ways in [
+        vec![RegistrationWay::Open],
+        vec![RegistrationWay::InitialAccessToken, RegistrationWay::Open],
+    ] {
+        let error = world
+            .registration
+            .replace(
+                &acme,
+                RegistrationSettings {
+                    enabled: true,
+                    application_id: Some(application),
+                    ways: ways.clone(),
+                    ..RegistrationSettings::default()
+                },
+                Caller::system(),
+            )
+            .await
+            .expect_err("a client of a profile is held");
+        assert_eq!(
+            error.code(),
+            "oauth.client_registration_ways_invalid",
+            "{ways:?}"
+        );
+        assert!(error.message().contains("security profile"), "{error:?}");
+    }
+    // Off, `open` may stay among the ways; tokens and statements may be on.
+    world
+        .set(
+            &acme,
+            RegistrationSettings {
+                enabled: false,
+                application_id: Some(application),
+                ways: vec![RegistrationWay::Open],
+                ..RegistrationSettings::default()
+            },
+        )
+        .await;
+    world
+        .set(
+            &acme,
+            RegistrationSettings {
+                enabled: true,
+                application_id: Some(application),
+                ways: vec![
+                    RegistrationWay::InitialAccessToken,
+                    RegistrationWay::SoftwareStatement,
+                ],
+                ..RegistrationSettings::default()
+            },
+        )
+        .await;
+
+    // Another tenant, which holds no such client, may open its registration.
+    let globex = tenant();
+    world.turned_on(&globex, &[RegistrationWay::Open]).await;
+    assert_eq!(
+        world.admit(&globex, None).await.expect("open there"),
+        AllowedBy::Open
+    );
+}
+
+#[tokio::test]
+async fn the_registration_endpoint_refuses_open_registration_beside_a_client_of_a_profile() {
+    let world = world();
+    let acme = tenant();
+    let application = world
+        .turned_on(
+            &acme,
+            &[RegistrationWay::Open, RegistrationWay::InitialAccessToken],
+        )
+        .await;
+    assert_eq!(
+        world.admit(&acme, None).await.expect("open"),
+        AllowedBy::Open
+    );
+    // Settings made before the refusal: a client held to a profile beside
+    // open registration.
+    World::client_with(&world.unchecked, &acme, application, profile_settings())
+        .await
+        .expect("made without reading the settings");
+
+    let error = world
+        .admit(&acme, None)
+        .await
+        .expect_err("a client of a profile is held");
+    assert_eq!(error.code(), "oauth.initial_access_token_required");
+    assert_eq!(error.kind(), ErrorKind::Unauthenticated);
+    // A token still allows its registrations.
+    let (_, value) = world.token(&acme, 1).await;
+    assert!(matches!(
+        world.admit(&acme, Some(&value)).await.expect("a token"),
+        AllowedBy::InitialAccessToken(_)
+    ));
+    // And the settings still say `open`, until the next change drops it.
+    let read = world.registration.settings(&acme).await.expect("read");
+    assert!(read.settings.allows(RegistrationWay::Open));
 }

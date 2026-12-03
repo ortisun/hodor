@@ -43,7 +43,10 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 mod support;
-use support::{Browser, MEMORY_KIBIBYTES, PASSES, Server, base32, start_server_with};
+use support::{
+    Browser, MEMORY_KIBIBYTES, PASSES, Server, base32, encrypted_to_tenant, start_server_with,
+    tampered,
+};
 
 /// A root key for tests only, written here in the clear.
 const ROOT_KEY: &str = "test:gV8TjmTiZoYOlhsN4OdTTiWMwWa1t/o5RPNGCdbBNro=";
@@ -687,6 +690,55 @@ async fn a_client_gets_the_tokens_once_the_person_approved_and_only_once() {
     let (status, again) = world.poll(&desk, &auth_req_id).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(again["error"], "invalid_grant", "the tokens are given once");
+}
+
+#[tokio::test]
+async fn an_id_token_hint_encrypted_to_the_tenant_names_the_person() {
+    let world = world().await;
+    world.offer(true).await;
+    let desk = world.desk(json!({})).await;
+    // Ana's ID token for the desk, from a first request she approved.
+    let auth_req_id = world.ask(&desk, ANA).await;
+    let waiting = world.waiting_for_ana().await;
+    world.ana_approves(&waiting[0]).await;
+    world.interval_passes().await;
+    let (status, tokens) = world.poll(&desk, &auth_req_id).await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    let hint = tokens["id_token"].as_str().expect("an ID token");
+
+    // Encrypted to either of the tenant's keys, it names Ana, who is asked.
+    for algorithm in ["RSA-OAEP-256", "ECDH-ES"] {
+        let encrypted = encrypted_to_tenant(&world.server, "acme", algorithm, hint).await;
+        let (status, _, answer) = world
+            .post(
+                "bc-authorize",
+                &desk,
+                &[("scope", "openid"), ("id_token_hint", &encrypted)],
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{algorithm}: {answer}");
+        assert!(answer["auth_req_id"].is_string(), "{algorithm}");
+    }
+    assert_eq!(world.waiting_for_ana().await.len(), 2);
+
+    // One that does not decrypt, or holds no signed ID token, is refused as
+    // a hint that does not read.
+    let to_acme = encrypted_to_tenant(&world.server, "acme", "ECDH-ES", hint).await;
+    for broken in [
+        tampered(&to_acme),
+        encrypted_to_tenant(&world.server, "acme", "RSA-OAEP-256", "not.a.token").await,
+    ] {
+        let (status, _, answer) = world
+            .post(
+                "bc-authorize",
+                &desk,
+                &[("scope", "openid"), ("id_token_hint", &broken)],
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        assert_eq!(answer["error"], "invalid_request");
+    }
+    assert_eq!(world.waiting_for_ana().await.len(), 2);
 }
 
 #[tokio::test]

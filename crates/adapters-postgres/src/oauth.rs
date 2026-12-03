@@ -1064,6 +1064,19 @@ impl ClientStore for PgClientStore {
         Ok(clients)
     }
 
+    async fn holds_security_profile(&self, uow: &mut dyn UnitOfWork) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id().as_uuid();
+        let connection = connection(uow)?;
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM oauth.client
+             WHERE tenant_id = $1 AND security_profile IS NOT NULL)",
+        )
+        .bind(tenant)
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(get)
+    }
+
     async fn list_for_application(
         &self,
         uow: &mut dyn UnitOfWork,

@@ -11,8 +11,9 @@ use clap::Subcommand;
 use hodor_adapters_crypto::{AwsLcVerifier, OsRandom, Sha256Digest};
 use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy};
 use hodor_adapters_postgres::{
-    Database, PgApplicationStore, PgClientRegistrationStore, PgInitialAccessTokenStore,
-    PgSoftwareStatementIssuerStore, PgTenantDirectory, PgTenantRepository,
+    Database, PgApplicationStore, PgClientRegistrationStore, PgClientStore,
+    PgInitialAccessTokenStore, PgSoftwareStatementIssuerStore, PgTenantDirectory,
+    PgTenantRepository,
 };
 use hodor_kernel::{DomainError, SystemClock, TenantContext};
 use hodor_oauth::api::{
@@ -350,6 +351,7 @@ pub(crate) async fn run(
         registrations: Arc::new(PgClientRegistrationStore),
         tokens: Arc::new(PgInitialAccessTokenStore),
         applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
         digest: Arc::new(Sha256Digest),
         random: Arc::new(OsRandom),
         clock: Arc::new(SystemClock),

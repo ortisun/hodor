@@ -722,6 +722,7 @@ async fn registration_open(database: &TestDatabase) -> hodor_oauth::api::Applica
         registrations: Arc::new(PgClientRegistrationStore),
         tokens: Arc::new(PgInitialAccessTokenStore),
         applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
         digest: Arc::new(Sha256Digest),
         random: Arc::new(OsRandom),
         clock: Arc::new(SystemClock),

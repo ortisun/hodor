@@ -29,8 +29,8 @@ use std::sync::Arc;
 
 mod support;
 use support::{
-    Answer, Browser, ClientWebServer, MEMORY_KIBIBYTES, PASSES, Server, start_server,
-    start_server_with,
+    Answer, Browser, ClientWebServer, MEMORY_KIBIBYTES, PASSES, Server, encrypted_to_tenant,
+    start_server, start_server_with,
 };
 
 const EMAIL: &str = "ana@example.com";
@@ -8873,6 +8873,165 @@ async fn an_id_token_answered_in_one_tenants_fragment_is_nothing_at_another() {
         .send(Method::GET, "/t/globex/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::OK, "Globex's session goes on");
+}
+
+#[tokio::test]
+async fn an_id_token_hint_encrypted_to_one_tenant_is_nothing_at_another() {
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let (_, hint, mut acme_browser) = browser_id_token(&world, acme).await;
+    let (_, _, mut globex_browser) = browser_id_token(&world, globex).await;
+
+    // Acme's hint encrypted to Acme's key is not read at Globex, and
+    // encrypted to Globex's key it is still not one of Globex's ID tokens.
+    // Nor does Acme read it encrypted to Globex's key.
+    let to_acme = encrypted_to_tenant(&world.server, acme.slug, "RSA-OAEP-256", &hint).await;
+    let to_globex = encrypted_to_tenant(&world.server, globex.slug, "ECDH-ES", &hint).await;
+    for (at_globex, encrypted) in [(true, &to_acme), (true, &to_globex), (false, &to_globex)] {
+        let (browser, slug) = if at_globex {
+            (&mut globex_browser, globex.slug)
+        } else {
+            (&mut acme_browser, acme.slug)
+        };
+        let (status, location, body) = browser
+            .navigate(Method::GET, &end_session_path(slug, encrypted), None)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{slug}: {body}");
+        assert_eq!(location, None);
+        assert!(
+            body.contains("oauth.logout_id_token_hint_invalid"),
+            "{body}"
+        );
+    }
+    for (browser, slug) in [(&mut acme_browser, "acme"), (&mut globex_browser, "globex")] {
+        let (status, _) = browser
+            .send(Method::GET, &format!("/t/{slug}/interaction/session"), None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{slug}'s session goes on");
+    }
+
+    // Encrypted to its own tenant, it names Acme's session, which ends.
+    let (status, _, _) = acme_browser
+        .navigate(Method::GET, &end_session_path(acme.slug, &to_acme), None)
+        .await;
+    assert!(status.is_redirection(), "{status}");
+    let (status, _) = acme_browser
+        .send(Method::GET, "/t/acme/interaction/session", None)
+        .await;
+    assert_ne!(status, StatusCode::OK, "Acme's session ended");
+}
+
+/// Sets a tenant's registration on, naming `application`, with `ways`.
+async fn registration_ways(
+    world: &World,
+    tenant: &Tenant,
+    application: &str,
+    ways: serde_json::Value,
+) -> (StatusCode, serde_json::Value) {
+    world
+        .admin(
+            tenant,
+            &tenant.administrator_token,
+            Method::PUT,
+            "/client-registration",
+            Some(serde_json::json!({
+                "enabled": true, "application_id": application, "ways": ways,
+            })),
+        )
+        .await
+}
+
+/// Makes a client of `application` by the tenant's administrator.
+async fn admin_client(
+    world: &World,
+    tenant: &Tenant,
+    application: &str,
+    body: &serde_json::Value,
+) -> (StatusCode, serde_json::Value) {
+    world
+        .admin(
+            tenant,
+            &tenant.administrator_token,
+            Method::POST,
+            &format!("/applications/{application}/clients"),
+            Some(body.clone()),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn a_client_of_a_profile_in_one_tenant_closes_open_registration_only_there() {
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let acme_partners = partners_application(&world, acme).await;
+    let globex_partners = partners_application(&world, globex).await;
+    for (tenant, application) in [(acme, &acme_partners), (globex, &globex_partners)] {
+        let (status, body) =
+            registration_ways(&world, tenant, application, serde_json::json!(["open"])).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let profile_client = serde_json::json!({
+        "name": "Open banking",
+        "type": "confidential",
+        "grant_types": ["authorization_code"],
+        "redirect_uris": [REDIRECT],
+        "authentication_method": "private_key_jwt",
+        "require_pushed_authorization_requests": true,
+        "dpop_bound_access_tokens": true,
+        "security_profile": "fapi2_security",
+    });
+    // While Globex allows open registration, no client of it is held to a
+    // profile; once it allows only tokens, one is, and `open` is refused.
+    let (status, body) = admin_client(&world, globex, &globex_partners, &profile_client).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        body["code"], "oauth.client_security_profile_unkept",
+        "{body}"
+    );
+    let (status, body) = registration_ways(
+        &world,
+        globex,
+        &globex_partners,
+        serde_json::json!(["initial_access_token"]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = admin_client(&world, globex, &globex_partners, &profile_client).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = registration_ways(
+        &world,
+        globex,
+        &globex_partners,
+        serde_json::json!(["open"]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        body["code"], "oauth.client_registration_ways_invalid",
+        "{body}"
+    );
+
+    // Settings that said `open` before the refusal, as an older Hodor left
+    // them: the registration endpoint still refuses open registration at
+    // Globex, and Acme, which holds no such client, stays open.
+    sqlx::query(
+        "UPDATE oauth.client_registration SET ways = ARRAY['open', 'initial_access_token']
+         WHERE tenant_id = $1",
+    )
+    .bind(globex.context.tenant_id().as_uuid())
+    .execute(world.database.owner())
+    .await
+    .expect("settings of an older Hodor");
+    let registration = serde_json::json!({
+        "redirect_uris": [REDIRECT],
+        "client_name": "Partner portal",
+        "scope": "openid"
+    });
+    let (status, body) = register(&world, globex, None, registration.clone()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(body["error"], "invalid_token", "{body}");
+    let (status, body) = register(&world, acme, None, registration).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
 }
 
 #[tokio::test]

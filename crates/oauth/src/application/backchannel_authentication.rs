@@ -7,6 +7,7 @@
 
 use crate::application::client_keys::keys_of;
 use crate::application::consent::{AskedScope, asked_scopes, shown_name};
+use crate::application::logout::opened_hint;
 use crate::application::ports::{ApplicationStore, ClientStore, ResourceServerStore};
 use crate::application::registration::SoftwareStatementIssuerStore;
 use crate::application::token::{IssuedTokens, Issuer, TokenService};
@@ -484,13 +485,14 @@ impl TokenService {
                 Ok(Ok(ports.persons.person_named(tenant, identifier).await?))
             }
             Hint::IdToken(token) => {
+                // A hint encrypted to the tenant is read with the layer
+                // that encrypts the client's answers.
+                let opened =
+                    opened_hint(&self.ports.keys, self.encryption.as_deref(), tenant, token).await;
                 let keys = published_keys(&self.ports.keys, tenant).await?;
-                let checked = match check_id_token_hint(
-                    token,
-                    issuer.issuer,
-                    &keys,
-                    self.ports.verifier.as_ref(),
-                ) {
+                let checked = match opened.and_then(|token| {
+                    check_id_token_hint(&token, issuer.issuer, &keys, self.ports.verifier.as_ref())
+                }) {
                     Ok(checked) => checked,
                     Err(reason) => return Ok(Err(TokenError::invalid_request(reason))),
                 };
