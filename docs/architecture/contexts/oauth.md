@@ -379,6 +379,8 @@ Issues 145, 150, 151 and 157. A client may be held to a security profile: a set 
 
 PKCE with `S256`, `code` and `iss` in every authorization response, and codes of 60 seconds, hold for every client already.
 
+**No open registration beside a profile.** A tenant that holds a client of any security profile takes no open registration ([Decision 0102](../../decisions/0102-finishing-dpop-security-profiles-and-encryption.md#open-registration-stops-while-a-tenant-holds-a-client-of-a-profile)), since anyone could otherwise make a client beside it. A client is not made or changed to be held to a profile while the tenant's [registration](#the-settings-of-a-tenant) is on and allows `open`: it is refused with `oauth.client_security_profile_unkept`, the detail naming the rule *open registration*. The registration settings refuse `open` the other way round, and the registration endpoint refuses an open registration while the tenant holds such a client ([the ways a registration is allowed](#the-ways-a-registration-is-allowed)).
+
 **Signed answers.** Each profile names the algorithms a [signed answer](#signed-answers) to its client may be signed with (Issue-148, [Decision 0093](../../decisions/0093-signed-authorization-responses.md)): `PS256`, `ES256` and `EdDSA` for `fapi2_security` and `fapi2_message_signing`, as for everything else Hodor signs for such a client ([Decision 0098](../../decisions/0098-the-fapi-2-0-message-signing-profile.md)); `PS256` and `ES256` alone for `fapi1_advanced` and `fapi_ciba`. It is checked when the client is saved, as the rule *Hodor's signatures for it*, at every request with the other rules, and again when the answer is signed: an answer the client's profile does not accept is never sent.
 
 **Refresh tokens are not rotated.** A family started by a code of a client held to the profile is bound to the client's certificate when the client asks for certificate-bound tokens, and never to its DPoP key: the client is confidential, and its refresh tokens are bound by its authentication, as every confidential client's are ([RFC 9449, section 5](https://www.rfc-editor.org/rfc/rfc9449#section-5); [Decision 0098](../../decisions/0098-the-fapi-2-0-message-signing-profile.md) amends [Decision 0092](../../decisions/0092-the-fapi-2-0-security-profile-as-built-first.md) here). While the client is held to the profile, a refresh answers with the same refresh token that was presented and the family stays at its generation ([refresh tokens](#refresh-tokens)). Every other check of a refresh still applies: without the certificate the answer is `invalid_grant` and nothing is revoked, a refresh with a proof of another DPoP key gets an access token bound to that key, and a token presented by another client revokes the family.
@@ -597,6 +599,7 @@ Changing a client's settings, ending one secret and managing keys are done throu
 |---|---|
 | `ApplicationStore` | Store, change and load applications |
 | `ClientStore` | Store, change and load clients with their secrets and keys; find the clients bound to a workload's identity, and the clients marked for access tokens through the browser |
+| `ClientRegistrationStore` | Loads the tenant's registration settings, to refuse a client held to a profile while they allow `open`; given with `with_registration_settings`. Without it, nothing is refused for them |
 | `ResourceServerStore` | Store, change and load resource servers; find one by audience |
 | `ClientCertificateAuthorityStore` | Store, list, load and remove the tenant's authorities for client certificates |
 | `CertificateCheck` | Reads an authority given by an administrator, and a client's certificate: its subject and alternative names, its validity and its public key; checks a path to authorities. The cryptography adapter |
@@ -775,7 +778,7 @@ A client of another tenant is unknown here: the client is looked up only in the 
 | For a type that returns an access token: `scope` holds a scope other than `openid`, `profile`, `email`, `address`, `phone`, `offline_access` and those of the client's [mark](#the-mark-for-access-tokens-through-the-browser) | `invalid_scope` |
 | More than 10 `resource` values; a `resource` that is not an absolute address without a fragment; or one that is not the audience of a resource server of this tenant ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)) | `invalid_target` |
 | `prompt` holds `create` and the tenant's [registration policy](tenant.md#registration-policy) is closed: the tenant does not support the value, and [Initiating User Registration via OpenID Connect](https://openid.net/specs/openid-connect-prompt-create-1_0.html#section-4.1) answers an unsupported value so | `invalid_request` |
-| `id_token_hint` is not an ID token this tenant issued to the client: it fails a check that [the end-session endpoint](#logout-initiated-by-the-relying-party) makes of its own hint, so a token signed by another tenant's key or naming another issuer is refused here, or its `aud` is another client | `invalid_request` |
+| `id_token_hint` is not an ID token this tenant issued to the client: it fails a check that [the end-session endpoint](#logout-initiated-by-the-relying-party) makes of its own hint, a hint [encrypted to the tenant](#an-encrypted-id_token_hint) decrypted first, so a token signed by another tenant's key or naming another issuer is refused here, or its `aud` is another client | `invalid_request` |
 
 **The resource servers of a request.** When the request names resources, they are the resource servers whose audiences it names, and every scope that is not one of OpenID Connect's must be defined by one of them. When it names none, they are the resource servers of the tenant that define the scopes asked for. The resource servers become the audiences of the tokens issued from the code (Issue-56).
 
@@ -1168,6 +1171,7 @@ When a person is deprovisioned, every active grant of theirs, for every client, 
 | `PersonMemberships` | Whether the person is a member of an organization, and the person's effective groups. The server implements it over the identity context |
 | `SignatureVerifier` | Checks the signature of a [request object](#request-objects) and of an `id_token_hint`, from the kernel |
 | `KeyService` | The tenant's published keys, to check an `id_token_hint`; given with `with_id_token_hints`. Without it, a request with a hint is refused with `invalid_request`, never answered as if it had none |
+| `JsonWebEncryption` (kernel) | Reads an encrypted request object or `id_token_hint`, which `KeyService` decrypts; given with `with_encryption`. Without it, both are refused as ones that do not decrypt |
 | `PairwiseSubjects` | Names the session's person as a pairwise client knows them, to compare with the hint's `sub`; given with `with_pairwise_subjects`. Without it, the hint of a pairwise client never matches, and the person signs in |
 | `DestinationCheck`, `HttpClient` (kernel) | Check and fetch a [request object at a client's address](#request-objects-at-a-clients-address); the guarded client, limited to 16 kibibytes. Without them, an address is answered `request_uri_not_supported` |
 | `ClientKeySets` | The keys [at a client's address](#keys-at-the-clients-address), fetched through the guarded client's `HttpClient` and kept; given with `with_client_key_sets`, one for the server, shared with the token endpoint. Without it, a client with an address has no keys, and its signed request objects are refused |
@@ -2054,13 +2058,22 @@ Issue-60. An application that signed a person in through Hodor can send their br
 
 | Parameter | Meaning |
 |---|---|
-| `id_token_hint` | An ID token Hodor issued to the application. It says who the application believes is signed in, with which session (`sid`), and for which client (`aud`) |
+| `id_token_hint` | An ID token Hodor issued to the application, as it was signed or [encrypted to the tenant](#an-encrypted-id_token_hint). It says who the application believes is signed in, with which session (`sid`), and for which client (`aud`) |
 | `client_id` | The client, for an application that has no ID token at hand |
 | `post_logout_redirect_uri` | Where to send the person back to afterwards. It must be one of the client's [post-logout redirect addresses](#redirect-addresses), character for character |
 | `state` | Given back with the person at that address, as it came |
 | `ui_locales` | The languages the question to the person is asked in, as at the authorization endpoint |
 
 `logout_hint` and parameters the endpoint does not know are ignored.
+
+### An encrypted `id_token_hint`
+
+Issue-152. An application whose ID tokens come [encrypted](#encrypted-answers) holds the signed ID token once it has decrypted one. To send it back as a hint without showing it to the browser, it may encrypt it again to one of the tenant's [encryption keys](keys.md#encryption-keys), as [OpenID Connect Core, section 3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest), and OpenID Connect RP-Initiated Logout allow ([Decision 0102](../../decisions/0102-finishing-dpop-security-profiles-and-encryption.md#an-id_token_hint-may-be-encrypted-to-the-tenant)). Every endpoint that reads a hint reads such a one: this endpoint, [the authorization endpoint](#checking-the-request), in the clear, inside a request object or pushed, and [the backchannel authentication endpoint](#the-person-the-hint-names).
+
+- **A hint of five parts is an encrypted one**, of at most 32 kibibytes. It is decrypted first, with [the tenant's keys](keys.md#decrypting-what-is-sent-to-a-tenant), as an [encrypted request object](#encrypted-request-objects) is: `RSA-OAEP-256` with the tenant's RSA key or `ECDH-ES` with its elliptic curve key, and any of the four content encryptions.
+- **What it holds is the hint.** It must be a signed ID token of three parts, at most 16 kibibytes as any hint, and is checked exactly as a hint sent signed alone. The encryption's `cty` is not read.
+- **One refusal for every failure.** A hint that does not decrypt, whatever the reason, or that holds anything else, is refused as a hint that does not read, with the same code at each endpoint: nothing in the answer, nor in the steps taken, tells a failure of the encryption from a failure of the token ([JSON Web Encryption](keys.md#json-web-encryption)).
+- **A client registers nothing for it.** Any client may send its hint signed or encrypted, whatever its own encryption settings.
 
 ### Checking the request
 
@@ -2069,7 +2082,7 @@ The request is checked before anything happens. A request that fails is answered
 | Failure | Code |
 |---|---|
 | A parameter is given more than once; `state` is longer than 1024 characters or holds characters outside printable ASCII; `ui_locales` is longer than 255 characters | `oauth.logout_request_invalid` |
-| `id_token_hint` is not an ID token of this tenant: not three parts, a header that is not `typ` `JWT` and `alg` one of the four a client's ID tokens may be signed with, `ES256`, `RS256`, `PS256` and `EdDSA`, a `kid` the tenant does not publish, a signature that does not verify, or an `iss` that is not the tenant's issuer | `oauth.logout_id_token_hint_invalid` |
+| `id_token_hint` is not an ID token of this tenant: of five parts, one that does not [decrypt](#an-encrypted-id_token_hint) with the tenant's keys or holds anything else; not three parts, a header that is not `typ` `JWT` and `alg` one of the four a client's ID tokens may be signed with, `ES256`, `RS256`, `PS256` and `EdDSA`, a `kid` the tenant does not publish, a signature that does not verify, or an `iss` that is not the tenant's issuer | `oauth.logout_id_token_hint_invalid` |
 | `client_id` is not a client of this tenant, or the client or its application is disabled; or `post_logout_redirect_uri` is given and the request names no client, by `client_id` or by the hint's `aud` | `oauth.logout_client_unknown` |
 | `client_id` and the hint's `aud` name different clients | `oauth.logout_client_mismatch` |
 | `post_logout_redirect_uri` is not one of the client's post-logout redirect addresses | `oauth.logout_redirect_uri_unregistered` |
@@ -2114,7 +2127,8 @@ Every answer of the end-session endpoint carries `Cache-Control: no-store`.
 
 | Port | Purpose |
 |---|---|
-| `KeyService` | Lists the tenant's published keys, to check the `id_token_hint` |
+| `KeyService` | Lists the tenant's published keys, to check the `id_token_hint`, and decrypts a hint encrypted to the tenant |
+| `JsonWebEncryption` (kernel) | Reads an encrypted hint, for `KeyService` to decrypt; given with `with_encrypted_hints`. Without it, an encrypted hint is refused as one that does not read |
 | `SignatureVerifier` | Checks the hint's signature, from the kernel |
 | `ClientStore` | Loads the client, to check the return address |
 
@@ -2870,7 +2884,7 @@ Issue-132. A tenant may let clients register themselves ([Decision 0049](../../d
 - no initial access token can be made, and every one already made is refused when presented, without being spent;
 - nothing else changes: the tokens are kept, so that turning registration on again makes each token that has not expired, been revoked or been used up work again, and so are the other settings when the change that turns registration off keeps them, as `hodor-cli client-registration off` does.
 
-**Every setting is checked at once**, and a change that breaks one changes nothing: an application that is not one of the tenant's, or is first party, or none while registration is on, is refused with `oauth.client_registration_application_invalid`; no way while registration is on with `oauth.client_registration_ways_invalid`; most clients outside 1 to 1000 with `oauth.client_registration_most_clients_invalid`; a policy that breaks a rule of its own with `oauth.client_registration_policy_invalid`, which says the rule. Settings are replaced as a whole, with optimistic locking: a change made from a copy someone else has changed since is refused with `oauth.client_registration_modified_concurrently`.
+**Every setting is checked at once**, and a change that breaks one changes nothing: an application that is not one of the tenant's, or is first party, or none while registration is on, is refused with `oauth.client_registration_application_invalid`; no way while registration is on, or `open` among the ways while registration is on in a tenant that holds a client of a [security profile](#security-profiles), with `oauth.client_registration_ways_invalid`; most clients outside 1 to 1000 with `oauth.client_registration_most_clients_invalid`; a policy that breaks a rule of its own with `oauth.client_registration_policy_invalid`, which says the rule. Settings are replaced as a whole, with optimistic locking: a change made from a copy someone else has changed since is refused with `oauth.client_registration_modified_concurrently`.
 
 **The application of registered clients is third party**, so that the person a registered client signs in is always asked for [consent](#consent). It stays an ordinary application: its administrator sees its clients with every other, and disables it to stop them all. Making it first party afterwards does not make a registered client first party: the registration endpoint records on each client that it registered itself, and consent is asked for it whatever its application says. The bound of most clients is the registration endpoint's ([bounds of registration](#bounds-of-registration)); a client made by hand is held to the bound of 20 of every application, counting every client the application holds, so an administrator who wants clients of their own makes them in another application.
 
@@ -2880,7 +2894,9 @@ Issue-132. A tenant may let clients register themselves ([Decision 0049](../../d
 |---|---|---|
 | `initial_access_token` | `Authorization: Bearer` with an [initial access token](#initial-access-tokens) of the tenant ([RFC 7591, section 3](https://www.rfc-editor.org/rfc/rfc7591#section-3)) | The token is accepted by [the rules below](#when-an-initial-access-token-is-accepted) |
 | `software_statement` | `software_statement` in the body, a JSON Web Token signed by an issuer the tenant trusts ([RFC 7591, section 2.3](https://www.rfc-editor.org/rfc/rfc7591#section-2.3)) | The statement is accepted by [the rules below](#when-a-software-statement-is-accepted) |
-| `open` | Nothing | Always. Anyone who can reach the tenant may register, within the policy. A tenant that serves real people should prefer the other two |
+| `open` | Nothing | While the tenant holds no client of a [security profile](#security-profiles). Anyone who can reach the tenant may register, within the policy. A tenant that serves real people should prefer the other two |
+
+**Open registration stops beside a profile.** While the tenant holds any client of a security profile, a request with neither a token nor a statement is refused as where `open` is not allowed, `401` with `oauth.initial_access_token_required`, whatever the settings say; the other two ways go on ([Decision 0102](../../decisions/0102-finishing-dpop-security-profiles-and-encryption.md#open-registration-stops-while-a-tenant-holds-a-client-of-a-profile)).
 
 A request that carries an initial access token is allowed by that token or by nothing: it is never taken for an open registration, or for one allowed by a statement, even where those are allowed. A request without a token that carries a statement is allowed by the statement or by nothing. A statement is read only where the tenant allows the way `software_statement`: anywhere else, a request that carries one is refused with `oauth.software_statement_unapproved`, even with a good token. A statement that comes with a token must be accepted too, and [its claims win](#what-a-statement-says) as they do without one. Whichever way allows a registration, [the registration policy](#the-registration-policy) applies in full: one policy for the tenant, the same for every way.
 
@@ -3238,7 +3254,7 @@ Administrators reach them through [the administration interface](../../api/admin
 | Port | Purpose |
 |---|---|
 | `ClientRegistrationStore` | Store and load the settings of the tenant, with optimistic locking; lock them in the unit of work of a registration |
-| `ClientStore` | Store a registered client; count the clients of an application, and the clients registered from an address since a moment; load a client under a lock of its row, for a change of its registration, and delete a client |
+| `ClientStore` | Store a registered client; count the clients of an application, and the clients registered from an address since a moment; say whether any client of the tenant is held to a security profile; load a client under a lock of its row, for a change of its registration, and delete a client |
 | `DestinationCheck`, `HttpClient` | The guarded outbound client, for the back-channel logout and sector identifier addresses of a registration, as for any client |
 | `InitialAccessTokenStore` | Store, change and load initial access tokens; find one by its hash under a lock of its row, in the unit of work of a registration; count the active ones |
 | `SoftwareStatementIssuerStore` | Store, load, list, count and remove the issuers a tenant trusts; find one by its `iss` |
@@ -3333,7 +3349,7 @@ Nothing of the person is looked up for a request that fails an earlier check, so
 | Hint | How the person is found |
 |---|---|
 | `login_hint` | Read as the sign-in form reads an identifier, through the identity context: an email address in any case, or a username |
-| `id_token_hint` | Checked as the authorization endpoint checks one: an ID token signed by a key the tenant publishes, its `iss` the tenant's issuer, its `aud` this client alone, its expiry not read (OpenID Connect Core, section 3.1.2.1). Its `sub` is the person's user identifier. A hint that is not such an ID token is `invalid_request`. A pairwise client's `sub` names no user Hodor can find: such a hint is answered `unknown_user_id` ([not built yet](#not-built-yet)) |
+| `id_token_hint` | Checked as the authorization endpoint checks one, [decrypted first](#an-encrypted-id_token_hint) when it is encrypted to the tenant: an ID token signed by a key the tenant publishes, its `iss` the tenant's issuer, its `aud` this client alone, its expiry not read (OpenID Connect Core, section 3.1.2.1). Its `sub` is the person's user identifier. A hint that is not such an ID token is `invalid_request`. A pairwise client's `sub` names no user Hodor can find: such a hint is answered `unknown_user_id` ([not built yet](#not-built-yet)) |
 | `login_hint_token` | A JSON Web Token checked as a [software statement](#when-a-software-statement-is-accepted) is, against the issuers the tenant trusts for software statements and their keys: its `iss` an issuer the tenant names, signed with `RS256`, `PS256` or `ES256` by a key of that issuer. Its `aud` must hold the tenant's issuer, and it must carry `exp`. The person is named by `sub_id`, a subject identifier of [RFC 9493](https://www.rfc-editor.org/rfc/rfc9493) in the format `email`, `{"format": "email", "email": "…"}`, read as `login_hint` is; Hodor reads no other format, since a person has no other identifier it can find them by. A token whose `exp` has passed, allowing 60 seconds, is `expired_login_hint_token`; any other token that fails a check, or names the person in another format, is `invalid_request` |
 
 **One answer for nobody.** A hint that names nobody of the tenant, a person who may not sign in (pending, suspended, deactivated), a workload, or a person of another tenant, is answered `unknown_user_id` alike, with the same description: the endpoint tells a client nothing it could not tell from the hint itself ([Threat-OpenID-24](../../security/threat-model.md)). A person is looked up only in the tenant of the address, under row-level security.
@@ -3692,7 +3708,6 @@ A partial index on `next_attempt_at` of the pending notifications serves the wor
 | Calling the token endpoint from a browser on another origin: clients have no registered origins yet, so no cross-origin headers are sent | With origins in the client settings |
 | Client assertions, request objects and JWT-SVIDs signed with `ES384` or `EdDSA`, which client keys on P-384 and Ed25519 would need. The kernel's signature checking covers `EdDSA` since Issue-130, for the tenant's own signatures; no header of another's is read as `EdDSA` yet | When a client needs it; `ES384` when the kernel's signature checking covers it |
 | Choosing a client's ID token and UserInfo algorithms from the console | With the console pages of clients |
-| An `id_token_hint` encrypted to the tenant, which OpenID Connect RP-Initiated Logout lets a client send: it is refused as a hint that does not read | When a client needs it |
 | A claim in more than one language, asked with a language tag such as `name#fr` or chosen by `claims_locales`: a person's claims have one language each | When a tenant needs claims in several languages |
 | The `value` and `values` of a claim of the `claims` parameter checked against the person's, but for `acr` and `sub` | Not planned: OpenID Connect leaves it to the provider, and the client checks what it gets |
 | A page where a person sees the history of their consents | The account console, Phase 2 |
@@ -3725,7 +3740,6 @@ A partial index on `next_attempt_at` of the pending notifications serves the wor
 | The settings of client registration and initial access tokens in the admin console: they are set through the administration interface and the command-line tool | With the console pages of clients |
 | An initial access token with a policy of its own, narrower than the tenant's, and a policy of its own for open registration | When a tenant needs it ([Decision 0075](../../decisions/0075-the-registration-settings-of-a-tenant.md)) |
 | Limits of the policy per member of an address, such as hosts for redirect addresses apart from hosts for `jwks_uri` | When a tenant needs it ([Decision 0075](../../decisions/0075-the-registration-settings-of-a-tenant.md)) |
-| Refusing open registration in a tenant that holds a client of a security profile | 0.6.0, with [security profiles](../../decisions/0052-security-profiles.md) |
 | The cleanup job removing initial access tokens some time after they ended, as it removes API keys | When tenants hold many |
 | The worker removing a registered client that has not been used for a token in 90 days, when the tenant chooses so | Not scheduled ([Decision 0049](../../decisions/0049-dynamic-client-registration.md#bounds)) |
 | Claims mapped from custom attributes of a person, and from what SCIM keeps of them, such as the department | With custom attributes in the identity context |

@@ -247,6 +247,7 @@ pub fn client_registration_service(
         registrations: Arc::new(InMemoryClientRegistrations::new(&stores.applications)),
         tokens: Arc::new(InMemoryInitialAccessTokens::default()),
         applications: Arc::new(stores.applications.clone()),
+        clients: Arc::new(stores.clients.clone()),
         digest: Arc::new(hodor_kernel::random::testing::FakeDigest),
         random: Arc::new(super::DistinctRandom),
         clock,

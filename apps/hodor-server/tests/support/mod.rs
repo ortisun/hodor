@@ -583,3 +583,53 @@ impl DpopKey {
         &self.jwk
     }
 }
+
+/// `token`, an `id_token_hint`, encrypted by `josekit` to the key of `alg`
+/// `algorithm` that the tenant `slug` publishes, as a client whose ID
+/// tokens come encrypted sends it back: `A128CBC-HS256`, `cty` `JWT`.
+pub(crate) async fn encrypted_to_tenant(
+    server: &Server,
+    slug: &str,
+    algorithm: &str,
+    token: &str,
+) -> String {
+    use josekit::jwe::{self, JweHeader};
+    use josekit::jwk::Jwk;
+    let set: serde_json::Value = reqwest::get(format!("{}/t/{slug}/oauth2/jwks", server.base))
+        .await
+        .expect("key set")
+        .json()
+        .await
+        .expect("JSON");
+    let key = set["keys"]
+        .as_array()
+        .expect("keys")
+        .iter()
+        .find(|key| key["use"] == "enc" && key["alg"] == algorithm)
+        .expect("a key of the algorithm");
+    let serde_json::Value::Object(map) = key.clone() else {
+        panic!("a key is an object")
+    };
+    let key = Jwk::from_map(map).expect("josekit reads it");
+    let mut header = JweHeader::new();
+    header.set_content_encryption("A128CBC-HS256");
+    header.set_content_type("JWT");
+    header.set_key_id(key.key_id().expect("a kid"));
+    let encrypter: Box<dyn jwe::JweEncrypter> = match algorithm {
+        "RSA-OAEP-256" => Box::new(jwe::RSA_OAEP_256.encrypter_from_jwk(&key).expect("key")),
+        "ECDH-ES" => Box::new(jwe::ECDH_ES.encrypter_from_jwk(&key).expect("key")),
+        other => panic!("not a tenant's algorithm: {other}"),
+    };
+    jwe::serialize_compact(token.as_bytes(), &header, encrypter.as_ref()).expect("encrypted")
+}
+
+/// `compact` with a byte of its ciphertext changed.
+pub(crate) fn tampered(compact: &str) -> String {
+    let mut parts: Vec<String> = compact.split('.').map(str::to_owned).collect();
+    // The first character carries six bits of the first byte, never
+    // padding.
+    let ciphertext = &mut parts[3];
+    let first = ciphertext.remove(0);
+    ciphertext.insert(0, if first == 'A' { 'B' } else { 'A' });
+    parts.join(".")
+}

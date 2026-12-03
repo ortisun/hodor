@@ -138,6 +138,15 @@ pub trait ClientStore: Send + Sync {
         uow: &mut dyn UnitOfWork,
     ) -> Result<Vec<Client>, DomainError>;
 
+    /// Whether any client of the tenant, enabled or not, is held to a
+    /// security profile: while one is, the tenant takes no open
+    /// registration.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn holds_security_profile(&self, uow: &mut dyn UnitOfWork) -> Result<bool, DomainError>;
+
     /// How many clients an application holds, whoever made them.
     ///
     /// # Errors

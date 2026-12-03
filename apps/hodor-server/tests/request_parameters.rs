@@ -27,7 +27,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 mod support;
-use support::{Browser, MEMORY_KIBIBYTES, PASSES, Server, start_server_with};
+use support::{
+    Browser, MEMORY_KIBIBYTES, PASSES, Server, encrypted_to_tenant, start_server_with, tampered,
+};
 
 const PASSWORD: &str = "correct horse battery staple";
 const REDIRECT: &str = "https://payroll.example.com/callback";
@@ -330,6 +332,48 @@ async fn an_id_token_hint_decides_whose_session_answers_the_request() {
             .await,
         );
         assert_eq!(answer["error"], "invalid_request", "{broken}");
+    }
+}
+
+#[tokio::test]
+async fn an_id_token_hint_encrypted_to_the_tenant_is_read_as_the_signed_one() {
+    let database = TestDatabase::start().await;
+    let (payroll, _) = tenant(&database, "acme", false).await;
+    tenant(&database, "globex", false).await;
+    let server = server(&database).await;
+    let mut ana = signed_in(&server, "acme", ANA).await;
+    let answer = back(go(&mut ana, &authorize("acme", payroll, &[])).await);
+    let issued = tokens(&server, "acme", payroll, &answer["code"]).await;
+    let hint = issued["id_token"].as_str().expect("an ID token").to_owned();
+
+    // Encrypted to either of the tenant's keys, Ana's session answers it
+    // without a page, and Bruno's does not.
+    let mut bruno = signed_in(&server, "acme", BRUNO).await;
+    for algorithm in ["RSA-OAEP-256", "ECDH-ES"] {
+        let encrypted = encrypted_to_tenant(&server, "acme", algorithm, &hint).await;
+        let pairs = [("id_token_hint", encrypted.as_str()), ("prompt", "none")];
+        let answer = back(go(&mut ana, &authorize("acme", payroll, &pairs)).await);
+        assert!(answer.contains_key("code"), "{algorithm}: {answer:?}");
+        let answer = back(go(&mut bruno, &authorize("acme", payroll, &pairs)).await);
+        assert_eq!(answer["error"], "login_required", "{algorithm}");
+    }
+
+    // One that does not decrypt, or holds no signed ID token, is refused as
+    // a hint that does not read.
+    let to_acme = encrypted_to_tenant(&server, "acme", "ECDH-ES", &hint).await;
+    for broken in [
+        encrypted_to_tenant(&server, "globex", "ECDH-ES", &hint).await,
+        tampered(&to_acme),
+        encrypted_to_tenant(&server, "acme", "RSA-OAEP-256", "not.a.token").await,
+    ] {
+        let answer = back(
+            go(
+                &mut ana,
+                &authorize("acme", payroll, &[("id_token_hint", broken.as_str())]),
+            )
+            .await,
+        );
+        assert_eq!(answer["error"], "invalid_request");
     }
 }
 

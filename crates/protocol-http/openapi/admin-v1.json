@@ -13292,7 +13292,7 @@
             }
           },
           "422": {
-            "description": "The application is missing while registration is on, not one of the tenant's, or first party (`oauth.client_registration_application_invalid`); no way while registration is on (`oauth.client_registration_ways_invalid`); most clients outside 1 to 1000 (`oauth.client_registration_most_clients_invalid`); a limit of the policy that breaks its rule (`oauth.client_registration_policy_invalid`); or a body that is not this document (`request.body_invalid`).",
+            "description": "The application is missing while registration is on, not one of the tenant's, or first party (`oauth.client_registration_application_invalid`); no way while registration is on, or `open` while registration is on in a tenant that holds a client of a security profile (`oauth.client_registration_ways_invalid`); most clients outside 1 to 1000 (`oauth.client_registration_most_clients_invalid`); a limit of the policy that breaks its rule (`oauth.client_registration_policy_invalid`); or a body that is not this document (`request.body_invalid`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16198,7 +16198,7 @@
               "fapi_ciba",
               null
             ],
-            "description": "Holds the client to a security profile: `fapi2_security`, the FAPI 2.0 Security Profile, `fapi2_message_signing`, FAPI 2.0 Message Signing, which keeps every rule of the first and pushes each request as a signed request object, `fapi1_advanced`, FAPI 1.0 Advanced, or `fapi_ciba`, FAPI-CIBA, the profile of backchannel authentication. `null` unless given. Another value is refused with `oauth.client_security_profile_invalid`, and a client that would break a rule of the profile with `oauth.client_security_profile_unkept`, whose detail names the rule."
+            "description": "Holds the client to a security profile: `fapi2_security`, the FAPI 2.0 Security Profile, `fapi2_message_signing`, FAPI 2.0 Message Signing, which keeps every rule of the first and pushes each request as a signed request object, `fapi1_advanced`, FAPI 1.0 Advanced, or `fapi_ciba`, FAPI-CIBA, the profile of backchannel authentication. `null` unless given. Another value is refused with `oauth.client_security_profile_invalid`, and a client that would break a rule of the profile with `oauth.client_security_profile_unkept`, whose detail names the rule; so is a client held to a profile while the tenant's registration is on and allows `open`."
           },
           "browser_access_tokens": {
             "$ref": "#/components/schemas/BrowserAccessTokensInput"
@@ -16672,7 +16672,7 @@
               "fapi_ciba",
               null
             ],
-            "description": "Left out: unchanged; `null`: held to none; `fapi2_security`: held to the FAPI 2.0 Security Profile; `fapi2_message_signing`: held to FAPI 2.0 Message Signing; `fapi1_advanced`: held to FAPI 1.0 Advanced; `fapi_ciba`: held to FAPI-CIBA. The client as changed must keep every rule of the profile, otherwise `oauth.client_security_profile_unkept`, whose detail names the rule."
+            "description": "Left out: unchanged; `null`: held to none; `fapi2_security`: held to the FAPI 2.0 Security Profile; `fapi2_message_signing`: held to FAPI 2.0 Message Signing; `fapi1_advanced`: held to FAPI 1.0 Advanced; `fapi_ciba`: held to FAPI-CIBA. The client as changed must keep every rule of the profile, otherwise `oauth.client_security_profile_unkept`, whose detail names the rule.; so is a client held to a profile while the tenant's registration is on and allows `open`."
           },
           "browser_access_tokens": {
             "oneOf": [

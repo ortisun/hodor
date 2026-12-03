@@ -10,8 +10,8 @@ use clap::Subcommand;
 use hodor_adapters_crypto::{OsRandom, Sha256Digest};
 use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy};
 use hodor_adapters_postgres::{
-    Database, PgApplicationStore, PgClaimMapperStore, PgClientStore, PgResourceServerStore,
-    PgTenantDirectory, PgTenantRepository,
+    Database, PgApplicationStore, PgClaimMapperStore, PgClientRegistrationStore, PgClientStore,
+    PgResourceServerStore, PgTenantDirectory, PgTenantRepository,
 };
 use hodor_identity::api::UserKind;
 use hodor_kernel::{DomainError, ErrorKind, SystemClock, TenantContext, UserId};
@@ -292,7 +292,8 @@ pub(crate) enum ClientCommand {
         /// is saved and at every request: `fapi2_security`, the FAPI 2.0
         /// Security Profile, `fapi2_message_signing`, FAPI 2.0 Message
         /// Signing, `fapi1_advanced`, FAPI 1.0 Advanced, or `fapi_ciba`,
-        /// FAPI-CIBA.
+        /// FAPI-CIBA. Refused while the tenant's registration is on and
+        /// allows `open`.
         #[arg(long)]
         security_profile: Option<String>,
         /// Mark it for access tokens through the browser, which the
@@ -491,7 +492,10 @@ pub(crate) async fn open(
         digest: Arc::new(Sha256Digest),
         random: Arc::new(OsRandom),
         clock,
-    });
+    })
+    // A client is not held to a security profile while the tenant allows
+    // open registration.
+    .with_registration_settings(Arc::new(PgClientRegistrationStore));
     // The command-line tool is one of the places allowed to establish a
     // tenant context: the operator names the tenant.
     Ok((TenantContext::assume(entry.tenant_id), service))

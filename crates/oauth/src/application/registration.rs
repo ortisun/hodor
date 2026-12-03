@@ -5,7 +5,7 @@
 //! See `docs/architecture/contexts/oauth.md`, "Client registration".
 
 use crate::application::ports::{
-    ApplicationStore, ClientRegistrationStore, InitialAccessTokenStore,
+    ApplicationStore, ClientRegistrationStore, ClientStore, InitialAccessTokenStore,
 };
 use crate::domain::client_metadata::software_statement_unapproved;
 use crate::domain::event::OauthEvent;
@@ -35,6 +35,16 @@ fn token_not_found() -> DomainError {
     )
 }
 
+/// Settings that turn registration on with `open` in a tenant that holds a
+/// client of a security profile.
+fn open_beside_a_profile() -> DomainError {
+    DomainError::invalid(
+        "oauth.client_registration_ways_invalid",
+        "registration is not opened to anyone while the tenant holds a client \
+         of a security profile",
+    )
+}
+
 /// The refusal of anything of registration while it is off. Its kind is
 /// `NotFound`, so that the registration endpoint answers as an address
 /// that does not exist.
@@ -56,6 +66,9 @@ pub struct ClientRegistrationPorts {
     pub tokens: Arc<dyn InitialAccessTokenStore>,
     /// Stores applications, for the one the settings name.
     pub applications: Arc<dyn ApplicationStore>,
+    /// Stores clients, for whether any is held to a security profile:
+    /// while one is, the tenant takes no open registration.
+    pub clients: Arc<dyn ClientStore>,
     /// SHA-256, for the hash of a token.
     pub digest: Arc<dyn Digest>,
     /// The random bytes of a token.
@@ -205,6 +218,18 @@ impl ClientRegistrationService {
         let settings = settings.checked()?;
         let now = self.ports.clock.now();
         let mut uow = self.ports.units_of_work.begin(tenant).await?;
+        // Open registration stops beside a client of a security profile
+        // (Decision 0102).
+        if settings.enabled
+            && settings.allows(RegistrationWay::Open)
+            && self
+                .ports
+                .clients
+                .holds_security_profile(uow.as_mut())
+                .await?
+        {
+            return Err(open_beside_a_profile());
+        }
         if let Some(id) = settings.application_id {
             let application = self
                 .ports
@@ -418,7 +443,14 @@ impl ClientRegistrationService {
             return Err(software_statement_unapproved());
         }
         let Some(presented) = presented else {
-            if with_statement || settings.allows(RegistrationWay::Open) {
+            if with_statement {
+                return Ok((settings, None));
+            }
+            // Open registration stops beside a client of a security
+            // profile, whatever the settings say (Decision 0102).
+            if settings.allows(RegistrationWay::Open)
+                && !self.ports.clients.holds_security_profile(uow).await?
+            {
                 return Ok((settings, None));
             }
             return Err(DomainError::new(

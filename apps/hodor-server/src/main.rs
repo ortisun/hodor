@@ -865,6 +865,7 @@ fn client_registration(database: &Database) -> ClientRegistrationService {
         registrations: Arc::new(PgClientRegistrationStore),
         tokens: Arc::new(PgInitialAccessTokenStore),
         applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
         digest: Arc::new(Sha256Digest),
         random: Arc::new(OsRandom),
         clock: Arc::new(SystemClock),
@@ -1390,7 +1391,8 @@ fn logout(
             keys,
             verifier: Arc::new(AwsLcVerifier),
         })
-        .with_pairwise_subjects(pairwise),
+        .with_pairwise_subjects(pairwise)
+        .with_encrypted_hints(Arc::new(AwsLcEncryption)),
         sessions,
         public_url: config.public_url.clone(),
     }
@@ -1943,7 +1945,10 @@ fn administration(
     .with_sector_documents(Arc::new(GuardedHttpClient::new(OutboundPolicy {
         development_hosts: development_hosts(config),
         ..OutboundPolicy::default()
-    })?));
+    })?))
+    // A client is not held to a security profile while the tenant allows
+    // open registration.
+    .with_registration_settings(Arc::new(PgClientRegistrationStore));
     let applications_for_subjects = applications.clone();
     let authority = authority(config, database)?;
     let keys = keys(config, database)?;
