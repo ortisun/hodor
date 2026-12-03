@@ -1,0 +1,16 @@
+# A tenant's chain after retention cut its oldest records: the anchor keeps
+# the sequence and hash of the last record removed, and the first record kept
+# follows it. Shown in docs/architecture/contexts/audit.md, section
+# "Retention and the anchor".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+removed: "Records 1 to 99\nremoved by retention" {class: box; width: 220}
+anchor: "Anchor\nsequence 99\nthe hash of record 99" {class: box; width: 220}
+first: "Record 100\nprevious hash:\nthe hash of record 99" {class: box; width: 220}
+next: "Record 101\nprevious hash:\nthe hash of record 100" {class: box; width: 220}
+
+removed -> anchor: kept as {class: flow}
+anchor -> first {class: flow}
+first -> next {class: flow}

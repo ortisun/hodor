@@ -150,6 +150,13 @@ nav:
           - guide/people/set-the-policies-for-people.md
           - guide/people/security.md
           - guide/people/troubleshooting.md
+      - The audit log:
+          - guide/audit/README.md
+          - guide/audit/how-it-works.md
+          - guide/audit/search-the-audit-log.md
+          - guide/audit/export-and-verify-the-audit-log.md
+          - guide/audit/keep-records-for-a-time.md
+          - guide/audit/troubleshooting.md
   - Get started:
       - Quick-start: operations/quick-start.md
       - Local setup: development/local-setup.md
@@ -326,6 +333,7 @@ nav:
       - decisions/0109-the-conventions-of-the-administration-interface.md
       - decisions/0110-deleting-a-tenant.md
       - decisions/0111-managing-people.md
+      - decisions/0112-the-audit-log-searched-kept-and-exported.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md
