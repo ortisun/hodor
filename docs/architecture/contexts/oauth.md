@@ -404,7 +404,9 @@ The 60 minutes are exact: the 60 seconds allowed for clocks widen only the check
 
 **JARM when the client asks.** A client of the profile asks for a [signed answer](#signed-answers) with `response_mode`, `query.jwt`, `fragment.jwt`, `form_post.jwt` or `jwt`, as any client does, and gets it signed with its authorization response algorithm, `PS256`, `ES256` or `EdDSA`. A plain mode is still answered plainly: the specification asks the server to support JARM, not every client to use it.
 
-**Not yet.** Signed introspection answers ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)) are part of Message Signing and come for every resource server with Issue-149; nothing of them is a client's setting, so the profile will add no rule. HTTP message signatures ([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421)) are made and checked between a client and a resource server; Hodor's own resource servers, UserInfo among them, do neither.
+**Signed introspection answers** ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)) are part of Message Signing, and every client gets one when it asks with `Accept: application/token-introspection+jwt` ([signed introspection answers](#signed-introspection-answers), Issue-149). A client held to the profile has them signed with its `introspection_signed_response_alg`, which must be `PS256`, `ES256` or `EdDSA`, as for the Security Profile: the rule *Hodor's signatures for it*, checked when the client is saved and at every request. Whether an answer is signed stays the caller's to ask, as [Decision 0094](../../decisions/0094-signed-introspection-answers.md) decided for every client.
+
+**Not yet.** HTTP message signatures ([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421)) are made and checked between a client and a resource server; Hodor's own resource servers, UserInfo among them, do neither.
 
 #### FAPI 1.0 Advanced
 

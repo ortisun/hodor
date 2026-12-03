@@ -13,7 +13,7 @@ Status: Proposed (requested by the project owner, who asked for every OpenID cer
 - **The algorithms of a JARM answer.** [Decision 0093](0093-signed-authorization-responses.md) said FAPI 2.0 Message Signing would accept `PS256` and `ES256` only. Message Signing does not name algorithms of its own: it holds every signature to the cryptography of the Security Profile, which allows `PS256`, `ES256` and `EdDSA` with Ed25519, as [Decision 0052](0052-security-profiles.md) wrote in its table.
 - **JARM always, or when asked.** The specification asks the server to support JARM. A client asks for it with `response_mode`.
 - **What a refresh token of the profile is bound to.** [Decision 0092](0092-the-fapi-2-0-security-profile-as-built-first.md) bound the family of a client held to the Security Profile to the client's DPoP key or certificate, and kept it only while bound. Running the conformance suite's plan showed the suite refreshing with a DPoP key it made for the refresh, and expecting new tokens: [RFC 9449, section 5](https://www.rfc-editor.org/rfc/rfc9449#section-5) binds a confidential client's refresh tokens by its authentication, not by its DPoP key, and every client of a profile is confidential.
-- **What else Message Signing holds.** Signed introspection answers ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)), which Issue-149 builds for every resource server, and HTTP message signatures ([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421)) between a client and a resource server.
+- **What else Message Signing holds.** Signed introspection answers ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)), which Issue-149 built for every client that asks ([Decision 0094](0094-signed-introspection-answers.md)), and HTTP message signatures ([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421)) between a client and a resource server.
 
 ## Decision
 
@@ -54,9 +54,13 @@ This amends [Decision 0092](0092-the-fapi-2-0-security-profile-as-built-first.md
 - **A family is still bound to the certificate** of a client that asks for certificate-bound tokens, as Decision 0092 decided: the suite refreshes with the certificate it redeemed the code with.
 - **A family is kept whenever its client is held to one of the two.** The answer carries the presented refresh token again, whether or not the family is bound to anything: the client's authentication protects it. A family that started before its client was held to the profile is kept from its next refresh too. A client taken out of the profile moves its families again.
 
+### Signed introspection answers when asked
+
+- **Signed introspection answers** belong to Message Signing, and [Decision 0094](0094-signed-introspection-answers.md) built them for every client: a caller asks for one with `Accept: application/token-introspection+jwt`, and it is signed with the caller's `introspection_signed_response_alg`.
+- **A client held to `fapi2_message_signing` gets them when it asks, signed with `PS256`, `ES256` or `EdDSA`**: its introspection algorithm is one of *Hodor's signatures for it*, as under the Security Profile, checked when the client is saved and at every request. The profile does not sign an answer nobody asked for: whether it is signed stays the caller's choice, as Decision 0094 decided, so that a resource server written for RFC 7662 is not broken by its client's profile.
+
 ### Not yet
 
-- **Signed introspection answers** belong to Message Signing and are built for every resource server by Issue-149. A resource server asks for one with `Accept: application/token-introspection+jwt`; nothing of it is a client's setting, so the profile adds no rule. Until Issue-149 is merged, introspection answers JSON only.
 - **HTTP message signatures** between a client and a resource server are the client's and the resource server's to make and check. Hodor's own resource servers, UserInfo among them, neither sign their answers that way nor ask requests to be signed.
 
 ## Consequences
