@@ -4,21 +4,7 @@ A company that runs Hodor for its customers gives each customer a tenant. Most o
 
 You need the [development stack](../operations/quick-start.md#1-start-the-stack) running. Nothing else.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Operator as Operator, with hodor-cli
-    participant Hodor
-    participant Mailbox as Development mail server
-    participant Carla as Carla, in a browser
-    Operator->>Hodor: tenant create --slug globex
-    Operator->>Hodor: admin bootstrap --tenant globex --email carla@example.com
-    Hodor-->>Operator: Carla is created, with the role tenant_administrator, and an access token
-    Carla->>Hodor: Recover a password for carla@example.com
-    Hodor->>Mailbox: A link to choose a password
-    Carla->>Hodor: Follow the link, choose a password, sign in
-    Carla->>Hodor: Open the admin console
-```
+![The messages of this example between the operator with hodor-cli, Hodor, Carla in a browser and the development mail server: the operator runs tenant create --slug globex, then admin bootstrap --tenant globex --email carla@example.com, and Hodor answers that Carla is created, with the role tenant_administrator, and an access token. Carla asks Hodor to recover a password for carla@example.com, Hodor sends the development mail server a link to choose a password, Carla follows the link, chooses a password and signs in, then opens the admin console](../images/diagrams/first-tenant-administrator.svg)
 
 ## 1. Create the tenant
 

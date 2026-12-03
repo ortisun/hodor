@@ -4,22 +4,15 @@
 
 It is a binary of its own, in an image of its own, written with the Kubernetes client for Rust. It runs in each cluster whose meshes renew through Hodor, which need not be where Hodor runs, and holds no decision of its own: Hodor checks every request, as it does one an administrator sends, and records each signature with the issuer's service account as the actor. Why it is built this way is in [Decision 0030](../decisions/0030-optional-certificate-authority.md#how-a-mesh-gets-its-intermediate) and [Decision 0074](../decisions/0074-hodor-cert-manager-issuer.md).
 
-```mermaid
-sequenceDiagram
-    participant Certificate as cert-manager
-    participant Approver as Approver
-    participant Issuer as hodor-cert-manager-issuer
-    participant Hodor
-    Certificate->>Certificate: a Certificate is due: a new key and a CertificateRequest
-    Approver->>Certificate: Approved
-    Issuer->>Issuer: its kind, approved, not denied, an authority?
-    Issuer->>Hodor: POST /t/acme/oauth2/token, client credentials, by its key or its mesh identity
-    Hodor-->>Issuer: an access token for urn:hodor:certificate-authority
-    Issuer->>Hodor: POST /t/acme/api/v1/admin/certificate-authority/intermediates
-    Hodor-->>Issuer: the intermediate and the chain, or a refusal with its code
-    Issuer->>Certificate: status.certificate and status.ca, Ready; or Ready False with Hodor's reason
-    Certificate->>Certificate: tls.crt, tls.key and ca.crt in the Secret
-```
+![How hodor-cert-manager-issuer has an intermediate signed: in the Kubernetes cluster of the mesh, cert-manager makes a CertificateRequest and an approver approves it; hodor-cert-manager-issuer reads it, gets an access token from Hodor's token endpoint, sends the request to Hodor's certificate authority, writes the answer back into the CertificateRequest, and cert-manager writes the Secret with tls.crt, tls.key and ca.crt](../images/diagrams/cert-manager-issuer-signing.svg)
+
+1. A `Certificate` is due: cert-manager makes a new key and a `CertificateRequest`.
+2. An approver marks the `CertificateRequest` approved.
+3. `hodor-cert-manager-issuer` reads the `CertificateRequest` and checks it: its kind, approved, not denied, and asking for an authority.
+4. The issuer calls `POST /t/acme/oauth2/token` with client credentials, proving who it is with its key or its mesh identity, and gets an access token for `urn:hodor:certificate-authority`.
+5. The issuer calls `POST /t/acme/api/v1/admin/certificate-authority/intermediates`. Hodor answers with the intermediate and the chain, or with a refusal and its code.
+6. The issuer writes `status.certificate` and `status.ca` into the `CertificateRequest` and marks it `Ready`; or marks it `Ready` `False` with Hodor's reason.
+7. cert-manager writes `tls.crt`, `tls.key` and `ca.crt` into the `Secret`.
 
 ## Its kinds
 

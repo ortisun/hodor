@@ -62,12 +62,11 @@ The header lists the addresses the request passed through, the client first and 
 
 The addresses at the start of the list were written by whoever sent the request, so they are never believed on their own. A client that writes a false address at the start of its header is still known by the address its first trusted proxy saw.
 
-```mermaid
-flowchart LR
-    Client["Client 203.0.113.7"] -->|"X-Forwarded-For: 198.51.100.1 (forged)"| Edge["Load balancer 10.0.0.5"]
-    Edge -->|"X-Forwarded-For: 198.51.100.1, 203.0.113.7"| WebServer["Web server 10.0.1.9"]
-    WebServer -->|"X-Forwarded-For: 198.51.100.1, 203.0.113.7, 10.0.0.5"| Hodor["Hodor"]
-```
+![A request that passes two trusted proxies: the client at 203.0.113.7 sends it to the load balancer at 10.0.0.5, which passes it to the web server at 10.0.1.9, which passes it to Hodor. The load balancer and the web server are trusted proxies, in the range 10.0.0.0/16](../images/diagrams/forwarded-address-through-proxies.svg)
+
+1. The client, at 203.0.113.7, sends `X-Forwarded-For: 198.51.100.1`, an address it forged.
+2. The load balancer, at 10.0.0.5, adds the address it received the request from: `X-Forwarded-For: 198.51.100.1, 203.0.113.7`.
+3. The web server, at 10.0.1.9, adds the load balancer's address: `X-Forwarded-For: 198.51.100.1, 203.0.113.7, 10.0.0.5`.
 
 With `HODOR_TRUSTED_PROXIES=10.0.0.0/16`, Hodor sees a connection from 10.0.1.9, which is trusted. It reads the list from the end, passes over 10.0.0.5, which is trusted, and takes 203.0.113.7. The forged 198.51.100.1 is never reached.
 
@@ -118,13 +117,12 @@ Each is read by the rule of a client's identity, and matched exactly: no prefix,
 
 Every workload that reaches Hodor without a gateway, to get a token with its own identity for instance, is then known by the proxy's address, and they share one limit. The counter `hodor.http.forwarded_address.ignored` counts, by `reason`, `not_a_gateway` or `no_identity`, the requests whose forwarded header was there and was ignored for that reason.
 
-```mermaid
-flowchart LR
-    Person["Person 203.0.113.7"] --> Gateway["Ingress gateway"]
-    Gateway -->|"X-Forwarded-For: 203.0.113.7<br/>mutual TLS as the gateway"| Sidecar["Hodor's sidecar 127.0.0.6"]
-    Workload["Workload shop/web"] -->|"X-Forwarded-For: 198.51.100.1 (forged)<br/>mutual TLS as shop/web"| Sidecar
-    Sidecar -->|"X-Forwarded-Client-Cert: …;URI=(the caller)"| Hodor["Hodor"]
-```
+![Two callers of Hodor in a service mesh: a person at 203.0.113.7 reaches the ingress gateway, which passes the request to Hodor's sidecar at 127.0.0.6; the workload shop/web reaches the same sidecar directly; the sidecar passes both requests to Hodor in Hodor's pod](../images/diagrams/forwarded-address-in-a-mesh.svg)
+
+1. A person, at 203.0.113.7, sends a request to the ingress gateway.
+2. The gateway passes it to Hodor's sidecar, at 127.0.0.6, over mutual TLS as the gateway, with `X-Forwarded-For: 203.0.113.7`.
+3. The workload `shop/web` sends a request to the sidecar over mutual TLS as `shop/web`, with `X-Forwarded-For: 198.51.100.1`, an address it forged.
+4. The sidecar passes each request to Hodor with `X-Forwarded-Client-Cert: …;URI=` followed by the identity of the caller, the gateway or the workload.
 
 With `HODOR_TRUSTED_PROXIES=127.0.0.6`, `HODOR_CLIENT_IDENTITY_HEADER=x-forwarded-client-cert` and `HODOR_GATEWAY_IDENTITIES=spiffe://cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account`, the person is known as 203.0.113.7, and the workload as 127.0.0.6, whatever it wrote.
 
@@ -153,11 +151,10 @@ The rules:
 - **What cannot be read is no identity.** A nearest element that does not read, a certificate larger than 16 kibibytes, or a chain of more than 10 certificates, leaves the request with no forwarded identity, and the client is then refused if its method needs one. A certificate that is not one is refused when it is checked. The counter `hodor.http.forwarded_identity.unreadable` counts such headers by `header`.
 - **The identity is found once**, as the request arrives, with the client address. The token, revocation and introspection endpoints use it to authenticate a client; the token endpoint, UserInfo, the Authorization API and the SCIM server use the certificate's thumbprint to issue and to check [certificate-bound access tokens](../architecture/contexts/oauth.md#certificate-bound-access-tokens).
 
-```mermaid
-flowchart LR
-    Workload["Workload with its certificate"] -->|"mutual TLS"| Sidecar["Hodor's sidecar 127.0.0.6"]
-    Sidecar -->|"X-Forwarded-Client-Cert: (forged element), By=…;URI=spiffe://cluster.local/ns/shop/sa/web"| Hodor["Hodor"]
-```
+![A workload with its certificate connects to Hodor's sidecar at 127.0.0.6, which passes the request to Hodor in Hodor's pod](../images/diagrams/forwarded-client-identity.svg)
+
+1. The workload connects to Hodor's sidecar, at 127.0.0.6, over mutual TLS, with its certificate.
+2. The sidecar passes the request to Hodor with `X-Forwarded-Client-Cert: (forged element), By=…;URI=spiffe://cluster.local/ns/shop/sa/web`: an element the caller forged, then the element the sidecar added, with the workload's identity.
 
 With `HODOR_TRUSTED_PROXIES=127.0.0.6`, `HODOR_FORWARDED_HEADER=none` and `HODOR_CLIENT_IDENTITY_HEADER=x-forwarded-client-cert`, Hodor reads the last element, which the sidecar wrote, and never the forged one before it. It reads no forwarded address: a sidecar passes `X-Forwarded-For` as the caller wrote it, so every caller is known by the sidecar's address ([Threat-Mesh-08](../security/threat-model.md#service-meshes-and-certificates)). To read the forwarded address of the ingress gateway alone, name the gateway's identity instead of `none`: [behind the proxy of a service mesh](#behind-the-proxy-of-a-service-mesh).
 

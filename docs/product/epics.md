@@ -130,20 +130,7 @@ The admin token in Issue-30 is a stopgap (an opaque, hashed API key with an admi
 
 ### Order of work
 
-```mermaid
-flowchart LR
-    Foundation["Slice A: Foundation<br/>Issue-01 to Issue-10, Issue-34"] --> Tenancy["Slice B: Tenancy"]
-    Foundation --> Identity["Slice C: Identity"]
-    Foundation --> Credential["Slice D: Password credential"]
-    Foundation --> AuditNotification["Slice F: Audit and notification"]
-    Tenancy --> Authentication["Slice E: Authentication and session"]
-    Identity --> Authentication
-    Credential --> Authentication
-    AuditNotification --> Authentication
-    Authentication --> AdminApi["Slice F: Admin API"]
-    Authentication --> HostedInterface["Slice G: Hosted user interface and acceptance"]
-    AdminApi --> HostedInterface
-```
+![The order of work of Milestone 1: Slice A, Foundation, Issue-01 to Issue-10 and Issue-34, comes first. Slice B, Tenancy, Slice C, Identity, Slice D, Password credential, and the audit and notification half of Slice F follow Slice A. Slice E, Authentication and session, follows all four. The Admin API half of Slice F follows Slice E, and Slice G, Hosted user interface and acceptance, follows Slice E and the Admin API](../images/diagrams/milestone-1-order-of-work.svg)
 
 Slices B, C, D and the first half of F are independent after A and can be done in parallel.
 

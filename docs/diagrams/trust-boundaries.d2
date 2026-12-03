@@ -1,0 +1,54 @@
+# The trust boundaries of the threat model: which zones Hodor's data flows
+# cross. Shown in docs/security/threat-model.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+untrusted: Untrusted {
+  class: outside-area
+  grid-columns: 1
+  grid-gap: 28
+  browsers: Browsers {class: actor; icon: ../../site/diagrams/icons/browser.svg}
+  clients: OAuth clients {class: actor; icon: ../../site/diagrams/icons/web-application.svg}
+  scim: SCIM clients {class: actor; icon: ../../site/diagrams/icons/scim-client.svg}
+}
+
+edge: Edge {
+  class: outside-area
+  loadBalancer: "Load balancer, TLS" {class: actor; icon: ../../site/diagrams/icons/load-balancer.svg}
+}
+
+app: Hodor trust zone {
+  class: tenant-area
+  server: hodor-server {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  worker: hodor-worker {class: hodor; icon: ../../site/diagrams/icons/hodor-worker.svg}
+  plugins: "WebAssembly plugins\nsandboxed, untrusted code" {class: actor; icon: ../../site/diagrams/icons/workload.svg}
+}
+
+data: Data zone {
+  class: tenant-area
+  postgres: PostgreSQL {class: actor; icon: ../../site/diagrams/icons/postgresql.svg}
+  redis: Redis {class: actor; icon: ../../site/diagrams/icons/redis.svg}
+}
+
+semiTrusted: Semi-trusted services {
+  class: outside-area
+  policyAgent: Open Policy Agent {class: actor; icon: ../../site/diagrams/icons/open-policy-agent.svg}
+  keyService: Key management service {class: actor; icon: ../../site/diagrams/icons/key-management-service.svg}
+  mail: "SMTP, SMS" {class: actor; icon: ../../site/diagrams/icons/email.svg}
+}
+
+providers: Untrusted {
+  class: outside-area
+  identityProviders: External identity providers {class: actor; icon: ../../site/diagrams/icons/identity-provider.svg}
+}
+
+untrusted -> edge.loadBalancer {class: flow}
+edge.loadBalancer -> app.server {class: flow}
+app.server <-> providers.identityProviders {class: flow}
+app.server <-> semiTrusted.policyAgent {class: flow}
+app.server -> semiTrusted.keyService {class: flow}
+app.worker -> semiTrusted.mail {class: flow}
+app.plugins -- app.server {class: flow}
+app.worker -> data {class: flow}
+app.server -> data {class: flow}

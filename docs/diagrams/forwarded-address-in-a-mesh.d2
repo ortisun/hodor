@@ -1,0 +1,27 @@
+# How Hodor's sidecar in a service mesh passes on the forwarded address of the
+# ingress gateway and a forged one of a workload, with each caller's identity.
+# Shown in docs/api/api-spec.md. The numbers are the steps of the numbered list
+# under the diagram.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+person: "Person\n203.0.113.7" {class: actor; icon: ../../site/diagrams/icons/person.svg}
+
+mesh: Service mesh {
+  class: cluster-area
+  gateway: Ingress gateway {class: actor; icon: ../../site/diagrams/icons/load-balancer.svg}
+
+  pod: "Hodor's pod" {
+    class: cluster-area
+    sidecar: "Hodor's sidecar, 127.0.0.6" {class: actor; icon: ../../site/diagrams/icons/proxy.svg}
+    hodor: Hodor {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  }
+
+  workload: "Workload\nshop/web" {class: actor; icon: ../../site/diagrams/icons/workload.svg}
+}
+
+person -> mesh.gateway: ① {class: step}
+mesh.gateway -> mesh.pod.sidecar: ② {class: step}
+mesh.workload -> mesh.pod.sidecar: ③ {class: step}
+mesh.pod.sidecar -> mesh.pod.hodor: ④ {class: step}

@@ -1,0 +1,19 @@
+# What the example "A tenant and its first administrator" does, message by
+# message. Shown in docs/examples/first-tenant-and-administrator.md.
+...@../../site/diagrams/style.d2
+
+# Replies are dashed.
+shape: sequence_diagram
+
+operator: "Operator, with hodor-cli" {class: box}
+hodor: Hodor {class: box}
+carla: "Carla, in a browser" {class: box}
+mailbox: Development mail server {class: box}
+
+operator -> hodor: "tenant create --slug globex" {class: flow}
+operator -> hodor: "admin bootstrap --tenant globex --email carla@example.com" {class: flow}
+hodor -> operator: "Carla is created, with the role tenant_administrator, and an access token" {class: flow; style.stroke-dash: 4}
+carla -> hodor: "Recover a password for carla@example.com" {class: flow}
+hodor -> mailbox: A link to choose a password {class: flow}
+carla -> hodor: "Follow the link, choose a password, sign in" {class: flow}
+carla -> hodor: Open the admin console {class: flow}

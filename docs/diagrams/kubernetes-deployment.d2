@@ -1,0 +1,61 @@
+# Where each part of Hodor runs in the standard high-availability topology on
+# Kubernetes, and what each part reaches. Shown in docs/operations/deployment.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+internet: Internet {class: actor; icon: ../../site/diagrams/icons/cloud.svg}
+
+cluster: Kubernetes cluster {
+  class: cluster-area
+
+  ingress: "Ingress or gateway\nTLS, web application firewall,\ncoarse rate limit" {class: actor; icon: ../../site/diagrams/icons/load-balancer.svg}
+
+  namespace: Namespace hodor {
+    class: cluster-area
+
+    hodor: Hodor {
+      class: hodor-area
+
+      serverPod: "hodor-server pod: 3 or more, spread across zones" {
+        class: cluster-area
+        server: "hodor-server\n8080 public, 9090 operations" {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+        policyAgent: "Open Policy Agent sidecar\nlocalhost only" {class: actor; icon: ../../site/diagrams/icons/open-policy-agent.svg}
+      }
+
+      workerPod: "hodor-worker pod: 2 or more" {
+        class: cluster-area
+        worker: hodor-worker {class: hodor; icon: ../../site/diagrams/icons/hodor-worker.svg}
+      }
+    }
+
+    migration: "Job: hodor-cli migrate\npre-upgrade hook" {class: hodor; icon: ../../site/diagrams/icons/hodor-cli.svg}
+
+    redis: "Redis, optional" {class: actor; icon: ../../site/diagrams/icons/redis.svg}
+  }
+}
+
+database: Managed database {
+  class: outside-area
+  postgres: "PostgreSQL\nprimary and standby,\npoint-in-time recovery" {class: actor; icon: ../../site/diagrams/icons/postgresql.svg; label.near: outside-right-center}
+}
+
+services: Outside services {
+  class: outside-area
+  grid-columns: 1
+  grid-gap: 24
+  keys: "Key management service or Vault" {class: actor; icon: ../../site/diagrams/icons/key-management-service.svg}
+  telemetry: OpenTelemetry collector {class: actor; icon: ../../site/diagrams/icons/telemetry.svg}
+  providers: Identity providers {class: actor; icon: ../../site/diagrams/icons/identity-provider.svg}
+  mail: SMTP server {class: actor; icon: ../../site/diagrams/icons/email.svg}
+  siem: Security event management system {class: actor; icon: ../../site/diagrams/icons/security-events.svg}
+}
+
+internet -> cluster.ingress {class: flow}
+cluster.ingress -> cluster.namespace.hodor.serverPod.server {class: flow}
+cluster.namespace.hodor.serverPod.server <-> cluster.namespace.hodor.serverPod.policyAgent: "decisions; bundles,\nlogs, status" {class: flow}
+
+cluster.namespace.hodor -> cluster.namespace.redis {class: flow}
+cluster.namespace.hodor -> database {class: flow}
+cluster.namespace.migration -> database {class: flow}
+cluster.namespace.hodor -> services {class: flow}

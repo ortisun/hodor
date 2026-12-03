@@ -8,20 +8,7 @@ The files are in `deploy/install/docker/`. They share nothing with the developme
 
 ## What is installed
 
-```mermaid
-flowchart LR
-    internet["Internet"] -->|"443, 80"| https["https<br/>certificate, HTTPS"]
-    subgraph machine["One machine, one Compose project"]
-        https -->|"8080"| server["server<br/>hodor-server"]
-        worker["worker<br/>hodor-worker"]
-        migrate["migrate, system-tenant<br/>run once at every start"]
-        postgres[("postgres<br/>volume postgres-data")]
-        server --> postgres
-        worker --> postgres
-        migrate --> postgres
-    end
-    worker -->|"SMTP"| mail["Your mail server"]
-```
+![What the Docker installation runs: requests from the internet reach the service https on ports 443 and 80, which holds the certificate and passes them on port 8080 to server, hodor-server. On the same machine, in one Compose project, worker, hodor-worker, and migrate and system-tenant, which run once at every start, use the database postgres, whose data is in the volume postgres-data. Outside the machine, worker sends mail to your mail server over SMTP](../images/diagrams/docker-installation.svg)
 
 | Service | What it does | Runs |
 |---|---|---|

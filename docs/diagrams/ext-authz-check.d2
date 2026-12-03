@@ -1,0 +1,27 @@
+# How hodor-ext-authz answers the check of a proxy of a service mesh: it checks
+# the token's signature against the tenant's key set and asks Hodor's
+# Authorization API. Shown in docs/operations/hodor-ext-authz.md. The numbers
+# are the steps of the numbered list under the diagram.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+mesh: Service mesh {
+  class: cluster-area
+  caller: Caller {class: actor; icon: ../../site/diagrams/icons/workload.svg}
+  proxy: Proxy of the application {class: actor; icon: ../../site/diagrams/icons/proxy.svg}
+  adapter: hodor-ext-authz {class: hodor; icon: ../../site/diagrams/icons/hodor-ext-authz.svg}
+}
+
+hodor: Hodor {
+  class: hodor-area
+  keys: "Published key set\nof the tenant" {class: hodor; icon: ../../site/diagrams/icons/key.svg}
+  evaluate: "Authorization API\nevaluate" {class: hodor; icon: ../../site/diagrams/icons/authorization-engine.svg}
+}
+
+mesh.caller -> mesh.proxy: ① {class: step}
+mesh.proxy -> mesh.adapter: ② {class: step}
+mesh.adapter -> hodor.keys: ③ {class: step}
+mesh.adapter -> hodor.evaluate: ④ {class: step}
+mesh.adapter -> mesh.proxy: ⑤ {class: step}
+mesh.proxy -> mesh.caller: ⑥ {class: step}

@@ -2,21 +2,7 @@
 
 The phases follow section 26 of the specification. Four items move earlier because later phases cannot be built safely without them; the moves are listed at the end.
 
-```mermaid
-flowchart LR
-    phase0["0 Foundation"] --> phase1["1 Identity core"]
-    phase1 --> phase2["2 OAuth2 and OpenID Connect"]
-    phase2 --> phase3["3 Federation"]
-    phase2 --> phase4["4 Advanced authentication"]
-    phase2 --> phase5["5 Authorization engine"]
-    phase3 --> phase6["6 Enterprise federation"]
-    phase4 --> phase6
-    phase5 --> phase7["7 Governance"]
-    phase5 --> phase8["8 Ecosystem"]
-    phase6 --> phase9["9 Production readiness"]
-    phase7 --> phase9
-    phase8 --> phase9
-```
+![The phases of the roadmap in order: Phase 0, Foundation, then Phase 1, Identity core, then Phase 2, OAuth2 and OpenID Connect. Phases 3, Federation, 4, Advanced authentication, and 5, Authorization engine, each follow Phase 2. Phase 6, Enterprise federation, follows Phases 3 and 4. Phases 7, Governance, and 8, Ecosystem, follow Phase 5. Phase 9, Production readiness, follows Phases 6, 7 and 8](../images/diagrams/roadmap-phases.svg)
 
 Phases 3, 4 and 5 depend only on Phase 2 and can run in parallel once there are people for it.
 
