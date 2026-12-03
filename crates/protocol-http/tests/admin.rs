@@ -8191,3 +8191,69 @@ async fn an_administrator_holds_a_client_to_the_fapi_2_0_security_profile_and_it
     assert_eq!(released.status, StatusCode::OK, "{}", released.body);
     assert_eq!(released.body["security_profile"], serde_json::Value::Null);
 }
+
+#[tokio::test]
+async fn an_administrator_holds_a_client_to_fapi_2_0_message_signing() {
+    let world = world().await;
+    let application = new_application(&world, "Bank", true).await;
+    let path = format!("/applications/{application}/clients");
+    let held = |profile: &str| {
+        let mut body = web_client();
+        body["authentication_method"] = serde_json::json!("private_key_jwt");
+        body["require_pushed_authorization_requests"] = serde_json::json!(true);
+        body["dpop_bound_access_tokens"] = serde_json::json!(true);
+        body["id_token_signed_response_alg"] = serde_json::json!("PS256");
+        body["authorization_signed_response_alg"] = serde_json::json!("EdDSA");
+        body["security_profile"] = serde_json::json!(profile);
+        body
+    };
+
+    // Every rule of the Security Profile holds, named as that profile's.
+    let mut unbound = held("fapi2_message_signing");
+    unbound["dpop_bound_access_tokens"] = serde_json::json!(false);
+    let refused = world
+        .as_administrator(Method::POST, &path, Some(unbound))
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.code(), "oauth.client_security_profile_unkept");
+    assert!(
+        refused.body["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("binds its tokens"),
+        "{}",
+        refused.body
+    );
+    let mut answered_with_rs256 = held("fapi2_message_signing");
+    answered_with_rs256["authorization_signed_response_alg"] = serde_json::json!("RS256");
+    let refused = world
+        .as_administrator(Method::POST, &path, Some(answered_with_rs256))
+        .await;
+    assert_eq!(refused.code(), "oauth.client_security_profile_unkept");
+
+    // JARM signed with `EdDSA` is one of the profile's algorithms.
+    let created = world
+        .as_administrator(Method::POST, &path, Some(held("fapi2_message_signing")))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(created.body["security_profile"], "fapi2_message_signing");
+
+    // A client of the Security Profile moves to Message Signing and back
+    // without changing anything else.
+    let moved = world
+        .as_administrator(Method::POST, &path, Some(held("fapi2_security")))
+        .await;
+    assert_eq!(moved.status, StatusCode::CREATED, "{}", moved.body);
+    let client = moved.body["id"].as_str().expect("id").to_owned();
+    for profile in ["fapi2_message_signing", "fapi2_security"] {
+        let changed = world
+            .as_administrator(
+                Method::PATCH,
+                &format!("/clients/{client}"),
+                Some(serde_json::json!({ "security_profile": profile })),
+            )
+            .await;
+        assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+        assert_eq!(changed.body["security_profile"], profile);
+    }
+}

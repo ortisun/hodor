@@ -1502,6 +1502,28 @@ async fn a_client_may_be_held_to_the_fapi_2_0_security_profile() {
             .expect("client");
     assert_eq!(profile.as_deref(), Some("fapi2_security"));
 
+    // FAPI 2.0 Message Signing keeps the same rules, and is stored by name.
+    let unbound = client(&["--security-profile", "fapi2_message_signing"]);
+    assert!(!unbound.status.success());
+    assert!(
+        text(&unbound.stderr).contains("binds its tokens"),
+        "{unbound:?}"
+    );
+    let signing = client(&[
+        "--dpop-bound-tokens",
+        "--security-profile",
+        "fapi2_message_signing",
+    ]);
+    assert!(signing.status.success(), "{signing:?}");
+    let id = value(&signing, "client");
+    let profile: Option<String> =
+        sqlx::query_scalar("SELECT security_profile FROM oauth.client WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(database.owner())
+            .await
+            .expect("client");
+    assert_eq!(profile.as_deref(), Some("fapi2_message_signing"));
+
     // FAPI 1.0 Advanced: its tokens bound to its certificate, whatever the
     // way it proves who it is, and answered with `code id_token`.
     let unbound = client(&[

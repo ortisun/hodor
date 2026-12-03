@@ -278,12 +278,23 @@ fn a_stored_client_that_no_longer_keeps_its_profile_is_found_out() {
 }
 
 #[test]
-fn only_the_built_profile_is_read() {
+fn only_the_built_profiles_are_read() {
+    for profile in SecurityProfile::ALL {
+        assert_eq!(
+            SecurityProfile::parse(profile.as_str()).expect("built"),
+            profile
+        );
+    }
     assert_eq!(
-        SecurityProfile::parse("fapi2_security").expect("built"),
-        SecurityProfile::Fapi2Security
+        SecurityProfile::parse("fapi2_message_signing").expect("built"),
+        SecurityProfile::Fapi2MessageSigning
     );
-    for unknown in ["fapi2_message_signing", "FAPI2_SECURITY", ""] {
+    for unknown in [
+        "fapi1-advanced",
+        "FAPI2_SECURITY",
+        "fapi2_message_signing ",
+        "",
+    ] {
         let error = SecurityProfile::parse(unknown).expect_err("not built");
         assert_eq!(error.code(), "oauth.client_security_profile_invalid");
     }
@@ -346,4 +357,103 @@ fn a_client_of_mutual_tls_that_is_not_a_workload_keeps_the_profile_when_saved_an
         let stored = Client::from_snapshot(client.snapshot().clone());
         assert_eq!(stored.profile_breach(), None, "{method:?}");
     }
+}
+
+/// A client that keeps every rule of FAPI 2.0 Message Signing.
+fn signing() -> ClientSettings {
+    let mut settings = kept();
+    settings.security_profile = Some(SecurityProfile::Fapi2MessageSigning);
+    settings
+}
+
+#[test]
+fn message_signing_keeps_every_rule_of_the_security_profile() {
+    let client = create(signing());
+    assert_eq!(
+        client.security_profile(),
+        Some(SecurityProfile::Fapi2MessageSigning)
+    );
+    assert_eq!(client.profile_breach(), None);
+    // Each rule of the Security Profile refuses a client of Message
+    // Signing too, named as that profile's.
+    let mut public = signing();
+    public.authentication_method = AuthenticationMethod::None;
+    assert!(refused(ClientType::Public, public).contains("confidential"));
+    let mut secret = signing();
+    secret.authentication_method = AuthenticationMethod::ClientSecretBasic;
+    assert!(refused(ClientType::Confidential, secret).contains("`private_key_jwt`"));
+    let mut unpushed = signing();
+    unpushed.require_pushed_requests = false;
+    assert!(refused(ClientType::Confidential, unpushed).contains("pushes its requests"));
+    let mut unbound = signing();
+    unbound.dpop_bound_access_tokens = false;
+    assert!(refused(ClientType::Confidential, unbound).contains("binds its tokens"));
+    let mut without_pkce = signing();
+    without_pkce.require_pkce = false;
+    assert!(refused(ClientType::Confidential, without_pkce).contains("PKCE"));
+    let mut hybrid = signing();
+    hybrid.response_types = vec![ResponseType::Code, ResponseType::CodeIdToken];
+    assert!(refused(ClientType::Confidential, hybrid).contains("`code` only"));
+    let mut rs256 = signing();
+    rs256.id_token_algorithm = IdTokenAlgorithm::Rs256;
+    assert!(refused(ClientType::Confidential, rs256).contains("`PS256`, `ES256` or `EdDSA`"));
+    for algorithm in [RequestObjectAlgorithm::Rs256, RequestObjectAlgorithm::None] {
+        let mut unsigned = signing();
+        unsigned.request_object_algorithm = Some(algorithm);
+        assert!(refused(ClientType::Confidential, unsigned).contains("request objects"));
+    }
+    // Its pushed requests live under 600 seconds, and it must push them.
+    let policy = PushedRequestPolicy {
+        lifetime: Duration::seconds(600),
+        required: false,
+    };
+    assert_eq!(
+        client_pushed_lifetime(&policy, &client),
+        Duration::seconds(599)
+    );
+    assert!(policy.requires(Some(&client)));
+}
+
+#[test]
+fn message_signing_answers_with_the_algorithms_of_the_security_profile() {
+    let profile = SecurityProfile::Fapi2MessageSigning;
+    assert!(!profile.accepts_answer_signature(IdTokenAlgorithm::Rs256));
+    for algorithm in [
+        IdTokenAlgorithm::Ps256,
+        IdTokenAlgorithm::Es256,
+        IdTokenAlgorithm::EdDsa,
+    ] {
+        assert!(profile.accepts_answer_signature(algorithm), "{algorithm:?}");
+        let mut settings = signing();
+        settings.authorization_algorithm = algorithm;
+        settings
+            .checked(ClientType::Confidential)
+            .expect("an algorithm of the profile");
+    }
+    let mut settings = signing();
+    settings.authorization_algorithm = IdTokenAlgorithm::Rs256;
+    assert!(refused(ClientType::Confidential, settings).contains("`PS256`, `ES256` or `EdDSA`"));
+    assert!(!profile.accepts_client_signature(SignatureAlgorithm::Rs256));
+    assert!(profile.accepts_client_signature(SignatureAlgorithm::Ps256));
+    assert!(profile.accepts_client_signature(SignatureAlgorithm::Es256));
+}
+
+#[test]
+fn message_signing_answers_as_the_security_profile_and_asks_for_request_objects() {
+    let signing = SecurityProfile::Fapi2MessageSigning;
+    let security = SecurityProfile::Fapi2Security;
+    // Each request a signed request object, as FAPI 1.0 Advanced asks, with
+    // the same 60-minute bounds.
+    assert!(signing.requires_request_objects());
+    assert!(!security.requires_request_objects());
+    assert!(SecurityProfile::Fapi1Advanced.requires_request_objects());
+    assert_eq!(LONGEST_REQUEST_OBJECT_SPAN, Duration::minutes(60));
+    // Otherwise the Security Profile's answers.
+    assert!(signing.requires_pushed_requests());
+    assert!(signing.issuer_audience_only());
+    assert!(signing.keeps_refresh_tokens());
+    assert_eq!(
+        signing.pushed_lifetime(Duration::minutes(10)),
+        LONGEST_PROFILE_PUSHED_LIFETIME
+    );
 }

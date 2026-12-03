@@ -4,19 +4,12 @@
 //! endpoints. See `docs/architecture/contexts/oauth.md`, "FAPI 1.0
 //! Advanced", and Decision 0099.
 
-use time::Duration;
-
 use super::RequestShape;
 use super::SecurityProfile;
 use crate::domain::client::{
     AuthenticationMethod, ClientSettings, ClientType, GrantType, RequestObjectAlgorithm,
 };
 use crate::domain::response::ResponseType;
-
-/// The longest a request object of a client held to FAPI 1.0 Advanced may
-/// be written for: its `exp` at most this after its `nbf`, and its `nbf` at
-/// most this before now (section 5.2.2, clauses 13 and 17).
-pub const LONGEST_REQUEST_OBJECT_SPAN: Duration = Duration::minutes(60);
 
 /// The rules of the client, in the order of the table of Decision 0099.
 pub(super) fn breach(client_type: ClientType, settings: &ClientSettings) -> Option<&'static str> {

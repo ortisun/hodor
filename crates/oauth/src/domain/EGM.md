@@ -294,9 +294,10 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `SUPPORTED_GRANT_TYPES`, the grants the discovery document names; and,
   inside the crate, `access_token_header`, `decode_json`, `signing_input`
   and `compact`. Its cases are in `token/tests.rs`.
-- `profile.rs`: security profiles (Decisions 0092 and 0099).
-  `SecurityProfile`, `Fapi2Security` (`fapi2_security`) and
-  `Fapi1Advanced` (`fapi1_advanced`), with `parse`
+- `profile.rs`: security profiles (Decisions 0092, 0098 and 0099).
+  `SecurityProfile`, `Fapi2Security` (`fapi2_security`),
+  `Fapi2MessageSigning` (`fapi2_message_signing`), which keeps the rules
+  of `fapi2_security`, and `Fapi1Advanced` (`fapi1_advanced`), with `parse`
   (`oauth.client_security_profile_invalid`), `breach(client_type,
   settings)`, the first rule of the profile the settings break as a
   sentence naming it, which `ClientSettings::checked` turns into
@@ -307,12 +308,13 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `EdDSA` for `fapi2_security`, the one place each profile names the
   algorithms of its signed answers, also part of its `breach`), and
   `pushed_lifetime`, at most `LONGEST_PROFILE_PUSHED_LIFETIME` (599
-  seconds) for `fapi2_security`. Each profile answers for itself
-  `requires_pushed_requests`, `issuer_audience_only` and
-  `keeps_refresh_tokens` (all three for `fapi2_security`, none for
-  `fapi1_advanced`), `requires_request_objects` (a signed request object at
-  every request, with `exp`, `nbf` and `aud` within
-  `LONGEST_REQUEST_OBJECT_SPAN`, 60 minutes: `fapi1_advanced`), and
+  seconds) for `fapi2_security` and `fapi2_message_signing`. Each profile
+  answers for itself `requires_pushed_requests`, `issuer_audience_only`
+  and `keeps_refresh_tokens` (all three for `fapi2_security` and
+  `fapi2_message_signing`, none for `fapi1_advanced`),
+  `requires_request_objects` (a signed request object at every request,
+  with `exp`, `nbf` and `aud` within `LONGEST_REQUEST_OBJECT_SPAN`, 60
+  minutes, exact: `fapi2_message_signing` and `fapi1_advanced`), and
   `request_breach(RequestShape)`, the rules about each request read by
   `check_request` once every other check passed, as an `error` and its
   description. The rules of FAPI 1.0 Advanced are in `profile/fapi1.rs`,

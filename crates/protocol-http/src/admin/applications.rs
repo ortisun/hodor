@@ -487,7 +487,7 @@ struct ClientBody {
     /// client is signed with, or `null` when none is chosen.
     backchannel_authentication_request_signing_alg: Option<&'static str>,
     /// The security profile it is held to, `fapi2_security` or
-    /// `fapi1_advanced`, or `null`.
+    /// `fapi2_message_signing` or `fapi1_advanced`, or `null`.
     security_profile: Option<&'static str>,
     /// `web` or `native`, as a registration named it, or `null`.
     application_type: Option<&'static str>,
