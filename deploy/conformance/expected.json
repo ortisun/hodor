@@ -67,5 +67,61 @@
       "why": "The client registers a `tos_uri`, which Hodor's consent page links to; the suite keeps a screenshot for a person to look at. The test passes otherwise.",
       "plans": ["dynamic-code", "dynamic-id-token", "dynamic-code-id-token"]
     }
+  },
+  "oidcc-rp-initiated-logout-bad-id-token-hint": {
+    "REVIEW": {
+      "why": "Hodor shows its own error page, `oauth.logout_id_token_hint_invalid`, for an `id_token_hint` it did not sign, and never sends the browser to the return address; the suite keeps a screenshot of that page for a person to look at.",
+      "plans": ["rp-initiated", "rp-initiated-id-token", "rp-initiated-code-id-token", "rp-initiated-id-token-token",
+        "rp-initiated-code-token", "rp-initiated-code-id-token-token"]
+    }
+  },
+  "oidcc-rp-initiated-logout-modified-id-token-hint": {
+    "REVIEW": {
+      "why": "Hodor shows its own error page, `oauth.logout_id_token_hint_invalid`, for an `id_token_hint` changed to `alg` `none`, and never sends the browser to the return address; the suite keeps a screenshot of that page for a person to look at.",
+      "plans": ["rp-initiated", "rp-initiated-id-token", "rp-initiated-code-id-token", "rp-initiated-id-token-token",
+        "rp-initiated-code-token", "rp-initiated-code-id-token-token"]
+    }
+  },
+  "oidcc-rp-initiated-logout-bad-post-logout-redirect-uri": {
+    "REVIEW": {
+      "why": "Hodor shows its own error page, `oauth.logout_redirect_uri_unregistered`, for a return address the client did not register, and never sends the browser there; the suite keeps a screenshot of that page for a person to look at.",
+      "plans": ["rp-initiated", "rp-initiated-id-token", "rp-initiated-code-id-token", "rp-initiated-id-token-token",
+        "rp-initiated-code-token", "rp-initiated-code-id-token-token"]
+    }
+  },
+  "oidcc-rp-initiated-logout-query-added-to-post-logout-redirect-uri": {
+    "REVIEW": {
+      "why": "Hodor compares the return address character for character, so one with a query added is not registered: it shows its own error page, `oauth.logout_redirect_uri_unregistered`, and never sends the browser there; the suite keeps a screenshot of that page for a person to look at.",
+      "plans": ["rp-initiated", "rp-initiated-id-token", "rp-initiated-code-id-token", "rp-initiated-id-token-token",
+        "rp-initiated-code-token", "rp-initiated-code-id-token-token"]
+    }
+  },
+  "oidcc-rp-initiated-logout-no-id-token-hint": {
+    "REVIEW": {
+      "why": "A return address without an `id_token_hint` or a `client_id` names no client, so Hodor shows its own error page, `oauth.logout_client_unknown`, and never sends the browser there; the suite keeps a screenshot of that page for a person to look at.",
+      "plans": ["rp-initiated", "rp-initiated-id-token", "rp-initiated-code-id-token", "rp-initiated-id-token-token",
+        "rp-initiated-code-token", "rp-initiated-code-id-token-token"]
+    }
+  },
+  "oidcc-rp-initiated-logout-no-params": {
+    "REVIEW": {
+      "why": "Without a hint Hodor asks the person whether to sign out; the person says yes and Hodor's sign-in page says they signed out. The suite keeps a screenshot of that page for a person to look at.",
+      "plans": ["rp-initiated", "rp-initiated-id-token", "rp-initiated-code-id-token", "rp-initiated-id-token-token",
+        "rp-initiated-code-token", "rp-initiated-code-id-token-token"]
+    }
+  },
+  "oidcc-rp-initiated-logout-only-state": {
+    "REVIEW": {
+      "why": "Without a hint Hodor asks the person whether to sign out; the person says yes and Hodor's sign-in page says they signed out, with no return address to go back to. The suite keeps a screenshot of that page for a person to look at.",
+      "plans": ["rp-initiated", "rp-initiated-id-token", "rp-initiated-code-id-token", "rp-initiated-id-token-token",
+        "rp-initiated-code-token", "rp-initiated-code-id-token-token"]
+    }
+  },
+  "oidcc-rp-initiated-logout-no-post-logout-redirect-uri": {
+    "REVIEW": {
+      "why": "The hint names the browser's session, so Hodor ends it at once, and with no return address its sign-in page says the person signed out. The suite keeps a screenshot of that page for a person to look at.",
+      "plans": ["rp-initiated", "rp-initiated-id-token", "rp-initiated-code-id-token", "rp-initiated-id-token-token",
+        "rp-initiated-code-token", "rp-initiated-code-id-token-token"]
+    }
   }
 }
