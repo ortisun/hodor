@@ -1,0 +1,17 @@
+# How the check of Hodor's administration answers whether a user may do
+# something: from the user's roles in the tenant. Shown in
+# docs/architecture/contexts/authorization.md, section "The check".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+ask: "May this user\ndo this?" {class: box}
+roles: "The user's roles\nin the tenant" {class: box}
+any: "Does any role hold\nthe permission?" {class: box}
+allow: Allow {class: box; width: 90}
+deny: Deny {class: box; width: 90}
+
+ask -> roles {class: flow}
+roles -> any {class: flow}
+any -> allow: "yes" {class: flow}
+any -> deny: "no" {class: flow}

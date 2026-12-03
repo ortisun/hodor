@@ -1,0 +1,18 @@
+# What the native engine answers from: a user or client holds roles by
+# assignments, a role holds permissions and may include other roles. Shown in
+# docs/architecture/contexts/authorization.md, section "Native role-based
+# access control".
+...@../../site/diagrams/style.d2
+
+direction: down
+
+principal: "User or client" {class: box; width: 170}
+role: Role {class: box; width: 170}
+included: "Other roles" {class: box; width: 170}
+permission: "Permissions of its\nresource server" {class: box; width: 170}
+more: "Their permissions" {class: box; width: 170}
+
+principal -> role: "assignment" {class: flow}
+role -> included: "includes" {class: flow}
+role -> permission: "holds" {class: flow}
+included -> more: "hold" {class: flow}

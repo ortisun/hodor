@@ -1,0 +1,19 @@
+# An example of groups inside groups: Ana, Bruno and Carla are all members of
+# finance, Carla directly and the others through a group inside it. Shown in
+# docs/architecture/contexts/identity.md, section "Groups inside groups".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+ana: Ana {class: actor; icon: ../../site/diagrams/icons/person.svg}
+bruno: Bruno {class: actor; icon: ../../site/diagrams/icons/person.svg}
+carla: Carla {class: actor; icon: ../../site/diagrams/icons/person.svg}
+payables: payables {class: actor; icon: ../../site/diagrams/icons/people.svg}
+receivables: receivables {class: actor; icon: ../../site/diagrams/icons/people.svg}
+finance: finance {class: actor; icon: ../../site/diagrams/icons/people.svg}
+
+ana -> payables: "member of" {class: flow}
+bruno -> receivables: "member of" {class: flow}
+payables -> finance: "member of" {class: flow}
+receivables -> finance: "member of" {class: flow}
+carla -> finance: "member of" {class: flow}

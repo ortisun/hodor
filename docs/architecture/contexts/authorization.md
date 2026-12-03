@@ -67,13 +67,7 @@ A user holds a role in one tenant. Holding a role in one tenant means nothing in
 
 ## The check
 
-```mermaid
-flowchart LR
-    ask["May this user do this?"] --> roles["The user's roles in the tenant"]
-    roles --> any{"Does any role hold the permission?"}
-    any -- yes --> allow["Allow"]
-    any -- no --> deny["Deny"]
-```
+![The check: May this user do this? leads to the user's roles in the tenant, then to Does any role hold the permission?; yes is Allow, no is Deny](../../images/diagrams/authorization-role-check.svg)
 
 - **Deny is the default.** A user with no role, a role that lacks the permission and a user that does not exist all get the same answer: deny, with the reason `no_matching_role`.
 - **The tenant comes from the caller's credential and the address of the request**, never from anything the caller sends in a body.
@@ -198,23 +192,11 @@ One request is answered by exactly one engine. Decisions of several engines are 
 
 ### Evaluating
 
-```mermaid
-flowchart TD
-    request["Request and the caller's tenant"] --> binding{"Binding for the namespace?"}
-    binding -- "none" --> unbound["deny: no_engine_bound"]
-    binding -- "cannot be read" --> failure
-    binding -- "found" --> engine{"Engine registered?"}
-    engine -- "no" --> failure
-    engine -- "yes" --> subject["Resolve the subject's attributes"]
-    subject -- "cannot be resolved" --> failure
-    subject --> ask["Ask the engine within the time limit"]
-    ask -- "answers allow or deny in time" --> answer["The engine's answer"]
-    ask -- "fails, times out or answers indeterminate" --> failure{"Does this action fail open?"}
-    failure -- "no" --> indeterminate["indeterminate, with the cause"]
-    failure -- "yes" --> recorded{"Failure recorded in the audit log?"}
-    recorded -- "yes" --> open["allow: fail_open"]
-    recorded -- "no" --> indeterminate
-```
+![Evaluating a request: from the request and the caller's tenant to Binding for the namespace?; none is deny with no_engine_bound; found leads to Engine registered?, then yes to Resolve the subject's attributes, then to Ask the engine within the time limit, whose answer in time is the engine's answer; a binding that cannot be read, an engine not registered, attributes that cannot be resolved, and an engine that fails, times out or answers indeterminate all lead to a failure](../../images/diagrams/authorization-engine-evaluation.svg)
+
+A failure is answered like this:
+
+![Answering a failure: Does this action fail open?; no is indeterminate, with the cause; yes leads to Failure recorded in the audit log?, where yes is allow with fail_open and no is indeterminate, with the cause](../../images/diagrams/authorization-engine-failure.svg)
 
 1. **The binding.** The administration namespace has its fixed one. Any other is read from storage; none means deny with `no_engine_bound`.
 2. **The subject's attributes** are resolved by Hodor through a `SubjectAttributeSource`. A subject Hodor does not know has no attributes; it is not told apart from one that has none, so the answer does not reveal who exists.
@@ -393,13 +375,9 @@ Row-level security applies to the partitioned table; the application role is gra
 
 The native engine answers for the resource servers a tenant binds to it, `native`, and always for `hodor:admin`. It answers from **permissions**, **roles** and **assignments** kept in this context, and needs nothing outside it.
 
-```mermaid
-flowchart LR
-    principal["User or client"] -- "assignment: whole tenant or one application, with an optional start and end" --> role["Role"]
-    role -- "includes" --> included["Other roles"]
-    role -- "holds" --> permission["Permissions of its resource server"]
-    included -- "hold" --> more["Their permissions"]
-```
+![The native engine's model: a user or client holds a role by an assignment; a role holds the permissions of its resource server and includes other roles, which hold their permissions](../../images/diagrams/authorization-native-role-model.svg)
+
+An assignment covers the whole tenant or one application, and may have a start and an end.
 
 ### Permissions of a resource server
 
@@ -536,11 +514,7 @@ All are tenant tables under row-level security. None of them may name `hodor:adm
 
 A role says what a principal may do to every resource of a kind. An **entry** of an access control list says what a principal may do to **one** resource: the group `finance` may read the document `d-42`. Entries belong to the native engine, which reads them beside the roles; an engine bound by a tenant to Open Policy Agent never sees them. Why they are built this way is [Decision 0035](../../decisions/0035-access-control-lists.md).
 
-```mermaid
-flowchart LR
-    principal["User, client or group"] -- "entry" --> permission["One permission of a resource server"]
-    permission -- "on" --> resource["One resource: its kind is the permission's, and an identifier"]
-```
+![An entry of an access control list: a user, client or group holds, by an entry, one permission of a resource server on one resource, whose kind is the permission's and which has an identifier](../../images/diagrams/authorization-access-entry.svg)
 
 ### An entry
 
@@ -970,17 +944,7 @@ A tenant's policy is the set of files its bundle holds: Rego modules and data do
 
 ### States
 
-```mermaid
-stateDiagram-v2
-    [*] --> draft: draft
-    draft --> validating: validate
-    validating --> validated: compiles
-    validating --> rejected: does not compile
-    validated --> testing: test
-    testing --> tested: every test passes
-    testing --> rejected: a test fails
-    tested --> tested: publish, roll back to
-```
+![The states of a policy version: draft makes it draft; validate makes it validating; compiling makes it validated, not compiling makes it rejected; test makes a validated version testing; every test passing makes it tested, a failing test makes it rejected; publishing a tested version, or rolling back to it, leaves it tested](../../images/diagrams/authorization-policy-version-states.svg)
 
 | State | Means |
 |---|---|

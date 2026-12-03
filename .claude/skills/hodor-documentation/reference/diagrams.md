@@ -29,6 +29,7 @@ other bytes and fails the check.
 | **Context** | Hodor as one area, who uses it on one side and what it calls on the other | "What is" pages, the overview | `direction: right`; arrows between areas, one label each |
 | **How it works** | The parts a request goes through, in order, with numbered steps | "How it works" pages, tutorials | `direction: right`; arrows between icons, `①`, `②`… only |
 | **Deployment** | Where each part runs: clusters, nodes, meshes, databases, the internet | Installation and operations pages | areas nested from outside in: internet, load balancer, cluster, Hodor |
+| **States** | The states of a lifecycle and what moves between them | Concepts and architecture pages | `direction: down`; `box` states, `start` and `end`, arrows labelled with the command |
 | **Relations** | How the concepts relate: holds, belongs to, refers to | Concepts pages | `direction: down`; `box` shapes or icons; arrows labelled with the verb |
 | **Sequence** | Messages over time between a few participants | Protocol pages, when order and replies both matter | `shape: sequence_diagram` with the style's colours |
 
@@ -51,6 +52,10 @@ exchange of more than one round trip between two or three parties).
 | `flow` | An arrow with a short label | Grey, two pixels |
 | `step` | An arrow of a numbered sequence | Teal, its label only the circled number |
 | `optional` | Something that happens only in some installations | Dashed grey |
+| `start`, `end` | Where the states of a lifecycle start and end, with an empty label (`start: "" {class: start}`) | A dot; a ringed dot |
+| `participant` | Added to `hodor` or `actor` in a sequence diagram (`class: [actor; participant]`) | A thin, grey, dashed lifeline |
+| `reply` | An answer in a sequence diagram, back to whoever asked | Dashed grey |
+| `sequence-group` | A group of messages in a sequence diagram: one of two alternatives, one transaction | A dashed grey frame, its name at the top left |
 
 The circled numbers are the characters `①②③④⑤⑥⑦⑧⑨⑩⑪⑫`. More than twelve steps is
 two diagrams.

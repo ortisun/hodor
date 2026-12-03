@@ -1,0 +1,26 @@
+# The statuses of a user and the transitions between them; any transition not
+# drawn is rejected. Shown in docs/architecture/contexts/identity.md, section
+# "Lifecycle".
+...@../../site/diagrams/style.d2
+
+direction: down
+
+start: "" {class: start}
+pending: Pending {class: box; width: 150}
+active: Active {class: box; width: 150}
+suspended: Suspended {class: box; width: 150}
+deactivated: Deactivated {class: box; width: 150}
+deleted: Deleted {class: box; width: 150}
+end: "" {class: end}
+
+start -> pending: "create" {class: flow}
+start -> active: "create,\nalready confirmed" {class: flow}
+pending -> active: "activate" {class: flow}
+active -> suspended: "suspend" {class: flow}
+suspended -> active: "reactivate" {class: flow}
+pending -> deactivated: "deactivate" {class: flow}
+active -> deactivated: "deactivate" {class: flow}
+suspended -> deactivated: "deactivate" {class: flow}
+deactivated -> active: "restore" {class: flow}
+deactivated -> deleted: "mark deleted" {class: flow}
+deleted -> end {class: flow}

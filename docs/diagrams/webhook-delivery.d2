@@ -1,0 +1,22 @@
+# The second step of sending webhooks, the delivery: the worker sends each
+# delivery that is due to its endpoint and records the outcome. Shown in
+# docs/architecture/contexts/webhooks.md, section "How an event reaches an
+# endpoint".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+worker: hodor-worker {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-worker.svg}
+deliveries: webhooks.delivery {class: [actor; participant]; icon: ../../site/diagrams/icons/postgresql.svg}
+endpoint: "The tenant's endpoint" {class: [actor; participant]; icon: ../../site/diagrams/icons/webhook.svg}
+
+worker -> deliveries: "lease a delivery that is due" {class: flow}
+worker -> endpoint: "POST, signed, through the\nguarded outbound client" {class: flow}
+answered: "The endpoint answers 2xx" {
+  class: sequence-group
+  worker -> deliveries: "delivered" {class: flow}
+}
+failed: "Any other answer, no answer,\nor an address that may not be called" {
+  class: sequence-group
+  worker -> deliveries: "try again after a longer wait,\nor set it aside after\nthe last attempt" {class: flow}
+}

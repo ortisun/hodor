@@ -1,0 +1,24 @@
+# The states of a key version and the transitions between them. Shown in
+# docs/architecture/contexts/keys.md, section "Lifecycle".
+...@../../site/diagrams/style.d2
+
+direction: down
+
+start: "" {class: start}
+pending: Pending {class: box; width: 150}
+active: Active {class: box; width: 150}
+retiring: Retiring {class: box; width: 150}
+retired: Retired {class: box; width: 150}
+revoked: Revoked {class: box; width: 150}
+end: "" {class: end}
+
+start -> pending: "made" {class: flow}
+pending -> active: "activated" {class: flow}
+active -> retiring: "another version of the\nsame algorithm activated" {class: flow}
+retiring -> retired: "retired, once its\ntime has passed" {class: flow}
+pending -> revoked: "revoked" {class: flow}
+active -> revoked: "revoked" {class: flow}
+retiring -> revoked: "revoked" {class: flow}
+retired -> revoked: "revoked" {class: flow}
+retired -> end {class: flow}
+revoked -> end {class: flow}

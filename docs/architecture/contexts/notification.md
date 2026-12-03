@@ -10,24 +10,7 @@ This page specifies the part built in Milestone 1: email with built-in templates
 
 A message is not sent by the code that asks for it. It is put in a queue, and a worker delivers it.
 
-```mermaid
-sequenceDiagram
-    participant Context as A context, for example authentication
-    participant Queue as The message queue
-    participant Worker as hodor-worker
-    participant Mail as The mail server
-
-    Context->>Queue: enqueue, in the same transaction as its own change
-    Note over Context,Queue: Either the change and the message both exist, or neither does
-    Worker->>Queue: take the next pending message
-    Worker->>Worker: render the template in the recipient's language
-    Worker->>Mail: send
-    alt accepted
-        Worker->>Queue: mark sent, erase the message's contents
-    else refused or unreachable
-        Worker->>Queue: record the failure, try again later
-    end
-```
+![How a message gets sent, between a context such as authentication, the message queue, hodor-worker and the mail server: the context enqueues the message in the same transaction as its own change; the worker takes the next pending message, renders the template in the recipient's language and sends it to the mail server; when the server accepts it, the worker marks it sent and erases its contents; when the server refuses it or cannot be reached, the worker records the failure and tries again later](../../images/diagrams/notification-delivery.svg)
 
 Why a queue:
 
@@ -49,17 +32,7 @@ Why a queue:
 | Next attempt | When to try again |
 | Expires at | After this moment the message is no longer worth sending |
 
-```mermaid
-stateDiagram-v2
-    [*] --> Pending: enqueued
-    Pending --> Sent: the mail server accepted it
-    Pending --> Pending: delivery failed, will retry
-    Pending --> Failed: delivery failed too many times
-    Pending --> Expired: not delivered before it expired
-    Sent --> [*]
-    Failed --> [*]
-    Expired --> [*]
-```
+![The statuses of a message: enqueued, it is Pending; a failed delivery that will be retried keeps it Pending; the mail server accepting it makes it Sent; delivery failing too many times makes it Failed; not being delivered before it expired makes it Expired; Sent, Failed and Expired end it](../../images/diagrams/notification-message-states.svg)
 
 Rules:
 

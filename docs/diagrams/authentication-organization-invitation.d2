@@ -1,0 +1,29 @@
+# How a person accepts an invitation to an organization, message by message.
+# Shown in docs/architecture/contexts/authentication.md, section "Invitations
+# to an organization".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+administrator: Administrator {class: [actor; participant]; icon: ../../site/diagrams/icons/administrator.svg}
+hodor: Hodor {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+person: Person {class: [actor; participant]; icon: ../../site/diagrams/icons/person.svg}
+mailbox: "The person's mailbox" {class: [actor; participant]; icon: ../../site/diagrams/icons/email.svg}
+
+administrator -> hodor: "invite ana@example.com to Acme" {class: flow}
+hodor -> mailbox: "organization_invitation,\nwith the link" {class: flow}
+person -> mailbox: "reads the message" {class: flow}
+person -> hodor: "describe the invitation,\ngiving the token" {class: flow}
+hodor -> person: "Acme; the address has\nan account, or not" {class: reply}
+
+no_account: "The address has no account" {
+  class: sequence-group
+  person -> hodor: "accept, giving the\ntoken and a password" {class: flow}
+  hodor -> person: "the account and\nthe membership" {class: reply}
+}
+has_account: "The address has an account" {
+  class: sequence-group
+  person -> hodor: "signs in as that account" {class: flow}
+  person -> hodor: "accept, giving the token" {class: flow}
+  hodor -> person: "the membership" {class: reply}
+}

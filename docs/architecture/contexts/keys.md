@@ -34,19 +34,7 @@ The key set is not stored as a row of its own: it is the versions of one tenant 
 
 ## Lifecycle
 
-```mermaid
-stateDiagram-v2
-    [*] --> Pending: made
-    Pending --> Active: activated
-    Active --> Retiring: another version of the same algorithm activated
-    Retiring --> Retired: retired, once its time has passed
-    Pending --> Revoked: revoked
-    Active --> Revoked: revoked
-    Retiring --> Revoked: revoked
-    Retired --> Revoked: revoked
-    Retired --> [*]
-    Revoked --> [*]
-```
+![The lifecycle of a key version: made, it is Pending; activated, it is Active; when another version of the same algorithm is activated it is Retiring; once its time has passed it is Retired; a Pending, Active, Retiring or Retired version can be Revoked; Retired and Revoked end it](../../images/diagrams/keys-key-version-states.svg)
 
 | State | Signs or encrypts | Checks or decrypts | How it is reached |
 |---|---|---|---|

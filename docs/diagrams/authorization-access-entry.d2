@@ -1,0 +1,13 @@
+# What an entry of an access control list says: a principal may use one
+# permission on one resource. Shown in
+# docs/architecture/contexts/authorization.md, section "Access control lists".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+principal: "User, client\nor group" {class: box; width: 170}
+permission: "One permission of\na resource server" {class: box; width: 170}
+resource: "One resource: its kind\nis the permission's,\nand an identifier" {class: box; width: 190}
+
+principal -> permission: "entry" {class: flow}
+permission -> resource: "on" {class: flow}

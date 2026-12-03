@@ -8,26 +8,9 @@ This page specifies Issue-96, and Issue-97 for [the command-line tool](#command-
 
 ## How an event reaches an endpoint
 
-```mermaid
-sequenceDiagram
-    participant Context as Any context
-    participant Outbox as The outbox
-    participant Worker as hodor-worker
-    participant Deliveries as webhooks.delivery
-    participant Endpoint as The tenant's endpoint
+![The fan-out, between any context, the outbox, hodor-worker and the table webhooks.delivery: a context writes an event to the outbox in the same transaction as the change; the worker takes the next event and, in one transaction, writes one delivery per endpoint subscribed to its type and marks the event dispatched](../../images/diagrams/webhook-fan-out.svg)
 
-    Context->>Outbox: an event, in the same transaction as the change
-    Worker->>Outbox: take the next event
-    Worker->>Deliveries: one delivery per endpoint subscribed to its type
-    Note over Worker,Deliveries: Writing the deliveries and marking the event dispatched are one transaction
-    Worker->>Deliveries: lease a delivery that is due
-    Worker->>Endpoint: POST, signed, through the guarded outbound client
-    alt the endpoint answers 2xx
-        Worker->>Deliveries: delivered
-    else any other answer, no answer, or an address that may not be called
-        Worker->>Deliveries: try again after a longer wait, or set it aside after the last attempt
-    end
-```
+![The delivery, between hodor-worker, the table webhooks.delivery and the tenant's endpoint: the worker leases a delivery that is due and sends it with POST, signed, through the guarded outbound client; when the endpoint answers 2xx the delivery is delivered; after any other answer, no answer, or an address that may not be called, it is tried again after a longer wait, or set aside after the last attempt](../../images/diagrams/webhook-delivery.svg)
 
 There are two steps, and they are apart on purpose.
 
@@ -146,15 +129,7 @@ Each endpoint has a signing secret: 32 random bytes, given to people as `whsec_`
 | Last error | Why the last attempt failed, for administrators |
 | Created at, finished at | When it was made, and when it was delivered or set aside |
 
-```mermaid
-stateDiagram-v2
-    [*] --> Pending: an event of a subscribed type
-    Pending --> Delivered: the endpoint answered 2xx
-    Pending --> Pending: an attempt failed, try again later
-    Pending --> SetAside: the last attempt failed
-    SetAside --> Pending: delivered again on request
-    Delivered --> [*]
-```
+![The statuses of a delivery: an event of a subscribed type makes it Pending; a failed attempt keeps it Pending, to be tried again later; the endpoint answering 2xx makes it Delivered, which ends it; the last attempt failing makes it Set aside; delivering it again on request makes it Pending again](../../images/diagrams/webhook-delivery-states.svg)
 
 Rules:
 
