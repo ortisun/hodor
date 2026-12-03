@@ -83,6 +83,12 @@ Routers, as assembled in `run`:
   `AuthorizationCodeService` and to the `TokenService` of `token` with
   `with_client_key_sets`, so that both endpoints share the keys kept from
   clients' addresses (Issue-136, Decision 0079).
+- `token` gives its `TokenService` backchannel authentication with
+  `with_backchannel_authentication`: `PgBackchannelRequestStore`,
+  `ServerStanding` as `HintedPersons` (`standing.rs`: the person a login
+  identifier names, through `IdentityService::find_by_login`, only if they
+  may sign in) and `PgSoftwareStatementIssuerStore` for a
+  `login_hint_token` (Issue-154, Decision 0095).
 - `dpop_proofs` builds `DpopProofs` over `PgDpopProofStore`, the
   `AwsLcVerifier`, SHA-256 and the system clock, with `with_nonces`:
   `TenantDpopNonces`, the tenant's `dpop.nonces_required` read through the

@@ -723,6 +723,34 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   audience from `audience` or `resource`), and `TokenSubject` carries `act`
   and an `amr` written as given.
 
+### Client-initiated backchannel authentication (`backchannel_authentication.rs`)
+
+Issue-154, poll mode only. `BackchannelRequest::receive(NewBackchannelRequest,
+now, random, digest)` makes a pending request and its `AuthRequestId`, 32
+random bytes in base64url, kept only as `AuthRequestHash` (SHA-256; a
+presented value not of 43 base64url characters is never hashed). The life
+is the one asked, kept to `LONGEST_REQUEST_LIFETIME`. `approve(person, now)`
+and `deny(user, now)` answer it once, only for the person named and before
+it expires, else `oauth.backchannel_request_not_waiting`, and give the
+events `oauth.backchannel_authentication_approved` or `_denied`.
+`poll(client, now)` answers a `PollAnswer` in the documented order: another
+client (nothing changes), redeemed, expired, too fast (`SlowDown`, the
+interval grows by `SLOW_DOWN_STEP` to `LONGEST_INTERVAL`), pending, denied,
+approved; each but the first three records the poll. `refusal()` is the
+`TokenError` of each. `redeem(now)` marks an approved request used and makes
+its `Grant`; `as_code(grant)` is the `AuthorizationCode` the tokens are
+issued from. `BackchannelForm::parse` reads the form (a parameter twice,
+but `resource`, is `invalid_request`); `read_backchannel_request` checks
+`client_id`, `user_code`, `request_uri`, exactly one `Hint`,
+`binding_message` (`invalid_binding_message`), `acr_values` and
+`requested_expiry`. `check_signed_request` checks a signed request (ES256,
+RS256 or PS256, the client's algorithm when it has one, `iss`, `aud`,
+`exp`, `iat`, `nbf`, `jti`) and answers its parameters.
+`hint_token_issuer` and `hint_token_subject` read a `login_hint_token`
+whose `sub_id` has the format `email`. `authorization.rs` gives
+`requested_scopes` and `requested_targets` to it, and
+`software_statement.rs` `signed_claims`.
+
 ## Invariants
 
 - The rules of `docs/architecture/contexts/oauth.md`, "What a client may

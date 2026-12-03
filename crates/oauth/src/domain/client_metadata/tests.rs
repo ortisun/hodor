@@ -843,3 +843,65 @@ fn a_front_channel_logout_address_is_kept_given_back_and_held_to_its_site() {
         "oauth.client_metadata_invalid"
     );
 }
+
+#[test]
+fn a_client_registers_for_backchannel_authentication_in_poll_mode() {
+    let ciba = json!({
+        "grant_types": ["urn:openid:params:grant-type:ciba", "refresh_token"],
+        "backchannel_authentication_request_signing_alg": "PS256",
+        "backchannel_user_code_parameter": false,
+    });
+    let read = read(ciba.clone()).expect("read");
+    assert_eq!(
+        read.settings.backchannel_delivery_mode,
+        Some(BackchannelDeliveryMode::Poll),
+        "poll unless named"
+    );
+    assert_eq!(
+        read.settings.backchannel_signing_algorithm,
+        Some(BackchannelSigningAlgorithm::Ps256)
+    );
+    assert!(read.settings.redirect_uris.is_empty());
+    assert!(read.settings.response_types.is_empty());
+    let (client, _) = registered(ciba.clone());
+    let answer = registration_answer(&client, None, None);
+    assert_eq!(answer["backchannel_token_delivery_mode"], "poll");
+    assert_eq!(
+        answer["backchannel_authentication_request_signing_alg"],
+        "PS256"
+    );
+    assert_eq!(answer["backchannel_user_code_parameter"], false);
+    assert!(answer.get("redirect_uris").is_none());
+    // Only `poll`, only the three algorithms, and no user code.
+    for (member, value) in [
+        ("backchannel_token_delivery_mode", json!("ping")),
+        ("backchannel_token_delivery_mode", json!("push")),
+        (
+            "backchannel_authentication_request_signing_alg",
+            json!("none"),
+        ),
+        (
+            "backchannel_authentication_request_signing_alg",
+            json!("HS256"),
+        ),
+        ("backchannel_user_code_parameter", json!(true)),
+    ] {
+        let mut body = ciba.clone();
+        body[member] = value.clone();
+        assert_eq!(
+            code(super::read_client_metadata(&body, &policy())),
+            "oauth.client_backchannel_authentication_invalid",
+            "{member} {value}"
+        );
+    }
+    // A client without the grant is answered without them.
+    let (plain, _) = registered(minimal());
+    let answer = registration_answer(&plain, None, None);
+    for member in [
+        "backchannel_token_delivery_mode",
+        "backchannel_authentication_request_signing_alg",
+        "backchannel_user_code_parameter",
+    ] {
+        assert!(answer.get(member).is_none(), "{member}");
+    }
+}

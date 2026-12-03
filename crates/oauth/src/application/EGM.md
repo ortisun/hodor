@@ -640,6 +640,29 @@ checked by `check_redemption` (`CodeRefusal::OtherKey`).
 { proof, method, address }), forwarded)` checks the proof with `ath` before
 the token, then `check_presented_access_token`.
 
+### Backchannel authentication (`backchannel_authentication.rs`)
+
+`TokenService::with_backchannel_authentication(BackchannelPorts { requests,
+persons, issuers })`. `backchannel_authenticate(tenant, issuer, endpoint,
+form, BackchannelBounds { lifetime, interval }, correlation_id)` authenticates
+the client as `push` does, asks for the grant in poll mode
+(`unauthorized_client`), checks a signed request and remembers its `jti`
+under `backchannel:` with `ClientAssertionStore::remember`, reads the
+request, the scopes (with `openid`) and resources, and only then the hint:
+`HintedPersons::person_named` for `login_hint` and a `login_hint_token`'s
+email, the tenant's ID tokens and `PersonStanding::may_sign_in` for
+`id_token_hint`; nobody is `unknown_user_id`. It stores the request and
+records `oauth.backchannel_authentication_requested` in one unit of work.
+`TokenService::token` answers `GrantRequest::Backchannel` with
+`poll_backchannel`: the request found by hash with its row locked, the
+`PollAnswer`, and for an approved request `may_sign_in`, the grant inserted
+and the request redeemed in the same unit of work, then
+`issue_for_code`, shared with the code grant. Without the ports the
+endpoint is `server_error` and the grant `unsupported_grant_type`.
+`BackchannelAnswers::new(BackchannelAnswerPorts { units_of_work, requests,
+clock })`: `approve`, `deny` (row locked, event recorded) and `waiting_for`;
+no address calls it in Issue-154.
+
 ### UserInfo (`userinfo.rs`)
 
 `UserInfoService::new(UserInfoPorts { units_of_work, clients, keys,

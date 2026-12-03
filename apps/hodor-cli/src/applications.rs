@@ -17,11 +17,12 @@ use hodor_identity::api::UserKind;
 use hodor_kernel::{DomainError, ErrorKind, SystemClock, TenantContext, UserId};
 use hodor_oauth::api::{
     Application, ApplicationId, ApplicationPorts, ApplicationService, ApplicationSettings,
-    AuthenticationMethod, BrowserAccessTokens, CertificateSubject, ClaimMapper, ClaimMapperId,
-    ClaimMapperPorts, ClaimMapperService, ClaimMapperSettings, ClaimSource, ClaimTarget, Client,
-    ClientId, ClientSettings, ClientType, CreateClient, CreateResourceServer, ExchangeRule,
-    GrantType, IdTokenAlgorithm, LinkerdIdentity, RequestObjectAlgorithm, ResourceServerSettings,
-    ResponseType, RotateSecret, ScopeDefinition, SecurityProfile, SpiffeId, Status, SubjectType,
+    AuthenticationMethod, BackchannelSigningAlgorithm, BrowserAccessTokens, CertificateSubject,
+    ClaimMapper, ClaimMapperId, ClaimMapperPorts, ClaimMapperService, ClaimMapperSettings,
+    ClaimSource, ClaimTarget, Client, ClientId, ClientSettings, ClientType, CreateClient,
+    CreateResourceServer, ExchangeRule, GrantType, IdTokenAlgorithm, LinkerdIdentity,
+    RequestObjectAlgorithm, ResourceServerSettings, ResponseType, RotateSecret, ScopeDefinition,
+    SecurityProfile, SpiffeId, Status, SubjectType,
 };
 use hodor_tenant::api::TenantService;
 use std::fmt::Write as _;
@@ -236,6 +237,11 @@ pub(crate) enum ClientCommand {
         /// `dpop_bound_access_tokens` of RFC 9449.
         #[arg(long)]
         dpop_bound_tokens: bool,
+        /// For a client with the grant `urn:openid:params:grant-type:ciba`:
+        /// the algorithm every one of its backchannel authentication
+        /// requests is signed with, `ES256`, `RS256` or `PS256`.
+        #[arg(long)]
+        backchannel_signing_alg: Option<String>,
         /// Hold it to a security profile, whose rules it must keep when it
         /// is saved and at every request: `fapi2_security`, the FAPI 2.0
         /// Security Profile, or `fapi1_advanced`, FAPI 1.0 Advanced.
@@ -597,6 +603,7 @@ pub(crate) async fn run_client(
             tls_client_auth_san_email,
             bound_tokens,
             dpop_bound_tokens,
+            backchannel_signing_alg,
             security_profile,
             browser_access_tokens,
             browser_access_token_scopes,
@@ -684,6 +691,10 @@ pub(crate) async fn run_client(
             ])?;
             settings.certificate_bound_access_tokens = bound_tokens;
             settings.dpop_bound_access_tokens = dpop_bound_tokens;
+            settings.backchannel_signing_algorithm = backchannel_signing_alg
+                .as_deref()
+                .map(BackchannelSigningAlgorithm::parse)
+                .transpose()?;
             settings.security_profile = security_profile
                 .as_deref()
                 .map(SecurityProfile::parse)

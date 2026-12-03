@@ -361,6 +361,12 @@ pub enum GrantRequest {
         /// The scopes asked for.
         scope: Option<String>,
     },
+    /// The tokens of a backchannel authentication request, polled for by
+    /// the identifier the backchannel authentication endpoint answered.
+    Backchannel {
+        /// The request's `auth_req_id`.
+        auth_req_id: Secret<String>,
+    },
 }
 
 impl PartialEq for GrantRequest {
@@ -424,6 +430,12 @@ impl PartialEq for GrantRequest {
                     && audience == other_audience
                     && scope == other_scope
             }
+            (
+                Self::Backchannel { auth_req_id },
+                Self::Backchannel {
+                    auth_req_id: other_id,
+                },
+            ) => auth_req_id.expose() == other_id.expose(),
             _ => false,
         }
     }
@@ -510,6 +522,12 @@ impl TokenRequest {
                 resource: text("resource"),
             },
             Some(crate::domain::client::TOKEN_EXCHANGE_GRANT) => token_exchange(&text)?,
+            Some(crate::domain::client::CIBA_GRANT) => GrantRequest::Backchannel {
+                auth_req_id: Secret::from(
+                    text("auth_req_id")
+                        .ok_or(TokenError::invalid_request("auth_req_id is missing"))?,
+                ),
+            },
             Some(_) => {
                 return Err(TokenError::unsupported_grant_type("the grant is unknown"));
             }

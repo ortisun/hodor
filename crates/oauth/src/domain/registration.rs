@@ -206,7 +206,7 @@ impl RegistrationPolicy {
         if grant_types.iter().any(|grant| {
             !matches!(
                 grant,
-                GrantType::AuthorizationCode | GrantType::RefreshToken
+                GrantType::AuthorizationCode | GrantType::RefreshToken | GrantType::Ciba
             )
         }) {
             return Err(policy_invalid(
@@ -215,9 +215,11 @@ impl RegistrationPolicy {
         }
         if grant_types.contains(&GrantType::RefreshToken)
             && !grant_types.contains(&GrantType::AuthorizationCode)
+            && !grant_types.contains(&GrantType::Ciba)
         {
             return Err(policy_invalid(
-                "`refresh_token` comes with `authorization_code`",
+                "`refresh_token` comes with `authorization_code` or the backchannel \
+                 authentication grant",
             ));
         }
         let response_types = once(self.response_types);

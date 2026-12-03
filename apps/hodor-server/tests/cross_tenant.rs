@@ -492,7 +492,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 176, "every documented operation was tried");
+    assert_eq!(tried, 178, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -9994,4 +9994,211 @@ async fn one_tenants_browser_state_and_clients_say_nothing_to_another_tenants_if
         session_state
     );
     assert!(!acme_browser.cookies.contains_key(BROWSER_STATE_COOKIE));
+}
+
+/// A confidential client of the tenant with the backchannel authentication
+/// grant, and its secret.
+async fn backchannel_client(world: &World, tenant: &Tenant) -> (String, String) {
+    use hodor_adapters_postgres::{PgApplicationStore, PgClientStore, PgResourceServerStore};
+    use hodor_oauth::api::{
+        ApplicationPorts, ApplicationService, ApplicationSettings, ClientSettings, ClientType,
+        CreateClient, GrantType,
+    };
+    let applications = ApplicationService::new(ApplicationPorts {
+        units_of_work: Arc::new(world.database.app().clone()),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        digest: Arc::new(Sha256Digest),
+        random: Arc::new(OsRandom),
+        clock: Arc::new(SystemClock),
+    });
+    let application = applications
+        .create_application(
+            &tenant.context,
+            ApplicationSettings {
+                name: "Call centre".to_owned(),
+                first_party: true,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("application");
+    let mut settings = ClientSettings::new(
+        "Call centre desk",
+        ClientType::Confidential,
+        vec![GrantType::Ciba],
+        Vec::new(),
+    );
+    settings.allowed_scopes = vec!["openid".to_owned()];
+    let (client, secret) = applications
+        .create_client(
+            &tenant.context,
+            CreateClient {
+                application_id: application.id(),
+                client_type: ClientType::Confidential,
+                settings,
+                secret_lifetime: None,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("client");
+    (
+        client.id().to_string(),
+        secret.expect("a secret").expose().to_owned(),
+    )
+}
+
+/// Posts a form with `Basic` credentials to an endpoint of the tenant.
+async fn backchannel_post(
+    world: &World,
+    tenant: &Tenant,
+    endpoint: &str,
+    (client_id, secret): (&str, &str),
+    pairs: &[(&str, &str)],
+) -> (StatusCode, serde_json::Value) {
+    use base64::Engine as _;
+    let basic = base64::engine::general_purpose::STANDARD.encode(format!("{client_id}:{secret}"));
+    let response = Client::new()
+        .post(format!(
+            "{}/t/{}/oauth2/{endpoint}",
+            world.server.base, tenant.slug
+        ))
+        .header("authorization", format!("Basic {basic}"))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(
+            form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(pairs.iter().copied())
+                .finish(),
+        )
+        .send()
+        .await
+        .expect("response");
+    let status = response.status();
+    (
+        status,
+        response.json().await.unwrap_or(serde_json::Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn a_backchannel_authentication_request_means_nothing_in_another_tenant() {
+    use hodor_adapters_postgres::PgBackchannelRequestStore;
+    use hodor_oauth::api::{BackchannelAnswerPorts, BackchannelAnswers, SignedInPerson};
+    const CIBA: &str = "urn:openid:params:grant-type:ciba";
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let policy = serde_json::json!({
+        "enabled": true, "lifetime_seconds": 120, "interval_seconds": 5,
+    });
+    for tenant in [acme, globex] {
+        let (status, answer) = world
+            .admin(
+                tenant,
+                &tenant.administrator_token,
+                Method::PUT,
+                "/backchannel-authentication",
+                Some(policy.clone()),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    // Each tenant reads and sets only its own policy.
+    for method in [Method::GET, Method::PUT] {
+        let (status, _) = world
+            .admin(
+                globex,
+                &acme.administrator_token,
+                method.clone(),
+                "/backchannel-authentication",
+                Some(serde_json::json!({
+                    "enabled": false, "lifetime_seconds": 120, "interval_seconds": 5,
+                })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method}");
+    }
+
+    let (acme_id, acme_secret) = backchannel_client(&world, acme).await;
+    let (globex_id, globex_secret) = backchannel_client(&world, globex).await;
+    let (status, asked) = backchannel_post(
+        &world,
+        acme,
+        "bc-authorize",
+        (&acme_id, &acme_secret),
+        &[("scope", "openid"), ("login_hint", EMAIL)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{asked}");
+    let auth_req_id = asked["auth_req_id"].as_str().expect("an identifier");
+    let poll = [("grant_type", CIBA), ("auth_req_id", auth_req_id)];
+
+    // Approved, as Issue-155 will let Ana approve it.
+    let answers = BackchannelAnswers::new(BackchannelAnswerPorts {
+        units_of_work: Arc::new(world.database.app().clone()),
+        requests: Arc::new(PgBackchannelRequestStore),
+        clock: Arc::new(SystemClock),
+    });
+    let waiting = answers
+        .waiting_for(&acme.context, acme.ana)
+        .await
+        .expect("waiting");
+    assert_eq!(waiting.len(), 1, "the request waits for Acme's Ana");
+    assert!(
+        answers
+            .waiting_for(&globex.context, globex.ana)
+            .await
+            .expect("waiting")
+            .is_empty(),
+        "and not for Globex's"
+    );
+    answers
+        .approve(
+            &acme.context,
+            waiting[0].id(),
+            &SignedInPerson {
+                user_id: acme.ana,
+                session_id: hodor_session::api::SessionId::generate(),
+                signed_in_at: hodor_kernel::Clock::now(&SystemClock),
+                methods: vec!["pwd".to_owned()],
+                acr: None,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("approved");
+    // Globex cannot answer it either.
+    assert!(
+        answers
+            .deny(
+                &globex.context,
+                waiting[0].id(),
+                globex.ana,
+                Caller::system()
+            )
+            .await
+            .is_err()
+    );
+
+    // Polled at Globex by Globex's own client, and by Acme's client named
+    // there.
+    let (status, answer) =
+        backchannel_post(&world, globex, "token", (&globex_id, &globex_secret), &poll).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["error"], "invalid_grant");
+    let (status, answer) =
+        backchannel_post(&world, globex, "token", (&acme_id, &acme_secret), &poll).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{answer}");
+    assert_eq!(answer["error"], "invalid_client");
+
+    // It still belongs to Acme, and gives its tokens there once.
+    let (status, tokens) =
+        backchannel_post(&world, acme, "token", (&acme_id, &acme_secret), &poll).await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    assert!(tokens["id_token"].is_string());
+    let (status, again) =
+        backchannel_post(&world, acme, "token", (&acme_id, &acme_secret), &poll).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(again["error"], "invalid_grant");
 }

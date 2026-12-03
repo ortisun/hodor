@@ -337,6 +337,69 @@ async fn a_tenant_turns_session_management_on_and_off() {
 }
 
 #[tokio::test]
+async fn a_tenant_offers_backchannel_authentication_within_its_bounds() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+    let shown = cli(&database, &["backchannel-authentication", "--slug", "acme"]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    assert_eq!(
+        stdout(&shown),
+        "acme backchannel-authentication enabled off seconds 120 interval 5",
+        "off by default"
+    );
+    let set = cli(
+        &database,
+        &[
+            "backchannel-authentication",
+            "--slug",
+            "acme",
+            "--enabled",
+            "on",
+            "--seconds",
+            "300",
+        ],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(
+        stdout(&set),
+        "acme backchannel-authentication enabled on seconds 300 interval 5"
+    );
+    let set = cli(
+        &database,
+        &[
+            "backchannel-authentication",
+            "--slug",
+            "acme",
+            "--interval",
+            "10",
+        ],
+    );
+    assert_eq!(
+        stdout(&set),
+        "acme backchannel-authentication enabled on seconds 300 interval 10",
+        "what is not given stays as it was"
+    );
+    for (flag, value) in [
+        ("--seconds", "9"),
+        ("--seconds", "601"),
+        ("--interval", "4"),
+        ("--interval", "61"),
+    ] {
+        let refused = cli(
+            &database,
+            &["backchannel-authentication", "--slug", "acme", flag, value],
+        );
+        assert!(!refused.status.success(), "{flag} {value} was accepted");
+        assert!(
+            stderr(&refused).contains("tenant.settings_invalid"),
+            "{}",
+            stderr(&refused)
+        );
+    }
+}
+
+#[tokio::test]
 async fn the_scim_deprovisioning_policy_is_set_by_name() {
     let database = TestDatabase::start().await;
     let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);

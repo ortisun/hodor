@@ -4561,6 +4561,116 @@
         }
       }
     },
+    "/backchannel-authentication": {
+      "get": {
+        "operationId": "readBackchannelAuthentication",
+        "summary": "Read whether the tenant offers client-initiated backchannel authentication, how long a request lives and how long a client waits between polls",
+        "x-hodor-permission": "applications:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy in force, off, `120` and `5` when none was set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackchannelAuthentication"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setBackchannelAuthentication",
+        "summary": "Set whether the tenant offers client-initiated backchannel authentication, how long a request lives and how long a client waits between polls",
+        "x-hodor-permission": "applications:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackchannelAuthentication"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy now in force. A change applies to requests that arrive after it, and is recorded as `tenant.settings_changed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackchannelAuthentication"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A life outside 10 to 600 seconds, or an interval outside 5 to 60 (`tenant.settings_invalid`), or a body that is not this document (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/assurance-levels": {
       "get": {
         "operationId": "readAssuranceLevels",
@@ -14727,6 +14837,8 @@
           "linkerd_identity",
           "tls_client_certificate_bound_access_tokens",
           "dpop_bound_access_tokens",
+          "backchannel_token_delivery_mode",
+          "backchannel_authentication_request_signing_alg",
           "security_profile",
           "application_type",
           "client_uri",
@@ -14784,7 +14896,8 @@
                 "authorization_code",
                 "refresh_token",
                 "client_credentials",
-                "urn:ietf:params:oauth:grant-type:token-exchange"
+                "urn:ietf:params:oauth:grant-type:token-exchange",
+                "urn:openid:params:grant-type:ciba"
               ]
             }
           },
@@ -15076,6 +15189,30 @@
             "type": "boolean",
             "description": "Whether every token request of the client must come with a DPoP proof (RFC 9449), so that its access tokens are always bound to the proof's key (`cnf` with `jkt`). `false` unless set; never with `browser_access_tokens`."
           },
+          "backchannel_token_delivery_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "poll",
+              null
+            ],
+            "description": "How the client gets its tokens through client-initiated backchannel authentication: `poll`, the only mode, for a client with the grant `urn:openid:params:grant-type:ciba`; `null` without it."
+          },
+          "backchannel_authentication_request_signing_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256",
+              null
+            ],
+            "description": "The algorithm every backchannel authentication request of the client is signed with; `null` when none is chosen, and then a request may be signed with any of the three, or not signed."
+          },
           "security_profile": {
             "type": [
               "string",
@@ -15256,7 +15393,8 @@
                 "authorization_code",
                 "refresh_token",
                 "client_credentials",
-                "urn:ietf:params:oauth:grant-type:token-exchange"
+                "urn:ietf:params:oauth:grant-type:token-exchange",
+                "urn:openid:params:grant-type:ciba"
               ]
             }
           },
@@ -15468,6 +15606,22 @@
             "type": "boolean",
             "description": "`true` requires a DPoP proof (RFC 9449) with every token request of the client, which is refused with `invalid_request` without one, so that its access tokens are always bound to the proof's key. `false` unless given. Refused with `browser_access_tokens`: `oauth.client_browser_access_tokens_invalid`."
           },
+          "backchannel_token_delivery_mode": {
+            "type": "string",
+            "enum": [
+              "poll"
+            ],
+            "description": "`poll` for a client with the grant `urn:openid:params:grant-type:ciba` unless given; only with the grant. `ping`, `push` and every other value are refused with `oauth.client_backchannel_authentication_invalid`."
+          },
+          "backchannel_authentication_request_signing_alg": {
+            "type": "string",
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256"
+            ],
+            "description": "The algorithm every backchannel authentication request of the client must be signed with; only with the grant `urn:openid:params:grant-type:ciba`. `none` and every other value are refused with `oauth.client_backchannel_authentication_invalid`."
+          },
           "security_profile": {
             "type": [
               "string",
@@ -15536,7 +15690,8 @@
                 "authorization_code",
                 "refresh_token",
                 "client_credentials",
-                "urn:ietf:params:oauth:grant-type:token-exchange"
+                "urn:ietf:params:oauth:grant-type:token-exchange",
+                "urn:openid:params:grant-type:ciba"
               ]
             }
           },
@@ -15762,6 +15917,30 @@
           "dpop_bound_access_tokens": {
             "type": "boolean",
             "description": "Whether every token request of the client must come with a DPoP proof (RFC 9449). Refused with `browser_access_tokens`: `oauth.client_browser_access_tokens_invalid`."
+          },
+          "backchannel_token_delivery_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "poll",
+              null
+            ],
+            "description": "`poll`, only with the grant `urn:openid:params:grant-type:ciba`. Left out, it is dropped when the change takes the grant away, and `poll` when the change gives the grant. `null` removes it."
+          },
+          "backchannel_authentication_request_signing_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256",
+              null
+            ],
+            "description": "The algorithm every backchannel authentication request of the client must be signed with, only with the grant. Left out, it is dropped when the change takes the grant away. `null` removes it."
           },
           "security_profile": {
             "type": [
@@ -18818,7 +18997,8 @@
               "type": "string",
               "enum": [
                 "authorization_code",
-                "refresh_token"
+                "refresh_token",
+                "urn:openid:params:grant-type:ciba"
               ]
             },
             "description": "The grants a registration may name; `authorization_code` unless given."
@@ -18893,7 +19073,8 @@
               "type": "string",
               "enum": [
                 "authorization_code",
-                "refresh_token"
+                "refresh_token",
+                "urn:openid:params:grant-type:ciba"
               ]
             },
             "description": "The grants a registration may name; `authorization_code` unless given."
@@ -19434,6 +19615,33 @@
           "certificate": {
             "type": "string",
             "description": "One authority's certificate, in PEM or as its DER encoding in base64, at most 16 kibibytes."
+          }
+        }
+      },
+      "BackchannelAuthentication": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "enabled",
+          "lifetime_seconds",
+          "interval_seconds"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the tenant offers client-initiated backchannel authentication. `false` unless set: the endpoint then answers `404`, the token endpoint answers its grant with `unsupported_grant_type`, and discovery names neither."
+          },
+          "lifetime_seconds": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 600,
+            "description": "How long a request lives at most, and the most a client may ask for with `requested_expiry`. `120` unless set."
+          },
+          "interval_seconds": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 60,
+            "description": "How long a client waits between two polls of the token endpoint. `5` unless set."
           }
         }
       }

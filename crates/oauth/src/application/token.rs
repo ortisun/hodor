@@ -3,6 +3,7 @@
 //! tokens.
 
 use crate::application::authorization::AuthorizationCodeService;
+use crate::application::backchannel_authentication::BackchannelPorts;
 use crate::application::claim_mapper::{ClaimMapping, MappedToken};
 use crate::application::client_keys::{ClientKeySets, keys_of};
 use crate::application::dpop::{DpopProofs, PROOFS_NOT_CHECKED, ProofRequest};
@@ -12,7 +13,9 @@ use crate::application::ports::{
     ClientCertificateAuthorityStore, ClientStore, GrantStore, PersonMemberships, PersonStanding,
     RefreshTokenStore, ResourceServerStore,
 };
-use crate::domain::authorization::{AuthorizationRequest, Grant, SignedInPerson, still_answerable};
+use crate::domain::authorization::{
+    AuthorizationCode, AuthorizationRequest, Grant, SignedInPerson, still_answerable,
+};
 use crate::domain::authorization::{CodePresentation, GrantStatus};
 use crate::domain::binding::{Binding, CONFIRMATION_CLAIM, CertificateThumbprint, Presented};
 use crate::domain::browser_access::{browser_access_token_lifetime, browser_access_token_scopes};
@@ -212,6 +215,7 @@ pub struct TokenService {
     pub(crate) dpop: Option<DpopProofs>,
     pub(crate) client_certificate_authorities: Option<Arc<dyn ClientCertificateAuthorityStore>>,
     endpoint_aliases: Option<EndpointAliases>,
+    pub(crate) backchannel: Option<BackchannelPorts>,
 }
 
 /// The second public address the web server in front asks for client
@@ -288,6 +292,7 @@ impl TokenService {
             dpop: None,
             client_certificate_authorities: None,
             endpoint_aliases: None,
+            backchannel: None,
         }
     }
 
@@ -515,6 +520,17 @@ impl TokenService {
                     &client,
                     scope.as_deref(),
                     resource.as_deref(),
+                    bound,
+                    correlation_id,
+                )
+                .await
+            }
+            GrantRequest::Backchannel { auth_req_id } => {
+                self.poll_backchannel(
+                    tenant,
+                    issuer,
+                    &client,
+                    auth_req_id.expose(),
                     bound,
                     correlation_id,
                 )
@@ -1280,12 +1296,42 @@ impl TokenService {
             return Ok(Err(TokenError::invalid_grant("the grant was revoked")));
         };
         drop(uow);
+        self.issue_for_code(
+            tenant,
+            issuer,
+            client,
+            &redeemed,
+            &grant,
+            bound,
+            correlation_id,
+        )
+        .await
+    }
 
+    /// Issues the tokens of `redeemed`, a code redeemed under `grant`, or
+    /// what an approved backchannel authentication request stands for: an
+    /// access token, an ID token when the scopes hold `openid`, and a
+    /// refresh token for a client allowed one.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each is one part of what is issued; grouping them would only rename them"
+    )]
+    pub(crate) async fn issue_for_code(
+        &self,
+        tenant: &TenantContext,
+        issuer: Issuer<'_>,
+        client: &Client,
+        redeemed: &AuthorizationCode,
+        grant: &Grant,
+        bound: Binding,
+        correlation_id: CorrelationId,
+    ) -> Result<Result<IssuedTokens, TokenError>, DomainError> {
+        let settings = &client.snapshot().settings;
         // The person as the client knows them: pairwise for a pairwise
         // client, in the access token as in the ID token.
         let known_as =
             subject_for(self.pairwise.as_ref(), tenant, client, redeemed.user_id).await?;
-        let mut subject = TokenSubject::of_code(&redeemed);
+        let mut subject = TokenSubject::of_code(redeemed);
         subject.subject.clone_from(&known_as);
         subject.organization = grant.organization;
         subject.groups = self
@@ -1326,7 +1372,7 @@ impl TokenService {
                     tenant,
                     issuer,
                     client,
-                    &redeemed,
+                    redeemed,
                     grant.organization,
                     &signed.token,
                     &known_as,
@@ -1351,7 +1397,7 @@ impl TokenService {
                 .seal(tenant, FAMILY_SECRET_PURPOSE, secret.as_secret())
                 .await?;
             let (family, first) = RefreshFamily::start(
-                &redeemed,
+                redeemed,
                 &settings.token_policy,
                 sealed,
                 self.ports.clock.now(),

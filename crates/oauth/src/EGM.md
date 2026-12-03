@@ -259,6 +259,26 @@ follows is `docs/architecture/contexts/oauth.md`.
   - [application](./application/EGM.md): the ports and the use cases.
   - [domain](./domain/EGM.md): the aggregates and their rules.
 
+- Client-initiated backchannel authentication (Issue-154, Decision 0095):
+  the ports `BackchannelRequestStore` and `HintedPersons`, with
+  `BackchannelPorts` given to `TokenService` by
+  `with_backchannel_authentication`; `TokenService::backchannel_authenticate`
+  with `BackchannelForm`, `BackchannelBounds` and `BackchannelAnswer`; the
+  person's answer, `BackchannelAnswers` and `BackchannelAnswerPorts`, which
+  only tests call until Issue-155; the domain: `BackchannelRequest`,
+  `BackchannelRequestId`, `BackchannelRequestSnapshot`, `BackchannelStatus`,
+  `NewBackchannelRequest`, `ApprovingSignIn`, `AuthRequestHash`,
+  `AuthRequestId`, `PollAnswer`, `Hint`, `ReadBackchannelRequest`,
+  `read_backchannel_request`, `request_lifetime`, `SignedRequestCheck`,
+  `CheckedSignedRequest`, `check_signed_request`, `hint_token_issuer`,
+  `hint_token_subject`, `HintTokenRefusal`, `backchannel_request_not_waiting`,
+  `unknown_backchannel_request` and their limits; the client's
+  `GrantType::Ciba` (`CIBA_GRANT`), `BackchannelDeliveryMode` and
+  `BackchannelSigningAlgorithm`; and `with_backchannel_authentication` of
+  discovery. `testing` has `InMemoryBackchannelRequests`, `HintedPersonsOf`
+  and `run_backchannel_request_contract` with
+  `BackchannelRequestStorePorts`.
+
 ## Invariants
 
 - The contract (`testing.rs:run_contract`) requires that what is stored

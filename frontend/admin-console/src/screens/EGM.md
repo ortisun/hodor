@@ -185,7 +185,8 @@ console interface.
 - `ClientForm.tsx:ClientForm` - name, type (only when creating), method (a
   `RadioList` of the seven confidential methods, each with its sentence from
   `text.methodHints`; not for a public client), grants (`client_credentials`
-  not offered to a public client), redirect addresses one per line
+  and the backchannel authentication grant
+  `urn:openid:params:grant-type:ciba` not offered to a public client), redirect addresses one per line
   (`linesOf`), addresses after signing out one per line, the front-channel
   logout address (`text.frontchannelLogoutUriHint`; left empty it is
   `null`) with, once one is written, a `Switch` for

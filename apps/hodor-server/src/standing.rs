@@ -4,7 +4,7 @@
 //!
 //! See `docs/architecture/contexts/oauth.md`, "Refresh tokens", "The
 //! organization of a sign-in", "Clients that act as a workload" and
-//! "Claim mappers".
+//! "Claim mappers", and "Client-initiated backchannel authentication".
 
 use hodor_adapters_postgres::{
     Database, PgGroupPolicy, PgGroupRepository, PgInvitationRepository, PgOrganizationRepository,
@@ -12,7 +12,9 @@ use hodor_adapters_postgres::{
 };
 use hodor_identity::api::{GroupService, IdentifierKind, IdentityService, OrganizationService};
 use hodor_kernel::{Clock, DomainError, ErrorKind, GroupId, OrganizationId, TenantContext, UserId};
-use hodor_oauth::api::{PersonAttributes, PersonClaimSources, PersonMemberships, PersonStanding};
+use hodor_oauth::api::{
+    HintedPersons, PersonAttributes, PersonClaimSources, PersonMemberships, PersonStanding,
+};
 use hodor_session::api::{SessionId, SessionService};
 use std::sync::Arc;
 
@@ -68,6 +70,25 @@ impl PersonStanding for ServerStanding {
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
+    }
+}
+
+/// The person a backchannel authentication hint names, found as the
+/// sign-in form finds them: nobody, a person who may not sign in and a
+/// workload are all `None`, so the endpoint answers them alike.
+#[async_trait::async_trait]
+impl HintedPersons for ServerStanding {
+    async fn person_named(
+        &self,
+        tenant: &TenantContext,
+        identifier: &str,
+    ) -> Result<Option<UserId>, DomainError> {
+        Ok(self
+            .identity
+            .find_by_login(tenant, identifier)
+            .await?
+            .filter(hodor_identity::api::User::may_sign_in)
+            .map(|person| person.id()))
     }
 }
 

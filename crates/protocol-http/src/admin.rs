@@ -45,8 +45,9 @@ use hodor_keys::api::{KeyAlgorithm, KeyService, KeyUse, KeyVersion, KeyVersionId
 use hodor_oauth::api::{ApplicationService, ClientId, ConsentActor, ConsentService};
 use hodor_session::api::{Session, SessionId, SessionService};
 use hodor_tenant::api::{
-    AssuranceLevel, AssuranceLevels, AssuranceRequirement, Deprovisioning, DpopPolicy,
-    EmailSignInPolicy, PushedRequestPolicy, SessionManagementPolicy, TenantService,
+    AssuranceLevel, AssuranceLevels, AssuranceRequirement, BackchannelAuthenticationPolicy,
+    Deprovisioning, DpopPolicy, EmailSignInPolicy, PushedRequestPolicy, SessionManagementPolicy,
+    TenantService,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -402,6 +403,16 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     ("PUT", "/dpop", Permission::ApplicationsWrite),
     ("GET", "/session-management", Permission::ApplicationsRead),
     ("PUT", "/session-management", Permission::ApplicationsWrite),
+    (
+        "GET",
+        "/backchannel-authentication",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "PUT",
+        "/backchannel-authentication",
+        Permission::ApplicationsWrite,
+    ),
     ("GET", "/assurance-levels", Permission::AssuranceLevelsRead),
     ("PUT", "/assurance-levels", Permission::AssuranceLevelsWrite),
     ("GET", "/decision-log", Permission::DecisionsRead),
@@ -904,6 +915,10 @@ fn shared_routes() -> Router<Shared> {
             "/session-management",
             get(read_session_management).put(set_session_management),
         )
+        .route(
+            "/backchannel-authentication",
+            get(read_backchannel_authentication).put(set_backchannel_authentication),
+        )
         .merge(applications::routes())
         .merge(claim_mappers::routes())
         .merge(client_registration::routes())
@@ -1304,6 +1319,89 @@ async fn set_session_management(
             Ok(Json(SessionManagementBody {
                 enabled: changed.snapshot().settings.session_management.enabled,
             })
+            .into_response())
+        }
+        .await,
+    )
+}
+
+/// The tenant's backchannel authentication policy, as the interface writes
+/// it: every field, always.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BackchannelAuthenticationBody {
+    enabled: bool,
+    lifetime_seconds: u16,
+    interval_seconds: u16,
+}
+
+impl From<&BackchannelAuthenticationPolicy> for BackchannelAuthenticationBody {
+    fn from(policy: &BackchannelAuthenticationPolicy) -> Self {
+        Self {
+            enabled: policy.enabled,
+            lifetime_seconds: policy.lifetime_seconds,
+            interval_seconds: policy.interval_seconds,
+        }
+    }
+}
+
+async fn read_backchannel_authentication(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        async {
+            authorize(
+                &state,
+                &tenant,
+                &headers,
+                "GET",
+                "/backchannel-authentication",
+            )
+            .await?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            Ok(Json(BackchannelAuthenticationBody::from(
+                &found.snapshot().settings.backchannel_authentication,
+            ))
+            .into_response())
+        }
+        .await,
+    )
+}
+
+async fn set_backchannel_authentication(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(
+                &state,
+                &tenant,
+                &headers,
+                "PUT",
+                "/backchannel-authentication",
+            )
+            .await?;
+            let asked: BackchannelAuthenticationBody = body(&bytes)?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            let mut settings = found.snapshot().settings.clone();
+            settings.backchannel_authentication = BackchannelAuthenticationPolicy {
+                enabled: asked.enabled,
+                lifetime_seconds: asked.lifetime_seconds,
+                interval_seconds: asked.interval_seconds,
+            };
+            let changed = state
+                .tenants
+                .change_settings(&tenant, settings, caller)
+                .await
+                .map_err(failed)?;
+            Ok(Json(BackchannelAuthenticationBody::from(
+                &changed.snapshot().settings.backchannel_authentication,
+            ))
             .into_response())
         }
         .await,

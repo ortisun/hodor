@@ -18,7 +18,10 @@ import { Ladder } from "../parts/Confirm";
 import { asFailure } from "../parts/Loaded";
 import { scopesOf } from "./ProviderForm";
 
-const GRANTS = ["authorization_code", "refresh_token", "client_credentials"] as const;
+const BACKCHANNEL_GRANT = "urn:openid:params:grant-type:ciba";
+const GRANTS = ["authorization_code", "refresh_token", "client_credentials", BACKCHANNEL_GRANT] as const;
+/** The grants a public client is never offered: it proves nothing of itself. */
+const CONFIDENTIAL_GRANTS: readonly string[] = ["client_credentials", BACKCHANNEL_GRANT];
 /** How Hodor may sign a client's introspection answers; the first unless chosen. */
 const INTROSPECTION_ALGORITHMS = ["ES256", "RS256", "PS256", "EdDSA"] as const;
 const CONFIDENTIAL_METHODS = [
@@ -106,7 +109,7 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
   // A client of a Linkerd identity has no certificate to bind its tokens to.
   const mayBind = chosenMethod !== "linkerd_identity";
   const offered = GRANTS.filter((grant) =>
-    ofWorkload ? grant === "client_credentials" : !(isPublic && grant === "client_credentials"),
+    ofWorkload ? grant === "client_credentials" : !(isPublic && CONFIDENTIAL_GRANTS.includes(grant)),
   );
   const chosenGrants = offered.filter((grant) => grants.includes(grant));
   const filled =

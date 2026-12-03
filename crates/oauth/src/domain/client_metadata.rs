@@ -6,8 +6,9 @@
 //! and Decision 0080.
 
 use crate::domain::client::{
-    ApplicationType, AuthenticationMethod, Client, ClientId, ClientSettings, ClientType, GrantType,
-    IdTokenAlgorithm, RequestObjectAlgorithm,
+    ApplicationType, AuthenticationMethod, BackchannelDeliveryMode, BackchannelSigningAlgorithm,
+    Client, ClientId, ClientSettings, ClientType, GrantType, IdTokenAlgorithm,
+    RequestObjectAlgorithm, backchannel_authentication_invalid,
 };
 use crate::domain::pairwise::SubjectType;
 use crate::domain::registration::RegistrationPolicy;
@@ -391,6 +392,21 @@ pub fn read_client_metadata(
     settings.certificate_bound_access_tokens =
         members.boolean("tls_client_certificate_bound_access_tokens")?;
     settings.dpop_bound_access_tokens = members.boolean("dpop_bound_access_tokens")?;
+    // `poll` for a client with the backchannel authentication grant unless
+    // named; the rules of every client keep both to the grant.
+    if let Some(name) = members.text("backchannel_token_delivery_mode")? {
+        settings.backchannel_delivery_mode = Some(BackchannelDeliveryMode::parse(&name)?);
+    }
+    settings.backchannel_signing_algorithm = members
+        .text("backchannel_authentication_request_signing_alg")?
+        .map(|name| BackchannelSigningAlgorithm::parse(&name))
+        .transpose()?;
+    // Checked, not kept: Hodor offers no user code.
+    if members.boolean("backchannel_user_code_parameter")? {
+        return Err(backchannel_authentication_invalid(
+            "Hodor offers no user code: `backchannel_user_code_parameter` is `false`",
+        ));
+    }
     // `code` unless named, as for every client of the code grant; checked
     // by the rules of every client.
     if let Some(response_types) = response_types {
@@ -564,6 +580,25 @@ pub fn registration_answer(
         "dpop_bound_access_tokens",
         json!(settings.dpop_bound_access_tokens),
     );
+    put(
+        "backchannel_token_delivery_mode",
+        json!(
+            settings
+                .backchannel_delivery_mode
+                .map(BackchannelDeliveryMode::as_str)
+        ),
+    );
+    put(
+        "backchannel_authentication_request_signing_alg",
+        json!(
+            settings
+                .backchannel_signing_algorithm
+                .map(BackchannelSigningAlgorithm::as_str)
+        ),
+    );
+    if settings.grant_types.contains(&GrantType::Ciba) {
+        put("backchannel_user_code_parameter", json!(false));
+    }
     for (member, uri) in settings.display_uris() {
         put(member, json!(uri));
     }
