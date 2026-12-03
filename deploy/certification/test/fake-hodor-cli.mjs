@@ -53,10 +53,10 @@ if (group === "--version") {
   if (state.tenants[slug] !== undefined) {
     fail("tenant.slug_taken");
   }
-  const key = (algorithm) => ({ id: randomUUID(), algorithm, status: "active" });
+  const key = (algorithm, set = "sig") => ({ id: randomUUID(), algorithm, set, status: "active" });
   state.tenants[slug] = {
     id: randomUUID(), name: one("name"), status: "active",
-    applications: {}, clients: {}, keys: [key("ES256"), key("RS256")], users: {}, admins: {},
+    applications: {}, clients: {}, keys: [key("ES256"), key("RS256"), key("RSA-OAEP-256", "enc"), key("ECDH-ES", "enc")], users: {}, admins: {},
     registration: "off", sessionManagement: "off",
   };
   output = `tenant ${state.tenants[slug].id}`;
@@ -132,6 +132,7 @@ if (group === "--version") {
   output = `given_name ${one("given-name")}`;
 } else if (group === "keys" && command === "list") {
   output = tenant(one("tenant")).keys
+    .filter((key) => key.set === (one("key-set") ?? "sig"))
     .map((key) => `${key.id} ${key.algorithm} ${key.status} created 2026-11-27T00:00:00Z`)
     .join("\n");
 } else if (group === "keys" && command === "revoke") {

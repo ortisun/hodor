@@ -18,8 +18,8 @@
 //
 // `retire` disables every client and application it made, runs each
 // tenant's retire commands, takes the administrator's role away, revokes
-// every signing key, suspends the tenants, and checks that nothing it made
-// still works. It ends in failure when a check does not hold.
+// every signing and encryption key, suspends the tenants, and checks that
+// nothing it made still works. It ends in failure when a check does not hold.
 //
 // Which plans are ready is read from plans.json alone: a plan, a client or
 // a tenant that needs a feature not built is left out and listed as
@@ -521,10 +521,13 @@ async function retire(settings) {
       attempt("admin", "revoke", "--tenant", slug, "--user", made.operator.user, "--role", "tenant_administrator");
     }
     const before = made.jwksUri === undefined ? [] : await publishedKeys(made.jwksUri);
-    for (const line of attempt("keys", "list", "--tenant", slug).split("\n")) {
-      const [version, , status] = line.split(" ");
-      if (version && status !== "revoked") {
-        attempt("keys", "revoke", "--tenant", slug, "--version", version, "--reason", "The certification run is over");
+    // Both sets are published: the signing keys and the encryption keys.
+    for (const set of ["sig", "enc"]) {
+      for (const line of attempt("keys", "list", "--tenant", slug, "--key-set", set).split("\n")) {
+        const [version, , status] = line.split(" ");
+        if (version && status !== "revoked") {
+          attempt("keys", "revoke", "--tenant", slug, "--version", version, "--reason", "The certification run is over");
+        }
       }
     }
 
