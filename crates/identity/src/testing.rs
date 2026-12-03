@@ -9,6 +9,8 @@ use crate::api::{
     Organization, OrganizationName, OrganizationRepository, PostalAddress, Profile, StandardClaims,
     Unit, UnitId, UnitKind, User, UserKind, UserRepository,
 };
+use hodor_kernel::Page;
+use hodor_kernel::list::ListQuery;
 use hodor_kernel::{
     DomainError, GroupId, OrganizationId, TenantContext, TenantId, Timestamp, UnitOfWork,
     UnitOfWorkFactory, UserId,
@@ -101,6 +103,27 @@ impl UserRepository for InMemoryUsers {
             .take(limit as usize)
             .map(|(_, user)| user.clone())
             .collect())
+    }
+
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<User>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let users: Vec<User> = self
+            .rows()
+            .iter()
+            .filter(|((owner, _), _)| *owner == tenant)
+            .map(|(_, user)| user.clone())
+            .collect();
+        Ok(query.select(
+            users,
+            crate::api::user_value,
+            crate::api::user_matches,
+            crate::api::user_named,
+            |user| user.id().to_string(),
+        ))
     }
 
     async fn update(&self, uow: &mut dyn UnitOfWork, user: &User) -> Result<(), DomainError> {
@@ -575,6 +598,28 @@ impl GroupRepository for InMemoryGroups {
             .take(limit as usize)
             .map(|(_, group)| group.clone())
             .collect())
+    }
+
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<Group>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let groups: Vec<Group> = self
+            .state()
+            .groups
+            .iter()
+            .filter(|((owner, _), _)| *owner == tenant)
+            .map(|(_, group)| group.clone())
+            .collect();
+        Ok(query.select(
+            groups,
+            crate::api::group_value,
+            crate::api::group_matches,
+            |group, search| group.name().as_str().to_lowercase().starts_with(search),
+            |group| group.id().to_string(),
+        ))
     }
 
     async fn update(&self, uow: &mut dyn UnitOfWork, group: &Group) -> Result<(), DomainError> {
@@ -1088,6 +1133,34 @@ impl OrganizationRepository for InMemoryOrganizations {
             .take(limit as usize)
             .map(|(_, organization)| organization.clone())
             .collect())
+    }
+
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<Organization>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let organizations: Vec<Organization> = self
+            .state()
+            .organizations
+            .iter()
+            .filter(|((owner, _), _)| *owner == tenant)
+            .map(|(_, organization)| organization.clone())
+            .collect();
+        Ok(query.select(
+            organizations,
+            crate::api::organization_value,
+            crate::api::organization_matches,
+            |organization, search| {
+                organization
+                    .name()
+                    .as_str()
+                    .to_lowercase()
+                    .starts_with(search)
+            },
+            |organization| organization.id().to_string(),
+        ))
     }
 
     async fn update(
@@ -1901,6 +1974,33 @@ impl crate::api::WorkloadRepository for InMemoryWorkloads {
             .take(limit as usize)
             .map(|(_, user)| user.clone())
             .collect())
+    }
+
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        kind: UserKind,
+        query: &ListQuery,
+    ) -> Result<Page<User>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let workloads: Vec<User> = self
+            .users
+            .rows()
+            .iter()
+            .filter(|((owner, _), user)| {
+                *owner == tenant
+                    && user.kind() == kind
+                    && user.status() != crate::api::UserStatus::Deleted
+            })
+            .map(|(_, user)| user.clone())
+            .collect();
+        Ok(query.select(
+            workloads,
+            crate::api::user_value,
+            crate::api::workload_matches,
+            crate::api::workload_named,
+            |user| user.id().to_string(),
+        ))
     }
 
     async fn owners(

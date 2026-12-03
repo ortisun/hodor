@@ -1,19 +1,30 @@
-//! The commands for a person's standard claims.
+//! The commands for the tenant's users and a person's standard claims.
 //!
 //! Specified in `docs/architecture/contexts/identity.md`, "Command-line
 //! tool". The rules are the identity context's, so a value the
 //! administration interface refuses is refused here with the same code.
 
+use crate::lists::{ListOptions, every};
 use crate::{caller, existing};
 use clap::Subcommand;
 use hodor_adapters_postgres::{Database, PgTenantDirectory, PgTenantRepository, PgUserRepository};
-use hodor_identity::api::{ClaimField, IdentityService, StandardClaims, User};
+use hodor_identity::api::{
+    ClaimField, IdentifierKind, IdentityService, StandardClaims, USERS, User,
+};
 use hodor_kernel::{DomainError, SystemClock, TenantContext, UserId};
 use hodor_tenant::api::TenantService;
 use std::sync::Arc;
 
 #[derive(Subcommand)]
 pub(crate) enum UserCommand {
+    /// List the tenant's users, of every kind, that the options read.
+    List {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+        #[command(flatten)]
+        list: ListOptions,
+    },
     /// Change a person's standard claims and print them. The claims not
     /// given are kept; an empty value removes one. Without any, only
     /// prints.
@@ -151,6 +162,27 @@ fn not_found() -> DomainError {
     DomainError::not_found("identity.user_not_found", "the user does not exist")
 }
 
+/// `<id> <kind> <status> <email or -> <display name>`.
+fn listed(user: &User) -> String {
+    let email = user
+        .identifiers()
+        .iter()
+        .find(|identifier| identifier.value.kind() == IdentifierKind::Email)
+        .map_or("-", |identifier| identifier.value.normalized());
+    format!(
+        "{} {} {} {} {}",
+        user.id(),
+        user.kind().as_str(),
+        user.status().as_str(),
+        email,
+        user.snapshot()
+            .profile
+            .display_name
+            .as_deref()
+            .unwrap_or_default()
+    )
+}
+
 /// One line per claim the person has, `address.` and the part for the
 /// parts of the address, then whether the number is verified.
 fn printed(user: &User) -> String {
@@ -175,6 +207,15 @@ fn printed(user: &User) -> String {
 pub(crate) async fn run(database: &Database, command: UserCommand) -> Result<String, DomainError> {
     let service = identity(database);
     match command {
+        UserCommand::List { tenant, list } => {
+            let tenant = tenant_of(database, &tenant).await?;
+            let users = every(list.query(&USERS)?, |query| {
+                let (service, tenant) = (&service, &tenant);
+                async move { service.find(tenant, &query).await }
+            })
+            .await?;
+            Ok(users.iter().map(listed).collect::<Vec<_>>().join("\n"))
+        }
         UserCommand::Claims(arguments) => {
             let tenant = tenant_of(database, &arguments.tenant).await?;
             let user = named(&service, &tenant, &arguments.user).await?;

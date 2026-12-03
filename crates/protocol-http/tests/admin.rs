@@ -9130,3 +9130,389 @@ async fn every_operation_is_tried_with_and_without_the_headers() {
     }
     assert_eq!(world.resource_locks.held(), 0, "every lock was given back");
 }
+
+// The lists, read with one grammar: filters, a search, an order and a
+// cursor of that order. See `docs/api/admin-conventions.md`, "Lists".
+
+fn listed(reply: &Reply, field: &str) -> Vec<String> {
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    reply.body["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| match &item[field] {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        })
+        .collect()
+}
+
+/// Every page of a list, following its cursors, by one field of its items.
+async fn every_page(world: &World, path: &str, field: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut address = path.to_owned();
+    loop {
+        let reply = world.as_administrator(Method::GET, &address, None).await;
+        found.extend(listed(&reply, field));
+        let Some(cursor) = reply.body["next_cursor"].as_str() else {
+            return found;
+        };
+        address = format!("{path}&cursor={cursor}");
+    }
+}
+
+#[test]
+fn the_document_gives_each_list_the_parameters_its_shape_takes() {
+    use hodor_kernel::list::FieldKind;
+    use hodor_protocol_http::ADMIN_LISTS;
+    let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
+    assert_eq!(ADMIN_LISTS.len(), 8);
+    for (path, shape) in ADMIN_LISTS {
+        assert!(
+            ADMIN_OPERATIONS
+                .iter()
+                .any(|(method, operation, _)| *method == "GET" && operation == path),
+            "{path} is an operation"
+        );
+        let parameters = document["paths"][path]["get"]["parameters"]
+            .as_array()
+            .expect(path);
+        let named = |name: &str| parameters.iter().find(|p| p["name"] == name);
+        let filters: BTreeSet<String> = parameters
+            .iter()
+            .filter_map(|p| p["name"].as_str())
+            .filter(|name| name.starts_with("filter["))
+            .map(str::to_owned)
+            .collect();
+        let expected: BTreeSet<String> = shape
+            .filters()
+            .map(|field| format!("filter[{}]", field.name))
+            .collect();
+        assert_eq!(filters, expected, "{path}");
+        for field in shape.filters() {
+            let schema = &named(&format!("filter[{}]", field.name)).expect("filter")["schema"];
+            match field.kind {
+                FieldKind::Choice(words) => assert_eq!(
+                    schema["enum"],
+                    serde_json::json!(words),
+                    "{path} {}",
+                    field.name
+                ),
+                FieldKind::Boolean => assert_eq!(schema["type"], "boolean", "{path}"),
+                FieldKind::Text => assert_eq!(schema["type"], "string", "{path}"),
+                FieldKind::Time => panic!("{path}: a moment is not a filter"),
+            }
+        }
+        let sorts: BTreeSet<String> = named("sort").expect("sort")["schema"]["enum"]
+            .as_array()
+            .expect("orders")
+            .iter()
+            .filter_map(|order| order.as_str().map(str::to_owned))
+            .collect();
+        let expected: BTreeSet<String> = shape
+            .sorts()
+            .flat_map(|field| [field.name.to_owned(), format!("-{}", field.name)])
+            .collect();
+        assert_eq!(sorts, expected, "{path}");
+        assert!(named("search").is_some(), "{path}");
+        for component in ["ListLimit", "ListCursor"] {
+            assert!(
+                parameters
+                    .iter()
+                    .any(|p| p["$ref"] == format!("#/components/parameters/{component}")),
+                "{path} {component}"
+            );
+        }
+        let answers = &document["paths"][path]["get"]["responses"];
+        assert!(answers["422"].is_object(), "{path}");
+        assert!(
+            answers["200"]["content"]["application/json"]["schema"]["properties"]["next_cursor"]
+                .is_object(),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn users_are_filtered_searched_and_sorted_a_page_at_a_time() {
+    let world = world().await;
+    for (email, name) in [
+        ("ana@example.com", "Ana"),
+        ("anabela@example.com", "anabela"),
+        ("bia@example.com", "Bia"),
+        ("caio@example.com", "Caio"),
+    ] {
+        let created = world
+            .as_administrator(
+                Method::POST,
+                "/users",
+                Some(serde_json::json!({ "email": email, "display_name": name })),
+            )
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    }
+    let bia = world
+        .as_administrator(Method::GET, "/users?filter[email]=BIA@Example.com", None)
+        .await;
+    assert_eq!(
+        listed(&bia, "display_name"),
+        ["Bia"],
+        "an address without regard to case"
+    );
+    let id = bia.body["items"][0]["id"].as_str().expect("id").to_owned();
+    let suspended = world
+        .as_administrator(
+            Method::POST,
+            &format!("/users/{id}:suspend"),
+            Some(serde_json::json!({ "reason": "left" })),
+        )
+        .await;
+    assert_eq!(suspended.status, StatusCode::OK, "{}", suspended.body);
+
+    let found = |query: &'static str| {
+        let world = &world;
+        async move {
+            listed(
+                &world
+                    .as_administrator(Method::GET, &format!("/users?{query}"), None)
+                    .await,
+                "display_name",
+            )
+        }
+    };
+    assert_eq!(found("filter[status]=suspended").await, ["Bia"]);
+    assert_eq!(
+        found("search=AN&sort=display_name").await,
+        ["Ana", "anabela"]
+    );
+    assert_eq!(
+        found("search=anab").await,
+        ["anabela"],
+        "the start of a name"
+    );
+    assert_eq!(
+        found("search=bela").await,
+        Vec::<String>::new(),
+        "not its middle"
+    );
+    assert_eq!(
+        found("search=caio%40").await,
+        ["Caio"],
+        "the start of an address"
+    );
+    assert_eq!(
+        found("search=a&filter[status]=active&filter[kind]=human&sort=-display_name").await,
+        ["anabela", "Ana"]
+    );
+    assert_eq!(
+        found("search=%25").await,
+        Vec::<String>::new(),
+        "% is itself"
+    );
+
+    // Both orders, a page at a time, each page after the last.
+    let ascending = every_page(&world, "/users?search=&sort=display_name&limit=2", "id").await;
+    let descending = every_page(&world, "/users?sort=-display_name&limit=3", "id").await;
+    let mut reversed = descending.clone();
+    reversed.reverse();
+    assert_eq!(ascending, reversed);
+    assert_eq!(ascending.len(), BTreeSet::from_iter(ascending.iter()).len());
+    let by_time = every_page(&world, "/users?limit=1", "id").await;
+    assert_eq!(by_time.len(), ascending.len());
+
+    // A cursor of one order is refused in another.
+    let first = world
+        .as_administrator(Method::GET, "/users?sort=display_name&limit=1", None)
+        .await;
+    let cursor = first.body["next_cursor"].as_str().expect("more");
+    let other = world
+        .as_administrator(
+            Method::GET,
+            &format!("/users?sort=-display_name&cursor={cursor}"),
+            None,
+        )
+        .await;
+    assert_eq!(other.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(other.code(), "request.cursor_invalid");
+    for bad in [
+        "filter[nickname]=x",
+        "filter[status]=gone",
+        "filter[status]=active&filter[status]=suspended",
+        "sort=email",
+        "limit=201",
+    ] {
+        let refused = world
+            .as_administrator(Method::GET, &format!("/users?{bad}"), None)
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert_eq!(refused.code(), "request.query_invalid", "{bad}");
+    }
+    let refused = world
+        .as_administrator(Method::GET, "/users?sort=email", None)
+        .await;
+    assert!(
+        refused.body["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("created_at, updated_at, display_name")),
+        "{}",
+        refused.body
+    );
+}
+
+#[tokio::test]
+async fn every_list_takes_its_filters_its_search_and_its_orders() {
+    use hodor_kernel::list::FieldKind;
+    use hodor_protocol_http::ADMIN_LISTS;
+    let world = world().await;
+    let application = new_application(&world, "Shop", false).await;
+    for (path, shape) in ADMIN_LISTS {
+        let path = path.replace("{application_id}", &application);
+        for field in shape.sorts() {
+            for order in [field.name.to_owned(), format!("-{}", field.name)] {
+                let reply = world
+                    .as_administrator(Method::GET, &format!("{path}?sort={order}&limit=1"), None)
+                    .await;
+                assert_eq!(
+                    reply.status,
+                    StatusCode::OK,
+                    "{path} {order}: {}",
+                    reply.body
+                );
+            }
+        }
+        for field in shape.filters() {
+            let value = match field.kind {
+                FieldKind::Choice(words) => words[0].to_owned(),
+                FieldKind::Boolean => "true".to_owned(),
+                _ => "someone".to_owned(),
+            };
+            let reply = world
+                .as_administrator(
+                    Method::GET,
+                    &format!("{path}?filter[{}]={value}&search=x", field.name),
+                    None,
+                )
+                .await;
+            assert_eq!(
+                reply.status,
+                StatusCode::OK,
+                "{path} {}: {}",
+                field.name,
+                reply.body
+            );
+        }
+        let refused = world
+            .as_administrator(Method::GET, &format!("{path}?filter[nothing]=1"), None)
+            .await;
+        assert_eq!(refused.code(), "request.query_invalid", "{path}");
+        let refused = world
+            .as_administrator(Method::GET, &format!("{path}?cursor=not-a-cursor"), None)
+            .await;
+        assert_eq!(refused.code(), "request.cursor_invalid", "{path}");
+    }
+}
+
+#[tokio::test]
+async fn applications_clients_and_providers_are_read_a_page_at_a_time() {
+    let world = world().await;
+    for (name, first_party) in [("Shop", false), ("Billing", true), ("shipping", false)] {
+        new_application(&world, name, first_party).await;
+    }
+    let found = |query: String| {
+        let world = &world;
+        async move {
+            listed(
+                &world.as_administrator(Method::GET, &query, None).await,
+                "name",
+            )
+        }
+    };
+    assert_eq!(
+        found("/applications?search=sh&sort=name".into()).await,
+        ["shipping", "Shop"]
+    );
+    assert_eq!(
+        found("/applications?filter[first_party]=true".into()).await,
+        ["Billing"]
+    );
+    assert_eq!(
+        every_page(&world, "/applications?sort=-name&limit=1", "name").await,
+        ["Shop", "shipping", "Billing"]
+    );
+
+    let application = new_application(&world, "Partners", false).await;
+    let path = format!("/applications/{application}/clients");
+    for (name, public) in [("Web", false), ("Mobile", true), ("Widget", true)] {
+        let mut client = web_client();
+        client["name"] = serde_json::json!(name);
+        if public {
+            client["type"] = serde_json::json!("public");
+            client["authentication_method"] = serde_json::json!("none");
+        }
+        let created = world
+            .as_administrator(Method::POST, &path, Some(client))
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    }
+    assert_eq!(
+        found(format!("{path}?filter[type]=public&sort=name")).await,
+        ["Mobile", "Widget"]
+    );
+    assert_eq!(
+        found(format!("{path}?search=w&sort=-name")).await,
+        ["Widget", "Web"]
+    );
+    assert_eq!(
+        every_page(&world, &format!("{path}?limit=2"), "name")
+            .await
+            .len(),
+        3
+    );
+    let elsewhere = world
+        .as_administrator(
+            Method::GET,
+            &format!("/applications/{}/clients", UserId::generate()),
+            None,
+        )
+        .await;
+    assert_eq!(elsewhere.status, StatusCode::NOT_FOUND);
+
+    for (alias, name) in [
+        ("google", "Google"),
+        ("github-work", "Work"),
+        ("okta", "Gate"),
+    ] {
+        let mut provider = new_provider(alias);
+        provider["display_name"] = serde_json::json!(name);
+        let created = world
+            .as_administrator(Method::POST, "/identity-providers", Some(provider))
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    }
+    let providers = |query: &'static str| {
+        let world = &world;
+        async move {
+            listed(
+                &world
+                    .as_administrator(Method::GET, &format!("/identity-providers?{query}"), None)
+                    .await,
+                "alias",
+            )
+        }
+    };
+    assert_eq!(
+        providers("search=g&sort=alias").await,
+        ["github-work", "google", "okta"],
+        "an alias, or a display name: Gate"
+    );
+    assert_eq!(providers("search=gat").await, ["okta"], "the display name");
+    assert_eq!(
+        providers("sort=-display_name&limit=1").await,
+        ["github-work"],
+        "Work, then Google, then Gate"
+    );
+    assert_eq!(
+        providers("filter[status]=disabled").await,
+        Vec::<String>::new()
+    );
+}

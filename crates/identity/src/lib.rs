@@ -36,6 +36,11 @@ pub mod api {
     pub use crate::domain::identifier::{
         IdentifierId, IdentifierKind, LoginIdentifier, NormalizedIdentifier,
     };
+    pub use crate::domain::lists::{
+        AGENTS, GROUPS, ORGANIZATIONS, SERVICE_ACCOUNTS, USER_KINDS, USER_STATUSES, USERS,
+        WORKLOAD_STATUSES, group_matches, group_value, organization_matches, organization_value,
+        user_matches, user_named, user_value, workload_matches, workload_named,
+    };
     pub use crate::domain::organization::{
         INVITATION_LIFETIME, Invitation, InvitationId, InvitationStatus, MAX_UNIT_LEVELS,
         Membership, Organization, OrganizationEvent, OrganizationName, OrganizationSnapshot, Tree,

@@ -75,6 +75,17 @@ through `AdminState::guards: InterfaceGuards`. It authorizes once and hands
 the caller to the handler's `authorize` through the task-local
 `AUTHORIZED`; it reads a resource through the same routes without the layer.
 
+The eight lists read with filters, a search and an order are in
+`ADMIN_LISTS`, each path with the context's `ListShape`: `/users`,
+`/groups`, `/organizations`, `/service-accounts`, `/agents`,
+`/applications`, `/applications/{application_id}/clients` and
+`/identity-providers`. Their handlers read the query with
+`list_query(shape, query)`, which answers `422` `request.query_invalid` or
+`request.cursor_invalid` with the message of the refusal, call the
+context's `find` and answer `PageBody`. A test holds the OpenAPI
+document's `filter[...]`, `search`, `sort`, `limit` and `cursor`
+parameters of each list to its shape.
+
 `AdminState` holds `tokens: AccessTokenService` (`hodor_credential`),
 `authorization: AuthorizationService` (`hodor_authorization`),
 `identity: IdentityService` (`hodor_identity`), `sessions: SessionService`,

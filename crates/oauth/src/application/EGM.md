@@ -14,8 +14,8 @@ tenant and records its events in it.
 
 | Port | Methods |
 | --- | --- |
-| `ApplicationStore` | `insert`, `update` (version checked), `get`, `list` (oldest first) |
-| `ClientStore` | `insert` (`oauth.application_not_found` for an application the tenant does not have), `update` (version checked; replaces secrets and keys), `get`, `list_for_application` (oldest first), `bound_to` (the clients bound to a `WorkloadIdentity`, oldest first), `count_for_application`, `count_registered_since(address_hash, since)` (registered clients of that address, or of unknown ones with `None`, made at `since` or later), `lock` (the client with its row locked in the unit of work), `delete` (the client with everything stored that names it; answers whether the tenant had it); `insert` and `update` refuse a client whose identity a client of another principal holds (`oauth.client_spiffe_id_taken`, `oauth.client_linkerd_identity_taken`, Decision 0058) |
+| `ApplicationStore` | `insert`, `update` (version checked), `get`, `list` (oldest first), `find(query)` (the page a `ListQuery` asks for) |
+| `ClientStore` | `insert` (`oauth.application_not_found` for an application the tenant does not have), `update` (version checked; replaces secrets and keys), `get`, `list_for_application` (oldest first), `find_for_application(application, query)` (the page a `ListQuery` asks for), `bound_to` (the clients bound to a `WorkloadIdentity`, oldest first), `count_for_application`, `count_registered_since(address_hash, since)` (registered clients of that address, or of unknown ones with `None`, made at `since` or later), `lock` (the client with its row locked in the unit of work), `delete` (the client with everything stored that names it; answers whether the tenant had it); `insert` and `update` refuse a client whose identity a client of another principal holds (`oauth.client_spiffe_id_taken`, `oauth.client_linkerd_identity_taken`, Decision 0058) |
 | `ResourceServerStore` | `insert` (`oauth.audience_taken`, `oauth.application_has_resource_server`, `oauth.application_not_found`), `update` (version checked; replaces the scopes), `get`, `find_by_audience` (exact), `find_by_application` (the application's one, if any), `list` (oldest first) |
 | `AuthorizationRequestStore` | `insert` (`oauth.client_not_found`), `get`, `remove` (answers whether this call removed it; never a pushed request), `answer` (records the answer of a request that waits for consent and has none; answers whether this call recorded it), `push(uow, pushed, keep)` (removes the oldest pushed requests of its client beyond `keep - 1`, then stores it; `oauth.client_not_found`), `take_pushed(uow, client, hash)` (removes and answers the pushed request of that client with that reference hash, only if this call removed it; an expired one too) |
 | `GrantStore` | `insert` (`oauth.client_not_found`), `get`, `update` (status and revocation; `oauth.grant_not_found`), `list_active_for(user, client)`, `list_active_of(user)` (every client, oldest first) |
@@ -36,7 +36,11 @@ clients, resource_servers, digest, random, clock })`:
 
 - Applications: `create_application` (at most 100,
   `oauth.too_many_applications`), `change_application`,
-  `set_application_status`, `application`, `applications`.
+  `set_application_status`, `application`, `applications`, and
+  `find_applications(tenant, query)`, the page a `ListQuery` asks for;
+  `find_clients(tenant, application, query)` does the same for an
+  application's clients, `oauth.application_not_found` for an application
+  the tenant does not have.
 - Clients: `create_client(CreateClient)` (the application must exist; at
   most 20 per application, `oauth.too_many_clients`; returns the first
   secret once; made without keys, a client that asks for encrypted answers

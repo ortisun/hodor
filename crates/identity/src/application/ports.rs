@@ -6,7 +6,10 @@ use crate::domain::organization::{
     Invitation, InvitationId, Membership, Organization, Unit, UnitId,
 };
 use crate::domain::user::{User, UserKind};
-use hodor_kernel::{Caller, DomainError, GroupId, OrganizationId, Timestamp, UnitOfWork, UserId};
+use hodor_kernel::list::ListQuery;
+use hodor_kernel::{
+    Caller, DomainError, GroupId, OrganizationId, Page, Timestamp, UnitOfWork, UserId,
+};
 
 /// Stores and loads users with their login identifiers. Every method works
 /// inside the tenant the unit of work is bound to.
@@ -50,6 +53,19 @@ pub trait UserRepository: Send + Sync {
         after: Option<UserId>,
         limit: u32,
     ) -> Result<Vec<User>, DomainError>;
+
+    /// The page of the tenant's users `query` asks for: those that match its filters
+    /// and its search, in its order, after its cursor, as
+    /// `ListQuery::select` reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<User>, DomainError>;
 
     /// Stores changes to a user loaded earlier, including changes to the
     /// login identifiers.
@@ -101,6 +117,19 @@ pub trait GroupRepository: Send + Sync {
         after: Option<GroupId>,
         limit: u32,
     ) -> Result<Vec<Group>, DomainError>;
+
+    /// The page of the tenant's groups `query` asks for: those that match its filters
+    /// and its search, in its order, after its cursor, as
+    /// `ListQuery::select` reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<Group>, DomainError>;
 
     /// Stores a change of name or description of a group loaded earlier.
     /// The version must be the one that was loaded; the stored one is one
@@ -247,6 +276,19 @@ pub trait OrganizationRepository: Send + Sync {
         after: Option<OrganizationId>,
         limit: u32,
     ) -> Result<Vec<Organization>, DomainError>;
+
+    /// The page of the tenant's organizations `query` asks for: those that match its filters
+    /// and its search, in its order, after its cursor, as
+    /// `ListQuery::select` reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<Organization>, DomainError>;
 
     /// Stores a change of an organization loaded earlier, with optimistic
     /// locking as for groups.
@@ -479,6 +521,20 @@ pub trait WorkloadRepository: Send + Sync {
         after: Option<UserId>,
         limit: u32,
     ) -> Result<Vec<User>, DomainError>;
+
+    /// The page of the users of `kind` that are not Deleted `query` asks for: those that match its filters
+    /// and its search, in its order, after its cursor, as
+    /// `ListQuery::select` reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        kind: UserKind,
+        query: &ListQuery,
+    ) -> Result<Page<User>, DomainError>;
 
     /// The owners of `workload`, in the order they became owners, and by
     /// identifier among those that became owners at the same moment.

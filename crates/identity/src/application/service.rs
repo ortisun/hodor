@@ -7,6 +7,7 @@ use crate::domain::claims::StandardClaims;
 use crate::domain::event::UserEvent;
 use crate::domain::identifier::{IdentifierId, IdentifierKind, NormalizedIdentifier};
 use crate::domain::user::{Profile, User, UserKind};
+use hodor_kernel::list::ListQuery;
 use hodor_kernel::{
     Caller, Clock, Cursor, DomainError, EventEnvelope, EventMetadata, Page, PageRequest,
     TenantContext, UnitOfWork, UnitOfWorkFactory, UserId,
@@ -216,6 +217,21 @@ impl IdentityService {
     #[must_use]
     pub fn now(&self) -> hodor_kernel::Timestamp {
         self.clock.now()
+    }
+
+    /// The page of the tenant's users a list's query asks for: its
+    /// filters, its search and its order ([`USERS`](crate::api::USERS)).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn find(
+        &self,
+        tenant: &TenantContext,
+        query: &ListQuery,
+    ) -> Result<Page<User>, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.users.find(uow.as_mut(), query).await
     }
 
     /// Returns the tenant's users in the order they were created, a page

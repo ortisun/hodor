@@ -12,7 +12,7 @@ All ports are `async_trait` traits that are `Send + Sync`. Each store method tak
 
 | Trait | Methods | Implemented by |
 | --- | --- | --- |
-| `ProviderStore` | `insert`, `update`, `get`, `find_by_alias`, `list` (ordered by alias) | `PgProviderStore` in `crates/adapters-postgres/src/federation.rs`; `InMemoryFederation` in `crates/federation/src/testing.rs` |
+| `ProviderStore` | `insert`, `update`, `get`, `find_by_alias`, `list` (ordered by alias), `find(query)` (the page a `ListQuery` asks for) | `PgProviderStore` in `crates/adapters-postgres/src/federation.rs`; `InMemoryFederation` in `crates/federation/src/testing.rs` |
 | `LinkStore` | `insert -> bool`, `find`, `mark_used -> bool`, `list_for_user` (oldest first), `remove -> Option<UserId>` | `PgLinkStore` in `crates/adapters-postgres/src/federation.rs`; `InMemoryFederation` |
 | `PendingAuthorizationStore` | `put`, `take`, `keep_response -> bool`, `remove_expired(now, limit) -> u64` | `PgPendingAuthorizationStore` in `crates/adapters-postgres/src/federation.rs`; `InMemoryFederation` |
 | `DirectoryClient` | `verify(query, password) -> DirectoryAnswer` | `LdapDirectoryClient` in `crates/adapters-ldap/src/lib.rs` |
@@ -42,6 +42,7 @@ The value types that go with them:
   - `provider(id)`
   - `provider_by_alias(alias)`
   - `providers()`
+  - `find_providers(tenant, query)`: the page of providers a `ListQuery` asks for.
   - `links_of(user_id)`
 - Methods that run in the caller's unit of work and do not commit:
   - `find_user(uow, provider_id, subject)`

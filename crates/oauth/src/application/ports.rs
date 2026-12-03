@@ -67,6 +67,19 @@ pub trait ApplicationStore: Send + Sync {
     ///
     /// Returns an error if storage fails.
     async fn list(&self, uow: &mut dyn UnitOfWork) -> Result<Vec<Application>, DomainError>;
+
+    /// The page of the tenant's applications `query` asks for: those that
+    /// match its filters and its search, in its order, after its cursor,
+    /// as `ListQuery::select` reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &hodor_kernel::list::ListQuery,
+    ) -> Result<hodor_kernel::Page<Application>, DomainError>;
 }
 
 /// Stores clients, with their secrets and keys.
@@ -126,6 +139,20 @@ pub trait ClientStore: Send + Sync {
         uow: &mut dyn UnitOfWork,
         application_id: ApplicationId,
     ) -> Result<Vec<Client>, DomainError>;
+
+    /// The page of an application's clients `query` asks for: those that
+    /// match its filters and its search, in its order, after its cursor,
+    /// as `ListQuery::select` reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn find_for_application(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application_id: ApplicationId,
+        query: &hodor_kernel::list::ListQuery,
+    ) -> Result<hodor_kernel::Page<Client>, DomainError>;
 
     /// The clients of the tenant marked for access tokens through the
     /// browser, oldest first, enabled or not.

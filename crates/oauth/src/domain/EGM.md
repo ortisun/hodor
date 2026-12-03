@@ -11,6 +11,14 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
 - `application.rs`: `ApplicationId`; `Status { Enabled, Disabled }`;
   `ApplicationSettings { name, first_party }`; `Application` with
   `create`, `change` (returns whether anything changed), `set_status`.
+- `lists.rs`: the shapes of the lists of applications and clients the
+  administration interface reads: `APPLICATIONS` (filters `status`,
+  `first_party`; orders `name`, `created_at`, `updated_at`) and `CLIENTS`
+  (filters `status`, `type`, `authentication_method`; orders `name`,
+  `created_at`, `updated_at`), with the words of `STATUSES`, `CLIENT_TYPES`
+  and `AUTHENTICATION_METHODS`, and `application_value`,
+  `application_matches`, `application_named`, `client_value`,
+  `client_matches` and `client_named` for a store in memory.
 - `client.rs`: `ClientId` (the `client_id` of OAuth); `ClientType`;
   `AuthenticationMethod` (`uses_secret`; `uses_spiffe_id` for `SpiffeJwt`
   and `SpiffeX509`; `uses_forwarded_identity` for `TlsClientAuth`,

@@ -84,7 +84,7 @@ person sees from who they are (`Client.me`).
   | `replaceClientSecret(id, secret)` | `PUT /identity-providers/{id}/client-secret` |
   | `disableProvider(id)` | `POST /identity-providers/{id}:disable` |
   | `enableProvider(id)` | `POST /identity-providers/{id}:enable` |
-  | `listApplications()` | `GET /applications` |
+  | `listApplications()` | `GET /applications?limit=100`: every application, at most 100 in a tenant, in one page |
   | `getApplication(id)` | `GET /applications/{id}` |
   | `addApplication(settings)` | `POST /applications` |
   | `changeApplication(id, settings)` | `PATCH /applications/{id}` |

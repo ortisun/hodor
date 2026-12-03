@@ -2385,6 +2385,42 @@ fn body<T: DeserializeOwned>(bytes: &Bytes) -> Result<T, Box<Response>> {
 /// The `limit` and `cursor` of a query. Neither needs decoding: a limit is
 /// a number, and the cursors this interface gives out are identifiers and
 /// numbers.
+/// Each list read with [the grammar of the lists](hodor_kernel::list),
+/// by the path of its read, with the shape that says what it is read by.
+/// A test holds the OpenAPI document to these shapes. See
+/// `docs/api/admin-conventions.md`, "Lists".
+pub static ADMIN_LISTS: &[(&str, &hodor_kernel::list::ListShape)] = &[
+    ("/users", &hodor_identity::api::USERS),
+    ("/groups", &hodor_identity::api::GROUPS),
+    ("/organizations", &hodor_identity::api::ORGANIZATIONS),
+    ("/applications", &hodor_oauth::api::APPLICATIONS),
+    (
+        "/applications/{application_id}/clients",
+        &hodor_oauth::api::CLIENTS,
+    ),
+    ("/service-accounts", &hodor_identity::api::SERVICE_ACCOUNTS),
+    ("/agents", &hodor_identity::api::AGENTS),
+    ("/identity-providers", &hodor_federation::api::PROVIDERS),
+];
+
+/// Reads the query of a list against its shape: `filter[<field>]`,
+/// `search`, `sort`, `limit` and `cursor`, decoded from the address.
+fn list_query(
+    shape: &'static hodor_kernel::list::ListShape,
+    query: Option<&str>,
+) -> Result<hodor_kernel::list::ListQuery, Box<Response>> {
+    let pairs: Vec<(String, String)> = form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+        .into_owned()
+        .collect();
+    hodor_kernel::list::ListQuery::read(
+        shape,
+        pairs
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str())),
+    )
+    .map_err(failed)
+}
+
 fn page_request(query: Option<&str>) -> Result<PageRequest, Box<Response>> {
     let invalid = || {
         problem(
@@ -2866,8 +2902,8 @@ async fn list_users(
     respond(
         async {
             authorize(&state, &tenant, &headers, "GET", "/users").await?;
-            let page = page_request(query.as_deref())?;
-            let users = state.identity.list(&tenant, &page).await.map_err(failed)?;
+            let query = list_query(&hodor_identity::api::USERS, query.as_deref())?;
+            let users = state.identity.find(&tenant, &query).await.map_err(failed)?;
             let body: PageBody<UserBody> = users.map(|user| UserBody::from(&user)).into();
             Ok(Json(body).into_response())
         }
@@ -3267,11 +3303,6 @@ impl SamlInput {
     }
 }
 
-#[derive(Debug, Serialize)]
-struct ProvidersBody {
-    items: Vec<ProviderBody>,
-}
-
 /// No `Debug`: this holds a client secret until it is sealed.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -3337,19 +3368,25 @@ async fn list_providers(
     Extension(tenant): Extension<TenantContext>,
     Extension(TenantSlug(slug)): Extension<TenantSlug>,
     headers: HeaderMap,
+    RawQuery(query): RawQuery,
 ) -> Response {
     respond(
         async {
             authorize(&state, &tenant, &headers, "GET", "/identity-providers").await?;
-            let providers = federation(&state)?
-                .providers(&tenant)
+            let query = list_query(&hodor_federation::api::PROVIDERS, query.as_deref())?;
+            let found = federation(&state)?
+                .find_providers(&tenant, &query)
                 .await
                 .map_err(failed)?;
-            let items = providers
-                .iter()
-                .map(|provider| provider_body(provider, &state.public_url, &slug))
-                .collect();
-            Ok(Json(ProvidersBody { items }).into_response())
+            let page = hodor_kernel::Page {
+                items: found
+                    .items
+                    .iter()
+                    .map(|provider| provider_body(provider, &state.public_url, &slug))
+                    .collect(),
+                next_cursor: found.next_cursor,
+            };
+            Ok(Json(PageBody::from(page)).into_response())
         }
         .await,
     )

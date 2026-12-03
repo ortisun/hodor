@@ -23,6 +23,7 @@ mod intermediates;
 mod invitation;
 mod key_rotation;
 mod keys;
+mod listing;
 mod migrate;
 mod notification;
 mod oauth;

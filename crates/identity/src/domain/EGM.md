@@ -57,6 +57,11 @@ A person's standard claims, as OpenID Connect Core, section 5.1, names them. Eve
 - `checked_owners(owners)`: repeats dropped, 1 to `MAX_WORKLOAD_OWNERS` = 10 (`Invalid` `identity.workload_owner_required`, `identity.too_many_workload_owners`).
 - `WorkloadEvent`: `OwnerAdded` and `OwnerRemoved`, each with `workload_id`, `kind` and `owner_id`, as `identity.workload_owner_added` and `identity.workload_owner_removed`; `of_change(workload, kind, before, after)` gives the added ones, then the removed ones.
 
+### `lists.rs`
+
+- The shapes of the lists the administration interface reads, `docs/api/admin-conventions.md`, "The fields of each list": `USERS` (filters `status`, `kind`, `email`, `username`; orders `created_at`, `updated_at`, `display_name`), `GROUPS` and `ORGANIZATIONS` (filter and order `name`; orders `created_at`, `updated_at`), `SERVICE_ACCOUNTS` and `AGENTS` (filter `status`, `active` or `disabled`; orders `name`, `created_at`, `updated_at`). The words a filter takes are `USER_STATUSES`, `USER_KINDS` and `WORKLOAD_STATUSES`; a test holds them to the domain's.
+- For a repository in memory: `user_value`, `user_matches` (an email address or username by its normalized form), `user_named` (the start of the display name or of an identifier), `workload_matches`, `workload_named`, `group_value`, `group_matches`, `organization_value`, `organization_matches`.
+
 ### Domain events (`event.rs`)
 
 `UserEvent` implements `hodor_kernel::DomainEvent` and serializes untagged.

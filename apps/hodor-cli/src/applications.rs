@@ -5,6 +5,7 @@
 //! them and checked by the OAuth context, so that a value refused there
 //! is refused here with the same code.
 
+use crate::lists::{ListOptions, every};
 use crate::{caller, existing};
 use clap::Subcommand;
 use hodor_adapters_crypto::{OsRandom, Sha256Digest};
@@ -16,13 +17,14 @@ use hodor_adapters_postgres::{
 use hodor_identity::api::UserKind;
 use hodor_kernel::{DomainError, ErrorKind, SystemClock, TenantContext, UserId};
 use hodor_oauth::api::{
-    Application, ApplicationId, ApplicationPorts, ApplicationService, ApplicationSettings,
-    AuthenticationMethod, BackchannelDeliveryMode, BackchannelSigningAlgorithm,
-    BrowserAccessTokens, CertificateSubject, ClaimMapper, ClaimMapperId, ClaimMapperPorts,
-    ClaimMapperService, ClaimMapperSettings, ClaimSource, ClaimTarget, Client, ClientId,
-    ClientSettings, ClientType, CreateClient, CreateResourceServer, EncryptionChoice, ExchangeRule,
-    GrantType, IdTokenAlgorithm, LinkerdIdentity, RequestObjectAlgorithm, ResourceServerSettings,
-    ResponseType, RotateSecret, ScopeDefinition, SecurityProfile, SpiffeId, Status, SubjectType,
+    APPLICATIONS, Application, ApplicationId, ApplicationPorts, ApplicationService,
+    ApplicationSettings, AuthenticationMethod, BackchannelDeliveryMode,
+    BackchannelSigningAlgorithm, BrowserAccessTokens, CLIENTS, CertificateSubject, ClaimMapper,
+    ClaimMapperId, ClaimMapperPorts, ClaimMapperService, ClaimMapperSettings, ClaimSource,
+    ClaimTarget, Client, ClientId, ClientSettings, ClientType, CreateClient, CreateResourceServer,
+    EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm, LinkerdIdentity,
+    RequestObjectAlgorithm, ResourceServerSettings, ResponseType, RotateSecret, ScopeDefinition,
+    SecurityProfile, SpiffeId, Status, SubjectType,
 };
 use hodor_tenant::api::TenantService;
 use std::fmt::Write as _;
@@ -45,11 +47,13 @@ pub(crate) enum ApplicationCommand {
         #[arg(long)]
         first_party: bool,
     },
-    /// List the tenant's applications.
+    /// List the tenant's applications that the options read.
     List {
         /// Slug of the tenant.
         #[arg(long)]
         tenant: String,
+        #[command(flatten)]
+        list: ListOptions,
     },
     /// Stop an application's clients from getting tokens.
     Disable {
@@ -316,7 +320,7 @@ pub(crate) enum ClientCommand {
         )]
         browser_access_token_scopes: Vec<String>,
     },
-    /// List an application's clients.
+    /// List an application's clients that the options read.
     List {
         /// Slug of the tenant.
         #[arg(long)]
@@ -324,6 +328,8 @@ pub(crate) enum ClientCommand {
         /// The application's identifier.
         #[arg(long)]
         application: String,
+        #[command(flatten)]
+        list: ListOptions,
     },
     /// Give a client a new secret, printed once.
     RotateSecret {
@@ -555,11 +561,14 @@ pub(crate) async fn run_application(
                 application.name()
             ))
         }
-        ApplicationCommand::List { tenant } => {
+        ApplicationCommand::List { tenant, list } => {
             let (tenant, service) = open(database, &tenant).await?;
-            Ok(service
-                .applications(&tenant)
-                .await?
+            let applications = every(list.query(&APPLICATIONS)?, |query| {
+                let (service, tenant) = (&service, &tenant);
+                async move { service.find_applications(tenant, &query).await }
+            })
+            .await?;
+            Ok(applications
                 .iter()
                 .map(application_line)
                 .collect::<Vec<_>>()
@@ -845,11 +854,16 @@ pub(crate) async fn run_client(
         ClientCommand::List {
             tenant,
             application,
+            list,
         } => {
             let (tenant, service) = open(database, &tenant).await?;
-            Ok(service
-                .clients(&tenant, application_id(&application)?)
-                .await?
+            let application = application_id(&application)?;
+            let clients = every(list.query(&CLIENTS)?, |query| {
+                let (service, tenant) = (&service, &tenant);
+                async move { service.find_clients(tenant, application, &query).await }
+            })
+            .await?;
+            Ok(clients
                 .iter()
                 .map(client_line)
                 .collect::<Vec<_>>()
