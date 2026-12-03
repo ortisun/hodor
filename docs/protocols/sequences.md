@@ -79,6 +79,11 @@ sequenceDiagram
     alt response_mode=form_post
         Server-->>Browser: 200 a page of Hodor's that posts code, state and iss to redirect_uri
         Browser->>Client: POST redirect_uri with code, state, iss
+    else response_mode=jwt, query.jwt, fragment.jwt or form_post.jwt
+        OAuth->>Keys: Sign(iss, aud = client_id, exp in 5 minutes, code, state) with the client's authorization_signed_response_alg
+        Server-->>Browser: redirect_uri with response=JWT, in the query, the fragment or a posted form
+        Browser->>Client: response
+        Client->>Client: check the signature against the key set, iss, aud and exp, then read code and state
     else the query, by default
         Server-->>Browser: 302 redirect_uri?code&state&iss
         Browser->>Client: code, state, iss

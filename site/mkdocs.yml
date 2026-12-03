@@ -285,6 +285,7 @@ nav:
       - decisions/0090-dpop-nonces-and-proofs-at-hodor-s-own-resource-servers.md
       - decisions/0091-registered-keys-without-a-kid-and-request-object-addresses-with-a-hash.md
       - decisions/0092-the-fapi-2-0-security-profile-as-built-first.md
+      - decisions/0093-signed-authorization-responses.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md
