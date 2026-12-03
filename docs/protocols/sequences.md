@@ -224,7 +224,7 @@ Automatic linking (no local authentication) happens only when all of these hold:
 
 ## 6. Token lifecycle
 
-![The lifecycle of an authorization code and its tokens: an approved authorization issues the code; a token request with a valid PKCE redeems it, after 60 seconds it expires, and a second redemption attempt revokes the grant; a redeemed code gives an access token and refresh token generation 1, and the tokens are Active; each refresh rotates to generation n+1; presenting an old refresh token (reuse), the revocation endpoint, a revoked consent, a revoked session or a disabled user revokes the grant; reaching the refresh token's absolute lifetime expires them; Grant revoked and Expired end the lifecycle](../images/diagrams/sequence-token-lifecycle.svg)
+![The lifecycle of an authorization code and its tokens: an approved authorization issues the code; a token request with a valid PKCE redeems it, after 60 seconds it expires, and a second redemption attempt revokes the grant; a redeemed code gives an access token and refresh token generation 1, and the tokens are Active; each refresh rotates to generation n+1; presenting an old refresh token (reuse), the revocation endpoint, a revoked consent, a revoked session or a disabled user revokes the grant; reaching the refresh token's absolute lifetime expires them; Grant revoked and Expired end the lifecycle](../images/diagrams/token-lifecycle-states.svg)
 
 | Artifact | Format | Storage | Default lifetime | Revocation |
 |---|---|---|---|---|
@@ -244,7 +244,7 @@ Rules:
 
 ## 7. Session lifecycle
 
-![The lifecycle of a session: a started authentication transaction is Authenticating; a completed flow creates the session, which is Active, and an expired or failed transaction ends it; activity keeps it Active (touch, throttled); a step-up rotates the identifier and raises the assurance level, and the session is Elevated until the elevation window ends; an idle or absolute timeout makes it Expired; a logout, an administrator's revocation, a global logout, a password change or a disabled account makes an Active or Elevated session Revoked; Expired and Revoked end the lifecycle](../images/diagrams/sequence-session-lifecycle.svg)
+![The lifecycle of a session: a started authentication transaction is Authenticating; a completed flow creates the session, which is Active, and an expired or failed transaction ends it; activity keeps it Active (touch, throttled); a step-up rotates the identifier and raises the assurance level, and the session is Elevated until the elevation window ends; an idle or absolute timeout makes it Expired; a logout, an administrator's revocation, a global logout, a password change or a disabled account makes an Active or Elevated session Revoked; Expired and Revoked end the lifecycle](../images/diagrams/session-lifecycle-states.svg)
 
 | Aspect | Rule |
 |---|---|
