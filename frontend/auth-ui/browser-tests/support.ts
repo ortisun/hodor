@@ -14,7 +14,11 @@ export { en, PROVIDER, TENANT };
 /** What the development provider is called on the sign-in page. */
 export const PROVIDER_NAME = "Development provider";
 
-export const PASSWORD = "correct horse battery staple";
+/**
+ * Made for each run, so that no list of breached passwords holds it: the
+ * server refuses a new password that one does (Decision 0107).
+ */
+export const PASSWORD = `browser-tests-${randomUUID()}`;
 
 /** The root of the repository, where the Compose file of the stack is. */
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));

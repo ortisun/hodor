@@ -22,6 +22,7 @@ delivered messages this one reads. See docs/operations/quick-start.md.
 """
 
 import base64
+import secrets
 import sys
 import time
 import urllib.parse
@@ -31,7 +32,9 @@ from demo import SERVER, Browser, Failed, check, cli, link_from_message, request
 from external_identities import completed, post_form, query_of
 from strong_authentication import REDIRECT_URI, Application
 
-PASSWORD = "a password for the demonstration of milestone seven"
+# Made for each run, so that no list of breached passwords holds it: the
+# server refuses a new password that one does (Decision 0107).
+PASSWORD = "demonstration-" + secrets.token_urlsafe(18)
 PAYROLL = "https://payroll.example.com"
 SCIM = "urn:hodor:scim"
 USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User"
