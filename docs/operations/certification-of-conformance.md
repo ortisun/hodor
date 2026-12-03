@@ -103,7 +103,7 @@ The owner checks, for every form:
 
 The Foundation asks poll in every FAPI-CIBA submission; ping is offered too, so all four go in one batch. There is no form for CIBA without FAPI: the suite has no plan of it.
 
-**Not ready to submit.** None of the four runs has passed: each presents the client's certificate at the token endpoint, so each waits for the conformance stack's address for mutual TLS, Issue-153 ([the FAPI-CIBA plan](conformance.md#the-fapi-ciba-plan)), and for [the certification deployment](certification-deployment.md) to serve the same. Before signing, the owner checks every point of [before signing](#before-signing) for these four forms too, and that the deployment's web server asks for and forwards client certificates at the address `mtls_endpoint_aliases` names.
+**Not ready to submit.** The four runs pass in the conformance stack, at its address for mutual TLS, with one warning each ([expected results](conformance.md#expected-results)); they have still to pass in continuous integration, and to run on the hosted suite against [the certification deployment](certification-deployment.md), which must serve the same address. Before signing, the owner checks every point of [before signing](#before-signing) for these four forms too, and that the deployment's web server asks for and forwards client certificates at the address `mtls_endpoint_aliases` names, the backchannel authentication endpoint among them.
 
 ## What only the owner does
 
