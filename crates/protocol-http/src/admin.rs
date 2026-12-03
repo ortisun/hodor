@@ -66,6 +66,7 @@ mod decisions;
 mod factors;
 mod groups;
 mod organizations;
+mod people;
 mod posture;
 mod request_limits;
 mod tenants;
@@ -86,7 +87,24 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     ("POST", "/users", Permission::UsersWrite),
     ("GET", "/users", Permission::UsersRead),
     ("GET", "/users/{user_id}", Permission::UsersRead),
+    ("PATCH", "/users/{user_id}", Permission::UsersWrite),
+    ("DELETE", "/users/{user_id}", Permission::UsersWrite),
     ("POST", "/users/{user_id}:suspend", Permission::UsersWrite),
+    (
+        "POST",
+        "/users/{user_id}:reactivate",
+        Permission::UsersWrite,
+    ),
+    (
+        "POST",
+        "/users/{user_id}:change-email",
+        Permission::UsersWrite,
+    ),
+    (
+        "PUT",
+        "/users/{user_id}/password",
+        Permission::CredentialsWrite,
+    ),
     ("PUT", "/users/{user_id}/claims", Permission::UsersWrite),
     ("GET", "/users/{user_id}/sessions", Permission::SessionsRead),
     ("GET", "/users/{user_id}/consents", Permission::UsersRead),
@@ -388,6 +406,14 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/resource-servers/{resource_server_id}",
         Permission::ApplicationsWrite,
     ),
+    ("GET", "/password-policy", Permission::UsersRead),
+    ("PUT", "/password-policy", Permission::UsersWrite),
+    ("GET", "/session-policy", Permission::UsersRead),
+    ("PUT", "/session-policy", Permission::UsersWrite),
+    ("GET", "/second-factor-policy", Permission::UsersRead),
+    ("PUT", "/second-factor-policy", Permission::UsersWrite),
+    ("GET", "/registration-policy", Permission::UsersRead),
+    ("PUT", "/registration-policy", Permission::UsersWrite),
     ("GET", "/scim-deprovisioning", Permission::UsersRead),
     ("PUT", "/scim-deprovisioning", Permission::UsersWrite),
     ("GET", "/breached-passwords", Permission::UsersRead),
@@ -774,8 +800,26 @@ pub enum IfMatch {
 /// together. See `docs/api/admin-conventions.md`.
 pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
     (
+        "PATCH",
+        "/users/{user_id}",
+        "/users/{user_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/users/{user_id}",
+        "/users/{user_id}",
+        IfMatch::Taken,
+    ),
+    (
         "POST",
         "/users/{user_id}:suspend",
+        "/users/{user_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/users/{user_id}:reactivate",
         "/users/{user_id}",
         IfMatch::Taken,
     ),
@@ -951,6 +995,25 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         "PATCH",
         "/resource-servers/{resource_server_id}",
         "/resource-servers/{resource_server_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/password-policy",
+        "/password-policy",
+        IfMatch::Taken,
+    ),
+    ("PUT", "/session-policy", "/session-policy", IfMatch::Taken),
+    (
+        "PUT",
+        "/second-factor-policy",
+        "/second-factor-policy",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/registration-policy",
+        "/registration-policy",
         IfMatch::Taken,
     ),
     (
@@ -1136,6 +1199,16 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
 /// or an entry that no read of one resource shows. A `POST` among them
 /// still takes `Idempotency-Key`.
 pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
+    (
+        "POST",
+        "/users/{user_id}:change-email",
+        "a link sent, which no read of one resource shows",
+    ),
+    (
+        "PUT",
+        "/users/{user_id}/password",
+        "a password, which no read shows",
+    ),
     (
         "DELETE",
         "/tenants/{slug}",
@@ -1388,6 +1461,9 @@ pub struct AdminState {
     /// Deleting other tenants and reading their purge reports, from the
     /// system tenant.
     pub tenant_purge: hodor_tenant::api::TenantPurgeService,
+    /// Changing a person's address through a link sent to it, and giving
+    /// a temporary password.
+    pub accounts: hodor_authentication::api::AccountService,
 }
 
 /// What the console interface needs on top of the administration
@@ -1444,9 +1520,15 @@ impl std::fmt::Debug for AdminState {
 fn shared_routes() -> Router<Shared> {
     Router::new()
         .route("/users", get(list_users).post(create_user))
-        // `POST /users/{user_id}:suspend` arrives here as well: the action
-        // is part of the last segment.
-        .route("/users/{user}", get(get_user).post(user_action))
+        // `POST /users/{user_id}:suspend` and the other actions arrive
+        // here as well: the action is part of the last segment.
+        .route(
+            "/users/{user}",
+            get(get_user)
+                .post(user_action)
+                .patch(people::change_user)
+                .delete(people::remove_user),
+        )
         .route("/users/{user}/claims", put(replace_user_claims))
         .route("/users/{user}/sessions", get(list_user_sessions))
         .route("/users/{user}/consents", get(list_user_consents))
@@ -1528,6 +1610,7 @@ fn shared_routes() -> Router<Shared> {
         .merge(access_lists::routes())
         .merge(groups::routes())
         .merge(organizations::routes())
+        .merge(people::routes())
         .merge(posture::routes())
         .merge(workloads::routes())
         .merge(webhooks::routes())
@@ -2971,8 +3054,8 @@ async fn replace_user_claims(
     )
 }
 
-/// `POST /users/{user_id}:suspend`. The action is part of the last
-/// segment of the path; no other action exists yet.
+/// `POST /users/{user_id}:suspend`, `:reactivate` and `:change-email`.
+/// The action is part of the last segment of the path.
 async fn user_action(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
@@ -2982,23 +3065,27 @@ async fn user_action(
 ) -> Response {
     respond(
         async {
-            let caller = authorize(
-                &state,
-                &tenant,
-                &headers,
-                "POST",
-                "/users/{user_id}:suspend",
-            )
-            .await?;
             let segment: String = parameter(&parameters, "user").ok_or_else(user_not_found)?;
-            let Some(id) = segment.strip_suffix(":suspend") else {
-                return Err(problem(
-                    StatusCode::NOT_FOUND,
-                    "route.not_found",
-                    "there is no such action on a user",
-                ));
+            let (id, action) = segment.rsplit_once(':').unwrap_or((segment.as_str(), ""));
+            let path = match action {
+                "reactivate" => "/users/{user_id}:reactivate",
+                "change-email" => "/users/{user_id}:change-email",
+                _ => "/users/{user_id}:suspend",
             };
+            // An action that does not exist is refused once the request is
+            // known to come from someone who may act on users.
+            let caller = authorize(&state, &tenant, &headers, "POST", path).await?;
+            if !matches!(action, "suspend" | "reactivate" | "change-email") {
+                return Err(people::no_such_action());
+            }
             let id: UserId = id.parse().map_err(|_| user_not_found())?;
+            match action {
+                "reactivate" => return people::reactivate(&state, &tenant, id, caller).await,
+                "change-email" => {
+                    return people::change_email(&state, &tenant, id, &bytes, caller).await;
+                }
+                _ => {}
+            }
             let suspension: SuspensionBody = body(&bytes)?;
             let user = state
                 .identity

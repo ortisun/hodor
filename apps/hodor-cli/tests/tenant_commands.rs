@@ -763,3 +763,110 @@ async fn a_tenant_is_deleted_its_deletion_cancelled_and_its_purge_report_checked
         stderr(&forged)
     );
 }
+
+#[tokio::test]
+async fn the_password_and_session_policies_are_set_one_value_at_a_time() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+
+    let shown = cli(&database, &["password-policy", "--slug", "acme"]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    assert_eq!(
+        stdout(&shown),
+        "acme password-policy min-length 12 max-length 128 history-depth 5"
+    );
+    let set = cli(
+        &database,
+        &[
+            "password-policy",
+            "--slug",
+            "acme",
+            "--min-length",
+            "15",
+            "--history-depth",
+            "10",
+        ],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(
+        stdout(&set),
+        "acme password-policy min-length 15 max-length 128 history-depth 10"
+    );
+    let (length,): (Option<i32>,) = sqlx::query_as(
+        "SELECT (settings -> 'password' ->> 'min_length')::integer FROM tenant.tenant",
+    )
+    .fetch_one(database.owner())
+    .await
+    .expect("the setting");
+    assert_eq!(length, Some(15));
+    for refused in [
+        ["--min-length", "4"],
+        ["--history-depth", "25"],
+        ["--max-length", "10"],
+    ] {
+        let out = cli(
+            &database,
+            &["password-policy", "--slug", "acme", refused[0], refused[1]],
+        );
+        assert!(!out.status.success(), "{refused:?} was accepted");
+    }
+
+    let shown = cli(&database, &["session-policy", "--slug", "acme"]);
+    assert_eq!(
+        stdout(&shown),
+        "acme session-policy idle-seconds 1800 absolute-seconds 43200"
+    );
+    let set = cli(
+        &database,
+        &["session-policy", "--slug", "acme", "--idle-seconds", "900"],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(
+        stdout(&set),
+        "acme session-policy idle-seconds 900 absolute-seconds 43200"
+    );
+    let longer_than_the_session = cli(
+        &database,
+        &[
+            "session-policy",
+            "--slug",
+            "acme",
+            "--idle-seconds",
+            "50000",
+        ],
+    );
+    assert!(!longer_than_the_session.status.success());
+}
+
+#[tokio::test]
+async fn registration_is_opened_closed_and_printed() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+
+    let shown = cli(&database, &["registration", "--slug", "acme"]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    assert_eq!(stdout(&shown), "acme registration closed");
+    let opened = cli(
+        &database,
+        &["registration", "--slug", "acme", "--policy", "open"],
+    );
+    assert_eq!(stdout(&opened), "acme registration open");
+    let (policy,): (Option<String>,) =
+        sqlx::query_as("SELECT settings ->> 'registration' FROM tenant.tenant")
+            .fetch_one(database.owner())
+            .await
+            .expect("the setting");
+    assert_eq!(policy.as_deref(), Some("open"));
+    let closed = cli(
+        &database,
+        &["registration", "--slug", "acme", "--policy", "closed"],
+    );
+    assert_eq!(stdout(&closed), "acme registration closed");
+    let refused = cli(
+        &database,
+        &["registration", "--slug", "acme", "--policy", "sometimes"],
+    );
+    assert!(!refused.status.success());
+}

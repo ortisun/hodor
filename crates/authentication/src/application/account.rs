@@ -19,8 +19,8 @@ use hodor_identity::api::{
     User, UserKind,
 };
 use hodor_kernel::{
-    Caller, Clock, Digest, DomainError, ErrorKind, EventEnvelope, EventMetadata, RandomSource,
-    Secret, TenantContext, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
+    Actor, Caller, Clock, Digest, DomainError, ErrorKind, EventEnvelope, EventMetadata,
+    RandomSource, Secret, TenantContext, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
 };
 use hodor_notification::api::{EnqueueMessage, Locale, Notifier, Template};
 use hodor_session::api::{SessionId, SessionService};
@@ -683,6 +683,12 @@ impl AccountService {
             .good_token(tenant, &hash, TokenPurpose::EmailChange)
             .await?;
         let user_id = found.snapshot().user_id.ok_or_else(invalid_token)?;
+        // Whoever holds the link proved they read the new mailbox, for the
+        // person the link was made for.
+        let caller = Caller {
+            actor: Actor::User(user_id),
+            ..caller
+        };
         let person = match self.identity.get(tenant, user_id).await {
             Ok(user)
                 if user.kind() == UserKind::Human

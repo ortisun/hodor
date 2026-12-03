@@ -402,6 +402,33 @@ fn world() -> World {
             InMemoryTenants::default(),
             clock.clone(),
         ),
+        accounts: hodor_authentication::api::AccountService::new(
+            units(),
+            Arc::new(hodor_authentication::testing::InMemoryVerificationTokens::default()),
+            identity.clone(),
+            hodor_credential::api::CredentialService::new(
+                units(),
+                Arc::new(hodor_credential::testing::InMemoryPasswords::default()),
+                Arc::new(hodor_credential::testing::FakeHasher::default()),
+                clock.clone(),
+            ),
+            sessions.clone(),
+            tenants.clone(),
+            hodor_notification::api::Notifier::new(
+                Arc::new(hodor_notification::testing::InMemoryMessages::default()),
+                clock.clone(),
+            ),
+            hodor_authentication::api::AttemptGuard::new(
+                units(),
+                Arc::new(hodor_authentication::testing::InMemoryAttempts::default()),
+                digest.clone(),
+                clock.clone(),
+            ),
+            digest.clone(),
+            Arc::new(SequentialRandom::default()),
+            clock.clone(),
+            "https://auth.example",
+        ),
     };
     let router = public_router(
         Arc::new(Tenants {

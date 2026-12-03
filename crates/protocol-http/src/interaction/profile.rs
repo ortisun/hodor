@@ -14,7 +14,7 @@ use axum::http::StatusCode;
 use axum::http::header::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use hodor_identity::api::{User, UserKind};
+use hodor_identity::api::{IdentifierKind, User, UserKind};
 use hodor_kernel::TenantContext;
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +24,10 @@ use serde::{Deserialize, Serialize};
 pub(super) struct ProfileBody {
     #[serde(default)]
     display_name: Option<String>,
+    /// The person's primary address, shown only: sent back, it is ignored.
+    /// The address changes through `POST /interaction/email`.
+    #[serde(default)]
+    email: Option<String>,
     #[serde(default)]
     claims: ClaimsBody,
 }
@@ -33,6 +37,9 @@ impl From<&User> for ProfileBody {
         let state = user.snapshot();
         Self {
             display_name: state.profile.display_name.clone(),
+            email: user
+                .primary_identifier(IdentifierKind::Email)
+                .map(|identifier| identifier.value.display().to_owned()),
             claims: ClaimsBody::of(&state.claims, state.kind == UserKind::Human),
         }
     }

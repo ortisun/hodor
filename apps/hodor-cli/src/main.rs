@@ -51,8 +51,8 @@ use hodor_keys::api::{
 };
 use hodor_tenant::api::{
     AssuranceLevel, AssuranceLevels, AssuranceRequirement, Bound, BreachedUnreachable, Caller,
-    CreateTenant, Deprovisioning, DirectoryEntry, LimitedEndpoint, PurgePorts, RequestLimit,
-    RequestLimitPolicy, SecondFactorPolicy, TenantDirectory as _, TenantPurgeService,
+    CreateTenant, Deprovisioning, DirectoryEntry, LimitedEndpoint, PurgePorts, RegistrationPolicy,
+    RequestLimit, RequestLimitPolicy, SecondFactorPolicy, TenantDirectory as _, TenantPurgeService,
     TenantService,
 };
 use std::error::Error;
@@ -959,6 +959,22 @@ enum SecondFactorArg {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+enum RegistrationArg {
+    /// Anyone may register.
+    Open,
+    /// Only administrators and invitations create people.
+    Closed,
+}
+
+/// `open` or `closed`, as the command-line tool writes the policy.
+const fn open_closed(value: RegistrationPolicy) -> &'static str {
+    match value {
+        RegistrationPolicy::Open => "open",
+        RegistrationPolicy::Closed => "closed",
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 enum UnreachableArg {
     /// The password is accepted as if it were not in the list.
     Allow,
@@ -1130,6 +1146,46 @@ enum TenantCommand {
         /// Whether a second factor is required.
         #[arg(long, value_enum)]
         policy: SecondFactorArg,
+    },
+    /// Set the fewest and the most characters a password may have, and how
+    /// many earlier passwords cannot be chosen again. What is not given
+    /// stays as it was.
+    PasswordPolicy {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The fewest characters, from 8 to 128.
+        #[arg(long)]
+        min_length: Option<u16>,
+        /// The most characters, from the fewest to 1024.
+        #[arg(long)]
+        max_length: Option<u16>,
+        /// How many earlier passwords cannot be chosen again, from 0 to 24.
+        #[arg(long)]
+        history_depth: Option<u8>,
+    },
+    /// Set how long a session lasts without activity and how long it lasts
+    /// at most. What is not given stays as it was.
+    SessionPolicy {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Seconds without activity after which a session ends.
+        #[arg(long)]
+        idle_seconds: Option<u32>,
+        /// Seconds after which a session ends whatever its activity.
+        #[arg(long)]
+        absolute_seconds: Option<u32>,
+    },
+    /// Say whether anyone may register in the tenant; without `--policy`,
+    /// print what is in force.
+    Registration {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Open or closed.
+        #[arg(long, value_enum)]
+        policy: Option<RegistrationArg>,
     },
     /// Set how deep groups of the tenant may be nested: the longest chain of
     /// groups inside a group, counting itself, from 1 to 10.
@@ -1446,6 +1502,81 @@ async fn run_tenant(
             settings.authentication.second_factor = policy;
             service.change_settings(&tenant, settings, caller()).await?;
             Ok(format!("{} second-factor {said}", entry.slug))
+        }
+        TenantCommand::PasswordPolicy {
+            slug,
+            min_length,
+            max_length,
+            history_depth,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            let policy = &mut settings.password;
+            if let Some(length) = min_length {
+                policy.min_length = length;
+            }
+            if let Some(length) = max_length {
+                policy.max_length = length;
+            }
+            if let Some(depth) = history_depth {
+                policy.history_depth = depth;
+            }
+            let now = if min_length.is_some() || max_length.is_some() || history_depth.is_some() {
+                service.change_settings(&tenant, settings, caller()).await?
+            } else {
+                service.get(&tenant).await?
+            };
+            let policy = &now.snapshot().settings.password;
+            Ok(format!(
+                "{} password-policy min-length {} max-length {} history-depth {}",
+                entry.slug, policy.min_length, policy.max_length, policy.history_depth
+            ))
+        }
+        TenantCommand::SessionPolicy {
+            slug,
+            idle_seconds,
+            absolute_seconds,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            if let Some(seconds) = idle_seconds {
+                settings.session.idle_timeout_seconds = seconds;
+            }
+            if let Some(seconds) = absolute_seconds {
+                settings.session.absolute_timeout_seconds = seconds;
+            }
+            let now = if idle_seconds.is_some() || absolute_seconds.is_some() {
+                service.change_settings(&tenant, settings, caller()).await?
+            } else {
+                service.get(&tenant).await?
+            };
+            let policy = &now.snapshot().settings.session;
+            Ok(format!(
+                "{} session-policy idle-seconds {} absolute-seconds {}",
+                entry.slug, policy.idle_timeout_seconds, policy.absolute_timeout_seconds
+            ))
+        }
+        TenantCommand::Registration { slug, policy } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let now = match policy {
+                Some(policy) => {
+                    let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+                    settings.registration = match policy {
+                        RegistrationArg::Open => RegistrationPolicy::Open,
+                        RegistrationArg::Closed => RegistrationPolicy::Closed,
+                    };
+                    service.change_settings(&tenant, settings, caller()).await?
+                }
+                None => service.get(&tenant).await?,
+            };
+            Ok(format!(
+                "{} registration {}",
+                entry.slug,
+                open_closed(now.snapshot().settings.registration)
+            ))
         }
         TenantCommand::GroupDepth { slug, depth } => {
             let entry = existing(service, &slug).await?;
