@@ -147,6 +147,19 @@ pub trait ClientStore: Send + Sync {
     /// Returns an error if storage fails.
     async fn holds_security_profile(&self, uow: &mut dyn UnitOfWork) -> Result<bool, DomainError>;
 
+    /// The clients of the tenant that list `origin`, exactly as a browser
+    /// writes it, among their allowed origins, oldest first, enabled or
+    /// not.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn with_allowed_origin(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        origin: &str,
+    ) -> Result<Vec<Client>, DomainError>;
+
     /// How many clients an application holds, whoever made them.
     ///
     /// # Errors

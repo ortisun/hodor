@@ -444,6 +444,9 @@ struct ClientBody {
     /// The address the signed-out page loads in a frame, or `null`.
     frontchannel_logout_uri: Option<String>,
     frontchannel_logout_session_required: bool,
+    /// The origins a browser calls the token endpoint, revocation and
+    /// UserInfo from, each as a browser writes it.
+    allowed_origins: Vec<String>,
     /// `public` or `pairwise`.
     subject_type: &'static str,
     /// The sector identifier address of a pairwise client, or `null`.
@@ -557,6 +560,7 @@ impl From<&Client> for ClientBody {
             backchannel_logout_session_required: settings.backchannel_logout_session_required,
             frontchannel_logout_uri: settings.frontchannel_logout_uri.clone(),
             frontchannel_logout_session_required: settings.frontchannel_logout_session_required,
+            allowed_origins: settings.allowed_origins.clone(),
             subject_type: settings.subject_type.as_str(),
             sector_identifier_uri: settings.sector_identifier_uri.clone(),
             jwks_uri: settings.jwks_uri.clone(),
@@ -685,6 +689,7 @@ struct NewClientBody {
     backchannel_logout_session_required: Option<bool>,
     frontchannel_logout_uri: Option<String>,
     frontchannel_logout_session_required: Option<bool>,
+    allowed_origins: Option<Vec<String>>,
     subject_type: Option<String>,
     sector_identifier_uri: Option<String>,
     jwks_uri: Option<String>,
@@ -798,6 +803,8 @@ struct ClientChangesBody {
     #[serde(default, deserialize_with = "present")]
     frontchannel_logout_uri: Option<Option<String>>,
     frontchannel_logout_session_required: Option<bool>,
+    /// Replaces the list.
+    allowed_origins: Option<Vec<String>>,
     subject_type: Option<String>,
     /// Left out: unchanged; `null`: removed; an address: replaced.
     #[serde(default, deserialize_with = "present")]
@@ -1178,6 +1185,7 @@ async fn create_client(
             settings.frontchannel_logout_uri = new.frontchannel_logout_uri;
             settings.frontchannel_logout_session_required =
                 new.frontchannel_logout_session_required.unwrap_or(false);
+            settings.allowed_origins = new.allowed_origins.unwrap_or_default();
             if let Some(subject_type) = new.subject_type {
                 settings.subject_type = SubjectType::parse(&subject_type).map_err(failed)?;
             }
@@ -1481,6 +1489,7 @@ async fn change_client(
                 frontchannel_logout_session_required: changes
                     .frontchannel_logout_session_required
                     .unwrap_or(now.frontchannel_logout_session_required),
+                allowed_origins: changes.allowed_origins.unwrap_or(now.allowed_origins),
                 subject_type: match changes.subject_type {
                     Some(given) => SubjectType::parse(&given).map_err(failed)?,
                     None => now.subject_type,

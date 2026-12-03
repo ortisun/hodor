@@ -63,6 +63,7 @@ curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/applications -H "Autho
 4. Choose the **Type**: **Confidential** or **Public**. It never changes afterwards.
 5. Choose **How it proves who it is**, and **What it may ask for**, such as **Authorization code: a person signs in**.
 6. Type the **Redirect addresses**, one a line, and the **Scopes it may ask for**, separated by spaces, such as `openid email`.
+   For an application that runs in a browser and calls the token endpoint or UserInfo itself, type its **Allowed origins**, one a line, such as `https://billing.example.com`.
 7. For a client that needs more protection, such as one of a bank, choose whether its **Tokens are bound to a key with DPoP**, whether it **Requires pushed requests**, and its **Security profile**. A client of a profile must keep every [rule of the profile](../../architecture/contexts/oauth.md#security-profiles); one that does not is refused, and the console says which rule. A client is not held to a profile while the tenant's client registration is on and open to anyone: limit registration to initial access tokens or software statements first.
 8. Choose **Save client**.
 9. For a client with a secret, copy the secret from **Keep this secret now**. It is shown this once.
@@ -93,7 +94,9 @@ hodor-cli client add --tenant acme --application 01a23b99-b1f7-7211-ba5c-f78b3e9
 client 01a23b99-bbbb-70c0-892b-08e91c525cd4
 ```
 
-`--grant`, `--redirect-uri` and `--scope` are given once per value. `--method` chooses another [authentication method](concepts.md#client-authentication-methods), `--secret-days` the lifetime of the first secret, 365 days unless given. Every other option is in [the command-line tool of the OAuth context](../../architecture/contexts/oauth.md#the-command-line-tool), and `hodor-cli client add --help` describes them.
+If the application's page calls the token endpoint and UserInfo itself, from its own origin, add that origin with `--allowed-origin https://billing.example.com`, as the next section says.
+
+`--grant`, `--redirect-uri`, `--allowed-origin` and `--scope` are given once per value. `--method` chooses another [authentication method](concepts.md#client-authentication-methods), `--secret-days` the lifetime of the first secret, 365 days unless given. Every other option is in [the command-line tool of the OAuth context](../../architecture/contexts/oauth.md#the-command-line-tool), and `hodor-cli client add --help` describes them.
 
 #### With the administration interface
 
@@ -109,6 +112,26 @@ The answer, `201`, is the whole client; `client_secret` is in this answer alone.
 
 > [!IMPORTANT]
 > The secret is shown once, in the answer that makes the client. Hodor keeps only its hash. If it is lost, [give the client a new one](rotate-a-client-secret.md).
+
+## Let a browser call Hodor from the application's origin
+
+A single-page application redeems its code, refreshes its tokens and reads UserInfo from the person's browser, on its own origin. The browser lets its script read Hodor's answers only when the client lists that origin among its **allowed origins** ([calls from a browser on another origin](../../architecture/contexts/oauth.md#calls-from-a-browser-on-another-origin)).
+
+- An origin is a scheme, a host and a port, and nothing else: `https://billing.example.com`, or `https://billing.example.com:8443`. No path, not even `/`, and no `*`.
+- Plain HTTP is allowed only to `127.0.0.1` or `[::1]`, for development on your own machine. Open the application at `http://127.0.0.1:5173`, not `http://localhost:5173`: the browser sends the origin the address bar shows.
+- At most 10 per client.
+
+With the administration interface, give them when the client is made, or change them later; the list given replaces the one the client had:
+
+```bash
+curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/clients/01a23b99-bbbb-70c0-892b-08e91c525cd4 -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"allowed_origins": ["https://billing.example.com"]}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["allowed_origins"])'
+```
+
+```text
+['https://billing.example.com']
+```
+
+From then on, the token endpoint, the revocation endpoint and UserInfo answer a request from that origin with `Access-Control-Allow-Origin: https://billing.example.com`, and a preflight with the methods and headers the page may send, `Authorization`, `Content-Type` and `DPoP` among them. A request from any other origin gets no such header, and the browser keeps the answer from the page. Discovery and the key set are readable from any origin already.
 
 ## What changes
 

@@ -608,6 +608,17 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `FrontChannelLogoutId`, and `FRAMES_LIFETIME` (120 seconds),
   `FRAMES_WAIT` (5 seconds), `MAX_FRONTCHANNEL_LOGOUT_URI_LENGTH` (that of
   a redirect address). Its cases are in `frontchannel/tests.rs`.
+- `origin.rs`: a client's allowed origins (Decision 0106).
+  `read_allowed_origin(value)` (`https://` and a host with a port or
+  without one, or `http://` to `127.0.0.1` or `[::1]`, nothing after the
+  authority, no `*`, no name and password; written as a browser writes it,
+  scheme and host in lower case and the scheme's own port left out;
+  `oauth.client_allowed_origin_invalid`, whose detail names the rule and
+  never repeats the origin); `read_allowed_origins(values)`
+  (crate-visible, repeats removed, at most `MAX_ALLOWED_ORIGINS`, 10),
+  which `ClientSettings::checked` runs on `allowed_origins`;
+  `MAX_ALLOWED_ORIGIN_LENGTH` (that of a redirect address). Its cases are
+  in `origin/tests.rs`.
 - `session_management.rs`: session management through the browser
   (Decision 0088). `BrowserState` (`generate`, 32 random bytes in
   base64url; `read`, `None` for anything but 43 characters that decode to

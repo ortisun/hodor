@@ -306,6 +306,8 @@ export interface ApplicationClient {
   frontchannelLogoutUri: string | null;
   /** Whether it needs `iss` and `sid` in the address of its frame. */
   frontchannelLogoutSessionRequired: boolean;
+  /** The origins a program running in a browser calls the token endpoint, revocation and UserInfo from. */
+  allowedOrigins: string[];
   allowedScopes: string[];
   requirePkce: boolean;
   tokenPolicy: TokenPolicy;
@@ -344,6 +346,8 @@ export interface ClientSettings {
   /** The front-channel logout address; `null` for none, which removes one a client had. */
   frontchannelLogoutUri: string | null;
   frontchannelLogoutSessionRequired: boolean;
+  /** The origins a browser calls Hodor from; the list replaces the client's. */
+  allowedOrigins: string[];
   allowedScopes: string[];
   /**
    * The service account a client of a workload's identity acts as; `null`
@@ -786,6 +790,7 @@ function applicationClient(body: Fields): ApplicationClient {
     postLogoutRedirectUris: strings(body["post_logout_redirect_uris"]),
     frontchannelLogoutUri: text(body["frontchannel_logout_uri"]),
     frontchannelLogoutSessionRequired: body["frontchannel_logout_session_required"] === true,
+    allowedOrigins: strings(body["allowed_origins"]),
     allowedScopes: strings(body["allowed_scopes"]),
     requirePkce: body["require_pkce"] === true,
     tokenPolicy: {
@@ -926,6 +931,7 @@ function clientBody(settings: ClientSettings): Fields {
     frontchannel_logout_uri: settings.frontchannelLogoutUri === null ? null : settings.frontchannelLogoutUri.trim(),
     frontchannel_logout_session_required:
       settings.frontchannelLogoutUri !== null && settings.frontchannelLogoutSessionRequired,
+    allowed_origins: settings.allowedOrigins,
     allowed_scopes: settings.allowedScopes,
     ...(settings.principal === null ? {} : { principal: settings.principal.trim() }),
     ...(settings.spiffeId === null ? {} : { spiffe_id: settings.spiffeId.trim() }),

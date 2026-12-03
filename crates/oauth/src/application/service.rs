@@ -994,6 +994,40 @@ impl ApplicationService {
         Ok((application, resource_server))
     }
 
+    /// Whether an enabled client of an enabled application of the tenant
+    /// lists `origin`, exactly as a browser sends it, among its allowed
+    /// origins: what the token endpoint, the revocation endpoint and
+    /// UserInfo answer a browser on another origin by (Decision 0106).
+    /// Nothing is authenticated and no secret is read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn is_allowed_origin(
+        &self,
+        tenant: &TenantContext,
+        origin: &str,
+    ) -> Result<bool, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        for client in self
+            .clients
+            .with_allowed_origin(uow.as_mut(), origin)
+            .await?
+        {
+            if !client.is_enabled() {
+                continue;
+            }
+            let application = self
+                .applications
+                .get(uow.as_mut(), client.application_id())
+                .await?;
+            if application.is_some_and(|application| application.is_enabled()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The clients of the tenant marked for access tokens through the
     /// browser, enabled or not, the one marked longest first: what the
     /// security posture finds of them.

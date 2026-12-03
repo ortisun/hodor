@@ -211,6 +211,17 @@ export function ClientScreen({ id, client, me, text, go, path, say }: ScreenProp
                 </VStack>
               </MetadataListItem>
             ) : null}
+            {found.allowedOrigins.length > 0 ? (
+              <MetadataListItem label={text.allowedOriginsLabel}>
+                <VStack gap={1}>
+                  {found.allowedOrigins.map((origin) => (
+                    <span key={origin} className="console-mono console-wrap">
+                      {origin}
+                    </span>
+                  ))}
+                </VStack>
+              </MetadataListItem>
+            ) : null}
             <MetadataListItem label={text.allowedScopesLabel}>
               <span className="console-mono">{found.allowedScopes.join(" ")}</span>
             </MetadataListItem>

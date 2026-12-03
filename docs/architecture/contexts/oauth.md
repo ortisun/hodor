@@ -40,6 +40,7 @@ A client is what talks to Hodor's endpoints. Its identifier is the `client_id` o
 | Back-channel logout session required | Whether the client needs `sid` in its logout tokens, its `backchannel_logout_session_required`. `false` unless chosen. Hodor puts `sid` in every logout token, so this only records what the client relies on |
 | Front-channel logout address | Optional: the address Hodor's [signed-out page](#the-signed-out-page) loads in an invisible frame when a session the client signed a person in with ends in the person's browser, its `frontchannel_logout_uri` of OpenID Connect Front-Channel Logout. See [the front-channel logout address](#the-front-channel-logout-address) |
 | Front-channel logout session required | Whether the client needs `iss` and `sid` in the address of its frame, its `frontchannel_logout_session_required`. `false` unless chosen. Hodor puts both in the address of every frame, so this only records what the client relies on |
+| Allowed origins | The origins a program running in a browser calls the token endpoint, the revocation endpoint and UserInfo from, its `allowed_origins`: each a scheme, a host and a port. At most 10, none unless chosen. See [allowed origins](#allowed-origins) |
 | Scopes | The scopes it may ask for. At most 50 |
 | PKCE | Whether it must send a code challenge. Always for a public client; on by default for a confidential one |
 | ID token algorithm | How its [ID tokens](#the-id-token) are signed, its `id_token_signed_response_alg` of OpenID Connect Registration: `ES256` unless changed, or `RS256`, `PS256` or `EdDSA`. See [which algorithm](#the-id-token) |
@@ -193,6 +194,19 @@ Issue-139. The front-channel logout address is never called by Hodor: the person
 - **Checked at every change of the client**, against the redirect addresses the change leaves it with: a change that takes away the last redirect address of the address's site is refused like an address of another site.
 - Refused with `oauth.client_frontchannel_logout_uri_invalid`, whose detail says which rule the address broke. The message never repeats the address.
 - **Nothing resolves or calls it** on Hodor's side, so `DestinationCheck` plays no part and the development exception of outbound HTTP does not apply.
+
+### Allowed origins
+
+Issue-160 ([Decision 0106](../../decisions/0106-the-origins-of-a-client.md)). An application that runs in a browser, a single-page application, is served from an origin of its own, and the browser lets its script read Hodor's answers only when they name that origin. A client lists the origins it calls from; [calls from a browser on another origin](#calls-from-a-browser-on-another-origin) says what Hodor answers them.
+
+- **An origin is a scheme, a host and a port, and nothing else**: `https://` and a host, with a port or without one. No path, not even `/`, no query, no fragment, no name and password, and no `*`: a pattern would let in every host made under a domain.
+- **Plain HTTP only to a loopback address written as an address**, `127.0.0.1` or `[::1]`, as for a [redirect address](#redirect-addresses). The name `localhost` is not accepted.
+- **A host is a name** of letters, digits, hyphens and dots, **or an address in brackets**. A name outside ASCII is written in its ASCII form, as a browser sends it.
+- **Kept as a browser writes it**: the scheme and the host in lower case, the port left out when it is the scheme's own, 443 or 80. `HTTPS://App.Example.com:443` is kept as `https://app.example.com`. A repeat, once written that way, is removed.
+- **At most 10**, at most 2000 characters each, for any client: Hodor cannot see where a client runs.
+- Refused with `oauth.client_allowed_origin_invalid`, whose detail says which rule the origin broke, when the client is saved.
+
+Nothing calls an origin, so nothing resolves it, and the guarded outbound client plays no part.
 
 ### Request object addresses
 
@@ -550,6 +564,7 @@ Three of Hodor's own interfaces are resource servers a tenant registers like any
 | Add and remove a client's key | For a confidential client without a key set address: keys of any use for `private_key_jwt` and `self_signed_tls_client_auth`, keys of `use` `enc` alone for any other method ([keys](#keys)) |
 | Add, read, list and remove an [authority for client certificates](#authorities-for-client-certificates) | The tenant's authorities; at most 20 |
 | Enable and disable a client | |
+| Is an allowed origin | Whether an enabled client of an enabled application of the tenant lists an origin among its [allowed origins](#allowed-origins): what [calls from a browser on another origin](#calls-from-a-browser-on-another-origin) are answered by |
 | Create and change a resource server | Name and scopes; the audience is fixed |
 | Read and list | An application, the tenant's applications, a client, an application's clients, a resource server by identifier or by audience, the tenant's resource servers, an authority for client certificates, the tenant's authorities |
 
@@ -566,7 +581,7 @@ For an operator who can reach the database, as for tenants and identity provider
 | `hodor-cli application add --tenant acme --name Billing [--first-party]` | Registers an application, enabled; third party unless `--first-party` is given. Prints its identifier |
 | `hodor-cli application list --tenant acme` | One line per application: identifier, status, first or third party, name |
 | `hodor-cli application disable --tenant acme --id …`, `enable` | |
-| `hodor-cli client add --tenant acme --application … --name … --type confidential --grant authorization_code --redirect-uri https://… --scope openid` | Creates a client. `--grant`, `--redirect-uri`, `--post-logout-redirect-uri`, `--scope` and `--response-type` are given once per value, a [response type](#response-types-of-a-client) of two words in quotes, `code` alone unless given; `--method` chooses the authentication method, `--secret-days` the lifetime of the first secret, `--without-pkce` lets a confidential client redeem a code without PKCE, `--id-token-algorithm` signs its ID tokens with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--userinfo-signed-response-alg` signs its [UserInfo answers](#signed-userinfo-answers) with one of the four, `--authorization-signed-response-alg` signs its [signed answers](#signed-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--introspection-signed-response-alg` signs its [introspection answers](#signed-introspection-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--request-object-signing-alg` chooses its [request object algorithm](#request-objects), `ES256`, `RS256`, `PS256` or `none`, `--require-pushed-authorization-requests` has every request of it [pushed](#pushed-authorization-requests) first, `--request-uri`, once per value, gives it a [request object address](#request-object-addresses), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-uri` gives it a [back-channel logout address](#the-back-channel-logout-address), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-session-required` records that it needs `sid`, `--frontchannel-logout-uri` gives it a [front-channel logout address](#the-front-channel-logout-address), `--frontchannel-logout-session-required` records that it needs `iss` and `sid` in it, `--subject-type pairwise` makes it [pairwise](#pairwise-subject-identifiers), `--sector-identifier-uri` gives it a [sector identifier address](#the-sector-identifier-address), fetched through a guarded client with the same development exception, `--jwks-uri` gives a confidential client its [key set address](#keys-at-the-clients-address), checked with the same development exception, `--id-token-encrypted-response-alg` and `--id-token-encrypted-response-enc`, `--userinfo-encrypted-response-alg` and `--userinfo-encrypted-response-enc` have its ID tokens and UserInfo answers [encrypted](#encrypted-answers) to a key at that address, and `--request-object-encryption-alg` and `--request-object-encryption-enc` name how it [encrypts its request objects](#encrypted-request-objects), `--principal` binds it to a service account or an agent, `--exchange-rule '<subject audience>=><audience>'`, once per rule, gives an agent's client its exchange rules, `--spiffe-id` and `--linkerd-identity` bind a service account's client using `spiffe_jwt`, `spiffe_x509`, `tls_client_auth` or `linkerd_identity` to [its workload's identity](#an-identity-forwarded-by-a-proxy), `--tls-client-auth-subject-dn`, `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and `--tls-client-auth-san-email`, one of them, give a client using `tls_client_auth` its [subject value](#the-certificate-of-a-client-of-mutual-tls), and `--bound-tokens` asks for [certificate-bound access tokens](#certificate-bound-access-tokens), and `--dpop-bound-tokens` has every token request of it come with a [DPoP](#dpop) proof, and `--security-profile fapi2_security` holds it to the [FAPI 2.0 Security Profile](#security-profiles), `--security-profile fapi2_message_signing` to [FAPI 2.0 Message Signing](#fapi-20-message-signing), `--security-profile fapi1_advanced` to [FAPI 1.0 Advanced](#fapi-10-advanced), and `--browser-access-tokens` [marks it for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), with `--browser-access-token-scope`, once per scope and only beside it, for the scopes of the mark; the mark is recorded as set by Hodor. `--grant urn:openid:params:grant-type:ciba` gives it [backchannel authentication](#which-clients), in poll mode unless `--backchannel-delivery-mode ping` or `push` chooses another, with `--backchannel-notification-endpoint` its [notification endpoint](#the-notification-endpoint), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, and `--backchannel-signing-alg` its backchannel authentication request signing algorithm, `ES256`, `RS256` or `PS256`. Prints the `client_id` and, for a client with a secret method, the secret, once |
+| `hodor-cli client add --tenant acme --application … --name … --type confidential --grant authorization_code --redirect-uri https://… --scope openid` | Creates a client. `--grant`, `--redirect-uri`, `--post-logout-redirect-uri`, `--scope` and `--response-type` are given once per value, a [response type](#response-types-of-a-client) of two words in quotes, `code` alone unless given; `--method` chooses the authentication method, `--secret-days` the lifetime of the first secret, `--without-pkce` lets a confidential client redeem a code without PKCE, `--id-token-algorithm` signs its ID tokens with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--userinfo-signed-response-alg` signs its [UserInfo answers](#signed-userinfo-answers) with one of the four, `--authorization-signed-response-alg` signs its [signed answers](#signed-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--introspection-signed-response-alg` signs its [introspection answers](#signed-introspection-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--request-object-signing-alg` chooses its [request object algorithm](#request-objects), `ES256`, `RS256`, `PS256` or `none`, `--require-pushed-authorization-requests` has every request of it [pushed](#pushed-authorization-requests) first, `--request-uri`, once per value, gives it a [request object address](#request-object-addresses), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-uri` gives it a [back-channel logout address](#the-back-channel-logout-address), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-session-required` records that it needs `sid`, `--frontchannel-logout-uri` gives it a [front-channel logout address](#the-front-channel-logout-address), `--frontchannel-logout-session-required` records that it needs `iss` and `sid` in it, `--allowed-origin`, given once per origin, gives it its [allowed origins](#allowed-origins), `--subject-type pairwise` makes it [pairwise](#pairwise-subject-identifiers), `--sector-identifier-uri` gives it a [sector identifier address](#the-sector-identifier-address), fetched through a guarded client with the same development exception, `--jwks-uri` gives a confidential client its [key set address](#keys-at-the-clients-address), checked with the same development exception, `--id-token-encrypted-response-alg` and `--id-token-encrypted-response-enc`, `--userinfo-encrypted-response-alg` and `--userinfo-encrypted-response-enc` have its ID tokens and UserInfo answers [encrypted](#encrypted-answers) to a key at that address, and `--request-object-encryption-alg` and `--request-object-encryption-enc` name how it [encrypts its request objects](#encrypted-request-objects), `--principal` binds it to a service account or an agent, `--exchange-rule '<subject audience>=><audience>'`, once per rule, gives an agent's client its exchange rules, `--spiffe-id` and `--linkerd-identity` bind a service account's client using `spiffe_jwt`, `spiffe_x509`, `tls_client_auth` or `linkerd_identity` to [its workload's identity](#an-identity-forwarded-by-a-proxy), `--tls-client-auth-subject-dn`, `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and `--tls-client-auth-san-email`, one of them, give a client using `tls_client_auth` its [subject value](#the-certificate-of-a-client-of-mutual-tls), and `--bound-tokens` asks for [certificate-bound access tokens](#certificate-bound-access-tokens), and `--dpop-bound-tokens` has every token request of it come with a [DPoP](#dpop) proof, and `--security-profile fapi2_security` holds it to the [FAPI 2.0 Security Profile](#security-profiles), `--security-profile fapi2_message_signing` to [FAPI 2.0 Message Signing](#fapi-20-message-signing), `--security-profile fapi1_advanced` to [FAPI 1.0 Advanced](#fapi-10-advanced), and `--browser-access-tokens` [marks it for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), with `--browser-access-token-scope`, once per scope and only beside it, for the scopes of the mark; the mark is recorded as set by Hodor. `--grant urn:openid:params:grant-type:ciba` gives it [backchannel authentication](#which-clients), in poll mode unless `--backchannel-delivery-mode ping` or `push` chooses another, with `--backchannel-notification-endpoint` its [notification endpoint](#the-notification-endpoint), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, and `--backchannel-signing-alg` its backchannel authentication request signing algorithm, `ES256`, `RS256` or `PS256`. Prints the `client_id` and, for a client with a secret method, the secret, once |
 | `hodor-cli client list --tenant acme --application …` | One line per client: `client_id`, status, type, authentication method, name |
 | `hodor-cli client rotate-secret --tenant acme --id … [--lifetime-days 365] [--keep-previous-days 7]` | Gives a client a new secret and prints it, once |
 | `hodor-cli client disable --tenant acme --id …`, `enable` | |
@@ -598,7 +613,7 @@ Changing a client's settings, ending one secret and managing keys are done throu
 | Port | Purpose |
 |---|---|
 | `ApplicationStore` | Store, change and load applications |
-| `ClientStore` | Store, change and load clients with their secrets and keys; find the clients bound to a workload's identity, and the clients marked for access tokens through the browser |
+| `ClientStore` | Store, change and load clients with their secrets and keys; find the clients bound to a workload's identity, the clients marked for access tokens through the browser, and the clients that list an allowed origin |
 | `ClientRegistrationStore` | Loads the tenant's registration settings, to refuse a client held to a profile while they allow `open`; given with `with_registration_settings`. Without it, nothing is refused for them |
 | `ResourceServerStore` | Store, change and load resource servers; find one by audience |
 | `ClientCertificateAuthorityStore` | Store, list, load and remove the tenant's authorities for client certificates |
@@ -659,6 +674,7 @@ Every table is a tenant table under row-level security, in the schema `oauth`. R
 | `backchannel_logout_session_required` | `boolean` | `false` for a client made before it existed; a check constraint allows `true` only with an address |
 | `frontchannel_logout_uri` | `text` | The [front-channel logout address](#the-front-channel-logout-address), or null (migration 0124). At most 2000 characters, `https://` or `http://`, compared byte for byte (`COLLATE "C"`); a check constraint (`client_frontchannel_logout_needs_code`) allows it only with the `authorization_code` grant. That it shares its site with a redirect address is checked by the domain, as the rules of redirect addresses are |
 | `frontchannel_logout_session_required` | `boolean` | `false` for a client made before it existed; a check constraint allows `true` only with an address |
+| `allowed_origins` | `text[]` | The [allowed origins](#allowed-origins), as a browser writes them, compared byte for byte (`COLLATE "C"`); empty for a client made before it existed (migration 0149). A check constraint (`client_allowed_origins_bound`) allows at most 10. The index `client_allowed_origins_idx`, a GIN index of the column, finds the clients of an origin |
 | `subject_type` | `text` | `public` or `pairwise`, by a check constraint; `public` for a client made before it existed. A check constraint allows `pairwise` only with the `authorization_code` grant |
 | `default_max_age` | `integer` | The default max age in seconds, or null. A check constraint keeps it from 0 to 31 536 000 |
 | `default_acr_values` | `text[]` | The default assurance levels, in order; empty for a client made before it existed |
@@ -1792,6 +1808,64 @@ Revoking a refresh token records `oauth.refresh_token_family_revoked` and `oauth
 
 `oauth.access_token` holds `tenant_id`, `token_id` (the `jti`), `client_id`, `grant_id`, `family_id`, `principal_id`, `parent_token_id` (the token it was exchanged from, referenced with the tenant, so that a record goes with its parent), `expires_at`, `revoked_at` and `revocation_reason`, with the tenant and the `jti` as primary key, and an index on the tenant and the principal for revoking a workload's tokens. It is a tenant table under row-level security. It references its client, its grant and its family with the tenant, so a record goes when they go, and the token with it.
 
+## Calls from a browser on another origin
+
+Issue-160 ([Decision 0106](../../decisions/0106-the-origins-of-a-client.md)). A program running in a browser on an origin of its own calls the token endpoint, the revocation endpoint and UserInfo directly, and reads their answers, when the answers carry the cross-origin headers of the [Fetch standard](https://fetch.spec.whatwg.org/#http-cors-protocol). Hodor sends them to the origins its clients registered, and to no other.
+
+### Which origins
+
+An origin is answered at an endpoint of a tenant when **an enabled client of an enabled application of that tenant** lists it among its [allowed origins](#allowed-origins). The `Origin` the browser sent is compared byte for byte with the stored origins, which are kept as a browser writes them; `null`, which a browser sends from a sandboxed frame or a file, never matches. A disabled client's origins stop counting at once, and a tenant never answers an origin that only another tenant's client registered.
+
+The check is the tenant's, not the client's. A preflight, below, names no client, and once it is let through, the request that follows carries no credential of the browser: no cookie and no certificate for mutual TLS, since Hodor never sends `Access-Control-Allow-Credentials`. A page can therefore read only what its own request earned with the code and verifier, the refresh token or the access token it already holds, whichever client they belong to.
+
+### The endpoints
+
+| Endpoint | Methods | Answered to a registered origin |
+|---|---|---|
+| Token, `/t/{slug}/oauth2/token` | `POST` | Yes |
+| Revocation, `/t/{slug}/oauth2/revoke` | `POST` | Yes |
+| UserInfo, `/t/{slug}/oauth2/userinfo` | `GET`, `POST` | Yes |
+| Discovery, `/t/{slug}/.well-known/openid-configuration` and `/t/{slug}/.well-known/oauth-authorization-server` | `GET` | To any origin, `Access-Control-Allow-Origin: *`: the document is the same for everyone |
+| The key set, `/t/{slug}/oauth2/jwks` | `GET` | To any origin, `Access-Control-Allow-Origin: *`: public keys, which a page may use to check an ID token itself |
+| Introspection, pushed requests, backchannel authentication, registration | — | Never: they are called by servers |
+
+The same holds at the [endpoints for mutual TLS](#the-endpoints-for-mutual-tls).
+
+### The preflight
+
+A browser asks before a request it would not send on its own: one that sends `Authorization`, as every call to UserInfo with a bearer token does, or `DPoP`. The preflight is an `OPTIONS` request with `Origin` and `Access-Control-Request-Method`. Hodor answers it `204` before the endpoint's handler, having read only whether the origin is registered: no client is looked up by its identifier, nothing is authenticated and no secret is hashed.
+
+| Header | To a registered origin | To any other |
+|---|---|---|
+| `Access-Control-Allow-Origin` | The origin, as sent | Absent |
+| `Access-Control-Allow-Methods` | `POST`, or `GET, POST` at UserInfo | Absent |
+| `Access-Control-Allow-Headers` | `Authorization, Content-Type, DPoP` | Absent |
+| `Access-Control-Max-Age` | `600`: the browser asks again after ten minutes at most | Absent |
+| `Vary` | `Origin` | `Origin` |
+
+An `OPTIONS` request without `Access-Control-Request-Method` is not a preflight, and is answered as the endpoint answers any method it does not take.
+
+### The answer
+
+An answer to a request that sent a registered `Origin`, whatever its status, tokens or a refusal, carries:
+
+| Header | Value |
+|---|---|
+| `Access-Control-Allow-Origin` | The origin, as sent |
+| `Access-Control-Expose-Headers` | `WWW-Authenticate, DPoP-Nonce`, so that the page reads UserInfo's challenge and the nonce a DPoP proof must carry |
+| `Vary` | `Origin` |
+
+An answer to another origin carries `Vary: Origin` and none of the others: the browser keeps it from the page. A request without `Origin`, as a server sends, is answered exactly as before. `Access-Control-Allow-Credentials` is never sent.
+
+### Ports
+
+| Port | Purpose |
+|---|---|
+| `ClientStore` | Finds the tenant's clients that list an origin, enabled or not |
+| `ApplicationStore` | Whether their applications are enabled |
+
+The HTTP layer runs the check for the three endpoints, before their handlers, through the use case "Is an allowed origin" of the application service.
+
 ## OpenID Provider
 
 Issue-59 makes Hodor an OpenID Provider ([OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html)): a client that asks for the scope `openid` learns who signed in from an ID token, reads the person's claims at UserInfo, and finds everything it needs in the tenant's discovery document. Logout initiated by the relying party is [its own section](#logout-initiated-by-the-relying-party). The sequence is [sequence 3](../../protocols/sequences.md#3-openid-provider).
@@ -1902,7 +1976,7 @@ The answer is JSON with `sub`, the token's own, which is the `sub` of the ID tok
 
 The claims the grant of the token was asked for UserInfo through [the `claims` parameter](#the-claims-parameter), when a consented scope covers them, are added to these, under the same names and with the same values, whatever the scopes of the token. The [claim mappers](#claim-mappers) of the token's client that name UserInfo add their claims after these.
 
-The answer carries `Cache-Control: no-store`. A browser on another origin cannot call UserInfo yet: clients have no registered origins, so no cross-origin headers are sent.
+The answer carries `Cache-Control: no-store`. A browser on an origin a client of the tenant registered may call UserInfo and read its answer, as [calls from a browser on another origin](#calls-from-a-browser-on-another-origin) says.
 
 ### Signed UserInfo answers
 
@@ -2983,6 +3057,7 @@ Every member Hodor supports becomes a setting of the client, checked by the rule
 | `default_max_age`, `default_acr_values`, `require_auth_time` | Its [defaults for a sign-in](#defaults-for-a-sign-in) | None, none, `false` |
 | `backchannel_logout_uri`, `backchannel_logout_session_required` | Its [back-channel logout address](#the-back-channel-logout-address), checked through the guarded outbound client, and whether it needs `sid` | None, `false` |
 | `frontchannel_logout_uri`, `frontchannel_logout_session_required` | Its [front-channel logout address](#the-front-channel-logout-address), checked by the rules of every client, on the site of one of its redirect addresses, and bounded by the policy's hosts as every address of a registration is; and whether it needs `iss` and `sid` | None, `false` |
+| `allowed_origins` | Its [allowed origins](#allowed-origins), a JSON array of strings, each bounded by the policy's hosts as every address of a registration is. Not a member of RFC 7591 or OpenID Connect Registration; a client that does not send it has none | None |
 | `tls_client_certificate_bound_access_tokens` | Whether its access tokens are [bound to its certificate](#certificate-bound-access-tokens) | `false` |
 | `initiate_login_uri` | Its [login initiation address](#the-login-initiation-address), an HTTPS address that Hodor never calls | None |
 | `dpop_bound_access_tokens` | Whether every token request of the client must come with a [DPoP](#dpop) proof | `false` |
@@ -3655,9 +3730,7 @@ A partial index on `next_attempt_at` of the pending notifications serves the wor
 | The default max age, default assurance levels and requiring the time of the sign-in from the command-line tool and the console: the administration interface sets them | With the console pages of clients |
 | Filling in the registration page's address from `login_hint` when an application sends `prompt=create` | When an application asks for it |
 | The metadata at the address RFC 8414 prefers for an issuer with a path, `/.well-known/oauth-authorization-server/t/{slug}`: it is outside the tenant's addresses, so only the address after the issuer is served | When a client needs it |
-| Calling UserInfo from a browser on another origin | With origins in the client settings |
 | More than one `resource` in a refresh or client credentials request: a parameter may be given once | With resource indicators given more than once at the token endpoint |
-| Calling the token endpoint from a browser on another origin: clients have no registered origins yet, so no cross-origin headers are sent | With origins in the client settings |
 | Client assertions, request objects and JWT-SVIDs signed with `ES384` or `EdDSA`, which client keys on P-384 and Ed25519 would need. The kernel's signature checking covers `EdDSA` since Issue-130, for the tenant's own signatures; no header of another's is read as `EdDSA` yet | When a client needs it; `ES384` when the kernel's signature checking covers it |
 | Choosing a client's ID token and UserInfo algorithms from the console | With the console pages of clients |
 | A claim in more than one language, asked with a language tag such as `name#fr` or chosen by `claims_locales`: a person's claims have one language each | When a tenant needs claims in several languages |

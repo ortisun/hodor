@@ -10926,3 +10926,136 @@ async fn a_sign_out_at_one_tenant_forgets_that_tenants_browser_state_alone() {
         session_state
     );
 }
+
+/// A public client of a tenant that lists `origins`, through the tenant's
+/// own administration interface.
+async fn client_with_origins(world: &World, tenant: &Tenant, origins: &[&str]) -> String {
+    let (status, application) = world
+        .admin(
+            tenant,
+            &tenant.administrator_token,
+            Method::POST,
+            "/applications",
+            Some(serde_json::json!({ "name": "Billing", "first_party": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{application}");
+    let application = application["id"].as_str().expect("id");
+    let (status, client) = world
+        .admin(
+            tenant,
+            &tenant.administrator_token,
+            Method::POST,
+            &format!("/applications/{application}/clients"),
+            Some(serde_json::json!({
+                "name": "Billing in the browser",
+                "type": "public",
+                "grant_types": ["authorization_code"],
+                "redirect_uris": [REDIRECT],
+                "allowed_scopes": ["openid"],
+                "allowed_origins": origins,
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{client}");
+    client["id"].as_str().expect("id").to_owned()
+}
+
+/// The `Access-Control-Allow-Origin` a tenant's endpoint answers `origin`
+/// with, to a preflight and to a request naming `client`.
+async fn allowed_origin(
+    world: &World,
+    tenant: &Tenant,
+    path: &str,
+    client: &str,
+    origin: &str,
+) -> (Option<String>, Option<String>) {
+    let address = format!("{}/t/{}/oauth2{path}", world.server.base, tenant.slug);
+    let read = |response: reqwest::Response| {
+        response
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    let preflight = Client::new()
+        .request(Method::OPTIONS, &address)
+        .header("Origin", origin)
+        .header("Access-Control-Request-Method", "POST")
+        .send()
+        .await
+        .expect("preflight");
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("grant_type", "authorization_code"),
+            ("client_id", client),
+            ("code", "not-a-code"),
+            ("redirect_uri", REDIRECT),
+            ("code_verifier", VERIFIER),
+            ("token", "not-a-token"),
+        ])
+        .finish();
+    let answer = Client::new()
+        .post(&address)
+        .header("Origin", origin)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(body)
+        .send()
+        .await
+        .expect("answer");
+    (read(preflight), read(answer))
+}
+
+#[tokio::test]
+async fn one_tenants_allowed_origins_are_never_answered_by_another() {
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    const ACME_APP: &str = "https://app.acme.example";
+    const GLOBEX_APP: &str = "https://app.globex.example";
+    let acme_client = client_with_origins(&world, acme, &[ACME_APP]).await;
+    let globex_client = client_with_origins(&world, globex, &[GLOBEX_APP]).await;
+
+    for path in ["/token", "/revoke", "/userinfo"] {
+        // Each tenant answers its own clients' origins.
+        assert_eq!(
+            allowed_origin(&world, acme, path, &acme_client, ACME_APP).await,
+            (Some(ACME_APP.to_owned()), Some(ACME_APP.to_owned())),
+            "{path}"
+        );
+        assert_eq!(
+            allowed_origin(&world, globex, path, &globex_client, GLOBEX_APP).await,
+            (Some(GLOBEX_APP.to_owned()), Some(GLOBEX_APP.to_owned())),
+            "{path}"
+        );
+        // And never the other's, not even for a request that names the
+        // other tenant's client.
+        for client in [&acme_client, &globex_client] {
+            assert_eq!(
+                allowed_origin(&world, globex, path, client, ACME_APP).await,
+                (None, None),
+                "{path}: Acme's origin at Globex"
+            );
+            assert_eq!(
+                allowed_origin(&world, acme, path, client, GLOBEX_APP).await,
+                (None, None),
+                "{path}: Globex's origin at Acme"
+            );
+        }
+    }
+
+    // Globex's administrator cannot give Acme's client an origin.
+    let (status, _) = world
+        .admin(
+            globex,
+            &globex.administrator_token,
+            Method::PATCH,
+            &format!("/clients/{acme_client}"),
+            Some(serde_json::json!({ "allowed_origins": [GLOBEX_APP] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        allowed_origin(&world, acme, "/token", &acme_client, GLOBEX_APP).await,
+        (None, None)
+    );
+}

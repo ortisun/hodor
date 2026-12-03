@@ -451,6 +451,9 @@ export const en = {
   frontchannelLogoutUriHint:
     "Optional. Loaded in a hidden frame of the person's browser when they sign out there, on the site of one of the redirect addresses. A session an administrator ends has no browser to load it in: the application is then told only through its back-channel logout address.",
   frontchannelLogoutSessionRequiredLabel: "Requires iss and sid in that address",
+  allowedOriginsLabel: "Allowed origins",
+  allowedOriginsHint:
+    "Optional. One per line. The origins a program running in a browser calls the token endpoint, revocation and UserInfo from: a scheme, a host and a port, with no path, such as https://app.example.com.",
   allowedScopesLabel: "Scopes it may ask for",
   allowedScopesHint: "Separated by spaces, such as openid email.",
   pkceLabel: "Code challenge (PKCE)",
@@ -1004,6 +1007,8 @@ export const en = {
       "Choose at least one grant. Client credentials is for confidential clients, and a refresh token comes with the authorization code.",
     "oauth.client_redirect_uri_invalid":
       "A redirect address is HTTPS, plain HTTP to 127.0.0.1 or [::1], or for a public client a scheme such as com.example.app:/callback; without a fragment.",
+    "oauth.client_allowed_origin_invalid":
+      "An allowed origin is https:// and a host, with a port or without one, or plain HTTP to 127.0.0.1 or [::1]; with no path, not even /, and no *; at most 10.",
     "oauth.client_scope_invalid": "A scope is written without spaces, double quotes or backslashes; at most 50.",
     "oauth.client_pkce_required": "A public client always uses PKCE.",
     "oauth.client_introspection_algorithm_invalid":

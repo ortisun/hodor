@@ -19,6 +19,7 @@ mod check_session;
 mod claims;
 mod client_address;
 mod consent;
+mod cross_origin;
 mod form_post;
 mod forwarded_identity;
 mod health;
@@ -56,6 +57,7 @@ pub use client_address::{
     TrustedProxies, parse_gateways, parse_ranges,
 };
 pub use consent::{ConsentState, consent_routes};
+pub use cross_origin::{PREFLIGHT_MAX_AGE_SECONDS, with_cross_origin};
 pub use forwarded_identity::IdentityHeader;
 pub use health::{Health, ReadinessCheck, ops_router};
 pub use interaction::{InteractionState, interaction_routes};

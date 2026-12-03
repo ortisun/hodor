@@ -293,6 +293,9 @@ pub fn read_client_metadata(
     settings.post_logout_redirect_uris = members
         .texts("post_logout_redirect_uris")?
         .unwrap_or_default();
+    // Hodor's own member: the origins a program running in a browser calls
+    // the token endpoint, revocation and UserInfo from (Decision 0106).
+    settings.allowed_origins = members.texts("allowed_origins")?.unwrap_or_default();
     settings.allowed_scopes = match members.text("scope")? {
         None => policy.scopes.clone(),
         Some(scope) => scope
@@ -535,6 +538,11 @@ pub fn registration_answer(
         json!(settings.sector_identifier_uri),
     );
     put("request_uris", json!(settings.request_uris));
+    // Answered only when the client has some: it is not a member of the
+    // registration specifications.
+    if !settings.allowed_origins.is_empty() {
+        put("allowed_origins", json!(settings.allowed_origins));
+    }
     put(
         "require_pushed_authorization_requests",
         json!(settings.require_pushed_requests),

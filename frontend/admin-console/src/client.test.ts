@@ -370,6 +370,7 @@ describe("the client of the console interface", () => {
       postLogoutRedirectUris: [],
       frontchannelLogoutUri: null,
       frontchannelLogoutSessionRequired: true,
+      allowedOrigins: ["https://export.example.com"],
       allowedScopes: [],
       principal: ` ${EXPORT} `,
       spiffeId: " spiffe://prod.example.com/ns/payroll/sa/nightly-export ",
@@ -400,6 +401,7 @@ describe("the client of the console interface", () => {
       post_logout_redirect_uris: [],
       frontchannel_logout_uri: null,
       frontchannel_logout_session_required: false,
+      allowed_origins: ["https://export.example.com"],
       allowed_scopes: [],
       principal: EXPORT,
       spiffe_id: "spiffe://prod.example.com/ns/payroll/sa/nightly-export",
@@ -425,6 +427,7 @@ describe("the client of the console interface", () => {
             dpop_bound_access_tokens: true,
             require_pushed_authorization_requests: true,
             security_profile: "fapi2_security",
+            allowed_origins: ["https://billing.example.com", "http://127.0.0.1:5173"],
             id_token_encrypted_response_alg: "RSA-OAEP-256",
             id_token_encrypted_response_enc: "A256GCM",
             userinfo_encrypted_response_alg: "ECDH-ES",
@@ -442,6 +445,7 @@ describe("the client of the console interface", () => {
     expect(found.dpopBoundAccessTokens).toBe(true);
     expect(found.requirePushedRequests).toBe(true);
     expect(found.securityProfile).toBe("fapi2_security");
+    expect(found.allowedOrigins).toEqual(["https://billing.example.com", "http://127.0.0.1:5173"]);
     expect(found.encryption).toEqual({
       id_token: { algorithm: "RSA-OAEP-256", content: "A256GCM" },
       // A content encryption the answer leaves out is the default.
@@ -455,6 +459,7 @@ describe("the client of the console interface", () => {
     expect(plain.dpopBoundAccessTokens).toBe(false);
     expect(plain.requirePushedRequests).toBe(false);
     expect(plain.securityProfile).toBeNull();
+    expect(plain.allowedOrigins).toEqual([]);
     expect(Object.values(plain.encryption).every((each) => each === null)).toBe(true);
 
     await client.changeClient(WEB, {
@@ -465,6 +470,7 @@ describe("the client of the console interface", () => {
       postLogoutRedirectUris: [],
       frontchannelLogoutUri: null,
       frontchannelLogoutSessionRequired: false,
+      allowedOrigins: [],
       allowedScopes: ["openid"],
       principal: null,
       spiffeId: null,

@@ -15230,6 +15230,7 @@
           "backchannel_logout_session_required",
           "frontchannel_logout_uri",
           "frontchannel_logout_session_required",
+          "allowed_origins",
           "subject_type",
           "sector_identifier_uri",
           "jwks_uri",
@@ -15587,6 +15588,15 @@
           "frontchannel_logout_session_required": {
             "type": "boolean",
             "description": "Whether the client needs `iss` and `sid` in the address of its frame; `true` only with `frontchannel_logout_uri`. Hodor puts both in every frame's address."
+          },
+          "allowed_origins": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "maxItems": 10,
+            "description": "The origins a program running in a browser calls the token endpoint, the revocation endpoint and UserInfo from: at most 10, each `https://` and a host with a port or without one, or `http://127.0.0.1` or `http://[::1]` with a port or without one, and nothing after it (no path, not even `/`, no query, no fragment, no `*`). Kept as a browser writes it, the scheme and host in lower case and the scheme's own port left out, with repeats removed; otherwise `oauth.client_allowed_origin_invalid`."
           },
           "subject_type": {
             "type": "string",
@@ -16192,6 +16202,16 @@
             "description": "Whether the client needs `iss` and `sid` in the address of its frame; `true` only with `frontchannel_logout_uri`. Hodor puts both in every frame's address.",
             "default": false
           },
+          "allowed_origins": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "maxItems": 10,
+            "description": "The origins a program running in a browser calls the token endpoint, the revocation endpoint and UserInfo from: at most 10, each `https://` and a host with a port or without one, or `http://127.0.0.1` or `http://[::1]` with a port or without one, and nothing after it (no path, not even `/`, no query, no fragment, no `*`). Kept as a browser writes it, the scheme and host in lower case and the scheme's own port left out, with repeats removed; otherwise `oauth.client_allowed_origin_invalid`.",
+            "default": []
+          },
           "subject_type": {
             "type": "string",
             "enum": [
@@ -16645,6 +16665,15 @@
           "frontchannel_logout_session_required": {
             "type": "boolean",
             "description": "Whether the client needs `iss` and `sid` in the address of its frame; `true` only with `frontchannel_logout_uri`. Hodor puts both in every frame's address."
+          },
+          "allowed_origins": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "maxItems": 10,
+            "description": "The origins a program running in a browser calls the token endpoint, the revocation endpoint and UserInfo from: at most 10, each `https://` and a host with a port or without one, or `http://127.0.0.1` or `http://[::1]` with a port or without one, and nothing after it (no path, not even `/`, no query, no fragment, no `*`). Kept as a browser writes it, the scheme and host in lower case and the scheme's own port left out, with repeats removed; otherwise `oauth.client_allowed_origin_invalid`. Replaces the list."
           },
           "subject_type": {
             "type": "string",

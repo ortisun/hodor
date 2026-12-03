@@ -123,6 +123,7 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
   const [afterLogout, setAfterLogout] = useState((current?.postLogoutRedirectUris ?? []).join("\n"));
   const [frontchannel, setFrontchannel] = useState(current?.frontchannelLogoutUri ?? "");
   const [frontchannelSession, setFrontchannelSession] = useState(current?.frontchannelLogoutSessionRequired ?? false);
+  const [origins, setOrigins] = useState((current?.allowedOrigins ?? []).join("\n"));
   const [scopes, setScopes] = useState((current?.allowedScopes ?? ["openid"]).join(" "));
   const [principal, setPrincipal] = useState(current?.principal ?? "");
   const [chosenIdentity, setChosenIdentity] = useState<IdentityKind>(
@@ -207,6 +208,7 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
         postLogoutRedirectUris: ofWorkload ? [] : linesOf(afterLogout),
         frontchannelLogoutUri: ofWorkload || frontchannel.trim() === "" ? null : frontchannel,
         frontchannelLogoutSessionRequired: frontchannelSession,
+        allowedOrigins: linesOf(origins),
         allowedScopes: scopesOf(scopes),
         principal: ofWorkload ? principal : null,
         spiffeId: identity === "spiffe" ? spiffeId : null,
@@ -367,6 +369,14 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
               )}
             </>
           )}
+          <TextArea
+            label={text.allowedOriginsLabel}
+            description={text.allowedOriginsHint}
+            value={origins}
+            onChange={setOrigins}
+            rows={2}
+            width="100%"
+          />
           <TextInput
             label={text.allowedScopesLabel}
             description={text.allowedScopesHint}

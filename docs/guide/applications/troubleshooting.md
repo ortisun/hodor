@@ -40,6 +40,16 @@ Each entry starts with what you see, says why it happens and what to do. Hodor's
 2. Check the secret's expiry, in the console or with `GET /clients/{client_id}` of the administration interface. A secret older than the newest two stopped at the last rotation.
 3. If the secret is lost, [give the client a new one](rotate-a-client-secret.md).
 
+## The browser refuses the token endpoint's or UserInfo's answer with an error about cross-origin requests
+
+**Why.** The page runs on an origin that no enabled client of the tenant lists among its [allowed origins](concepts.md#allowed-origin), so Hodor's answer carries no `Access-Control-Allow-Origin` and the browser keeps it from the page. The origin may be written differently than the browser sends it, such as `http://localhost:5173` for a page opened at `http://127.0.0.1:5173`, or the client may be disabled.
+
+**What to do.**
+
+1. Read the origin the browser sends: the `Origin` header of the request, in the browser's network tools.
+2. Compare it with the client's `allowed_origins`, in the console or with `GET /clients/{client_id}` of the administration interface. Add it if it is missing ([let a browser call Hodor from the application's origin](register-a-client.md#let-a-browser-call-hodor-from-the-applications-origin)).
+3. Do not ask the browser to send credentials, such as `credentials: "include"` in `fetch`: Hodor never allows them, and the browser then keeps every answer from the page.
+
 ## The token endpoint answers `invalid_grant`
 
 **Why.** The code, or the refresh token, cannot be redeemed. For a code:

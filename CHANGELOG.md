@@ -6,9 +6,10 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 ### Added
 
-**Limits on requests, Milestone 20**
+**Limits, origins and breached passwords, Milestone 20**
 
 - Limits on requests (Issue-159, [Decision 0105](docs/decisions/0105-limits-on-requests.md)): the token, pushed request, backchannel authentication, revocation, introspection, authorization and registration endpoints, the Authorization API, the interaction interface and the start of a sign-in through an identity provider count each request in a window of one minute, per address, per client and per tenant, before any work is done. The counters live in PostgreSQL, so every server of an installation counts together (migration 0148), and the worker removes ended windows as `request_counters`. A request past a bound is answered `429` with `Retry-After`, as `temporarily_unavailable` at the endpoints of OAuth and `request.too_many_requests` elsewhere, and every counted answer carries the `RateLimit` and `RateLimit-Policy` headers. The installation sets its ceilings with `HODOR_REQUEST_LIMITS`; a tenant sets its own bounds below them with `GET` and `PUT /request-limits` of the administration interface and `hodor-cli tenant request-limits`. The first refusal of a window is recorded as `tenant.request_limit_reached`, and refusals are counted by the metric `hodor.http.request_limit.refused`. When the counters cannot be reached, requests go on and `hodor.http.request_limit.unavailable` counts them.
+- **Origins of a client** (Issue-160, [Decision 0106](docs/decisions/0106-the-origins-of-a-client.md)): a client lists `allowed_origins`, at most 10, each a scheme, a host and a port such as `https://app.example.com`, through the administration interface, `hodor-cli client add --allowed-origin`, the console's client form and the registration endpoint. An application running in a browser on one of the tenant's registered origins can now call the token endpoint, the revocation endpoint and UserInfo and read their answers, with DPoP or without; a page on any other origin gets no cross-origin header. A wildcard or an origin with a path is refused when saved, and credentials are never allowed.
 
 **FAPI 2.0 Message Signing**
 

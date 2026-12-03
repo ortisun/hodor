@@ -85,7 +85,7 @@ use hodor_protocol_http::{
     backchannel_request_routes, consent_routes, console_routes, discovery_routes,
     interaction_routes, invitation_routes, key_set_routes, logout_routes, ops_router,
     parse_gateways, parse_ranges, policy_agent_routes, public_router_limited, registration_routes,
-    scim_routes, serve, token_routes, userinfo_routes,
+    scim_routes, serve, token_routes, userinfo_routes, with_cross_origin,
 };
 use hodor_provisioning::api::{ProvisioningPorts, ProvisioningService};
 use hodor_session::api::SessionService;
@@ -481,6 +481,9 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             told,
         )));
     }
+    // A program running in a browser calls the token endpoint, revocation
+    // and UserInfo from an origin the tenant's clients list (Decision 0106).
+    oauth2 = with_cross_origin(oauth2, allowed_origins(&database));
     let mut tenant_routes = axum::Router::new()
         .nest(
             "/interaction",
@@ -1254,6 +1257,21 @@ fn claim_mapping(database: &Database, clock: Arc<SystemClock>) -> ClaimMapping {
         Arc::new(ServerMemberships::over(database, clock.clone())),
         Arc::new(standing::ServerClaimSources::over(database, clock)),
     )
+}
+
+/// Says whether an origin is one the tenant's enabled clients list, for
+/// the cross-origin headers of the token endpoint, revocation and
+/// UserInfo. It reads clients and applications, never a secret.
+fn allowed_origins(database: &Database) -> ApplicationService {
+    ApplicationService::new(ApplicationPorts {
+        units_of_work: Arc::new(database.clone()),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        digest: Arc::new(Sha256Digest),
+        random: Arc::new(OsRandom),
+        clock: Arc::new(SystemClock),
+    })
 }
 
 /// Builds everything the Authorization API needs. It checks access tokens
