@@ -150,6 +150,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /pushed-authorization-requests` | `applications:write` | Set it |
 | `GET /dpop` | `applications:read` | Read whether every DPoP proof sent to the tenant must carry a nonce |
 | `PUT /dpop` | `applications:write` | Set it |
+| `GET /session-management` | `applications:read` | Read whether the tenant offers session management to its clients' pages |
+| `PUT /session-management` | `applications:write` | Set it |
 | `GET /assurance-levels` | `assurance-levels:read` | Read the tenant's assurance levels |
 | `PUT /assurance-levels` | `assurance-levels:write` | Replace the tenant's assurance levels |
 | `GET /decision-log` | `decisions:read` | Read the settings of the record of decisions |
@@ -1091,6 +1093,16 @@ The tenant's [DPoP policy](../architecture/contexts/tenant.md#dpop-policy): whet
 ```
 
 `GET /dpop` answers the policy in force, `false` when none was set. `PUT /dpop` takes the same document, the field required, and answers it as it is now; a change applies to requests that arrive after it, and is recorded as `tenant.settings_changed`. Another body is `422` with `request.body_invalid`.
+
+### Session management
+
+The tenant's [session management policy](../architecture/contexts/tenant.md#session-management-policy): whether it offers [session management](../architecture/contexts/oauth.md#session-management), `session_state` and the `check_session_iframe`, to its clients' pages.
+
+```json
+{ "enabled": false }
+```
+
+`GET /session-management` answers the policy in force, `false` when none was set. `PUT /session-management` takes the same document, the field required, and answers it as it is now; a change applies to requests that arrive after it, and is recorded as `tenant.settings_changed`. Another body is `422` with `request.body_invalid`.
 
 ### The record of decisions
 

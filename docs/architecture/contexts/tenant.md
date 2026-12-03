@@ -158,6 +158,16 @@ Whether every [DPoP](oauth.md#dpop) proof sent to the tenant must carry a [nonce
 
 The policy is set with `hodor-cli tenant dpop --slug <slug> --nonces <on|off>`, or with `PUT /dpop` of [the administration interface](../../api/admin-api.md#dpop), and applies to requests that arrive after it.
 
+### Session management policy
+
+| Setting | Default | Allowed |
+|---|---|---|
+| Session management | Off | On or off |
+
+Whether the tenant offers [session management](oauth.md#session-management) to the pages of its clients: `session_state` in every answer of the authorization endpoint to a request of OpenID Connect, the browser state in a cookie a script can read, and the `check_session_iframe`, which discovery then names ([Decision 0088](../../decisions/0088-session-management-as-built.md)). Turned off, none of them is there, and the iframe's addresses answer `404`; a browser state written before stays until the browser's next sign-in, sign-out or authorization request in a tenant that turns it on again. Settings stored before this policy existed read as the default.
+
+The policy is set with `hodor-cli tenant session-management --slug <slug> --enabled <on|off>`, or with `PUT /session-management` of [the administration interface](../../api/admin-api.md#session-management), and applies to requests that arrive after it. Discovery may be kept by caches for five minutes, so a client may take that long to see it.
+
 ### Assurance levels
 
 An application names how strongly it wants the person to have proved who they are with an `acr` value, and every token says which level the sign-in reached ([OpenID Connect Core, section 2](https://openid.net/specs/openid-connect-core-1_0.html#IDToken)). A tenant chooses the names of its levels. Each level names one **requirement** from a closed set:
@@ -263,6 +273,7 @@ Resolving a request starts from a slug, before any tenant is known, so it cannot
 | `hodor-cli tenant scim-deprovisioning --slug <slug> --policy <deactivate\|delete>` | Sets the [SCIM deprovisioning policy](#scim-deprovisioning-policy) | The policy now in force |
 | `hodor-cli tenant pushed-requests --slug <slug> [--seconds <10 to 600>] [--required <on\|off>]` | Sets the [pushed authorization request policy](#pushed-authorization-request-policy); what is not given stays as it was | The policy now in force: `<slug> pushed-requests seconds <seconds> required <on\|off>` |
 | `hodor-cli tenant dpop --slug <slug> --nonces <on\|off>` | Sets the [DPoP policy](#dpop-policy) | The policy now in force: `<slug> dpop nonces <on\|off>` |
+| `hodor-cli tenant session-management --slug <slug> --enabled <on\|off>` | Sets the [session management policy](#session-management-policy) | The policy now in force: `<slug> session-management enabled <on\|off>` |
 | `hodor-cli tenant assurance-levels --slug <slug> [--level <name>=<requirement> …]` | Replaces the [assurance levels](#assurance-levels); without `--level`, prints them | One line per level: its name and its requirement |
 
 These commands connect with `HODOR_DATABASE_URL`, as a member of `hodor_app`. They need no cross-tenant role for the same reason the server does not. A command that fails prints the error's code and message and exits with a non-zero status.

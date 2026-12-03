@@ -76,7 +76,7 @@ The script reads `deploy/certification/.env` for `HODOR_PUBLIC_URL`, checks that
     - one for the RP-Initiated plan, with no logout address of its own;
     - one for the Back-Channel plan, with the suite's `…/backchannel_logout` as its back-channel logout address, `sid` required;
     - one for the Front-Channel plan, with `…/frontchannel_logout`.
-- **The tenant `certification-session`**, for the Session plan alone, once session management is built: a tenant turns it on for all its clients, and the other plans need not see it.
+- **The tenant `certification-session`**, for the Session plan alone, with [session management](../architecture/contexts/oauth.md#session-management) turned on by `hodor-cli tenant session-management --enabled on`: a tenant turns it on for all its clients, and the other plans need not see it.
 - **The tenant `certification-dynamic`**, for the Dynamic and 3rd Party-Init plans, once the registration endpoint and managing a registration are built: client registration turned on, open, for an application of registered clients that is never first party, and only for addresses on the suite's host and on `example.org` and `openid.net`, the two hosts the Dynamic plan names in its registrations besides its own. It has no client of its own: the suite registers one at the start of each test, reads it back, and removes it at the end. Its policy allows `code`, `id_token` and `code id_token`, never a type that returns an access token, which needs an administrator's mark that a registered client never has ([Decision 0083](../decisions/0083-the-mark-for-access-tokens-through-the-browser.md)); the Dynamic plan runs with `code`, and discovery names every type whatever the policy says. It lets the confidential clients the suite registers go without PKCE, since the Dynamic plan sends no code challenge; a public client still uses it ([Decision 0089](../decisions/0089-confidential-clients-registered-without-pkce.md)).
 - **In each tenant, the person the owner signs in as**, `certification@example.com` unless `CERTIFICATION_PERSON_EMAIL` says otherwise, made by an administrator through the administration interface and given every standard claim, so that the tests of the scopes find each claim they want. The script chooses a long random password and sets it through recovery, reading the link from the mail server.
 
@@ -106,13 +106,7 @@ The script reads `deploy/certification/.env` for `HODOR_PUBLIC_URL`, checks that
       }
     }
   ],
-  "waiting": [
-    {
-      "profile": "Session OP",
-      "plan": "oidcc-session-management-certification-test-plan",
-      "waitingFor": ["Issue-140: session management"]
-    }
-  ]
+  "waiting": []
 }
 ```
 
@@ -146,7 +140,7 @@ The plans of 0.5.0, as [the target](conformance.md#the-target) names them, with 
 | RP-Initiated OP | `oidcc-rp-initiated-logout-certification-test-plan`, once per response type | `client_registration=static_client`, `response_type` | `certification`: the RP-Initiated client | Yes, for every response type |
 | Back-Channel OP | `oidcc-backchannel-rp-initiated-logout-certification-test-plan`, once per response type | As RP-Initiated | `certification`: the Back-Channel client | Yes, for every response type |
 | Front-Channel OP | `oidcc-frontchannel-rp-initiated-logout-certification-test-plan`, once per response type | As RP-Initiated | `certification`: the Front-Channel client | Yes, for every response type |
-| Session OP | `oidcc-session-management-certification-test-plan`, once per response type | As RP-Initiated | `certification-session` | Waits for Issue-140 |
+| Session OP | `oidcc-session-management-certification-test-plan`, once per response type | As RP-Initiated | `certification-session`: the Session client | Yes, for every response type |
 | Dynamic OP | `oidcc-dynamic-certification-test-plan` | `response_type=code`; the plan sets the rest | `certification-dynamic`: the suite registers its own | Yes |
 | 3rd Party-Init OP | `oidcc-3rdparty-init-login-certification-test-plan` | `response_type=code`; the plan sets the rest | `certification-dynamic`: the suite registers its own | Yes |
 
@@ -161,7 +155,7 @@ Some plans need what is not built on `develop` yet. The script never guesses: `p
 | `id-token-through-the-browser` | Issue-127, pull request 178. Built | `id_token` and `code id_token` on every client of `certification`; with Issue-128, the Implicit, Hybrid and two Form Post plans |
 | `access-token-through-the-browser` | Issue-128. Built | `id_token token`, `code token` and `code id_token token`, and its `clientArguments`, `--browser-access-tokens`, the option of `hodor-cli client add` that marks a client for them |
 | `front-channel-logout` | Issue-139, pull request 184. Built | The Front-Channel client and plan |
-| `session-management` | Issue-140 | The tenant `certification-session` and the Session plan. Also give its `tenantCommands` the command of `hodor-cli` that turns session management on for a tenant, which that issue names |
+| `session-management` | Issue-140. Built | The tenant `certification-session` and the Session plan, and its `tenantCommands`, `hodor-cli tenant session-management --slug {tenant} --enabled on`, which turns [session management](../architecture/contexts/tenant.md#session-management-policy) on for that tenant |
 | `registration-endpoint` | Issue-133, pull request 179; built | The tenant `certification-dynamic` with registration on, made once a plan that uses it is ready: the 3rd Party-Init plan with Issue-134, the Dynamic plan with Issue-137. Its command turns registration on with `code`, `id_token` and `code id_token`: a registration policy never allows a type that returns an access token ([Decision 0083](../decisions/0083-the-mark-for-access-tokens-through-the-browser.md)) |
 | `registration-management` | Issue-134, pull request 192; built | The 3rd Party-Init plan, and with the others the Dynamic plan |
 | `dynamic-plan` | Issue-137; built | The Dynamic plan. What it needs of a tenant beyond the endpoint is in the command of `certification-dynamic`: `--confidential-clients-without-pkce`, which lets the confidential clients the suite registers go without PKCE, as the plan sends no code challenge ([Decision 0089](../decisions/0089-confidential-clients-registered-without-pkce.md)); its `tenantCommands` are empty |
