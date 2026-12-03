@@ -380,12 +380,16 @@ async fn a_refused_registration_spends_nothing_and_stores_nothing() {
             "oauth.software_statement_unapproved",
         ),
         (
-            with("userinfo_encrypted_response_alg", json!("RSA-OAEP")),
+            with("authorization_encrypted_response_alg", json!("RSA-OAEP")),
             "oauth.registration_member_not_supported",
         ),
         (
-            with("jwks_uri", json!("https://portal.partner.example/jwks")),
-            "oauth.client_jwks_uri_invalid",
+            with("userinfo_encrypted_response_alg", json!("RSA-OAEP")),
+            "oauth.client_encryption_key_required",
+        ),
+        (
+            with("userinfo_encrypted_response_alg", json!("RSA1_5")),
+            "oauth.client_encryption_invalid",
         ),
         (
             json!({ "redirect_uris": ["https://portal.partner.example/cb#fragment"] }),

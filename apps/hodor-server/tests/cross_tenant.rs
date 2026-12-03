@@ -4580,6 +4580,228 @@ async fn an_id_token_of_one_tenant_is_no_hint_at_another_tenants_authorization_e
     assert!(back.contains_key("code"), "{back:?}");
 }
 
+/// A tenant's published keys of `use` `enc`, by their `alg`, as `josekit`
+/// reads them.
+async fn published_encryption_keys(
+    world: &World,
+    tenant: &Tenant,
+) -> std::collections::BTreeMap<String, josekit::jwk::Jwk> {
+    let url = format!("{}/t/{}/oauth2/jwks", world.server.base, tenant.slug);
+    let set: serde_json::Value = Client::new()
+        .get(url)
+        .send()
+        .await
+        .expect("response")
+        .json()
+        .await
+        .expect("JSON");
+    set["keys"]
+        .as_array()
+        .expect("keys")
+        .iter()
+        .filter(|key| key["use"] == "enc")
+        .map(|key| {
+            let serde_json::Value::Object(map) = key.clone() else {
+                panic!("a key is an object")
+            };
+            (
+                key["alg"].as_str().expect("alg").to_owned(),
+                josekit::jwk::Jwk::from_map(map).expect("a key"),
+            )
+        })
+        .collect()
+}
+
+/// An unsigned request object of `client`, for the request
+/// [`authorize_path`] makes, encrypted with `ECDH-ES` to `key`.
+fn request_object_to(key: &josekit::jwk::Jwk, client: &str) -> String {
+    use base64::Engine as _;
+    let encode = |value: serde_json::Value| {
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value.to_string())
+    };
+    let object = format!(
+        "{}.{}.",
+        encode(serde_json::json!({"alg": "none"})),
+        encode(serde_json::json!({
+            "client_id": client,
+            "response_type": "code",
+            "redirect_uri": REDIRECT,
+            "scope": "openid offline_access invoices:read",
+            "state": "the state",
+            "code_challenge": hodor_oauth::api::s256_challenge(VERIFIER, &Sha256Digest),
+            "code_challenge_method": "S256",
+        }))
+    );
+    let mut header = josekit::jwe::JweHeader::new();
+    header.set_content_encryption("A128GCM");
+    header.set_key_id(key.key_id().expect("a kid"));
+    josekit::jwe::serialize_compact(
+        object.as_bytes(),
+        &header,
+        &josekit::jwe::ECDH_ES.encrypter_from_jwk(key).expect("key"),
+    )
+    .expect("encrypted")
+}
+
+/// A first-party client of `tenant` whose ID tokens are encrypted with
+/// `ECDH-ES` to a key on P-256 of its own, with the PKCS#8 of that key.
+async fn encrypting_client(world: &World, tenant: &Tenant) -> ((String, String), Vec<u8>) {
+    use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
+    use base64::Engine as _;
+    use hodor_adapters_postgres::{PgApplicationStore, PgClientStore, PgResourceServerStore};
+    use hodor_oauth::api::{ApplicationPorts, ApplicationService, ClientId, EncryptionChoice};
+    let (id, secret) = first_party_client(world, tenant).await;
+    let applications = ApplicationService::new(ApplicationPorts {
+        units_of_work: Arc::new(world.database.app().clone()),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        digest: Arc::new(Sha256Digest),
+        random: Arc::new(OsRandom),
+        clock: Arc::new(SystemClock),
+    });
+    let pair = EcdsaKeyPair::generate(&ECDSA_P256_SHA256_FIXED_SIGNING).expect("a key");
+    let pkcs8 = pair.to_pkcs8v1().expect("written").as_ref().to_vec();
+    let point = pair.public_key().as_ref();
+    let encode = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    let client: ClientId = id.parse().expect("an identifier");
+    applications
+        .add_client_key(
+            &tenant.context,
+            client,
+            &serde_json::json!({
+                "kty": "EC", "crv": "P-256", "kid": "receiving", "use": "enc",
+                "x": encode(&point[1..33]), "y": encode(&point[33..65]),
+            })
+            .to_string(),
+            Caller::system(),
+        )
+        .await
+        .expect("a key for encryption");
+    let mut settings = applications
+        .client(&tenant.context, client)
+        .await
+        .expect("client")
+        .snapshot()
+        .settings
+        .clone();
+    settings.id_token_encryption = Some(EncryptionChoice {
+        key_management: hodor_kernel::KeyManagement::EcdhEs,
+        content: hodor_kernel::ContentEncryption::A128CbcHs256,
+    });
+    applications
+        .change_client(&tenant.context, client, settings, Caller::system())
+        .await
+        .expect("encrypted ID tokens");
+    ((id, secret), pkcs8)
+}
+
+#[tokio::test]
+async fn a_request_object_or_an_id_token_encrypted_in_one_tenant_means_nothing_in_another() {
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    // Each tenant publishes encryption keys of its own, and its
+    // administrator rotates them in its tenant only.
+    let (acme_keys, globex_keys) = (
+        published_encryption_keys(&world, acme).await,
+        published_encryption_keys(&world, globex).await,
+    );
+    assert_eq!(acme_keys.len(), 2);
+    let kids = |keys: &std::collections::BTreeMap<String, josekit::jwk::Jwk>| {
+        keys.values()
+            .map(|key| key.key_id().expect("kid").to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        kids(&acme_keys)
+            .iter()
+            .all(|kid| !kids(&globex_keys).contains(kid))
+    );
+    let (status, rotated) = world
+        .admin(
+            acme,
+            &acme.administrator_token,
+            Method::POST,
+            "/keys/enc:rotate",
+            Some(serde_json::json!({ "algorithm": "ECDH-ES" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{rotated}");
+    let rotated = rotated["id"].as_str().expect("id").to_owned();
+    let (status, body) = world
+        .admin(
+            globex,
+            &globex.administrator_token,
+            Method::POST,
+            &format!("/keys/enc/versions/{rotated}:revoke"),
+            Some(serde_json::json!({ "reason": "not ours" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let acme_keys = published_encryption_keys(&world, acme).await;
+    assert_eq!(acme_keys["ECDH-ES"].key_id(), Some(rotated.as_str()));
+    assert!(!kids(&published_encryption_keys(&world, globex).await).contains(&rotated));
+
+    // An object for Globex's client, encrypted to Acme's key, is refused at
+    // Globex as one that does not decrypt; encrypted to Globex's own, it
+    // is the request.
+    let ((globex_client, _), globex_key) = encrypting_client(&world, globex).await;
+    let mut browser = Browser::not_following(&world.server);
+    let (_, body) = browser.sign_in(globex.slug, EMAIL, PASSWORD).await;
+    assert_eq!(body["status"], "completed", "{body}");
+    let stolen = request_object_to(&acme_keys["ECDH-ES"], &globex_client);
+    let back = authorized(
+        &mut browser,
+        &authorize_path_with(globex.slug, &globex_client, &[("request", stolen.as_str())]),
+    )
+    .await;
+    assert_eq!(
+        back.get("error").map(String::as_str),
+        Some("invalid_request_object"),
+        "{back:?}"
+    );
+    assert_eq!(
+        back.get("error_description").map(String::as_str),
+        Some("the request object does not decrypt")
+    );
+    assert_eq!(back.get("code"), None);
+    let own = request_object_to(&globex_keys["ECDH-ES"], &globex_client);
+    let back = authorized(
+        &mut browser,
+        &authorize_path_with(globex.slug, &globex_client, &[("request", own.as_str())]),
+    )
+    .await;
+    assert!(back.contains_key("code"), "{back:?}");
+
+    // An ID token Acme encrypted to its client's key does not open with
+    // Globex's client's key of the same algorithm, and opens with its own.
+    let ((acme_client, acme_secret), acme_key) = encrypting_client(&world, acme).await;
+    let mut acme_browser = Browser::not_following(&world.server);
+    let (_, body) = acme_browser.sign_in(acme.slug, EMAIL, PASSWORD).await;
+    assert_eq!(body["status"], "completed", "{body}");
+    let encrypted = raw_id_token(
+        &world,
+        acme,
+        (&acme_client, &acme_secret),
+        &mut acme_browser,
+    )
+    .await;
+    assert_eq!(encrypted.split('.').count(), 5, "encrypted");
+    let open_with = |pkcs8: &[u8]| {
+        josekit::jwe::deserialize_compact(
+            &encrypted,
+            &josekit::jwe::ECDH_ES
+                .decrypter_from_der(pkcs8)
+                .expect("key"),
+        )
+    };
+    assert!(
+        open_with(&globex_key).is_err(),
+        "another tenant's client's key"
+    );
+    assert!(open_with(&acme_key).is_ok(), "its own client's key");
+}
+
 /// The ID token and the access token a person gets at a tenant's
 /// first-party client, signed in with the shared address.
 async fn first_party_tokens(

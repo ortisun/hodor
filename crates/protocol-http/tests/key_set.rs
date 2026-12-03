@@ -9,7 +9,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hodor_kernel::clock::testing::FixedClock;
 use hodor_kernel::uow::testing::InMemoryUnitOfWorkFactory;
 use hodor_kernel::{Caller, DomainError, TenantContext, TenantId, Timestamp};
-use hodor_keys::api::{KeyAlgorithm, KeyService, RotationPolicy};
+use hodor_keys::api::{KeyAlgorithm, KeyService, KeyUse, RotationPolicy};
 use hodor_keys::testing::{FakeKeyProvider, InMemoryKeys};
 use hodor_protocol_http::{
     Limits, ResolvedTenant, TenantResolver, TenantStatus, key_set_routes, public_router,
@@ -140,12 +140,20 @@ async fn a_tenant_without_keys_gets_one_for_each_token_algorithm_on_the_first_re
     algorithms.sort();
     assert_eq!(
         algorithms,
-        ["ES256", "EdDSA", "PS256", "RS256"],
-        "the key of the first token is known before it, whichever algorithm signs it"
+        [
+            "ECDH-ES",
+            "ES256",
+            "EdDSA",
+            "PS256",
+            "RS256",
+            "RSA-OAEP-256"
+        ],
+        "the key of the first token is known before it, whichever algorithm signs it, and a \
+         key to encrypt to before anything is sent"
     );
     assert_eq!(
         world.published("acme").await.len(),
-        4,
+        6,
         "a second read makes nothing more"
     );
     assert_eq!(
@@ -202,10 +210,49 @@ async fn each_key_is_published_with_its_numbers_and_nothing_else() {
         .expect("EdDSA");
 
     let reply = world.get("/t/acme/oauth2/jwks").await;
+    // The encryption keys the read made, after the signing keys.
+    let encryption = world
+        .keys
+        .key_set(&world.acme, KeyUse::Encryption)
+        .await
+        .expect("the encryption keys");
+    let encryption_key = |algorithm: KeyAlgorithm| {
+        encryption
+            .active(algorithm)
+            .expect("made by the read")
+            .id()
+            .to_string()
+    };
+    let keys = reply.body["keys"].as_array().expect("keys");
+    assert_eq!(keys.len(), 6);
+    let mut encryption_keys = keys[4..].to_vec();
+    encryption_keys.sort_by_key(|key| key["alg"].as_str().map(str::to_owned));
+    assert_eq!(
+        encryption_keys,
+        vec![
+            serde_json::json!({
+                "kid": encryption_key(KeyAlgorithm::EcdhEs),
+                "kty": "EC",
+                "use": "enc",
+                "alg": "ECDH-ES",
+                "crv": "P-256",
+                "x": URL_SAFE_NO_PAD.encode([6_u8; 32]),
+                "y": URL_SAFE_NO_PAD.encode([7_u8; 32]),
+            }),
+            serde_json::json!({
+                "kid": encryption_key(KeyAlgorithm::RsaOaep256),
+                "kty": "RSA",
+                "use": "enc",
+                "alg": "RSA-OAEP-256",
+                "n": URL_SAFE_NO_PAD.encode([5_u8; 384]),
+                "e": "AQAB",
+            }),
+        ]
+    );
     // The stand-in provider's made-up public keys, newest first; an
     // Ed25519 key as RFC 8037 writes an octet key pair.
     assert_eq!(
-        reply.body,
+        serde_json::json!({ "keys": keys[..4] }),
         serde_json::json!({ "keys": [
             {
                 "kid": eddsa.id().to_string(),
@@ -316,8 +363,8 @@ async fn a_tenant_publishes_only_its_own_keys() {
     let globex = world.published("globex").await;
     assert_eq!(
         (acme.len(), globex.len()),
-        (4, 4),
-        "ES256, RS256, PS256 and EdDSA each"
+        (6, 6),
+        "ES256, RS256, PS256 and EdDSA each, and RSA-OAEP-256 and ECDH-ES"
     );
     assert!(
         acme.iter().all(|key| !globex.contains(key)),
@@ -326,4 +373,45 @@ async fn a_tenant_publishes_only_its_own_keys() {
 
     let unknown = world.get("/t/initech/oauth2/jwks").await;
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_encryption_key_is_published_only_while_it_is_active() {
+    let world = world();
+    let policy = RotationPolicy::DEFAULT;
+    let encryption = |reply: &serde_json::Value| -> Vec<String> {
+        reply["keys"]
+            .as_array()
+            .expect("keys")
+            .iter()
+            .filter(|key| key["use"] == "enc")
+            .map(|key| key["kid"].as_str().expect("kid").to_owned())
+            .collect()
+    };
+    let first = encryption(&world.get("/t/acme/oauth2/jwks").await.body);
+    assert_eq!(first.len(), 2);
+
+    // The next keys are made ahead, and not published while pending.
+    world.clock.advance(policy.period() - policy.publication());
+    world
+        .keys
+        .rotate_due(&world.acme, &policy, Caller::system())
+        .await
+        .expect("prepare");
+    let mut ahead = encryption(&world.get("/t/acme/oauth2/jwks").await.body);
+    let mut expected = first.clone();
+    ahead.sort();
+    expected.sort();
+    assert_eq!(ahead, expected, "a pending encryption key is not published");
+
+    // Activated: the replaced keys leave the set at once.
+    world.clock.advance(policy.publication());
+    world
+        .keys
+        .rotate_due(&world.acme, &policy, Caller::system())
+        .await
+        .expect("activate");
+    let replaced = encryption(&world.get("/t/acme/oauth2/jwks").await.body);
+    assert_eq!(replaced.len(), 2);
+    assert!(replaced.iter().all(|kid| !first.contains(kid)));
 }

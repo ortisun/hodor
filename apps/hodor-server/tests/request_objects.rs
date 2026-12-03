@@ -1,8 +1,12 @@
 //! Request objects at the real server binary, against a real database, by
 //! value and at an address of the client's own web server:
 //! objects signed with keys of the test's own making carry the request
-//! through to its tokens, and those that must be refused are.
+//! through to its tokens, and those that must be refused are. Objects
+//! encrypted to the tenant with `josekit`, a library written apart from
+//! Hodor, are decrypted, and the answers Hodor encrypts to the client open
+//! with it.
 
+use aws_lc_rs::encoding::AsDer as _;
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::rsa::KeySize;
 use aws_lc_rs::signature::{
@@ -22,13 +26,17 @@ use hodor_adapters_postgres::{
 use hodor_credential::api::{CredentialService, NewPassword, PasswordRules};
 use hodor_identity::api::{CreateUser, IdentifierKind, IdentityService, Profile, UserKind};
 use hodor_kernel::{Caller, Secret, SystemClock, TenantContext};
+use hodor_kernel::{ContentEncryption, KeyManagement};
 use hodor_keys::api::{KeyAlgorithm, KeyService, RotationPolicy};
 use hodor_oauth::api::{
     ASSERTION_TYPE, ApplicationId, ApplicationPorts, ApplicationService, ApplicationSettings,
     AuthenticationMethod, ClientId, ClientSettings, ClientType, CreateClient, CreateResourceServer,
-    GrantType, RequestObjectAlgorithm, ResourceServerSettings, ScopeDefinition, s256_challenge,
+    EncryptionChoice, GrantType, RequestObjectAlgorithm, ResourceServerSettings, ScopeDefinition,
+    s256_challenge,
 };
 use hodor_tenant::api::{CreateTenant, TenantService};
+use josekit::jwe::{self, JweHeader};
+use josekit::jwk::Jwk;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -1040,4 +1048,283 @@ async fn a_client_whose_keys_are_at_its_address_signs_its_request_and_proves_who
     )
     .await;
     assert_eq!(code["error"], "invalid_request_object", "{code:?}");
+}
+
+/// The tenant's published keys of `use` `enc`, each as `josekit` reads it,
+/// by its `alg`.
+async fn encryption_keys(server: &Server, slug: &str) -> BTreeMap<String, Jwk> {
+    let set: Value = reqwest::get(format!("{}/t/{slug}/oauth2/jwks", server.base))
+        .await
+        .expect("key set")
+        .json()
+        .await
+        .expect("JSON");
+    set["keys"]
+        .as_array()
+        .expect("keys")
+        .iter()
+        .filter(|key| key["use"] == "enc")
+        .map(|key| {
+            let Value::Object(map) = key.clone() else {
+                panic!("a key is an object")
+            };
+            (
+                key["alg"].as_str().expect("alg").to_owned(),
+                Jwk::from_map(map).expect("josekit reads it"),
+            )
+        })
+        .collect()
+}
+
+/// `object` encrypted to the tenant's key of `algorithm` by `josekit`,
+/// with `content`, naming the key by its `kid` as a client does.
+fn encrypted(keys: &BTreeMap<String, Jwk>, algorithm: &str, content: &str, object: &str) -> String {
+    let key = &keys[algorithm];
+    let mut header = JweHeader::new();
+    header.set_content_encryption(content);
+    header.set_content_type("JWT");
+    header.set_key_id(key.key_id().expect("a kid"));
+    let encrypter: Box<dyn jwe::JweEncrypter> = match algorithm {
+        "RSA-OAEP-256" => Box::new(jwe::RSA_OAEP_256.encrypter_from_jwk(key).expect("key")),
+        "ECDH-ES" => Box::new(jwe::ECDH_ES.encrypter_from_jwk(key).expect("key")),
+        other => panic!("not a tenant's algorithm: {other}"),
+    };
+    jwe::serialize_compact(object.as_bytes(), &header, encrypter.as_ref()).expect("encrypted")
+}
+
+#[tokio::test]
+async fn a_request_object_encrypted_to_the_tenant_is_decrypted_and_answers_are_encrypted_back() {
+    let database = TestDatabase::start().await;
+    let acme = tenant(&database, "acme").await;
+    let (client, _) = make_client(&acme, AuthenticationMethod::PrivateKeyJwt, None).await;
+    let keys = give_keys(&acme, client).await;
+    // The client's own key for encryption, on P-256.
+    let receiving =
+        EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
+            .expect("key")
+            .as_ref()
+            .to_vec();
+    let point = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &receiving)
+        .expect("pair")
+        .public_key()
+        .as_ref()
+        .to_vec();
+    acme.applications
+        .add_client_key(
+            &acme.context,
+            client,
+            &json!({
+                "kty": "EC", "crv": "P-256", "kid": "receiving", "use": "enc",
+                "x": URL_SAFE_NO_PAD.encode(&point[1..33]),
+                "y": URL_SAFE_NO_PAD.encode(&point[33..65]),
+            })
+            .to_string(),
+            Caller::system(),
+        )
+        .await
+        .expect("a key for encryption");
+    // ID tokens to the key on P-256, UserInfo answers to the RSA key,
+    // which has no `use`.
+    let mut settings = acme
+        .applications
+        .client(&acme.context, client)
+        .await
+        .expect("client")
+        .snapshot()
+        .settings
+        .clone();
+    settings.id_token_encryption = Some(EncryptionChoice {
+        key_management: KeyManagement::EcdhEsA256Kw,
+        content: ContentEncryption::A256Gcm,
+    });
+    settings.userinfo_encryption = Some(EncryptionChoice {
+        key_management: KeyManagement::RsaOaep256,
+        content: ContentEncryption::A128CbcHs256,
+    });
+    acme.applications
+        .change_client(&acme.context, client, settings, Caller::system())
+        .await
+        .expect("encrypted answers");
+
+    let server = server(&database).await;
+    let tenant_keys = encryption_keys(&server, "acme").await;
+    assert_eq!(
+        tenant_keys.keys().collect::<Vec<_>>(),
+        ["ECDH-ES", "RSA-OAEP-256"],
+        "a key of each algorithm, published at once"
+    );
+    let mut browser = Browser::not_following(&server);
+    let (_, signed_in) = browser.sign_in("acme", "ana@example.com", PASSWORD).await;
+    assert_eq!(signed_in["status"], "completed");
+
+    // A signed object encrypted to each of the tenant's keys.
+    for (algorithm, content) in [("RSA-OAEP-256", "A256CBC-HS512"), ("ECDH-ES", "A128GCM")] {
+        let object = es256(
+            &keys,
+            &claims("acme", client, &format!("nonce-{algorithm}")),
+        );
+        let answer = authorize(
+            &mut browser,
+            "acme",
+            client,
+            &encrypted(&tenant_keys, algorithm, content, &object),
+            &[],
+        )
+        .await;
+        assert_eq!(answer["state"], "inside", "{algorithm}: {answer:?}");
+        assert!(answer.contains_key("code"), "{algorithm}: {answer:?}");
+    }
+
+    // A byte changed in the ciphertext: one answer, whatever failed.
+    let object = es256(&keys, &claims("acme", client, "nonce-changed"));
+    let sealed = encrypted(&tenant_keys, "ECDH-ES", "A128GCM", &object);
+    let mut parts: Vec<String> = sealed.split('.').map(str::to_owned).collect();
+    let mut ciphertext = URL_SAFE_NO_PAD.decode(&parts[3]).expect("ciphertext");
+    ciphertext[0] ^= 1;
+    parts[3] = URL_SAFE_NO_PAD.encode(ciphertext);
+    let answer = authorize(
+        &mut browser,
+        "acme",
+        client,
+        &parts.join("."),
+        &[("redirect_uri", REDIRECT)],
+    )
+    .await;
+    assert_eq!(answer["error"], "invalid_request_object", "{answer:?}");
+    assert_eq!(
+        answer["error_description"],
+        "the request object does not decrypt"
+    );
+
+    // The ID token comes back encrypted to the client's key, the signed
+    // token inside.
+    let answer = authorize(
+        &mut browser,
+        "acme",
+        client,
+        &es256(&keys, &claims("acme", client, "nonce-tokens")),
+        &[],
+    )
+    .await;
+    let client_assertion = assertion("acme", client, &keys, "assertion-encrypted");
+    let (status, tokens) = token(
+        &server,
+        "acme",
+        None,
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", &answer["code"]),
+            ("redirect_uri", REDIRECT),
+            ("code_verifier", VERIFIER),
+            ("client_assertion_type", ASSERTION_TYPE),
+            ("client_assertion", &client_assertion),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    let id_token = tokens["id_token"].as_str().expect("an ID token");
+    assert_eq!(id_token.split('.').count(), 5, "encrypted");
+    let (opened, header) = jwe::deserialize_compact(
+        id_token,
+        &jwe::ECDH_ES_A256KW
+            .decrypter_from_der(&receiving)
+            .expect("key"),
+    )
+    .expect("josekit opens it");
+    assert_eq!(header.content_type(), Some("JWT"));
+    assert_eq!(header.key_id(), Some("receiving"));
+    let signed = String::from_utf8(opened).expect("text");
+    assert_eq!(payload(&signed)["nonce"], "nonce-tokens");
+
+    // UserInfo answers encrypted to the RSA key, as `application/jwt`.
+    let response = reqwest::Client::new()
+        .get(format!("{}/t/acme/oauth2/userinfo", server.base))
+        .bearer_auth(tokens["access_token"].as_str().expect("an access token"))
+        .send()
+        .await
+        .expect("UserInfo");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/jwt",
+        "an encrypted answer"
+    );
+    let answer = response.text().await.expect("body");
+    let pkcs8 = keys.rsa.as_der().expect("written");
+    let (opened, header) = jwe::deserialize_compact(
+        &answer,
+        &jwe::RSA_OAEP_256
+            .decrypter_from_der(pkcs8.as_ref())
+            .expect("key"),
+    )
+    .expect("josekit opens it");
+    assert_eq!(header.content_type(), None, "the claims as JSON");
+    let claims: Value = serde_json::from_slice(&opened).expect("JSON");
+    assert_eq!(claims["iss"], issuer("acme"));
+    assert_eq!(claims["aud"], client.to_string());
+    assert!(claims["sub"].is_string());
+}
+
+#[tokio::test]
+async fn a_client_that_chose_to_encrypt_its_request_objects_sends_nothing_else() {
+    let database = TestDatabase::start().await;
+    let acme = tenant(&database, "acme").await;
+    let (client, _) = make_client(&acme, AuthenticationMethod::PrivateKeyJwt, None).await;
+    let keys = give_keys(&acme, client).await;
+    let mut settings = acme
+        .applications
+        .client(&acme.context, client)
+        .await
+        .expect("client")
+        .snapshot()
+        .settings
+        .clone();
+    settings.request_object_encryption = Some(EncryptionChoice {
+        key_management: KeyManagement::EcdhEs,
+        content: ContentEncryption::A128CbcHs256,
+    });
+    acme.applications
+        .change_client(&acme.context, client, settings, Caller::system())
+        .await
+        .expect("chosen");
+    let server = server(&database).await;
+    let tenant_keys = encryption_keys(&server, "acme").await;
+    let mut browser = Browser::not_following(&server);
+    browser.sign_in("acme", "ana@example.com", PASSWORD).await;
+
+    let object = es256(&keys, &claims("acme", client, "nonce"));
+    for (sent, description) in [
+        (
+            object.clone(),
+            "this client's request objects must be encrypted",
+        ),
+        (
+            encrypted(&tenant_keys, "RSA-OAEP-256", "A128CBC-HS256", &object),
+            "the request object is not encrypted with the client's algorithms",
+        ),
+        (
+            encrypted(&tenant_keys, "ECDH-ES", "A256GCM", &object),
+            "the request object is not encrypted with the client's algorithms",
+        ),
+    ] {
+        let answer = authorize(
+            &mut browser,
+            "acme",
+            client,
+            &sent,
+            &[("redirect_uri", REDIRECT)],
+        )
+        .await;
+        assert_eq!(answer["error"], "invalid_request_object", "{answer:?}");
+        assert_eq!(answer["error_description"], description);
+    }
+    let answer = authorize(
+        &mut browser,
+        "acme",
+        client,
+        &encrypted(&tenant_keys, "ECDH-ES", "A128CBC-HS256", &object),
+        &[],
+    )
+    .await;
+    assert!(answer.contains_key("code"), "{answer:?}");
 }

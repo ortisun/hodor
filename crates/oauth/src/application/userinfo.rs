@@ -2,13 +2,14 @@
 //! JSON or signed for the client, as the client chose.
 
 use crate::application::claim_mapper::{ClaimMapping, MappedToken};
+use crate::application::client_keys::{ClientKeySets, encrypted_to_client};
 use crate::application::dpop::{DpopProofs, PROOFS_NOT_CHECKED, ProofRequest};
 use crate::application::introspection::AccessTokenRegister;
 use crate::application::ports::{ClientStore, PersonMemberships};
 use crate::application::token::signed_with_active_key;
 use crate::domain::binding::Presented;
 use crate::domain::claim_mapper::{ClaimTarget, add_mapped_claims};
-use crate::domain::client::{ClientId, IdTokenAlgorithm};
+use crate::domain::client::{Client, ClientId, IdTokenAlgorithm};
 use crate::domain::dpop::ProofRefusal;
 use crate::domain::forwarded::{ForwardedIdentity, presented_thumbprint};
 use crate::domain::openid::{
@@ -19,7 +20,8 @@ use crate::domain::resource_server::GROUPS_SCOPE;
 use crate::domain::token::{compact, signing_input};
 use hodor_identity::api::{IdentifierKind, IdentityService};
 use hodor_kernel::{
-    Clock, Digest, DomainError, ErrorKind, SignatureVerifier, TenantContext, UnitOfWorkFactory,
+    Clock, Digest, DomainError, ErrorKind, JsonWebEncryption, SignatureVerifier, TenantContext,
+    UnitOfWorkFactory,
 };
 use hodor_keys::api::KeyService;
 use serde_json::Value;
@@ -60,6 +62,10 @@ pub enum UserInfoAnswer {
     /// The claims as a compact JSON Web Signature, signed for a client
     /// that chose an algorithm, answered as `application/jwt`.
     Signed(String),
+    /// The answer encrypted to a key of the client's, for a client that
+    /// asked for it: the signed answer, or the claims as JSON when it chose
+    /// no signing algorithm. Answered as `application/jwt`.
+    Encrypted(String),
 }
 
 /// The ports [`UserInfoService`] works through.
@@ -110,6 +116,8 @@ pub struct DpopPresentation<'a> {
 pub struct UserInfoService {
     ports: UserInfoPorts,
     dpop: Option<DpopProofs>,
+    encryption: Option<Arc<dyn JsonWebEncryption>>,
+    client_keys: Option<ClientKeySets>,
 }
 
 impl fmt::Debug for UserInfoService {
@@ -122,7 +130,27 @@ impl UserInfoService {
     /// Wires the use case to its ports.
     #[must_use]
     pub const fn new(ports: UserInfoPorts) -> Self {
-        Self { ports, dpop: None }
+        Self {
+            ports,
+            dpop: None,
+            encryption: None,
+            client_keys: None,
+        }
+    }
+
+    /// Encrypts the answers of a client that asks for them encrypted to a
+    /// key of its own with `encryption`, the keys of a client with a key
+    /// set address fetched and kept by `sets`. Without it, such a client's
+    /// answer fails, never given unencrypted.
+    #[must_use]
+    pub fn with_encryption(
+        mut self,
+        encryption: Arc<dyn JsonWebEncryption>,
+        sets: Option<ClientKeySets>,
+    ) -> Self {
+        self.encryption = Some(encryption);
+        self.client_keys = sets;
+        self
     }
 
     /// Checks the DPoP proofs of tokens presented with the `DPoP` scheme
@@ -319,10 +347,61 @@ impl UserInfoService {
             )
             .await?;
         add_mapped_claims(&mut claims, &mapped.of(ClaimTarget::UserInfo));
-        let Some(algorithm) = self.userinfo_algorithm(tenant, client_id).await? else {
+        // A client that no longer exists is answered in JSON.
+        let Some(client) = self.client(tenant, client_id).await? else {
             return Ok(Ok(UserInfoAnswer::Json(claims)));
         };
-        let claims = signed_userinfo_claims(claims, issuer, &checked.client_id);
+        let settings = &client.snapshot().settings;
+        let answer = match settings.userinfo_algorithm {
+            None if settings.userinfo_encryption.is_none() => {
+                return Ok(Ok(UserInfoAnswer::Json(claims)));
+            }
+            // Encrypted without a signature: the claims of a signed answer,
+            // `iss` and `aud` among them, as JSON.
+            None => (
+                signed_userinfo_claims(claims, issuer, &checked.client_id).to_string(),
+                None,
+            ),
+            Some(algorithm) => (
+                self.signed(tenant, algorithm, issuer, &checked.client_id, claims)
+                    .await?,
+                Some("JWT"),
+            ),
+        };
+        let Some(choice) = settings.userinfo_encryption else {
+            return Ok(Ok(UserInfoAnswer::Signed(answer.0)));
+        };
+        let encrypted = encrypted_to_client(
+            self.encryption.as_deref(),
+            self.client_keys.as_ref(),
+            tenant,
+            &client,
+            choice,
+            answer.0.as_bytes(),
+            answer.1,
+        )
+        .await;
+        match encrypted {
+            Some(encrypted) => Ok(Ok(UserInfoAnswer::Encrypted(encrypted))),
+            // Never an unencrypted answer in place of an encrypted one.
+            None => Err(DomainError::internal(
+                "oauth.userinfo_not_encrypted",
+                "the answer cannot be encrypted to a key of the client",
+            )),
+        }
+    }
+
+    /// `claims` signed with `algorithm` as a UserInfo answer to the client
+    /// `audience` of the tenant whose issuer is `issuer`.
+    async fn signed(
+        &self,
+        tenant: &TenantContext,
+        algorithm: IdTokenAlgorithm,
+        issuer: &str,
+        audience: &str,
+        claims: Value,
+    ) -> Result<String, DomainError> {
+        let claims = signed_userinfo_claims(claims, issuer, audience);
         let key_algorithm = algorithm.key_algorithm();
         let signed = signed_with_active_key(&self.ports.keys, tenant, key_algorithm, |key_id| {
             let header = userinfo_header(algorithm.as_str(), &key_id.to_string());
@@ -330,10 +409,7 @@ impl UserInfoService {
         })
         .await?;
         match signed {
-            Some((message, signature)) => Ok(Ok(UserInfoAnswer::Signed(compact(
-                &message,
-                &signature.bytes,
-            )))),
+            Some((message, signature)) => Ok(compact(&message, &signature.bytes)),
             // Never an unsigned answer in place of a signed one.
             None => Err(DomainError::internal(
                 "oauth.userinfo_not_signed",
@@ -342,20 +418,14 @@ impl UserInfoService {
         }
     }
 
-    /// The UserInfo algorithm of the token's client, read in the token's
-    /// tenant: `None` for a client that chose none, or that no longer
-    /// exists, whose answer is JSON.
-    async fn userinfo_algorithm(
+    /// The token's client, read in the token's tenant, if it still
+    /// exists.
+    async fn client(
         &self,
         tenant: &TenantContext,
         client_id: ClientId,
-    ) -> Result<Option<IdTokenAlgorithm>, DomainError> {
+    ) -> Result<Option<Client>, DomainError> {
         let mut uow = self.ports.units_of_work.begin(tenant).await?;
-        Ok(self
-            .ports
-            .clients
-            .get(uow.as_mut(), client_id)
-            .await?
-            .and_then(|client| client.snapshot().settings.userinfo_algorithm))
+        self.ports.clients.get(uow.as_mut(), client_id).await
     }
 }

@@ -728,6 +728,34 @@ fn discovery_names_only_what_is_built() {
             "{member}"
         );
     }
+    let contents = json!(["A128CBC-HS256", "A256CBC-HS512", "A128GCM", "A256GCM"]);
+    for member in [
+        "id_token_encryption_alg_values_supported",
+        "userinfo_encryption_alg_values_supported",
+    ] {
+        assert_eq!(
+            document[member],
+            json!([
+                "RSA-OAEP",
+                "RSA-OAEP-256",
+                "ECDH-ES",
+                "ECDH-ES+A128KW",
+                "ECDH-ES+A256KW"
+            ]),
+            "{member}"
+        );
+    }
+    for member in [
+        "id_token_encryption_enc_values_supported",
+        "userinfo_encryption_enc_values_supported",
+        "request_object_encryption_enc_values_supported",
+    ] {
+        assert_eq!(document[member], contents, "{member}");
+    }
+    assert_eq!(
+        document["request_object_encryption_alg_values_supported"],
+        json!(["RSA-OAEP-256", "ECDH-ES"])
+    );
     assert_eq!(document["request_parameter_supported"], json!(true));
     assert_eq!(
         document["request_object_signing_alg_values_supported"],

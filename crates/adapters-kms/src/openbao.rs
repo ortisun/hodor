@@ -110,7 +110,9 @@ const fn transit_type(algorithm: KeyAlgorithm) -> Option<(&'static str, Shape)> 
         KeyAlgorithm::Es256 => Some(("ecdsa-p256", Shape::P256)),
         KeyAlgorithm::Rs256 | KeyAlgorithm::Ps256 => Some(("rsa-2048", Shape::Rsa)),
         KeyAlgorithm::EdDsa => Some(("ed25519", Shape::Ed25519)),
-        KeyAlgorithm::A256Gcm => None,
+        // Data keys and encryption keys are the local provider's: Hodor's
+        // policy gives OpenBao signing alone.
+        KeyAlgorithm::A256Gcm | KeyAlgorithm::RsaOaep256 | KeyAlgorithm::EcdhEs => None,
     }
 }
 
@@ -435,6 +437,9 @@ impl KeyProvider for OpenBaoKeyProvider {
                 (false, Some(256))
             }
             KeyAlgorithm::A256Gcm => return Err(unusable("a data key does not sign")),
+            KeyAlgorithm::RsaOaep256 | KeyAlgorithm::EcdhEs => {
+                return Err(unusable("an encryption key does not sign"));
+            }
         };
         let response = self
             .call(HttpRequest::post(

@@ -556,7 +556,9 @@ async fn nothing_about_a_sign_in_but_its_state_reaches_the_page() {
 
     // The body holds the state and the CSRF token, and neither the
     // identifier of the sign-in nor its secret.
-    let keys: Vec<&String> = started.body.as_object().expect("object").keys().collect();
+    // Sorted here: a library used only by tests keeps the order of insertion.
+    let mut keys: Vec<&String> = started.body.as_object().expect("object").keys().collect();
+    keys.sort();
     assert_eq!(keys, ["csrf_token", "status", "step"]);
     let body = started.body.to_string();
     assert!(!body.contains(transaction_id) && !body.contains(secret));

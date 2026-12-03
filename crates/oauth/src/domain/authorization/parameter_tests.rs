@@ -87,6 +87,7 @@ fn check(
             now: MOMENT,
             keys: &[],
             verifier: &crate::testing::FakeVerifier,
+            encryption: crate::domain::request_object::ObjectEncryption::Clear,
         },
         false,
     )

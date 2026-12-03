@@ -1728,11 +1728,12 @@
             "name": "key_set",
             "in": "path",
             "required": true,
-            "description": "`sig` for the signing keys, `data` for the data keys.",
+            "description": "`sig` for the signing keys, `enc` for the encryption keys, `data` for the data keys.",
             "schema": {
               "type": "string",
               "enum": [
                 "sig",
+                "enc",
                 "data"
               ]
             }
@@ -1813,19 +1814,20 @@
     "/keys/{key_set}:rotate": {
       "post": {
         "operationId": "rotateKeySet",
-        "summary": "Activate a new signing key at once",
+        "summary": "Activate a new signing or encryption key at once",
         "x-hodor-permission": "keys:write",
-        "description": "A pending version of the algorithm is activated, or a new one made and activated. The version it replaces starts retiring with the installation's overlap. Only `sig` rotates this way.",
+        "description": "A pending version of the algorithm is activated, or a new one made and activated. The version it replaces starts retiring with the installation's overlap; a replaced encryption version leaves the published key set at once and still decrypts until then. Only `sig` and `enc` rotate this way.",
         "parameters": [
           {
             "name": "key_set",
             "in": "path",
             "required": true,
-            "description": "`sig` for the signing keys, `data` for the data keys.",
+            "description": "`sig` for the signing keys, `enc` for the encryption keys, `data` for the data keys.",
             "schema": {
               "type": "string",
               "enum": [
                 "sig",
+                "enc",
                 "data"
               ]
             }
@@ -1900,7 +1902,7 @@
             }
           },
           "422": {
-            "description": "The key set does not rotate by hand (`keys.rotation_not_offered`), the algorithm does not sign (`keys.algorithm_unsuitable`), or the body is not of the expected shape.",
+            "description": "The key set does not rotate by hand (`keys.rotation_not_offered`), the algorithm is not one of the key set (`keys.algorithm_unsuitable`), or the body is not of the expected shape.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1927,17 +1929,18 @@
         "operationId": "revokeKeyVersion",
         "summary": "Revoke a key version",
         "x-hodor-permission": "keys:write",
-        "description": "A revoked signing version leaves the published key set at once. Revoking a revoked version changes nothing.",
+        "description": "A revoked signing or encryption version leaves the published key set at once, and a revoked encryption version decrypts nothing more. Revoking a revoked version changes nothing.",
         "parameters": [
           {
             "name": "key_set",
             "in": "path",
             "required": true,
-            "description": "`sig` for the signing keys, `data` for the data keys.",
+            "description": "`sig` for the signing keys, `enc` for the encryption keys, `data` for the data keys.",
             "schema": {
               "type": "string",
               "enum": [
                 "sig",
+                "enc",
                 "data"
               ]
             }
@@ -3535,7 +3538,7 @@
     "/clients/{client_id}/keys": {
       "post": {
         "operationId": "addClientKey",
-        "summary": "Add a public key to a client using private_key_jwt",
+        "summary": "Add a public key to a client: of any use with private_key_jwt, of use enc otherwise",
         "x-hodor-permission": "applications:write",
         "parameters": [
           {
@@ -3617,7 +3620,7 @@
             }
           },
           "422": {
-            "description": "The key is not acceptable, has a private part, or the client does not use `private_key_jwt`.",
+            "description": "The key is not acceptable, has a private part, is not of `use` `enc` on a client that does not use `private_key_jwt`, or is given to a public client.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3687,6 +3690,16 @@
           },
           "404": {
             "description": "No such client, or the client has no key with this `kid`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The key is the last one an answer the client asks to be encrypted could be encrypted to: `oauth.client_encryption_key_required`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14568,7 +14581,9 @@
               "RS256",
               "PS256",
               "EdDSA",
-              "A256GCM"
+              "A256GCM",
+              "RSA-OAEP-256",
+              "ECDH-ES"
             ]
           },
           "state": {
@@ -14641,9 +14656,11 @@
               "ES256",
               "RS256",
               "PS256",
-              "EdDSA"
+              "EdDSA",
+              "RSA-OAEP-256",
+              "ECDH-ES"
             ],
-            "default": "ES256"
+            "description": "For `sig`, ES256 unless given, or RS256, PS256 or EdDSA; for `enc`, RSA-OAEP-256 unless given, or ECDH-ES."
           }
         },
         "additionalProperties": false
@@ -14813,6 +14830,12 @@
           "authorization_signed_response_alg",
           "introspection_signed_response_alg",
           "request_object_signing_alg",
+          "id_token_encrypted_response_alg",
+          "id_token_encrypted_response_enc",
+          "userinfo_encrypted_response_alg",
+          "userinfo_encrypted_response_enc",
+          "request_object_encryption_alg",
+          "request_object_encryption_enc",
           "require_pushed_authorization_requests",
           "request_uris",
           "backchannel_logout_uri",
@@ -14997,6 +15020,90 @@
             ],
             "description": "How the client signs its request objects (`request_object_signing_alg` of OpenID Connect Registration): ES256, RS256 or PS256 accepts only objects signed with that algorithm by one of its keys; none accepts only unsigned objects; null, the default, accepts any of the three."
           },
+          "id_token_encrypted_response_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW",
+              null
+            ],
+            "description": "How the client's ID tokens are encrypted to a key of its own (`id_token_encrypted_response_alg` of OpenID Connect Registration), after they are signed; the key is one of its `keys` that fits the algorithm, of `use` `enc` or none, or one at its `jwks_uri`, which it must have. null, the default, encrypts nothing."
+          },
+          "id_token_encrypted_response_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted ID tokens; A128CBC-HS256 when the algorithm is given without it. Refused without `id_token_encrypted_response_alg`."
+          },
+          "userinfo_encrypted_response_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW",
+              null
+            ],
+            "description": "How the client's UserInfo answers are encrypted to a key of its own (`userinfo_encrypted_response_alg`), signed first when it chose `userinfo_signed_response_alg`; the key is chosen as for ID tokens. null, the default, encrypts nothing."
+          },
+          "userinfo_encrypted_response_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted UserInfo answers; A128CBC-HS256 when the algorithm is given without it. Refused without `userinfo_encrypted_response_alg`."
+          },
+          "request_object_encryption_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              null
+            ],
+            "description": "How the client encrypts its request objects to the tenant's encryption keys (`request_object_encryption_alg`): its request objects are then refused unless encrypted with it. null, the default, accepts them encrypted or not."
+          },
+          "request_object_encryption_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted request objects; A128CBC-HS256 when the algorithm is given without it. Refused without `request_object_encryption_alg`."
+          },
           "require_pushed_authorization_requests": {
             "type": "boolean",
             "description": "Whether every request of the client must be pushed to the pushed authorization request endpoint first; a request that was not pushed is refused. `false` unless given; a tenant may require it of every client."
@@ -15056,7 +15163,7 @@
               "null"
             ],
             "maxLength": 2000,
-            "description": "For a client using `private_key_jwt` only: an HTTPS address of at most 2000 characters where the client publishes its keys as a JSON Web Key Set, in place of `keys`. Fetched when an assertion or a request object of the client is checked, never when it is set, through the guarded outbound client with no redirect followed; what it answers is kept for an hour at most and fetched again for an unknown `kid` at most once a minute, and is never shown. Refused if it leads to a private network, or given to a client that has keys."
+            "description": "For a confidential client only: an HTTPS address of at most 2000 characters where the client publishes its keys as a JSON Web Key Set, in place of `keys`. Fetched when an assertion or a request object of the client is checked, or an answer encrypted to it, never when it is set, through the guarded outbound client with no redirect followed; what it answers is kept for an hour at most and fetched again for an unknown `kid` at most once a minute, and is never shown. Refused if it leads to a private network, or given to a client that has keys."
           },
           "default_max_age": {
             "type": [
@@ -15490,6 +15597,66 @@
             ],
             "description": "How the client signs its request objects (`request_object_signing_alg` of OpenID Connect Registration): ES256, RS256 or PS256 accepts only objects signed with that algorithm by one of its keys; none accepts only unsigned objects; null, the default, accepts any of the three."
           },
+          "id_token_encrypted_response_alg": {
+            "type": "string",
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW"
+            ],
+            "description": "How the client's ID tokens are encrypted to a key of its own (`id_token_encrypted_response_alg` of OpenID Connect Registration), after they are signed; the key is one of its `keys` that fits the algorithm, of `use` `enc` or none, or one at its `jwks_uri`, which it must have. null, the default, encrypts nothing."
+          },
+          "id_token_encrypted_response_enc": {
+            "type": "string",
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM"
+            ],
+            "description": "The content encryption of its encrypted ID tokens; A128CBC-HS256 when the algorithm is given without it. Refused without `id_token_encrypted_response_alg`."
+          },
+          "userinfo_encrypted_response_alg": {
+            "type": "string",
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW"
+            ],
+            "description": "How the client's UserInfo answers are encrypted to a key of its own (`userinfo_encrypted_response_alg`), signed first when it chose `userinfo_signed_response_alg`; the key is chosen as for ID tokens. null, the default, encrypts nothing."
+          },
+          "userinfo_encrypted_response_enc": {
+            "type": "string",
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM"
+            ],
+            "description": "The content encryption of its encrypted UserInfo answers; A128CBC-HS256 when the algorithm is given without it. Refused without `userinfo_encrypted_response_alg`."
+          },
+          "request_object_encryption_alg": {
+            "type": "string",
+            "enum": [
+              "RSA-OAEP-256",
+              "ECDH-ES"
+            ],
+            "description": "How the client encrypts its request objects to the tenant's encryption keys (`request_object_encryption_alg`): its request objects are then refused unless encrypted with it. null, the default, accepts them encrypted or not."
+          },
+          "request_object_encryption_enc": {
+            "type": "string",
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM"
+            ],
+            "description": "The content encryption of its encrypted request objects; A128CBC-HS256 when the algorithm is given without it. Refused without `request_object_encryption_alg`."
+          },
           "require_pushed_authorization_requests": {
             "type": "boolean",
             "description": "Whether every request of the client must be pushed to the pushed authorization request endpoint first; a request that was not pushed is refused. `false` unless given; a tenant may require it of every client.",
@@ -15542,7 +15709,7 @@
           "jwks_uri": {
             "type": "string",
             "maxLength": 2000,
-            "description": "For a client using `private_key_jwt` only: an HTTPS address of at most 2000 characters where the client publishes its keys as a JSON Web Key Set, in place of `keys`. Fetched when an assertion or a request object of the client is checked, never when it is set, through the guarded outbound client with no redirect followed; what it answers is kept for an hour at most and fetched again for an unknown `kid` at most once a minute, and is never shown. Refused if it leads to a private network, or given to a client that has keys."
+            "description": "For a confidential client only: an HTTPS address of at most 2000 characters where the client publishes its keys as a JSON Web Key Set, in place of `keys`. Fetched when an assertion or a request object of the client is checked, or an answer encrypted to it, never when it is set, through the guarded outbound client with no redirect followed; what it answers is kept for an hour at most and fetched again for an unknown `kid` at most once a minute, and is never shown. Refused if it leads to a private network, or given to a client that has keys."
           },
           "default_max_age": {
             "type": [
@@ -15791,6 +15958,90 @@
             ],
             "description": "How the client signs its request objects (`request_object_signing_alg` of OpenID Connect Registration): ES256, RS256 or PS256 accepts only objects signed with that algorithm by one of its keys; none accepts only unsigned objects; null, the default, accepts any of the three. `null` removes it."
           },
+          "id_token_encrypted_response_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW",
+              null
+            ],
+            "description": "How the client's ID tokens are encrypted to a key of its own (`id_token_encrypted_response_alg` of OpenID Connect Registration), after they are signed; the key is one of its `keys` that fits the algorithm, of `use` `enc` or none, or one at its `jwks_uri`, which it must have. null, the default, encrypts nothing. `null` removes it, and an `_alg` removed takes its `_enc` with it."
+          },
+          "id_token_encrypted_response_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted ID tokens; A128CBC-HS256 when the algorithm is given without it. Refused without `id_token_encrypted_response_alg`. Left out, it stays as it is while the algorithm stays."
+          },
+          "userinfo_encrypted_response_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW",
+              null
+            ],
+            "description": "How the client's UserInfo answers are encrypted to a key of its own (`userinfo_encrypted_response_alg`), signed first when it chose `userinfo_signed_response_alg`; the key is chosen as for ID tokens. null, the default, encrypts nothing. `null` removes it, and an `_alg` removed takes its `_enc` with it."
+          },
+          "userinfo_encrypted_response_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted UserInfo answers; A128CBC-HS256 when the algorithm is given without it. Refused without `userinfo_encrypted_response_alg`. Left out, it stays as it is while the algorithm stays."
+          },
+          "request_object_encryption_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              null
+            ],
+            "description": "How the client encrypts its request objects to the tenant's encryption keys (`request_object_encryption_alg`): its request objects are then refused unless encrypted with it. null, the default, accepts them encrypted or not. `null` removes it, and an `_alg` removed takes its `_enc` with it."
+          },
+          "request_object_encryption_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted request objects; A128CBC-HS256 when the algorithm is given without it. Refused without `request_object_encryption_alg`. Left out, it stays as it is while the algorithm stays."
+          },
           "require_pushed_authorization_requests": {
             "type": "boolean",
             "description": "Whether every request of the client must be pushed to the pushed authorization request endpoint first; a request that was not pushed is refused. `false` unless given; a tenant may require it of every client."
@@ -15850,7 +16101,7 @@
               "null"
             ],
             "maxLength": 2000,
-            "description": "For a client using `private_key_jwt` only: an HTTPS address of at most 2000 characters where the client publishes its keys as a JSON Web Key Set, in place of `keys`. Fetched when an assertion or a request object of the client is checked, never when it is set, through the guarded outbound client with no redirect followed; what it answers is kept for an hour at most and fetched again for an unknown `kid` at most once a minute, and is never shown. Refused if it leads to a private network, or given to a client that has keys. `null` removes it, and so does a change to another method."
+            "description": "For a confidential client only: an HTTPS address of at most 2000 characters where the client publishes its keys as a JSON Web Key Set, in place of `keys`. Fetched when an assertion or a request object of the client is checked, or an answer encrypted to it, never when it is set, through the guarded outbound client with no redirect followed; what it answers is kept for an hour at most and fetched again for an unknown `kid` at most once a minute, and is never shown. Refused if it leads to a private network, or given to a client that has keys. `null` removes it, and so does a change to a method other than `private_key_jwt` unless the client asks for encrypted answers."
           },
           "default_max_age": {
             "type": [

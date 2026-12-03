@@ -775,18 +775,26 @@ enum ProviderCommand {
 enum KeySetArg {
     /// The signing keys.
     Sig,
+    /// The encryption keys.
+    Enc,
     /// The data keys.
     Data,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
-enum SigningAlgorithmArg {
+enum KeyAlgorithmArg {
     /// ECDSA on P-256, the default.
     Es256,
     /// RSA with PKCS#1 version 1.5 padding, for interoperability.
     Rs256,
     /// RSA with PSS padding, for interoperability.
     Ps256,
+    /// An encryption key: RSA-OAEP with SHA-256, 3072 bits.
+    #[value(name = "rsa-oaep-256")]
+    RsaOaep256,
+    /// An encryption key: ECDH-ES on P-256.
+    #[value(name = "ecdh-es")]
+    EcdhEs,
 }
 
 #[derive(Subcommand)]
@@ -800,15 +808,16 @@ enum KeysCommand {
         #[arg(long, value_enum, default_value = "sig")]
         key_set: KeySetArg,
     },
-    /// Activate a new signing key at once. The one it replaces stays
-    /// published for the overlap.
+    /// Activate a new signing or encryption key at once. A replaced signing
+    /// key stays published for the overlap; a replaced encryption key
+    /// leaves the published key set and still decrypts for the overlap.
     Rotate {
         /// The tenant's slug.
         #[arg(long)]
         tenant: String,
         /// The algorithm to rotate.
         #[arg(long, value_enum, default_value = "es256")]
-        algorithm: SigningAlgorithmArg,
+        algorithm: KeyAlgorithmArg,
     },
     /// Revoke a key version. A signing key leaves the published key set at
     /// once: rotate first if it is the active one.
@@ -2049,6 +2058,7 @@ async fn run_keys(
         KeysCommand::List { key_set, .. } => {
             let key_use = match key_set {
                 KeySetArg::Sig => KeyUse::Signing,
+                KeySetArg::Enc => KeyUse::Encryption,
                 KeySetArg::Data => KeyUse::Data,
             };
             let set = keys.key_set(&tenant, key_use).await?;
@@ -2061,9 +2071,11 @@ async fn run_keys(
         }
         KeysCommand::Rotate { algorithm, .. } => {
             let algorithm = match algorithm {
-                SigningAlgorithmArg::Es256 => KeyAlgorithm::Es256,
-                SigningAlgorithmArg::Rs256 => KeyAlgorithm::Rs256,
-                SigningAlgorithmArg::Ps256 => KeyAlgorithm::Ps256,
+                KeyAlgorithmArg::Es256 => KeyAlgorithm::Es256,
+                KeyAlgorithmArg::Rs256 => KeyAlgorithm::Rs256,
+                KeyAlgorithmArg::Ps256 => KeyAlgorithm::Ps256,
+                KeyAlgorithmArg::RsaOaep256 => KeyAlgorithm::RsaOaep256,
+                KeyAlgorithmArg::EcdhEs => KeyAlgorithm::EcdhEs,
             };
             let version = keys
                 .rotate_now(&tenant, algorithm, &policy, caller())

@@ -6,7 +6,7 @@
 //! and Decision 0045.
 
 use crate::domain::authorization::{AuthorizationParameters, Given};
-use crate::domain::client::{Client, RequestObjectAlgorithm};
+use crate::domain::client::{Client, EncryptionChoice, RequestObjectAlgorithm};
 use crate::domain::key::ClientKey;
 use crate::domain::profile::LONGEST_REQUEST_OBJECT_SPAN;
 use crate::domain::response::same_response_type;
@@ -23,6 +23,19 @@ pub const MAX_REQUEST_OBJECT_BYTES: usize = 16 * 1024;
 /// The claims that are the object's own, not parameters of the request.
 const OWN_CLAIMS: [&str; 6] = ["iss", "aud", "exp", "nbf", "iat", "jti"];
 
+/// How a request object arrived: in the clear, or encrypted to the tenant.
+/// See `docs/architecture/contexts/oauth.md`, "Encrypted request objects".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectEncryption {
+    /// Not encrypted, or no request object at all.
+    Clear,
+    /// Encrypted with these algorithms, and decrypted: what is checked is
+    /// the object it held.
+    Encrypted(EncryptionChoice),
+    /// Encrypted, and it does not decrypt, whatever the reason.
+    Undecryptable,
+}
+
 /// What a request object is checked against: the tenant it was sent to,
 /// the time, the keys of the client it names, and the signature checking
 /// of the kernel.
@@ -37,6 +50,8 @@ pub struct RequestObjectCheck<'a> {
     pub keys: &'a [ClientKey],
     /// Checks a signed object's signature.
     pub verifier: &'a dyn SignatureVerifier,
+    /// How the object arrived: in the clear, or encrypted.
+    pub encryption: ObjectEncryption,
 }
 
 impl std::fmt::Debug for RequestObjectCheck<'_> {
@@ -45,6 +60,7 @@ impl std::fmt::Debug for RequestObjectCheck<'_> {
             .field("issuer", &self.issuer)
             .field("now", &self.now)
             .field("keys", &self.keys.len())
+            .field("encryption", &self.encryption)
             .finish_non_exhaustive()
     }
 }
@@ -342,6 +358,27 @@ fn check_outside(
     Ok(())
 }
 
+/// Checks how the object arrived against what the client chose: a client
+/// that names `request_object_encryption_alg` sends its objects encrypted
+/// with it and its `_enc`; any other may send them either way.
+fn check_encryption(
+    client: &Client,
+    encryption: ObjectEncryption,
+) -> Result<(), RequestObjectRefusal> {
+    let invalid = RequestObjectRefusal::Invalid;
+    let chosen = client.snapshot().settings.request_object_encryption;
+    match (encryption, chosen) {
+        (ObjectEncryption::Undecryptable, _) => Err(invalid("the request object does not decrypt")),
+        (ObjectEncryption::Clear, Some(_)) => {
+            Err(invalid("this client's request objects must be encrypted"))
+        }
+        (ObjectEncryption::Encrypted(used), Some(chosen)) if used != chosen => Err(invalid(
+            "the request object is not encrypted with the client's algorithms",
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Checks a request object for `client`, the client the request names in
 /// this tenant, and reads it as the request: only `client_id` of the
 /// parameters `outside` it counts, beside the three that must match.
@@ -366,6 +403,7 @@ pub fn check_request_object(
             "the request object is larger than 16 kibibytes",
         ));
     }
+    check_encryption(client, check.encryption)?;
     let parts: Vec<&str> = object.split('.').collect();
     let [header_part, claims_part, signature_part] = parts.as_slice() else {
         return Err(RequestObjectRefusal::Invalid(

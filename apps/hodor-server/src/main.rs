@@ -6,8 +6,9 @@
 
 use clap::{Parser, ValueEnum};
 use hodor_adapters_crypto::{
-    Argon2Parameters, Argon2idHasher, AwsLcHmacSha1, AwsLcHmacSha256, AwsLcVerifier, HashingLimits,
-    LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest, X509CertificateCheck, X509Certificates,
+    Argon2Parameters, Argon2idHasher, AwsLcEncryption, AwsLcHmacSha1, AwsLcHmacSha256,
+    AwsLcVerifier, HashingLimits, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest,
+    X509CertificateCheck, X509Certificates,
 };
 use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient};
 use hodor_adapters_kms::KeyProviderSettings;
@@ -397,10 +398,13 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     // with the person signed in by their pairwise identifier, through the
     // pairwise secrets. Without keys there is no ID token, and a hint is
     // refused.
+    // An encrypted request object is decrypted with the tenant's encryption
+    // keys.
     if let Some(keys) = &keys {
         authorization.authorization = authorization
             .authorization
-            .with_id_token_hints(keys.clone());
+            .with_id_token_hints(keys.clone())
+            .with_encryption(keys.clone(), Arc::new(AwsLcEncryption));
     }
     if let Some(setting) = &config.secret_keys {
         authorization.authorization =
@@ -431,11 +435,16 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     // Clients register themselves only in a tenant that turns registration
     // on; elsewhere the address answers as one that does not exist.
     let mut oauth2 = authorization_routes(authorization.clone()).merge(registration_routes(
-        registration(&config, &database, client_keys)?,
+        registration(&config, &database, client_keys.clone())?,
     ));
     if let (Some(keys), Some(setting), Some(tokens)) = (&keys, &config.secret_keys, tokens) {
         oauth2 = oauth2.merge(token_routes(tokens));
-        oauth2 = oauth2.merge(userinfo_routes(userinfo(&config, &database, keys.clone())));
+        oauth2 = oauth2.merge(userinfo_routes(userinfo(
+            &config,
+            &database,
+            keys.clone(),
+            client_keys,
+        )));
         // Clients are told through the browser only where ID tokens are
         // issued: no client knows a session otherwise.
         let told = FrontChannel {
@@ -1048,8 +1057,9 @@ fn token(
     // against their tenant's own authorities.
     .with_client_certificate_authorities(Arc::new(PgClientCertificateAuthorityStore))
     // Client assertions are checked against the keys at a client's
-    // address too.
+    // address too, and ID tokens encrypted to a key there.
     .with_client_key_sets(client_keys)
+    .with_encryption(Arc::new(AwsLcEncryption))
     // A client may ask for a person's sign-in through the backchannel,
     // where the tenant offers it; a `login_hint_token` is read from the
     // issuers the tenant trusts for software statements.
@@ -1149,7 +1159,12 @@ impl DpopNoncePolicy for TenantDpopNonces {
 
 /// Builds everything UserInfo needs. It checks access tokens against the
 /// tenants' keys, so there is no UserInfo without them.
-fn userinfo(config: &Config, database: &Database, keys: KeyService) -> UserInfoState {
+fn userinfo(
+    config: &Config,
+    database: &Database,
+    keys: KeyService,
+    client_keys: ClientKeySets,
+) -> UserInfoState {
     let clock = Arc::new(SystemClock);
     UserInfoState {
         userinfo: UserInfoService::new(UserInfoPorts {
@@ -1177,7 +1192,10 @@ fn userinfo(config: &Config, database: &Database, keys: KeyService) -> UserInfoS
             clock,
         })
         // A token presented as DPoP comes with a proof of its key.
-        .with_dpop_proofs(dpop_proofs(config, database)),
+        .with_dpop_proofs(dpop_proofs(config, database))
+        // A client that asks for it has its answers encrypted to a key of
+        // its own, kept or at its address.
+        .with_encryption(Arc::new(AwsLcEncryption), Some(client_keys)),
         public_url: config.public_url.clone(),
     }
 }

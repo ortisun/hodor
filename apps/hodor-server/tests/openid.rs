@@ -29,7 +29,7 @@ use hodor_oauth::api::{
     PersonAttribute, ResourceServerSettings, ScopeDefinition, s256_challenge,
 };
 use hodor_tenant::api::{CreateTenant, TenantService};
-use jsonwebtoken::jwk::JwkSet;
+use jsonwebtoken::jwk::{JwkSet, PublicKeyUse};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use reqwest::{Method, StatusCode};
 use serde_json::Value;
@@ -1673,7 +1673,8 @@ async fn every_algorithm_signs_id_tokens_and_userinfo_answers_that_check_with_th
     for ((algorithm, library, slug), client_id) in algorithms.into_iter().zip(clients) {
         let name = algorithm.as_str();
         // The key set, read before any token of the algorithm is signed,
-        // names a key of every algorithm a client may choose.
+        // names a key of every algorithm a client may choose; its
+        // encryption keys are marked `enc` and sign nothing.
         let before: JwkSet = reqwest::get(format!("{}/t/{slug}/oauth2/jwks", server.base))
             .await
             .expect("key set")
@@ -1683,6 +1684,7 @@ async fn every_algorithm_signs_id_tokens_and_userinfo_answers_that_check_with_th
         let published: BTreeSet<String> = before
             .keys
             .iter()
+            .filter(|key| key.common.public_key_use == Some(PublicKeyUse::Signature))
             .filter_map(|key| key.common.key_algorithm.map(|alg| format!("{alg:?}")))
             .collect();
         assert_eq!(

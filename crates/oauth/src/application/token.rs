@@ -5,7 +5,7 @@
 use crate::application::authorization::AuthorizationCodeService;
 use crate::application::backchannel_authentication::BackchannelPorts;
 use crate::application::claim_mapper::{ClaimMapping, MappedToken};
-use crate::application::client_keys::{ClientKeySets, keys_of};
+use crate::application::client_keys::{ClientKeySets, encrypted_to_client, keys_of};
 use crate::application::dpop::{DpopProofs, PROOFS_NOT_CHECKED, ProofRequest};
 use crate::application::pairwise::{PairwiseSubjects, session_for, subject_for};
 use crate::application::ports::{
@@ -216,6 +216,7 @@ pub struct TokenService {
     pub(crate) client_certificate_authorities: Option<Arc<dyn ClientCertificateAuthorityStore>>,
     endpoint_aliases: Option<EndpointAliases>,
     pub(crate) backchannel: Option<BackchannelPorts>,
+    encryption: Option<Arc<dyn hodor_kernel::JsonWebEncryption>>,
 }
 
 /// The second public address the web server in front asks for client
@@ -293,7 +294,17 @@ impl TokenService {
             client_certificate_authorities: None,
             endpoint_aliases: None,
             backchannel: None,
+            encryption: None,
         }
+    }
+
+    /// Encrypts the ID tokens of a client that asks for them encrypted to
+    /// a key of its own with `encryption`. Without it, such a client is
+    /// answered `server_error`, never an ID token unencrypted.
+    #[must_use]
+    pub fn with_encryption(mut self, encryption: Arc<dyn hodor_kernel::JsonWebEncryption>) -> Self {
+        self.encryption = Some(encryption);
+        self
     }
 
     /// Checks the certificates trusted proxies forward for clients of
@@ -882,7 +893,8 @@ impl TokenService {
 
     /// Adds to `claims` the person's claims of `asked` and then those the
     /// client's mappers add, and signs them with the client's ID token
-    /// algorithm.
+    /// algorithm; then, for a client that asks for it, encrypts the signed
+    /// token to a key of the client's.
     async fn finish_id_token(
         &self,
         tenant: &TenantContext,
@@ -909,12 +921,29 @@ impl TokenService {
                 signing_input(&header, &claims).into_bytes()
             })
             .await?;
-        Ok(match signed {
-            Some((message, signature)) => Ok(Secret::from(compact(&message, &signature.bytes))),
-            None => Err(TokenError::server_error(
+        let Some((message, signature)) = signed else {
+            return Ok(Err(TokenError::server_error(
                 "the tenant has no active signing key",
-            )),
-        })
+            )));
+        };
+        let token = compact(&message, &signature.bytes);
+        let Some(choice) = client.snapshot().settings.id_token_encryption else {
+            return Ok(Ok(Secret::from(token)));
+        };
+        Ok(encrypted_to_client(
+            self.encryption.as_deref(),
+            self.client_keys.as_ref(),
+            tenant,
+            client,
+            choice,
+            token.as_bytes(),
+            Some("JWT"),
+        )
+        .await
+        .map(Secret::from)
+        .ok_or_else(|| {
+            TokenError::server_error("the ID token cannot be encrypted to a key of the client")
+        }))
     }
 
     /// Signs the access token that comes through the browser with the

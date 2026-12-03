@@ -39,7 +39,9 @@ clients, resource_servers, digest, random, clock })`:
   `set_application_status`, `application`, `applications`.
 - Clients: `create_client(CreateClient)` (the application must exist; at
   most 20 per application, `oauth.too_many_clients`; returns the first
-  secret once), `change_client`, `rotate_client_secret(RotateSecret)`,
+  secret once; made without keys, a client that asks for encrypted answers
+  must give a key set address, `Client::check_encryption_keys` refusing it
+  otherwise with `oauth.client_encryption_key_required`), `change_client`, `rotate_client_secret(RotateSecret)`,
   `revoke_client_secret`, `add_client_key` (the key as JSON),
   `remove_client_key`, `set_client_status`, `client`, `clients`,
   `service_account_of(tenant, &WorkloadIdentity)` (the principal of the
@@ -101,7 +103,18 @@ is a `GET` with `KEY_SET_ACCEPT` within `KEY_SET_TIME_LIMIT` through the
 `published_keys`), and a failure keeps what was kept. At most
 `MAX_KEPT_KEY_SETS` (10 000) clients: `make_room` drops the sets past their
 hour and not asked lately, then the one asked longest ago. Without the
-sets, such a client has no keys. The sets are kept per tenant and
+sets, such a client has no keys. At the address of a client that uses
+neither `private_key_jwt` nor `self_signed_tls_client_auth`, `keys_of`
+keeps only the keys of `use` `enc`.
+`recipient_of(sets, tenant, client, algorithm)` is the key an answer is
+encrypted to: `Client::kept_recipient` for a client without an address,
+otherwise `recipient_among` the keys at its address, read by `keys_of`
+without a token, so never fetched again for a `kid`; `None` when no key
+fits. `encrypted_to_client(encryption, sets, tenant, client, choice,
+plaintext, content_type)` encrypts an answer with the client's
+`EncryptionChoice` to that key, `content_type` written as `cty`, and is
+`None` without `encryption`, without a key that fits, or when the key is
+unusable: such an answer is never given unencrypted. The sets are kept per tenant and
 `Owner`, a client or an issuer of software statements: `of_issuer(tenant,
 issuer, address, statement)` answers the keys at an issuer's address, by
 the same rules.
@@ -110,7 +123,20 @@ the same rules.
 
 `AuthorizationCodeService::new(AuthorizationCodePorts { units_of_work,
 applications, clients, resource_servers, requests, grants, codes,
-memberships, verifier, digest, random, clock })`:
+memberships, verifier, digest, random, clock })`;
+`with_encryption(keys: KeyService, encryption: Arc<dyn JsonWebEncryption>)`
+lets it decrypt encrypted request objects. Its private `opened(tenant,
+parameters)` takes a `request` of five parts within
+`MAX_REQUEST_OBJECT_BYTES`, before anything is read of it, the client it
+names included, reads it with `encryption` and decrypts it with
+`KeyService::decrypt`, and answers the parameters with the object it held
+as `request` (`with_opened_object`) and `ObjectEncryption::Encrypted` with
+the object's algorithms; any other `request` is `Clear`, and every failure,
+or an encrypted object without `with_encryption`, is `Undecryptable`, all
+alike. The `ObjectEncryption` goes to `check_request_object` through
+`RequestObjectCheck::encryption`. `opened` runs on a request object given
+by value in `check`, on one fetched from an address in `check_at_address`,
+and on one pushed in `push`.
 
 - `check(tenant, issuer, parameters, policy)`: loads the client the request
   names in this tenant and its application. With `request_uri`
@@ -273,7 +299,8 @@ then the issuer of a software statement by `issuer_of`, in a unit of work
 that is dropped uncommitted; the statement checked by `check_statement`
 outside any unit of work, and its claims put over the body by
 `with_statement`; `read_client_metadata` against the policy's scopes; `Client::create` in the application of registered
-clients, each key by `ClientKey::parse` and `Client::add_key`, marked with
+clients, each key by `ClientKey::parse` and `Client::add_key`, then
+`Client::check_encryption_keys` once its keys are added, marked with
 `registered_from`; `check_redirect_hosts` then `check_registration`; the
 back-channel logout, key set, request object and sector identifier
 addresses through the destinations and sector documents, as `create_client` checks them; then,
@@ -371,6 +398,9 @@ subject value, a path by `CertificateCheck::issued_by` to the tenant's
 authorities and `CertificateSubject::matches` of `details`; for a
 self-signed certificate, `holds_key` with one of the client's keys, kept or
 at its address.
+`with_encryption(Arc<dyn JsonWebEncryption>)` lets it encrypt the ID
+tokens of a client that asks for them; without it, such a client is
+answered `server_error`, never an ID token unencrypted.
 
 - `token(tenant, Issuer { issuer, token_endpoint }, request,
   correlation_id)`: the outer `Result` is storage, sealing or signing; the
@@ -489,7 +519,10 @@ at its address.
     `ClaimMapping::person`), then the mappers' claims, signed the same way
     with the client's ID token algorithm
     (`ClientSettings::id_token_algorithm`, ES256, RS256, PS256 or EdDSA) and
-    lifetime, header `typ` `JWT`.
+    lifetime, header `typ` `JWT`. For a client with an
+    `id_token_encryption`, `finish_id_token` then encrypts the signed token
+    with `encrypted_to_client`, `cty` `JWT`, the keys at its address read
+    through the `ClientKeySets`; when it cannot, `server_error`.
   - `browser_access_token(tenant, issuer, request, grant, person,
     correlation_id) -> BrowserAccessToken { access_token, expires_in,
     scope }`: the access token of a type that returns one, for a client
@@ -666,7 +699,10 @@ no address calls it in Issue-154.
 ### UserInfo (`userinfo.rs`)
 
 `UserInfoService::new(UserInfoPorts { units_of_work, clients, keys,
-verifier, identity, register, memberships, mapping, digest, clock })`:
+verifier, identity, register, memberships, mapping, digest, clock })`;
+`with_encryption(encryption, sets: Option<ClientKeySets>)` lets it encrypt
+the answers of a client that asks for them, the keys at a client's address
+read through `sets`:
 
 - `answer(tenant, issuer, token, forwarded)`: the outer `Result` is
   storage, or the key provider failing to sign; the inner one a
@@ -691,7 +727,13 @@ verifier, identity, register, memberships, mapping, digest, clock })`:
   claims with `iss` and `aud` (`signed_userinfo_claims`), header
   `userinfo_header` (`alg`, `kid`, no `typ`), signed through
   `signed_with_active_key`; no key even then is the internal error
-  `oauth.userinfo_not_signed`, never an unsigned answer.
+  `oauth.userinfo_not_signed`, never an unsigned answer. When the client
+  has a `ClientSettings::userinfo_encryption`, the answer is
+  `UserInfoAnswer::Encrypted`: the signed answer, `cty` `JWT`, or, without
+  a UserInfo algorithm, the claims with `iss` and `aud` as JSON, encrypted
+  with `encrypted_to_client`; when it cannot be, the internal error
+  `oauth.userinfo_not_encrypted`, never an unencrypted answer. A client
+  the tenant no longer has is answered in JSON.
 - `published_keys(keys, tenant)` (crate-visible): the tenant's published
   signing keys as `PublishedKey`s, shared with logout.
 

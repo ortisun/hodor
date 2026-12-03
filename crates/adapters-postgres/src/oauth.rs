@@ -9,11 +9,11 @@ use hodor_oauth::api::{
     ApplicationType, Audience, AuthenticationMethod, BackchannelDeliveryMode,
     BackchannelSigningAlgorithm, BrowserAccessTokens, CertificateSubject, Client, ClientId,
     ClientKey, ClientSecret, ClientSecretHash, ClientSecretId, ClientSettings, ClientSnapshot,
-    ClientStore, ClientType, ExchangeRule, GrantType, IdTokenAlgorithm, LinkerdIdentity,
-    RegistrationAccessTokenHash, RequestObjectAlgorithm, ResourceServer, ResourceServerId,
-    ResourceServerSettings, ResourceServerSnapshot, ResourceServerStore, ResponseType,
-    ScopeDefinition, SecurityProfile, SelfRegistration, SpiffeId, Status, SubjectKind, SubjectType,
-    TokenPolicy, WorkloadIdentity,
+    ClientStore, ClientType, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm,
+    LinkerdIdentity, RegistrationAccessTokenHash, RequestObjectAlgorithm, ResourceServer,
+    ResourceServerId, ResourceServerSettings, ResourceServerSnapshot, ResourceServerStore,
+    ResponseType, ScopeDefinition, SecurityProfile, SelfRegistration, SpiffeId, Status,
+    SubjectKind, SubjectType, TokenPolicy, WorkloadIdentity,
 };
 use sqlx::PgConnection;
 use sqlx::Row as _;
@@ -290,7 +290,10 @@ const CLIENT_COLUMNS: &str = "id, application_id, name, client_type, authenticat
      frontchannel_logout_uri, frontchannel_logout_session_required, browser_access_tokens, \
      initiate_login_uri, registration_token_hash, dpop_bound_access_tokens, security_profile, certificate_subject_kind, certificate_subject, \
      authorization_signed_response_alg, introspection_signed_response_alg, \
-     backchannel_token_delivery_mode, backchannel_authentication_request_signing_alg";
+     backchannel_token_delivery_mode, backchannel_authentication_request_signing_alg, \
+     id_token_encrypted_response_alg, id_token_encrypted_response_enc, \
+     userinfo_encrypted_response_alg, userinfo_encrypted_response_enc, \
+     request_object_encryption_alg, request_object_encryption_enc";
 
 /// A client's subject value, from its two columns.
 fn subject_of(row: &PgRow) -> Result<Option<CertificateSubject>, DomainError> {
@@ -304,6 +307,31 @@ fn subject_of(row: &PgRow) -> Result<Option<CertificateSubject>, DomainError> {
             .map_err(|_| corrupted("subject value")),
         _ => Err(corrupted("subject value")),
     }
+}
+
+/// The encryption a client chose, as its two columns `{prefix}_alg` and
+/// `{prefix}_enc` hold it.
+fn encryption_of(row: &PgRow, prefix: &str) -> Result<Option<EncryptionChoice>, DomainError> {
+    let algorithm: Option<String> = row
+        .try_get(format!("{prefix}_alg").as_str())
+        .map_err(|error| database_error(&error))?;
+    let content: Option<String> = row
+        .try_get(format!("{prefix}_enc").as_str())
+        .map_err(|error| database_error(&error))?;
+    EncryptionChoice::parse(prefix, algorithm.as_deref(), content.as_deref())
+        .map_err(|_| corrupted("encryption"))
+}
+
+/// The two columns of an encryption a client chose.
+fn encryption_columns(
+    choice: Option<EncryptionChoice>,
+) -> (Option<&'static str>, Option<&'static str>) {
+    choice.map_or((None, None), |choice| {
+        (
+            Some(choice.key_management.as_str()),
+            Some(choice.content.as_str()),
+        )
+    })
 }
 
 /// A client's default max age, as the column holds it.
@@ -423,6 +451,9 @@ async fn load_client(
                         .map_err(|_| corrupted("request object algorithm"))
                 })
                 .transpose()?,
+            id_token_encryption: encryption_of(row, "id_token_encrypted_response")?,
+            userinfo_encryption: encryption_of(row, "userinfo_encrypted_response")?,
+            request_object_encryption: encryption_of(row, "request_object_encryption")?,
             require_pushed_requests: row
                 .try_get("require_pushed_authorization_requests")
                 .map_err(get)?,
@@ -667,12 +698,14 @@ impl ClientStore for PgClientStore {
                   certificate_subject_kind, certificate_subject,
                   authorization_signed_response_alg, introspection_signed_response_alg,
                   backchannel_token_delivery_mode, backchannel_authentication_request_signing_alg,
-                  version)
+                  id_token_encrypted_response_alg, id_token_encrypted_response_enc,
+                  userinfo_encrypted_response_alg, userinfo_encrypted_response_enc,
+                  request_object_encryption_alg, request_object_encryption_enc, version)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
                      $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
                      $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42,
                      $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56,
-                     $57, $58, 0)",
+                     $57, $58, $59, $60, $61, $62, $63, $64, 0)",
         )
         .bind(tenant)
         .bind(state.id.as_uuid())
@@ -764,6 +797,12 @@ impl ClientStore for PgClientStore {
                 .backchannel_signing_algorithm
                 .map(BackchannelSigningAlgorithm::as_str),
         )
+        .bind(encryption_columns(settings.id_token_encryption).0)
+        .bind(encryption_columns(settings.id_token_encryption).1)
+        .bind(encryption_columns(settings.userinfo_encryption).0)
+        .bind(encryption_columns(settings.userinfo_encryption).1)
+        .bind(encryption_columns(settings.request_object_encryption).0)
+        .bind(encryption_columns(settings.request_object_encryption).1)
         .execute(&mut *connection)
         .await;
         match inserted {
@@ -815,6 +854,9 @@ impl ClientStore for PgClientStore {
                  introspection_signed_response_alg = $52,
                  backchannel_token_delivery_mode = $53,
                  backchannel_authentication_request_signing_alg = $54,
+                 id_token_encrypted_response_alg = $55, id_token_encrypted_response_enc = $56,
+                 userinfo_encrypted_response_alg = $57, userinfo_encrypted_response_enc = $58,
+                 request_object_encryption_alg = $59, request_object_encryption_enc = $60,
                  version = version + 1
              WHERE tenant_id = $1 AND id = $2 AND version = $17",
         )
@@ -899,6 +941,12 @@ impl ClientStore for PgClientStore {
                 .backchannel_signing_algorithm
                 .map(BackchannelSigningAlgorithm::as_str),
         )
+        .bind(encryption_columns(settings.id_token_encryption).0)
+        .bind(encryption_columns(settings.id_token_encryption).1)
+        .bind(encryption_columns(settings.userinfo_encryption).0)
+        .bind(encryption_columns(settings.userinfo_encryption).1)
+        .bind(encryption_columns(settings.request_object_encryption).0)
+        .bind(encryption_columns(settings.request_object_encryption).1)
         .execute(&mut *connection)
         .await
         .map_err(get)?;

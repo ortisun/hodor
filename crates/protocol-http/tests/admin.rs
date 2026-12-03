@@ -2112,6 +2112,54 @@ async fn an_administrator_rotates_a_signing_key_of_each_algorithm() {
 }
 
 #[tokio::test]
+async fn an_administrator_rotates_and_revokes_an_encryption_key() {
+    let world = world().await;
+    let empty = world.as_administrator(Method::GET, "/keys/enc", None).await;
+    assert_eq!(empty.status, StatusCode::OK);
+    assert_eq!(empty.body["items"], serde_json::json!([]));
+    let first = world
+        .as_administrator(Method::POST, "/keys/enc:rotate", None)
+        .await;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.body);
+    assert_eq!(first.body["algorithm"], "RSA-OAEP-256");
+    assert_eq!(first.body["key_use"], "enc");
+    assert_eq!(first.body["state"], "active");
+    let point = world
+        .as_administrator(
+            Method::POST,
+            "/keys/enc:rotate",
+            Some(serde_json::json!({ "algorithm": "ECDH-ES" })),
+        )
+        .await;
+    assert_eq!(point.status, StatusCode::OK, "{:?}", point.body);
+    assert_eq!(point.body["algorithm"], "ECDH-ES");
+    let point_id = point.body["id"].as_str().expect("id").to_owned();
+    let listed = world.as_administrator(Method::GET, "/keys/enc", None).await;
+    assert_eq!(listed.body["items"].as_array().expect("items").len(), 2);
+    let signing = world.as_administrator(Method::GET, "/keys/sig", None).await;
+    assert_eq!(
+        signing.body["items"],
+        serde_json::json!([]),
+        "an encryption key is not in the signing key set"
+    );
+    let revoked = world
+        .as_administrator(
+            Method::POST,
+            &format!("/keys/enc/versions/{point_id}:revoke"),
+            Some(serde_json::json!({ "reason": "no longer trusted" })),
+        )
+        .await;
+    assert_eq!(revoked.status, StatusCode::OK);
+    assert_eq!(revoked.body["state"], "revoked");
+    for body in [&first.body, &point.body, &listed.body, &revoked.body] {
+        let written = body.to_string();
+        for member in ["material", "public", "\"x\"", "\"n\""] {
+            assert!(!written.contains(member), "{member} in {written}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn an_administrator_rotates_and_revokes_a_signing_key_and_it_is_audited() {
     let world = world().await;
     let empty = world.as_administrator(Method::GET, "/keys/sig", None).await;
@@ -2194,13 +2242,6 @@ async fn what_breaks_a_rule_of_keys_is_refused_with_its_code() {
     let cases = [
         (
             Method::GET,
-            "/keys/enc".to_owned(),
-            None,
-            StatusCode::NOT_FOUND,
-            "keys.key_set_not_found",
-        ),
-        (
-            Method::GET,
             "/keys/everything".to_owned(),
             None,
             StatusCode::NOT_FOUND,
@@ -2233,6 +2274,34 @@ async fn what_breaks_a_rule_of_keys_is_refused_with_its_code() {
             Some(serde_json::json!({ "algorithm": "A256GCM" })),
             StatusCode::UNPROCESSABLE_ENTITY,
             "keys.algorithm_unsuitable",
+        ),
+        (
+            Method::POST,
+            "/keys/sig:rotate".to_owned(),
+            Some(serde_json::json!({ "algorithm": "ECDH-ES" })),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "keys.algorithm_unsuitable",
+        ),
+        (
+            Method::POST,
+            "/keys/enc:rotate".to_owned(),
+            Some(serde_json::json!({ "algorithm": "ES256" })),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "keys.algorithm_unsuitable",
+        ),
+        (
+            Method::POST,
+            "/keys/enc:rotate".to_owned(),
+            Some(serde_json::json!({ "algorithm": "RSA-OAEP" })),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "keys.algorithm_unsuitable",
+        ),
+        (
+            Method::POST,
+            format!("/keys/enc/versions/{id}:revoke"),
+            Some(serde_json::json!({ "reason": "wrong set" })),
+            StatusCode::NOT_FOUND,
+            "keys.version_not_found",
         ),
         (
             Method::POST,
@@ -2884,15 +2953,15 @@ async fn a_client_publishes_its_keys_at_an_address_or_has_them_kept_never_both()
     assert_eq!(both.status, StatusCode::CONFLICT);
     assert_eq!(both.code(), "oauth.client_jwks_uri_with_keys");
 
-    // A client of another method has no address, and loses it when it
-    // moves to one.
+    // A client of another method has an address only for its keys for
+    // encryption, and loses it when it moves to one without asking for
+    // encrypted answers.
     let mut secret = web_client();
     secret["jwks_uri"] = "https://reports.example.com/jwks".into();
-    let refused = world
+    let accepted = world
         .as_administrator(Method::POST, &path, Some(secret))
         .await;
-    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(refused.code(), "oauth.client_jwks_uri_invalid");
+    assert_eq!(accepted.status, StatusCode::CREATED, "{}", accepted.body);
     let mut at_address = web_client();
     at_address["authentication_method"] = "private_key_jwt".into();
     at_address["jwks_uri"] = "https://reports.example.com/jwks".into();
@@ -2909,6 +2978,155 @@ async fn a_client_publishes_its_keys_at_an_address_or_has_them_kept_never_both()
         .await;
     assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
     assert_eq!(moved.body["jwks_uri"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn a_client_names_how_its_answers_and_its_request_objects_are_encrypted() {
+    let world = world().await;
+    let application = new_application(&world, "Reports", true).await;
+    let path = format!("/applications/{application}/clients");
+
+    // Asking without a key to encrypt to is refused; so is a name Hodor
+    // does not offer, or an `_enc` alone.
+    let mut asking = web_client();
+    asking["id_token_encrypted_response_alg"] = "ECDH-ES".into();
+    let refused = world
+        .as_administrator(Method::POST, &path, Some(asking))
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.code(), "oauth.client_encryption_key_required");
+    for (member, value) in [
+        ("id_token_encrypted_response_alg", "RSA1_5"),
+        ("userinfo_encrypted_response_alg", "dir"),
+        ("userinfo_encrypted_response_enc", "A128GCM"),
+        ("request_object_encryption_alg", "RSA-OAEP"),
+    ] {
+        let mut wrong = web_client();
+        wrong[member] = value.into();
+        let refused = world
+            .as_administrator(Method::POST, &path, Some(wrong))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{member}");
+        assert_eq!(
+            refused.code(),
+            "oauth.client_encryption_invalid",
+            "{member}"
+        );
+    }
+
+    // A client of a secret method is given a key for encryption, and then
+    // asks for its answers encrypted.
+    let created = world
+        .as_administrator(Method::POST, &path, Some(web_client()))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(
+        created.body["id_token_encrypted_response_alg"],
+        serde_json::Value::Null
+    );
+    let client = created.body["id"].as_str().expect("client").to_owned();
+    let key = serde_json::json!({
+        "kty": "EC",
+        "crv": "P-256",
+        "kid": "receiving",
+        "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
+        "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0",
+    });
+    let signing = world
+        .as_administrator(
+            Method::POST,
+            &format!("/clients/{client}/keys"),
+            Some(serde_json::json!({ "jwk": key })),
+        )
+        .await;
+    assert_eq!(signing.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(signing.code(), "oauth.client_key_not_allowed");
+    let mut receiving = key.clone();
+    receiving["use"] = "enc".into();
+    let added = world
+        .as_administrator(
+            Method::POST,
+            &format!("/clients/{client}/keys"),
+            Some(serde_json::json!({ "jwk": receiving })),
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let changed = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({
+                "id_token_encrypted_response_alg": "ECDH-ES+A128KW",
+                "userinfo_encrypted_response_alg": "ECDH-ES",
+                "userinfo_encrypted_response_enc": "A256GCM",
+                "request_object_encryption_alg": "RSA-OAEP-256",
+            })),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    assert_eq!(
+        changed.body["id_token_encrypted_response_alg"],
+        "ECDH-ES+A128KW"
+    );
+    assert_eq!(
+        changed.body["id_token_encrypted_response_enc"], "A128CBC-HS256",
+        "the default"
+    );
+    assert_eq!(changed.body["userinfo_encrypted_response_enc"], "A256GCM");
+    assert_eq!(
+        changed.body["request_object_encryption_alg"],
+        "RSA-OAEP-256"
+    );
+
+    // An RSA algorithm has no key; its last key cannot be removed.
+    let rsa = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({ "userinfo_encrypted_response_alg": "RSA-OAEP" })),
+        )
+        .await;
+    assert_eq!(rsa.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(rsa.code(), "oauth.client_encryption_key_required");
+    let last = world
+        .as_administrator(
+            Method::DELETE,
+            &format!("/clients/{client}/keys/receiving"),
+            None,
+        )
+        .await;
+    assert_eq!(last.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(last.code(), "oauth.client_encryption_key_required");
+
+    // `null` removes an algorithm with its content encryption; the key may
+    // then go.
+    let removed = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({
+                "id_token_encrypted_response_alg": null,
+                "userinfo_encrypted_response_alg": null,
+            })),
+        )
+        .await;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    assert_eq!(
+        removed.body["id_token_encrypted_response_enc"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        removed.body["request_object_encryption_alg"],
+        "RSA-OAEP-256"
+    );
+    let gone = world
+        .as_administrator(
+            Method::DELETE,
+            &format!("/clients/{client}/keys/receiving"),
+            None,
+        )
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]

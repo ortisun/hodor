@@ -217,14 +217,14 @@ mod tests {
     const NOW: Timestamp = Timestamp::UNIX_EPOCH;
 
     fn version(algorithm: KeyAlgorithm, at: Timestamp) -> KeyVersion {
-        let public_key = algorithm.signature().map(|_| match algorithm {
-            KeyAlgorithm::Es256 => PublicKey::P256 {
+        let public_key = algorithm.has_public_key().then(|| match algorithm {
+            KeyAlgorithm::Es256 | KeyAlgorithm::EcdhEs => PublicKey::P256 {
                 x: vec![1; 32],
                 y: vec![2; 32],
             },
             KeyAlgorithm::EdDsa => PublicKey::Ed25519 { x: vec![3; 32] },
             _ => PublicKey::Rsa {
-                modulus: vec![1; 256],
+                modulus: vec![1; 384],
                 exponent: vec![1, 0, 1],
             },
         });

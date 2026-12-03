@@ -153,6 +153,20 @@ impl AuthorizationParameters {
         Self { pairs }
     }
 
+    /// The same parameters with `object`, the request object an encrypted
+    /// one held, as `request` in its place.
+    #[must_use]
+    pub(crate) fn with_opened_object(&self, object: String) -> Self {
+        let mut pairs: Vec<(String, String)> = self
+            .pairs
+            .iter()
+            .filter(|(name, _)| name != "request")
+            .cloned()
+            .collect();
+        pairs.push(("request".to_owned(), object));
+        Self { pairs }
+    }
+
     /// The same parameters, naming `client` as `client_id`, whatever they
     /// named before: the client that proved who it is when it pushed them.
     #[must_use]

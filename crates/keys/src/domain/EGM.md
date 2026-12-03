@@ -12,12 +12,17 @@ through `crate::api`.
 ### `key.rs`
 
 - `KeyVersionId`: identifier from `hodor_kernel::define_id!`; published as
-  the key identifier of a signing key.
+  the key identifier of a signing or an encryption key.
 - `KeyUse { Signing, Encryption, Data }` with `as_str()` (`sig`, `enc`,
   `data`) and `from_stored`.
-- `KeyAlgorithm { Es256, Rs256, Ps256, EdDsa, A256Gcm }` (`EdDsa` written `EdDSA`) with `as_str()`,
-  `from_name`, `from_stored`, `key_use()`, `signature()`, `ALL` and
-  `DEFAULT_SIGNING = Es256`.
+- `KeyAlgorithm { Es256, Rs256, Ps256, EdDsa, A256Gcm, RsaOaep256, EcdhEs }`
+  (`EdDsa` written `EdDSA`, `RsaOaep256` `RSA-OAEP-256`, `EcdhEs` `ECDH-ES`)
+  with `as_str()`, `from_name`, `from_stored`, `key_use()`, `signature()`,
+  `encryption()` (the one `KeyManagement` an encryption key decrypts),
+  `decrypting(key_management)` (the encryption algorithm that decrypts
+  objects of it, if any), `public_key_fits(key)`, `has_public_key()` (every
+  algorithm but `A256Gcm`), `ALL`, `ENCRYPTION` (`RsaOaep256`, `EcdhEs`, in
+  the order they are published) and `DEFAULT_SIGNING = Es256`.
 - `KeyState { Pending, Active, Retiring, Retired, Revoked }` with `as_str()`
   and `from_stored`.
 - `KeyMaterial`: opaque bytes from a provider; `from_stored`, `as_bytes`;
@@ -26,7 +31,9 @@ through `crate::api`.
 - `KeyVersionSnapshot`: the stored state.
 - `KeyVersion`: `create(id, algorithm, provider, generated, now)`,
   `from_snapshot`, `snapshot`, `id`, `algorithm`, `key_use`, `state`,
-  `material`, `public_key`, `checks()`.
+  `material`, `public_key` (of a signing or an encryption key), `checks()`
+  (active or retiring: its signatures are still checked, or what was
+  encrypted to it still decrypted).
 - `MAX_REASON_LENGTH = 200`.
 
 ### `key_set.rs`
@@ -48,8 +55,9 @@ through `crate::api`.
 - `RotationChange { Retire(id), Activate(id), Prepare(algorithm),
   CreateAndActivate(algorithm) }`.
 - On `KeySet`: `rotation_plan(policy, now) -> Vec<RotationChange>`,
-  `oldest_pending(algorithm)`, `published()` (pending, active and retiring
-  signing versions, newest first).
+  `oldest_pending(algorithm)`, `published()` (newest first: the pending,
+  active and retiring versions of a signing set, the active versions only
+  of an encryption set, nothing of a data set).
 
 ### `trust_domain.rs`
 
@@ -189,12 +197,17 @@ through `crate::api`.
 
 ## Invariants
 
-- The algorithm decides the use; no algorithm is for `Encryption` yet
-  (`KeyAlgorithm::key_use`).
+- The algorithm decides the use: `RsaOaep256` and `EcdhEs` are for
+  `Encryption` and sign nothing (`KeyAlgorithm::key_use`). The RSA
+  encryption key decrypts `RSA-OAEP-256` only, never `RSA-OAEP`, and the
+  key on P-256 `ECDH-ES` only, never a key wrap
+  (`KeyAlgorithm::encryption`).
 - `KeyVersion::create` gives an internal `keys.provider_failed` unless the
   provider name is 1 to 32 of `a-z0-9_`, the material is not empty, and a
-  public key of the right kind is present for a signing algorithm and absent
-  for a data key.
+  public key that `public_key_fits` the algorithm is present for a signing
+  or an encryption algorithm and absent for a data key: of the kind its
+  signatures need, an RSA key of at least 3072 bits for `RSA-OAEP-256`, a
+  point of 32-byte coordinates for `ECDH-ES`.
 - Only a pending version activates (`keys.not_pending`); only a retiring
   version retires (`keys.not_retiring`), and not before `retire_after`
   (`keys.still_needed`); revoking needs a trimmed reason of 1 to 200
@@ -228,12 +241,15 @@ through `crate::api`.
   not shorter than the period, or an overlap shorter than
   `LONGEST_SIGNED_LIFETIME` plus `CLOCK_ALLOWANCE`.
 - `rotation_plan` follows `docs/architecture/contexts/keys.md`, "One step
-  of rotation": retires what is due, then for ES256 with nothing active
+  of rotation", for a signing or an encryption set: retires what is due,
+  then for ES256 with nothing active
   activates the oldest pending version or makes one and activates it at
   once; for each algorithm with an active version it prepares a pending
   version once the active one is older than the period less the
   publication time, and activates it once the active one is older than the
-  period and the pending one was published for the publication time. A
+  period and the pending one was published for the publication time. An
+  encryption set has no default algorithm: each of its algorithms rotates
+  while it has an active version, and nothing is made unless asked for. A
   data key set plans nothing and publishes nothing: no data version is made,
   activated or retired by rotation, since secrets sealed with it may remain.
 

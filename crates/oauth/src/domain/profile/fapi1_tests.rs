@@ -12,7 +12,7 @@ use crate::domain::browser_access::BrowserAccessTokens;
 use crate::domain::client::{Client, ExchangeRule};
 use crate::domain::key::ClientKey;
 use crate::domain::pushed::{PushedRequestPolicy, check_pushed_request, client_pushed_lifetime};
-use crate::domain::request_object::RequestObjectCheck;
+use crate::domain::request_object::{ObjectEncryption, RequestObjectCheck};
 use crate::domain::secret::ClientSecret;
 use crate::testing::{DistinctRandom, FakeVerifier, fake_signature};
 use base64::Engine as _;
@@ -438,6 +438,7 @@ impl Setting {
             now: now(),
             keys: &self.client.snapshot().keys,
             verifier: &FakeVerifier,
+            encryption: ObjectEncryption::Clear,
         }
     }
 

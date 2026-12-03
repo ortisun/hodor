@@ -17,7 +17,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hodor_identity::api::{PostalAddress, StandardClaims};
 use hodor_kernel::{
-    Digest, GroupId, OrganizationId, PublicKey, SignatureAlgorithm, SignatureVerifier, Timestamp,
+    ContentEncryption, Digest, GroupId, KeyManagement, OrganizationId, PublicKey,
+    SignatureAlgorithm, SignatureVerifier, Timestamp,
 };
 use serde_json::{Map, Value, json};
 use time::Duration;
@@ -961,11 +962,36 @@ pub fn discovery_document(issuer: &str, acr_values: &[&str], pushed_required: bo
         "frontchannel_logout_supported": true,
         "frontchannel_logout_session_supported": true,
     });
-    // Signed introspection answers (RFC 9701, section 7); nothing of
-    // encryption, which is not offered yet. Added apart from the members
-    // above, which are as many as one `json!` can expand.
+    // Signed introspection answers (RFC 9701, section 7). Added apart from
+    // the members above, which are as many as one `json!` can expand.
     document["introspection_signing_alg_values_supported"] =
         json!(IdTokenAlgorithm::ALL.map(IdTokenAlgorithm::as_str));
+    with_encryption(document)
+}
+
+/// `document` with the members of encryption: the algorithms of encrypted
+/// answers, to a key of the client's, and those of encrypted request
+/// objects, to the tenant's encryption keys, each of which decrypts its
+/// own algorithm.
+fn with_encryption(mut document: Value) -> Value {
+    let algorithms = json!(KeyManagement::ALL.map(KeyManagement::as_str));
+    let contents = json!(ContentEncryption::ALL.map(ContentEncryption::as_str));
+    let request_objects = json!(["RSA-OAEP-256", "ECDH-ES"]);
+    if let Value::Object(members) = &mut document {
+        for (name, value) in [
+            ("id_token_encryption_alg_values_supported", &algorithms),
+            ("id_token_encryption_enc_values_supported", &contents),
+            ("userinfo_encryption_alg_values_supported", &algorithms),
+            ("userinfo_encryption_enc_values_supported", &contents),
+            (
+                "request_object_encryption_alg_values_supported",
+                &request_objects,
+            ),
+            ("request_object_encryption_enc_values_supported", &contents),
+        ] {
+            members.insert(name.to_owned(), value.clone());
+        }
+    }
     document
 }
 

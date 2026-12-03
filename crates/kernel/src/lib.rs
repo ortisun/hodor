@@ -5,6 +5,7 @@
 //! `docs/decisions/0002-crate-consolidation.md`.
 
 pub mod clock;
+pub mod encryption;
 pub mod error;
 pub mod event;
 pub mod http;
@@ -18,6 +19,9 @@ pub mod tenant;
 pub mod uow;
 
 pub use clock::{Clock, SystemClock, Timestamp};
+pub use encryption::{
+    ContentEncryption, EncryptedObject, JsonWebEncryption, KeyManagement, RecipientKey,
+};
 pub use error::{DomainError, ErrorKind};
 pub use event::{Actor, Caller, DomainEvent, EventEnvelope, EventHandler, EventMetadata};
 pub use http::{DestinationCheck, HttpClient, HttpMethod, HttpRequest, HttpResponse};

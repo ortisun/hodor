@@ -230,6 +230,7 @@ impl ApplicationService {
             let key = ClientKey::registered(jwk, now, self.digest.as_ref())?;
             events.push(client.add_key(key, now)?);
         }
+        client.check_encryption_keys()?;
         let mut client = client.registered_from(SelfRegistration {
             address_hash: command.address_hash,
             token_hash: None,

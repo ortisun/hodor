@@ -215,7 +215,9 @@ console interface.
   beside it, whether its access tokens are bound to a certificate, and, for
   a confidential client, the algorithm of its signed introspection answers),
   token lifetimes
-  (`lifetime`), secrets by identifier and expiry, keys for `private_key_jwt`.
+  (`lifetime`), secrets by identifier and expiry, keys for any
+  confidential client (for `private_key_jwt`, or of `use` `enc` for encrypted
+  answers).
   Change (`ClientForm`, `client.changeClient`), give a new secret (`Confirm`
   with `rotateSecret`, the name typed, `client.rotateSecret`), end a secret
   (`revokeSecret`, the name typed), add a key (`KeyForm`, `client.addKey`),

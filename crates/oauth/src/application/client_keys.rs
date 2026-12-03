@@ -4,14 +4,17 @@
 //! See `docs/architecture/contexts/oauth.md`, "Keys at the client's
 //! address", and Decision 0079.
 
-use crate::domain::client::{Client, ClientId};
-use crate::domain::key::ClientKey;
+use crate::domain::client::{Client, ClientId, EncryptionChoice};
+use crate::domain::key::{ClientKey, recipient_among};
 use crate::domain::key_set::{
     KEY_SET_ACCEPT, KEY_SET_TIME_LIMIT, KeptSet, KeySetStep, MAX_KEY_SET_BYTES, next_step,
     published_keys,
 };
 use crate::domain::software_statement::SoftwareStatementIssuerId;
-use hodor_kernel::{Clock, HttpClient, HttpRequest, TenantContext, TenantId, Timestamp};
+use hodor_kernel::{
+    Clock, HttpClient, HttpRequest, JsonWebEncryption, KeyManagement, RecipientKey, TenantContext,
+    TenantId, Timestamp,
+};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -163,7 +166,9 @@ fn make_room(kept: &mut Kept, now: Timestamp) {
 /// The keys to check `signed`, a JSON Web Token of `client` in `tenant`,
 /// with: those Hodor keeps for the client, or, for a client with a key set
 /// address, those at it, through `sets`. Without `sets`, a client with an
-/// address has no keys.
+/// address has no keys. At the address of a client that uses neither
+/// `private_key_jwt` nor `self_signed_tls_client_auth`, only the keys of
+/// `use` `enc` are read.
 pub(crate) async fn keys_of(
     sets: Option<&ClientKeySets>,
     tenant: &TenantContext,
@@ -173,16 +178,63 @@ pub(crate) async fn keys_of(
     match (client.jwks_uri(), sets) {
         (None, _) => client.snapshot().keys.clone(),
         (Some(address), Some(sets)) => {
-            sets.at_address(
-                tenant.tenant_id(),
-                Owner::Client(client.id()),
-                address,
-                signed,
-            )
-            .await
+            let mut keys = sets
+                .at_address(
+                    tenant.tenant_id(),
+                    Owner::Client(client.id()),
+                    address,
+                    signed,
+                )
+                .await;
+            if !client.snapshot().settings.authentication_method.uses_keys() {
+                keys.retain(ClientKey::is_for_encryption_only);
+            }
+            keys
         }
         (Some(_), None) => Vec::new(),
     }
+}
+
+/// `plaintext`, an answer to `client`, encrypted with `choice` to the key
+/// [`recipient_of`] chooses, `content_type` written as `cty`. `None` when
+/// it cannot be: without `encryption`, without a key that fits, or when
+/// the key is unusable. Such an answer is never given unencrypted.
+pub(crate) async fn encrypted_to_client(
+    encryption: Option<&dyn JsonWebEncryption>,
+    sets: Option<&ClientKeySets>,
+    tenant: &TenantContext,
+    client: &Client,
+    choice: EncryptionChoice,
+    plaintext: &[u8],
+    content_type: Option<&str>,
+) -> Option<String> {
+    let encryption = encryption?;
+    let recipient = recipient_of(sets, tenant, client, choice.key_management).await?;
+    encryption
+        .encrypt(
+            plaintext,
+            &recipient,
+            choice.key_management,
+            choice.content,
+            content_type,
+        )
+        .ok()
+}
+
+/// The key to encrypt an answer to `client` with `algorithm`: among the
+/// keys Hodor keeps for it, or those at its address, fetched as for a
+/// signature but never again for a `kid`. `None` when no key fits. See
+/// `docs/architecture/contexts/oauth.md`, "Encrypted answers".
+pub(crate) async fn recipient_of(
+    sets: Option<&ClientKeySets>,
+    tenant: &TenantContext,
+    client: &Client,
+    algorithm: KeyManagement,
+) -> Option<RecipientKey> {
+    if client.jwks_uri().is_none() {
+        return client.kept_recipient(algorithm);
+    }
+    recipient_among(&keys_of(sets, tenant, client, None).await, algorithm)
 }
 
 #[cfg(test)]

@@ -3,8 +3,10 @@
 //!
 //! See `docs/architecture/contexts/keys.md`, "The local provider".
 
+use crate::encryption::{recover_with_p256, recover_with_rsa};
 use crate::sealing::SecretKeys;
 use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
+use aws_lc_rs::agreement::{self, ECDH_P256};
 use aws_lc_rs::encoding::AsDer as _;
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::rsa::KeySize;
@@ -12,7 +14,7 @@ use aws_lc_rs::signature::{
     ECDSA_P256_SHA256_ASN1_SIGNING, ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, Ed25519KeyPair,
     KeyPair as _, RSA_PKCS1_SHA256, RSA_PSS_SHA256, RsaEncoding, RsaKeyPair,
 };
-use hodor_kernel::{DomainError, PublicKey, SealedSecret, Secret, TenantContext};
+use hodor_kernel::{DomainError, EncryptedObject, PublicKey, SealedSecret, Secret, TenantContext};
 use hodor_keys::api::{
     GeneratedKey, KeyAlgorithm, KeyMaterial, KeyProvider, KeyUse, KeyVersion, KeyVersionId,
     SignatureEncoding,
@@ -84,7 +86,10 @@ impl LocalKeyProvider {
 /// material copied to another version or algorithm does not open.
 fn purpose(version: KeyVersionId, algorithm: KeyAlgorithm) -> String {
     let version: String = version.to_string().chars().filter(|c| *c != '-').collect();
-    format!("keys.{}.{version}", algorithm.as_str().to_ascii_lowercase())
+    // A purpose is lowercase letters, digits, dots and underscores: the
+    // hyphens of `RSA-OAEP-256` and `ECDH-ES` become underscores.
+    let algorithm = algorithm.as_str().to_ascii_lowercase().replace('-', "_");
+    format!("keys.{algorithm}.{version}")
 }
 
 /// One error for every reason a key cannot be used; the reason goes to the
@@ -115,9 +120,8 @@ fn generate_p256() -> Result<(PublicKey, Secret<Vec<u8>>), DomainError> {
     Ok((public, Secret::new(document.as_ref().to_vec())))
 }
 
-fn generate_rsa() -> Result<(PublicKey, Secret<Vec<u8>>), DomainError> {
-    let pair = RsaKeyPair::generate(KeySize::Rsa2048)
-        .map_err(|_| failed("an RSA key could not be made"))?;
+fn generate_rsa(size: KeySize) -> Result<(PublicKey, Secret<Vec<u8>>), DomainError> {
+    let pair = RsaKeyPair::generate(size).map_err(|_| failed("an RSA key could not be made"))?;
     let document = pair
         .as_der()
         .map_err(|_| failed("an RSA key could not be written"))?;
@@ -167,12 +171,22 @@ impl KeyProvider for LocalKeyProvider {
         algorithm: KeyAlgorithm,
     ) -> Result<GeneratedKey, DomainError> {
         let (public_key, key) = match algorithm {
-            KeyAlgorithm::Es256 => {
+            // An encryption key on P-256 is kept as a signing one is, in
+            // PKCS#8: the agreement reads the same document.
+            KeyAlgorithm::Es256 | KeyAlgorithm::EcdhEs => {
                 let (public, key) = generate_p256()?;
                 (Some(public), key)
             }
             KeyAlgorithm::Rs256 | KeyAlgorithm::Ps256 => {
-                let (public, key) = generate_rsa()?;
+                let (public, key) = generate_rsa(KeySize::Rsa2048)?;
+                (Some(public), key)
+            }
+            KeyAlgorithm::RsaOaep256 => {
+                // A key of 3072 bits takes a moment to make: off the
+                // threads that answer requests.
+                let (public, key) = tokio::task::spawn_blocking(|| generate_rsa(KeySize::Rsa3072))
+                    .await
+                    .map_err(|_| failed("an RSA key could not be made"))??;
                 (Some(public), key)
             }
             KeyAlgorithm::EdDsa => {
@@ -240,6 +254,9 @@ impl KeyProvider for LocalKeyProvider {
                 Ok(pair.sign(message).as_ref().to_vec())
             }
             KeyAlgorithm::A256Gcm => Err(unusable("a data key does not sign")),
+            KeyAlgorithm::RsaOaep256 | KeyAlgorithm::EcdhEs => {
+                Err(unusable("an encryption key does not sign"))
+            }
         }
     }
 
@@ -287,5 +304,37 @@ impl KeyProvider for LocalKeyProvider {
             .map_err(|_| unusable("changed, or made with other associated data or key"))?;
         buffer.truncate(length);
         Ok(Secret::new(buffer))
+    }
+
+    async fn recover(
+        &self,
+        tenant: &TenantContext,
+        version: &KeyVersion,
+        object: &EncryptedObject,
+    ) -> Result<Option<Secret<Vec<u8>>>, DomainError> {
+        if version.algorithm().encryption() != Some(object.key_management) {
+            return Err(unusable("the key does not decrypt the object's algorithm"));
+        }
+        let key = self.unwrap(tenant, version, KeyUse::Encryption)?;
+        match version.algorithm() {
+            KeyAlgorithm::RsaOaep256 => {
+                // A few milliseconds with a key of 3072 bits: off the
+                // threads that answer requests, as a signature is.
+                let object = object.clone();
+                tokio::task::spawn_blocking(move || recover_with_rsa(key.expose(), &object))
+                    .await
+                    .map_err(|_| unusable("the content key could not be recovered"))
+            }
+            KeyAlgorithm::EcdhEs => {
+                let key = agreement::PrivateKey::from_private_key_der(&ECDH_P256, key.expose())
+                    .map_err(|_| unusable("the key is not a P-256 key"))?;
+                Ok(recover_with_p256(&key, object))
+            }
+            KeyAlgorithm::Es256
+            | KeyAlgorithm::Rs256
+            | KeyAlgorithm::Ps256
+            | KeyAlgorithm::EdDsa
+            | KeyAlgorithm::A256Gcm => Err(unusable("the key does not decrypt")),
+        }
     }
 }

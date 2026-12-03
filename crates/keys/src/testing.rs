@@ -8,7 +8,8 @@ use crate::api::{
     TrustDomain, TrustDomainId, TrustDomainStore,
 };
 use hodor_kernel::{
-    DestinationCheck, DomainError, HttpClient, HttpRequest, HttpResponse, PublicKey, Secret,
+    ContentEncryption, DestinationCheck, DomainError, EncryptedObject, HttpClient, HttpRequest,
+    HttpResponse, JsonWebEncryption, KeyManagement, PublicKey, RecipientKey, Secret,
     SignatureVerifier, TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -143,6 +144,14 @@ impl KeyProvider for FakeKeyProvider {
                 exponent: vec![1, 0, 1],
             }),
             KeyAlgorithm::EdDsa => Some(PublicKey::Ed25519 { x: vec![4; 32] }),
+            KeyAlgorithm::RsaOaep256 => Some(PublicKey::Rsa {
+                modulus: vec![5; 384],
+                exponent: vec![1, 0, 1],
+            }),
+            KeyAlgorithm::EcdhEs => Some(PublicKey::P256 {
+                x: vec![6; 32],
+                y: vec![7; 32],
+            }),
             KeyAlgorithm::A256Gcm => None,
         };
         Ok(GeneratedKey {
@@ -242,6 +251,14 @@ pub fn pending_version(
             exponent: vec![1, 0, 1],
         }),
         KeyAlgorithm::EdDsa => Some(PublicKey::Ed25519 { x: vec![4; 32] }),
+        KeyAlgorithm::RsaOaep256 => Some(PublicKey::Rsa {
+            modulus: vec![5; 384],
+            exponent: vec![1, 0, 1],
+        }),
+        KeyAlgorithm::EcdhEs => Some(PublicKey::P256 {
+            x: vec![6; 32],
+            y: vec![7; 32],
+        }),
         KeyAlgorithm::A256Gcm => None,
     };
     let generated = GeneratedKey {
@@ -335,14 +352,19 @@ async fn a_key_set_holds_the_versions_of_its_use_only(ports: &Ports<'_>) {
     let signing = pending_version(&tenant, KeyAlgorithm::Es256, MOMENT);
     let other_signing = pending_version(&tenant, KeyAlgorithm::Rs256, MOMENT);
     let data = pending_version(&tenant, KeyAlgorithm::A256Gcm, MOMENT);
-    for version in [&signing, &other_signing, &data] {
+    assert!(list(ports, &tenant, KeyUse::Encryption).await.is_empty());
+    let rsa = pending_version(&tenant, KeyAlgorithm::RsaOaep256, MOMENT);
+    let point = pending_version(&tenant, KeyAlgorithm::EcdhEs, MOMENT);
+    for version in [&signing, &other_signing, &data, &rsa, &point] {
         insert(ports, &tenant, version).await;
     }
     let mut expected = vec![signing.id(), other_signing.id()];
     expected.sort();
     assert_eq!(list(ports, &tenant, KeyUse::Signing).await, expected);
     assert_eq!(list(ports, &tenant, KeyUse::Data).await, vec![data.id()]);
-    assert!(list(ports, &tenant, KeyUse::Encryption).await.is_empty());
+    let mut expected = vec![rsa.id(), point.id()];
+    expected.sort();
+    assert_eq!(list(ports, &tenant, KeyUse::Encryption).await, expected);
 }
 
 async fn the_lifecycle_is_stored_and_the_key_never_changes(ports: &Ports<'_>) {
@@ -1113,6 +1135,9 @@ pub struct ProviderPorts<'a> {
     pub signing: &'a [KeyAlgorithm],
     /// Whether the provider makes data keys.
     pub data: bool,
+    /// The layer that encrypts to the provider's encryption keys, for a
+    /// provider that makes them; `None` for one that refuses to.
+    pub encryption: Option<&'a dyn JsonWebEncryption>,
 }
 
 impl std::fmt::Debug for ProviderPorts<'_> {
@@ -1121,6 +1146,7 @@ impl std::fmt::Debug for ProviderPorts<'_> {
             .field("provider", &self.provider.name())
             .field("signing", &self.signing)
             .field("data", &self.data)
+            .field("encryption", &self.encryption.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -1239,6 +1265,137 @@ pub async fn run_provider_contract(ports: ProviderPorts<'_>) {
             .await;
         assert!(refused.is_err(), "a provider without data keys makes none");
     }
+    match ports.encryption {
+        Some(encryption) => {
+            an_encryption_key_recovers_what_was_encrypted_to_it(&ports, encryption).await;
+            an_encryption_key_is_used_for_nothing_else(&ports, encryption).await;
+        }
+        None => {
+            for algorithm in KeyAlgorithm::ENCRYPTION {
+                let refused = ports
+                    .provider
+                    .generate(&tenant(), KeyVersionId::generate(), algorithm)
+                    .await
+                    .expect_err("a provider without encryption keys makes none");
+                assert_eq!(refused.code(), "keys.algorithm_unsupported");
+            }
+        }
+    }
+}
+
+/// Encrypts `plaintext` to `version` with `content` and the version's own
+/// algorithm, as a client would.
+fn encrypted_to(
+    encryption: &dyn JsonWebEncryption,
+    version: &KeyVersion,
+    content: ContentEncryption,
+    plaintext: &[u8],
+) -> EncryptedObject {
+    let recipient = RecipientKey {
+        key_id: Some(version.id().to_string()),
+        key: version.public_key().expect("a public key").clone(),
+    };
+    let key_management = version.algorithm().encryption().expect("an encryption key");
+    let compact = encryption
+        .encrypt(plaintext, &recipient, key_management, content, None)
+        .expect("encrypted to the version's public key");
+    encryption.read(&compact).expect("reads")
+}
+
+async fn an_encryption_key_recovers_what_was_encrypted_to_it(
+    ports: &ProviderPorts<'_>,
+    encryption: &dyn JsonWebEncryption,
+) {
+    let tenant = tenant();
+    for algorithm in KeyAlgorithm::ENCRYPTION {
+        let version = made_by(ports.provider, &tenant, algorithm).await;
+        let other = made_by(ports.provider, &tenant, algorithm).await;
+        assert_ne!(version.public_key(), other.public_key(), "{algorithm:?}");
+        for content in ContentEncryption::ALL {
+            let object = encrypted_to(encryption, &version, content, b"a request object");
+            let recovered = ports
+                .provider
+                .recover(&tenant, &version, &object)
+                .await
+                .expect("recovers");
+            let opened = encryption.open(&object, recovered.as_ref()).expect("opens");
+            assert_eq!(
+                opened.expose(),
+                b"a request object",
+                "{algorithm:?} {content:?}"
+            );
+
+            // Another version of the same algorithm recovers nothing that
+            // opens it.
+            let recovered = ports
+                .provider
+                .recover(&tenant, &other, &object)
+                .await
+                .expect("an answer");
+            assert!(
+                encryption.open(&object, recovered.as_ref()).is_err(),
+                "{algorithm:?}: another key opens nothing"
+            );
+        }
+    }
+}
+
+async fn an_encryption_key_is_used_for_nothing_else(
+    ports: &ProviderPorts<'_>,
+    encryption: &dyn JsonWebEncryption,
+) {
+    let (tenant, elsewhere) = (self::tenant(), self::tenant());
+    let rsa = made_by(ports.provider, &tenant, KeyAlgorithm::RsaOaep256).await;
+    let point = made_by(ports.provider, &tenant, KeyAlgorithm::EcdhEs).await;
+    let object = encrypted_to(encryption, &rsa, ContentEncryption::A128Gcm, b"x");
+    let error = ports
+        .provider
+        .recover(&elsewhere, &rsa, &object)
+        .await
+        .expect_err("another tenant's material");
+    assert_eq!(error.code(), "keys.unusable");
+    let error = ports
+        .provider
+        .recover(&tenant, &point, &object)
+        .await
+        .expect_err("a key of another algorithm");
+    assert_eq!(error.code(), "keys.unusable");
+    let signing = made_by(ports.provider, &tenant, ports.signing[0]).await;
+    let error = ports
+        .provider
+        .recover(&tenant, &signing, &object)
+        .await
+        .expect_err("a signing key recovers nothing");
+    assert_eq!(error.code(), "keys.unusable");
+    refuses(ports, &tenant, &rsa, "an RSA encryption key").await;
+    refuses(ports, &tenant, &point, "an elliptic curve encryption key").await;
+    let secret = Secret::new(b"s".to_vec());
+    for version in [&rsa, &point] {
+        assert!(
+            ports
+                .provider
+                .encrypt(&tenant, version, b"x", &secret)
+                .await
+                .is_err()
+        );
+        assert!(
+            ports
+                .provider
+                .decrypt(&tenant, version, b"x", &[1])
+                .await
+                .is_err()
+        );
+    }
+    // A header that names RSA-OAEP, with SHA-1, is never recovered with
+    // the key of RSA-OAEP-256.
+    let mut sha1 = object.clone();
+    sha1.key_management = KeyManagement::RsaOaep;
+    let error = ports
+        .provider
+        .recover(&tenant, &rsa, &sha1)
+        .await
+        .expect_err("another algorithm");
+    assert_eq!(error.code(), "keys.unusable");
 }
 
 async fn each_signing_key_signs_in_both_encodings(ports: &ProviderPorts<'_>) {

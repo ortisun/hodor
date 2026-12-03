@@ -2706,7 +2706,7 @@ fn key_set_not_found() -> Box<Response> {
     problem(
         StatusCode::NOT_FOUND,
         "keys.key_set_not_found",
-        "there is no such key set: it is sig or data",
+        "there is no such key set: it is sig, enc or data",
     )
 }
 
@@ -2718,10 +2718,11 @@ fn key_version_not_found() -> Box<Response> {
     )
 }
 
-/// The key set named by the path: `sig` or `data`.
+/// The key set named by the path: `sig`, `enc` or `data`.
 fn key_use(name: &str) -> Result<KeyUse, Box<Response>> {
     match name {
         "sig" => Ok(KeyUse::Signing),
+        "enc" => Ok(KeyUse::Encryption),
         "data" => Ok(KeyUse::Data),
         _ => Err(key_set_not_found()),
     }
@@ -2825,27 +2826,40 @@ async fn key_set_action(
                     "there is no such action on a key set",
                 ));
             };
-            if key_use(name)? != KeyUse::Signing {
-                return Err(problem(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "keys.rotation_not_offered",
-                    "only the signing key set is rotated by hand",
-                ));
-            }
+            let key_use = key_use(name)?;
+            let (default, unsuitable) = match key_use {
+                KeyUse::Signing => (
+                    KeyAlgorithm::DEFAULT_SIGNING,
+                    "the algorithm does not sign: ES256, RS256, PS256 or EdDSA",
+                ),
+                KeyUse::Encryption => (
+                    KeyAlgorithm::RsaOaep256,
+                    "the algorithm does not decrypt: RSA-OAEP-256 or ECDH-ES",
+                ),
+                KeyUse::Data => {
+                    return Err(problem(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "keys.rotation_not_offered",
+                        "only the signing and encryption key sets are rotated by hand",
+                    ));
+                }
+            };
             let asked: RotateBody = if bytes.is_empty() {
                 RotateBody::default()
             } else {
                 body(&bytes)?
             };
             let algorithm = match asked.algorithm.as_deref() {
-                None => KeyAlgorithm::DEFAULT_SIGNING,
-                Some(name) => KeyAlgorithm::from_name(name).ok_or_else(|| {
-                    problem(
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        "keys.algorithm_unsuitable",
-                        "the algorithm does not sign: ES256, RS256, PS256 or EdDSA",
-                    )
-                })?,
+                None => default,
+                Some(name) => KeyAlgorithm::from_name(name)
+                    .filter(|algorithm| algorithm.key_use() == key_use)
+                    .ok_or_else(|| {
+                        problem(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            "keys.algorithm_unsuitable",
+                            unsuitable,
+                        )
+                    })?,
             };
             let version = keys
                 .rotate_now(&tenant, algorithm, &state.key_rotation, caller)

@@ -371,16 +371,15 @@ async fn a_client_is_given_a_key_set_address_checked_and_not_fetched() {
         text(&refused.stderr).contains("oauth.client_jwks_uri_forbidden"),
         "{refused:?}"
     );
-    let refused = client(
+    // A confidential client with a secret may have an address too: its keys
+    // there are the ones answers are encrypted to.
+    let secret = client(
         "client_secret_basic",
-        "https://billing.example.com/jwks",
-        "",
+        "http://127.0.0.1:9/jwks",
+        "127.0.0.1:9",
     );
-    assert!(!refused.status.success());
-    assert!(
-        text(&refused.stderr).contains("oauth.client_jwks_uri_invalid"),
-        "{refused:?}"
-    );
+    assert!(secret.status.success(), "{secret:?}");
+    assert!(text(&secret.stdout).contains("secret"), "{secret:?}");
     // Nothing listens at the development exception's address: the address
     // is checked, and not fetched.
     let made = client("private_key_jwt", "http://127.0.0.1:9/jwks", "127.0.0.1:9");
