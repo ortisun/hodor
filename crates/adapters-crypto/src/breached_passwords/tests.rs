@@ -170,8 +170,13 @@ impl ListOnDisk {
             lines.push(format!("{LISTED_HASH}:3730471"));
         }
         lines.sort();
+        // Tests run in parallel in one process, and two of them may ask for
+        // the same list; a number of its own keeps each file apart, so that
+        // one test removing its file never takes another's.
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let own = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "hodor-breached-{}-{count}-{with_listed}.txt",
+            "hodor-breached-{}-{own}-{count}-{with_listed}.txt",
             std::process::id()
         ));
         let mut file = File::create(&path).expect("a file");
