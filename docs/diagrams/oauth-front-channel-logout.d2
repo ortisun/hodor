@@ -1,0 +1,24 @@
+# Front-channel logout, message by message: the server ends the session and
+# keeps the frames of its clients under a new handle; the signed-out page
+# reads them and loads each client's address in a hidden frame. Shown in
+# docs/architecture/contexts/oauth.md, section "Front-channel logout".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+client: "Each client's address" {class: [actor; participant]; icon: ../../site/diagrams/icons/web-application.svg}
+browser: The person's browser {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+server: hodor-server {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+kept: oauth.frontchannel_logout {class: [actor; participant]; icon: ../../site/diagrams/icons/postgresql.svg}
+
+browser -> server: "sign out, or logout\ninitiated by the relying party" {class: flow}
+server."end the session" {class: note}
+server -> kept: "the frames of the session's clients,\nunder the hash of a new handle" {class: flow}
+server -> browser: "the handle in a cookie;\ngo to the signed-out page" {class: reply}
+browser -> server: "GET /account/signed-out,\nwith the handle" {class: flow}
+server -> browser: "the page, its policy allowing\nthe frames' sites only" {class: reply}
+browser -> server: "GET /interaction/signed-out,\nwith the handle" {class: flow}
+server -> browser: "the frames' addresses,\nread from the kept row" {class: reply}
+browser -> client: "each address in a hidden\nframe, with iss and sid" {class: flow}
+browser."every frame loaded,\nor five seconds passed" {class: note}
+browser -> server: "the finish of the logout,\nor the sign-in page" {class: flow}

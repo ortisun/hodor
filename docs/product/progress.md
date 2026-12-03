@@ -488,7 +488,7 @@ The pages of `docs/` published as a website, outside the milestone plan, at the 
 
 | Piece | Status | What exists |
 |---|---|---|
-| The site | Done | MkDocs with the Material theme, built from `docs/` where the pages are, with search, tabs, light and dark modes and drawn Mermaid diagrams. A home page, and the OpenAPI document of the administration interface shown with Swagger UI. Tools pinned with their hashes |
+| The site | Done | MkDocs with the Material theme, built from `docs/` where the pages are, with search, tabs, light and dark modes and diagrams drawn with D2. A home page, and the OpenAPI document of the administration interface shown with Swagger UI. Tools pinned with their hashes |
 | Examples | Done | [A tenant and its first administrator](../examples/first-tenant-and-administrator.md), [signing in through identity providers](../examples/signing-in-through-identity-providers.md), [calling the administration interface](../examples/administration-interface.md). Every command run as written against the development stack; the sign-ins through OpenID Connect, the directory and SAML done in Chromium. The GitHub sign-in stops at GitHub's page, since the stack has no stand-in for it |
 | Checks | Done | Every pull request that touches the pages builds the site with `--strict`: a page missing from the navigation, a broken link or an anchor that leads nowhere fails it |
 | Publishing | Done | GitHub Pages is turned on with GitHub Actions as its source, and `develop` may deploy to the `github-pages` environment. The workflow publishes every change of the pages on `develop` at <https://ortisun.github.io/hodor/> |

@@ -1,0 +1,21 @@
+# Session management, message by message: the application's page gets
+# session_state with the authorization answer, then asks Hodor's
+# check_session_iframe, in a hidden frame, whether the browser's session is
+# still the same. Shown in docs/architecture/contexts/oauth.md, section
+# "Session management".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+page: The application's page {class: [actor; participant]; icon: ../../site/diagrams/icons/web-application.svg}
+frame: check_session_iframe {class: [hodor; participant]; icon: ../../site/diagrams/icons/static-files.svg}
+server: hodor-server {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+
+page -> server: "the authorization request,\nin the browser" {class: flow}
+server -> page: "the answer with session_state, and\nthe browser state in a cookie" {class: reply}
+page -> frame: "load {issuer}/oauth2/check-session,\nin a hidden frame" {class: flow}
+page -> frame: "postMessage \"client_id session_state\"" {class: flow}
+frame -> server: "is the caller's origin one\nof the client's? (once)" {class: flow}
+server -> frame: "{\"registered\": true}" {class: reply}
+frame."the SHA-256 of client, origin,\nbrowser state and salt" {class: note}
+frame -> page: "postMessage \"unchanged\" or \"changed\"" {class: reply}

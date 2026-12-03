@@ -28,6 +28,7 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 - The refresh tokens of a client held to the FAPI 2.0 Security Profile are no longer bound to its DPoP key, and a refresh no longer needs the key or the certificate: they are still not rotated, and another client cannot use them. They are bound by the client's authentication and, when its tokens are certificate-bound, to its certificate; a refresh may come with a proof of a new DPoP key, as RFC 9449 lets a confidential client ([Decision 0098](docs/decisions/0098-the-fapi-2-0-message-signing-profile.md)).
 - A tenant that holds a client of a security profile takes no open registration: the registration endpoint refuses a registration without an initial access token or a software statement there, whatever the tenant's settings say; the administration interface refuses settings that turn registration on with `open` in such a tenant, and refuses to hold a client to a profile while the tenant allows open registration ([Decision 0102](docs/decisions/0102-finishing-dpop-security-profiles-and-encryption.md)).
+- The documentation site no longer loads Mermaid: every diagram of `docs/` is drawn with D2, so `site/mkdocs.yml` drops the Mermaid script, fetched from `unpkg.com`, and the `mermaid` fence ([the documentation site](docs/development/documentation-site.md#diagrams)).
 
 ## [0.5.0] - 2026-12-03
 

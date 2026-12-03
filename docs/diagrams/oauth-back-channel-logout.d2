@@ -1,0 +1,33 @@
+# Back-channel logout, message by message: a session ends, the worker writes
+# one delivery per client signed in to with it, then sends each client a
+# signed logout token and records the answer. Shown in
+# docs/architecture/contexts/oauth.md, section "Back-channel logout".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+browser: The person's browser {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+server: hodor-server {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+outbox: The outbox {class: [actor; participant]; icon: ../../site/diagrams/icons/outbox.svg}
+worker: hodor-worker {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-worker.svg}
+deliveries: oauth.logout_delivery {class: [actor; participant]; icon: ../../site/diagrams/icons/postgresql.svg}
+client: "Each client's address" {class: [actor; participant]; icon: ../../site/diagrams/icons/web-application.svg}
+
+browser -> server: "sign out, or logout\ninitiated by the relying party" {class: flow}
+server -> outbox: "session.revoked, in the transaction\nthat ends the session" {class: flow}
+worker -> outbox: "take the next event" {class: flow}
+worker -> deliveries: "one delivery per client\nsigned in to with the session" {class: flow}
+deliveries."writing the deliveries and marking\nthe event dispatched are one transaction" {class: note}
+worker -> deliveries: "lease a delivery that is due" {class: flow}
+worker."sign a logout token\nwith the tenant's key" {class: note}
+worker -> client: "POST logout_token, through\nthe guarded outbound client" {class: flow}
+
+delivered: "The client answers 2xx" {
+  class: sequence-group
+  worker -> deliveries: "delivered" {class: flow}
+}
+
+failed: "Any other answer, no answer, or an address that may not be called" {
+  class: sequence-group
+  worker -> deliveries: "try again after a longer wait, or\nset it aside after the last attempt" {class: flow}
+}

@@ -2138,29 +2138,7 @@ The session is looked up and ended by the HTTP layer through the session context
 
 Issue-100. When a person's session at Hodor ends, every application they signed in to with it is told, server to server: Hodor's worker sends each of their clients a **logout token** at the client's [back-channel logout address](#the-back-channel-logout-address) ([OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html)). The application then ends its own session for that person. Nothing passes through the person's browser, so a browser that was closed, or an application in another tab, is told all the same. Why it is built this way is [Decision 0037](../../decisions/0037-back-channel-logout.md).
 
-```mermaid
-sequenceDiagram
-    participant Person as The person's browser
-    participant Server as hodor-server
-    participant Outbox as The outbox
-    participant Worker as hodor-worker
-    participant Deliveries as oauth.logout_delivery
-    participant Client as Each client's back-channel logout address
-
-    Person->>Server: sign out, or logout initiated by the relying party
-    Server->>Outbox: session.revoked, in the transaction that ends the session
-    Worker->>Outbox: take the next event
-    Worker->>Deliveries: one delivery per client signed in to with the session
-    Note over Worker,Deliveries: Writing the deliveries and marking the event dispatched are one transaction
-    Worker->>Deliveries: lease a delivery that is due
-    Worker->>Worker: sign a logout token with the tenant's key
-    Worker->>Client: POST logout_token, through the guarded outbound client
-    alt the client answers 2xx
-        Worker->>Deliveries: delivered
-    else any other answer, no answer, or an address that may not be called
-        Worker->>Deliveries: try again after a longer wait, or set it aside after the last attempt
-    end
-```
+![Back-channel logout, message by message, between the person's browser, hodor-server, the outbox, hodor-worker, the table oauth.logout_delivery and each client's address: the browser signs out, or logout is initiated by the relying party; hodor-server writes session.revoked to the outbox in the transaction that ends the session; hodor-worker takes the next event and writes one delivery per client signed in to with the session, in the same transaction that marks the event dispatched; hodor-worker leases a delivery that is due, signs a logout token with the tenant's key and posts it to the client's back-channel logout address through the guarded outbound client; in the group "The client answers 2xx", the delivery is marked delivered; in the group "Any other answer, no answer, or an address that may not be called", it is tried again after a longer wait, or set aside after the last attempt](../../images/diagrams/oauth-back-channel-logout.svg)
 
 ### Which sessions, which clients
 
@@ -2320,25 +2298,7 @@ Settings of `hodor-worker`; see [local setup](../../development/local-setup.md#h
 
 Issue-139. When a person's session at Hodor ends in their browser, every application they signed in to with it that registered a [front-channel logout address](#the-front-channel-logout-address) is told through that same browser: Hodor's signed-out page loads each address in an invisible frame, with `iss` and `sid`, and the application ends its own session for that person ([OpenID Connect Front-Channel Logout 1.0](https://openid.net/specs/openid-connect-frontchannel-1_0.html)). It reaches applications that have no server of their own to be told at, such as a single-page application. Why it is built this way is [Decision 0050](../../decisions/0050-logout-and-session-state-in-the-browser.md), with the choices of [Decision 0081](../../decisions/0081-the-frames-of-the-signed-out-page.md).
 
-```mermaid
-sequenceDiagram
-    participant Person as The person's browser
-    participant Server as hodor-server
-    participant Kept as oauth.frontchannel_logout
-    participant Client as Each client's front-channel logout address
-
-    Person->>Server: sign out, or logout initiated by the relying party
-    Server->>Server: end the session
-    Server->>Kept: the frames of the session's clients, under the hash of a new handle
-    Server->>Person: the handle in a cookie; go to the signed-out page
-    Person->>Server: GET /account/signed-out, with the handle
-    Server->>Person: the page, its policy allowing the frames' sites only
-    Person->>Server: GET /interaction/signed-out, with the handle
-    Server->>Person: the frames' addresses, read from the kept row
-    Person->>Client: each address in a hidden frame, with iss and sid
-    Note over Person: every frame loaded, or five seconds passed
-    Person->>Server: the finish of the logout, or the sign-in page
-```
+![Front-channel logout, message by message, between each client's front-channel logout address, the person's browser, hodor-server and the table oauth.frontchannel_logout: the browser signs out, or logout is initiated by the relying party; hodor-server ends the session and keeps the frames of the session's clients under the hash of a new handle; it answers with the handle in a cookie and sends the browser to the signed-out page; the browser asks for GET /account/signed-out with the handle and gets the page, its policy allowing the frames' sites only; it asks for GET /interaction/signed-out with the handle and gets the frames' addresses, read from the kept row; the browser loads each address in a hidden frame, with iss and sid; once every frame has loaded, or five seconds have passed, it goes on to the finish of the logout, or to the sign-in page](../../images/diagrams/oauth-front-channel-logout.svg)
 
 ### When, and which clients
 
@@ -2430,21 +2390,7 @@ An index on `expires_at` serves the cleanup.
 
 Issue-140. An application whose page signed a person in through Hodor can watch, from that page, whether the person's session at Hodor is still the one it signed in with, without asking Hodor's server every time ([OpenID Connect Session Management 1.0](https://openid.net/specs/openid-connect-session-1_0.html)). Every authorization answer carries `session_state`. The application's page loads Hodor's `check_session_iframe` in a hidden frame and posts it, now and then, its client identifier and that `session_state`. The iframe answers `unchanged` while the browser's session is the one the value was made for, and `changed` once the person signed out, or signed in again. The application then asks again with `prompt=none`. Why it is built this way is [Decision 0050](../../decisions/0050-logout-and-session-state-in-the-browser.md), with the choices of [Decision 0088](../../decisions/0088-session-management-as-built.md).
 
-```mermaid
-sequenceDiagram
-    participant Page as The application's page
-    participant Frame as The check_session_iframe, in a hidden frame
-    participant Server as hodor-server
-
-    Page->>Server: the authorization request, in the browser
-    Server->>Page: the answer with session_state, and the browser state in a cookie
-    Page->>Frame: load {issuer}/oauth2/check-session
-    Page->>Frame: postMessage "client_id session_state"
-    Frame->>Server: is the caller's origin one of the client's? (once)
-    Server->>Frame: {"registered": true}
-    Frame->>Frame: the SHA-256 of client, origin, browser state and salt
-    Frame->>Page: postMessage "unchanged" or "changed"
-```
+![Session management, message by message, between the application's page, the check_session_iframe and hodor-server: the page sends the authorization request in the browser and gets the answer with session_state, and the browser state in a cookie; the page loads {issuer}/oauth2/check-session in a hidden frame and posts it the message "client_id session_state"; the iframe asks hodor-server, once, whether the caller's origin is one of the client's, and gets {"registered": true}; the iframe computes the SHA-256 of the client, the origin, the browser state and the salt, and posts back "unchanged" or "changed"](../../images/diagrams/oauth-session-management.svg)
 
 **Off unless the tenant turns it on**, with its [session management policy](tenant.md#session-management-policy). While it is off, discovery leaves out `check_session_iframe`, both addresses of the iframe answer `404`, no answer carries `session_state`, and Hodor writes no browser state. The setting applies to every client of the tenant: the specification has no setting of a client for it.
 
