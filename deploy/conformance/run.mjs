@@ -2,15 +2,17 @@
 // compose.yaml, and fails unless every test ends as expected.json expects
 // for its plan, as docs/operations/conformance.md says. The plans are those
 // of plans.json, by their short names: the core set, the Basic OpenID
-// Provider, Config OpenID Provider and Back-Channel OpenID Provider plans and
-// the Basic and Back-Channel plans again with pairwise clients and the
-// Dynamic plan with `code`, unless
-// CONFORMANCE_PLANS names others: the Implicit plan for the response types
-// `id_token` and `id_token token`, the Hybrid plan for `code id_token`,
-// `code token` and `code id_token token`, the three Form Post plans, of the
-// code flow and of the implicit and hybrid flows in each of the same
-// response types, the Front-Channel plan with a public and with a pairwise
-// client, or the 3rd Party-Init and Dynamic plans, whose clients the suite
+// Provider, Config OpenID Provider, RP-Initiated OpenID Provider and
+// Back-Channel OpenID Provider plans with `code`, the Basic and
+// Back-Channel plans again with pairwise clients and the Dynamic plan with
+// `code`, unless CONFORMANCE_PLANS names others: the Implicit plan for the
+// response types `id_token` and `id_token token`, the Hybrid plan for
+// `code id_token`, `code token` and `code id_token token`, the three Form
+// Post plans, of the code flow and of the implicit and hybrid flows in each
+// of the same response types, the RP-Initiated, Back-Channel and
+// Front-Channel plans in each of the other five response types, the
+// Front-Channel plan with `code` with a public and with a pairwise client,
+// or the 3rd Party-Init and Dynamic plans, whose clients the suite
 // registers itself, the Dynamic plan once for each of `code` (in the core
 // set), `id_token` and `code id_token`. Continuous integration runs one
 // plan in each job.
@@ -54,6 +56,7 @@ const PASSWORD = "conformance-suite-password";
 const SECRET_KEYS = "conformance:gV8TjmTiZoYOlhsN4OdTTiWMwWa1t/o5RPNGCdbBNro=";
 const ISSUER = `${HODOR}/t/${TENANT}`;
 const CALLBACK = `${SUITE}test/a/${ALIAS}/callback`;
+const END_SESSION = `${ISSUER}/oauth2/logout`;
 const POST_LOGOUT = `${SUITE}test/a/${ALIAS}/post_logout_redirect`;
 // The suite's back-channel logout address, `test/a/{alias}/backchannel_logout`,
 // as the worker reaches it: through the relay of compose.yaml.
@@ -210,14 +213,16 @@ function seedHodor() {
       [...signedWith("PS256"), ...throughTheBrowser]),
     // The back-channel plan's alone: a test of another plan that signs out
     // never gets a logout token it does not wait for.
+    // It has every response type too, as the logout plans run once for
+    // each, Issue-138.
     backchannel: client("Client told when the session ends", "client_secret_basic", [
       "--backchannel-logout-uri", BACKCHANNEL_LOGOUT, "--backchannel-logout-session-required",
-      ...signedWith("PS256"),
+      ...signedWith("PS256"), ...throughTheBrowser,
     ]),
     // The front-channel plan's alone, for the same reason.
     frontchannel: client("Client told through the browser", "client_secret_basic", [
       "--frontchannel-logout-uri", FRONTCHANNEL_LOGOUT, "--frontchannel-logout-session-required",
-      ...signedWith("ES256"),
+      ...signedWith("ES256"), ...throughTheBrowser,
     ]),
     // The same four, pairwise, for the plans' second run: each knows the
     // person by an identifier of its sector. The second names a sector
@@ -361,14 +366,26 @@ async function makePerson(browser, tenant = TENANT) {
 // The browser the suite waits for.
 // ---------------------------------------------------------------------------
 
-/** Signs in on Hodor's pages until the browser leaves them, or they stop asking. */
-async function throughHodor(page) {
+/**
+ * Signs in on Hodor's pages until the browser leaves them, or they stop
+ * asking. The page a test may want a screenshot of is kept in `shown.shot`,
+ * since the test asks for it after the browser has left: the consent
+ * question when one is asked, which shows what a registered client names,
+ * as `oidcc-registration-logo-uri` wants, and otherwise the first sign-in
+ * page, which `oidcc-prompt-login` and `oidcc-max-age-1` made Hodor show.
+ */
+async function throughHodor(page, shown) {
   const identifier = page.locator('input[name="identifier"]').first();
   const password = page.locator('input[name="password"]').first();
   // The question a client that is not first party asks, as every client
   // the suite registers is: allowed, once for each page that asks it.
   const allow = page.getByRole("button", { name: "Allow" }).first();
   let acted = "";
+  const keep = async () => {
+    if (acted === "") {
+      shown.shot = await page.screenshot({ fullPage: true });
+    }
+  };
   for (let tick = 0; tick < 60; tick += 1) {
     const url = page.url();
     if (url.startsWith(SUITE)) {
@@ -377,18 +394,21 @@ async function throughHodor(page) {
     if (url.startsWith(HODOR)) {
       if (await password.isVisible().catch(() => false)) {
         if (acted !== `password ${url}`) {
+          await keep();
           await password.fill(PASSWORD);
           await password.press("Enter");
           acted = `password ${url}`;
         }
       } else if (await identifier.isVisible().catch(() => false)) {
         if (acted !== `identifier ${url}`) {
+          await keep();
           await identifier.fill(PERSON);
           await identifier.press("Enter");
           acted = `identifier ${url}`;
         }
       } else if (await allow.isVisible().catch(() => false)) {
         if (acted !== `consent ${url}`) {
+          shown.shot = await page.screenshot({ fullPage: true });
           await allow.click();
           acted = `consent ${url}`;
         }
@@ -406,12 +426,62 @@ async function throughHodor(page) {
   return "stayed";
 }
 
-/** Uploads a screenshot for every image a test is waiting for. */
-async function answerPlaceholders(module, page) {
+/**
+ * Follows a sign-out through Hodor's pages until the browser leaves them or
+ * rests on one: the end-session endpoint's own error page, or the sign-in
+ * page saying the person signed out. When Hodor asks whether to sign out,
+ * the person says yes, as the suite's tests of a logout without a hint
+ * expect; nobody signs in again here, so the page the test asks a
+ * screenshot of is the one the sign-out ended on.
+ */
+async function throughLogout(page) {
+  let answered = false;
+  let resting = 0;
+  for (let tick = 0; tick < 80; tick += 1) {
+    const url = page.url();
+    if (url.startsWith(SUITE)) {
+      return "left";
+    }
+    if (url.startsWith(HODOR)) {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/account/sign-out")) {
+        const yes = page.getByRole("button", { name: "Sign out", exact: true });
+        if (!answered && await yes.isVisible().catch(() => false)) {
+          await yes.click();
+          answered = true;
+        }
+        resting = 0;
+      } else if (path.endsWith("/account/signed-out")) {
+        // The signed-out page loads the clients' frames and goes on by
+        // itself, within five seconds.
+        resting = 0;
+      } else {
+        // The end-session endpoint's error page, or the sign-in page that
+        // says the person signed out: once it has rested a moment, it is
+        // the page to show.
+        resting += 1;
+        if (resting > 8) {
+          return "stayed";
+        }
+      }
+    }
+    await page.waitForTimeout(250);
+  }
+  return "stayed";
+}
+
+/**
+ * Uploads a screenshot for every image a test is waiting for: of the page
+ * of Hodor's the browser rests on, or, once it has left Hodor's pages, of
+ * the last one that asked for something.
+ */
+async function answerPlaceholders(module, page, shown) {
   const images = (await suite("GET", `api/log/${module}/images`)) ?? [];
   for (const entry of images) {
     if (entry.upload !== undefined && entry.img === undefined) {
-      const shot = await page.screenshot({ fullPage: true });
+      const shot = page.url().startsWith(HODOR) || shown.shot === null
+        ? await page.screenshot({ fullPage: true })
+        : shown.shot;
       await suite("POST", `api/log/${module}/images/${entry.upload}`, {
         body: `data:image/png;base64,${shot.toString("base64")}`,
       });
@@ -427,6 +497,7 @@ async function runModule(plan, entry, browser) {
   const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: "en-US" });
   const page = await context.newPage();
   const visited = new Set();
+  const shown = { shot: null };
   try {
     let state = await waitForState(module, ["CONFIGURED", "WAITING", "FINISHED"], 120);
     if (state === "CONFIGURED" && entry.testModule === "oidcc-server-rotate-keys") {
@@ -440,20 +511,31 @@ async function runModule(plan, entry, browser) {
       state = await waitForState(module, ["WAITING", "FINISHED"], 120);
     }
     const until = Date.now() + 300_000;
-    while (state !== "FINISHED" && state !== "INTERRUPTED" && Date.now() < until) {
+    const unvisited = async () => {
       const browserState = (await suite("GET", `api/runner/browser/${module}`)) ?? {};
-      const pending = (browserState.urls ?? []).filter((url) => !visited.has(url));
-      for (const url of pending) {
+      return (browserState.urls ?? []).filter((url) => !visited.has(url));
+    };
+    while (state !== "FINISHED" && state !== "INTERRUPTED" && Date.now() < until) {
+      for (const url of await unvisited()) {
         visited.add(url);
         await page.goto(url, { waitUntil: "domcontentloaded" }).catch(() => {});
-        const where = await throughHodor(page);
+        // A test that sends the browser to the end-session endpoint is
+        // signing the person out, not in.
+        const where = url.startsWith(END_SESSION) ? await throughLogout(page) : await throughHodor(page, shown);
         if (where === "left") {
           // The suite's page that takes the answer back to the suite.
           await page.locator("#submission_complete").waitFor({ timeout: 20_000 }).catch(() => {});
         }
-        await answerPlaceholders(module, page);
       }
-      await answerPlaceholders(module, page);
+      // A screenshot is of the page the test sent the browser to last: a
+      // test may ask for one just before it names the address, as the
+      // logout tests do, so the browser goes to every address the test
+      // named first, and the screenshot waits until a moment passes with
+      // none new.
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      if ((await unvisited()).length === 0) {
+        await answerPlaceholders(module, page, shown);
+      }
       const info = await suite("GET", `api/info/${module}`);
       state = info.status;
       if (state !== "FINISHED" && state !== "INTERRUPTED") {
@@ -488,6 +570,47 @@ async function runPlan(name, config, variant, browser, label = name, responseTyp
     results.push({ plan: label, ...result });
   }
   return results;
+}
+
+/**
+ * The response types of 0.5.0, each with the ending of the short names of
+ * its logout plans: `code`'s plans have none.
+ */
+const RESPONSE_TYPES = [
+  ["code", ""],
+  ["id_token", "-id-token"],
+  ["code id_token", "-code-id-token"],
+  ["id_token token", "-id-token-token"],
+  ["code token", "-code-token"],
+  ["code id_token token", "-code-id-token-token"],
+];
+
+/**
+ * The runners of the RP-Initiated plan in every response type, and of the
+ * Back-Channel and Front-Channel plans in every response type but `code`,
+ * whose runners are written out in `main`. Each plan takes the response
+ * type as a variant.
+ */
+function logoutPlans(config, clients, browser) {
+  const runners = {};
+  for (const [responseType, ending] of RESPONSE_TYPES) {
+    const variant = { client_registration: "static_client", response_type: responseType };
+    runners[`rp-initiated${ending}`] = () => runPlan("oidcc-rp-initiated-logout-certification-test-plan",
+      { ...config, client2: undefined, client_secret_post: undefined }, variant, browser,
+      `oidcc-rp-initiated-logout-certification-test-plan (${responseType})`);
+    if (ending === "") {
+      continue;
+    }
+    runners[`backchannel${ending}`] = () => runPlan(
+      "oidcc-backchannel-rp-initiated-logout-certification-test-plan",
+      { ...config, client: clients.backchannel, client2: undefined, client_secret_post: undefined },
+      variant, browser, `oidcc-backchannel-rp-initiated-logout-certification-test-plan (${responseType})`);
+    runners[`frontchannel${ending}`] = () => runPlan(
+      "oidcc-frontchannel-rp-initiated-logout-certification-test-plan",
+      { ...config, client: clients.frontchannel, client2: undefined, client_secret_post: undefined },
+      variant, browser, `oidcc-frontchannel-rp-initiated-logout-certification-test-plan (${responseType})`);
+  }
+  return runners;
 }
 
 // ---------------------------------------------------------------------------
@@ -605,6 +728,14 @@ async function main() {
           client_secret_post: undefined },
         { client_registration: "static_client", response_type: "code" }, browser,
         "oidcc-frontchannel-rp-initiated-logout-certification-test-plan (pairwise)"),
+      // Issue-138: the plans of logout initiated by the relying party, once
+      // for each response type, as the Foundation asks of a logout
+      // submission. The RP-Initiated plan uses the Basic plan's first
+      // client, which has no logout address of its own; the Back-Channel
+      // and Front-Channel plans their own clients, which have every
+      // response type and the mark too. With `code`, the Back-Channel and
+      // Front-Channel plans are those above.
+      ...logoutPlans(config, clients, browser),
       // Issue-134: the suite registers a client with `initiate_login_uri`,
       // reads it back with its registration access token and removes it,
       // and registers one whose address is not HTTPS, which is refused.
