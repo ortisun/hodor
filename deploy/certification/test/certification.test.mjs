@@ -21,8 +21,12 @@ const SCRIPT = join(HERE, "..", "certification.mjs");
 const PLANS = JSON.parse(readFileSync(join(HERE, "..", "plans.json"), "utf8"));
 const SUITE = "https://www.certification.openid.net";
 
-/** Hodor as the script sees it, over what the stand-in for `hodor-cli` made. */
-function standIn(statePath) {
+/**
+ * Hodor as the script sees it, over what the stand-in for `hodor-cli` made.
+ * `faults.withoutDiscovery` names a member its discovery documents leave out;
+ * `faults.refuseClients` refuses every client at the token endpoint.
+ */
+function standIn(statePath, faults = {}) {
   const read = () => JSON.parse(readFileSync(statePath, "utf8"));
   const write = (state) => writeFileSync(statePath, JSON.stringify(state, null, 2));
   const answer = (response, status, body) => {
@@ -64,19 +68,32 @@ function standIn(statePath) {
     }
     const issuer = `${base}/t/${slug}`;
     if (path === "/.well-known/openid-configuration") {
-      return answer(response, 200, {
+      // As Hodor names them: front-channel logout always, the iframe and
+      // the registration endpoint while the tenant has them on.
+      const document = {
         issuer, token_endpoint: `${issuer}/oauth2/token`, jwks_uri: `${issuer}/oauth2/jwks`,
-      });
+        frontchannel_logout_supported: true,
+        ...(tenant.sessionManagement === "on" ? { check_session_iframe: `${issuer}/oauth2/check-session` } : {}),
+        ...(tenant.registration === "on" ? { registration_endpoint: `${issuer}/oauth2/register` } : {}),
+      };
+      delete document[faults.withoutDiscovery];
+      return answer(response, 200, document);
     }
     if (path === "/oauth2/jwks") {
       return answer(response, 200, {
         keys: tenant.keys.filter((key) => key.status !== "revoked").map((key) => ({ kid: key.id, alg: key.algorithm })),
       });
     }
-    if (path === "/api/v1/admin/users" && request.method === "POST") {
+    if (path === "/api/v1/admin/users") {
       const token = (request.headers.authorization ?? "").replace(/^Bearer /, "");
       if (tenant.admins[token] === undefined) {
         return answer(response, 401, { code: "auth.unauthorized" });
+      }
+      if (!tenant.admins[token].role) {
+        return answer(response, 403, { code: "auth.forbidden" });
+      }
+      if (request.method === "GET") {
+        return answer(response, 200, { items: Object.keys(tenant.users) });
       }
       const user = JSON.parse(await body(request));
       tenant.users[user.email] = { ...user };
@@ -116,7 +133,7 @@ function standIn(statePath) {
         [id, secret] = Buffer.from(basic[1], "base64").toString().split(":").map(decodeURIComponent);
       }
       const client = tenant.clients[id];
-      if (client === undefined || client.secret !== secret || !client.enabled
+      if (faults.refuseClients || client === undefined || client.secret !== secret || !client.enabled
         || !tenant.applications[client.application].enabled) {
         return answer(response, 401, { error: "invalid_client" });
       }
@@ -141,13 +158,13 @@ function run(command, environment) {
 }
 
 /** A stand-in deployment: its folder, the shared state, the server, and the script's settings. */
-async function deployment(plans = PLANS) {
+async function deployment(plans = PLANS, faults = {}) {
   const folder = mkdtempSync(join(tmpdir(), "hodor-certification-"));
   const statePath = join(folder, "hodor.json");
   writeFileSync(statePath, JSON.stringify({ calls: [], tenants: {}, mail: [] }));
   const plansFile = join(folder, "plans.json");
   writeFileSync(plansFile, JSON.stringify(plans));
-  const server = standIn(statePath);
+  const server = standIn(statePath, faults);
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${server.address().port}`;
   const environment = {
@@ -196,7 +213,7 @@ describe("the certification script, as plans.json stands", () => {
 
   it("prints one JSON document and nothing else", () => {
     assert.equal(made.stdout.trim().startsWith("{"), true);
-    assert.deepEqual(Object.keys(printed).sort(), ["alias", "person", "plans", "suite", "version", "waiting"]);
+    assert.deepEqual(Object.keys(printed).sort(), ["alias", "checks", "person", "plans", "suite", "version", "waiting"]);
     assert.equal(printed.suite, SUITE);
     assert.match(printed.alias, /^hodor-[0-9a-f]{8}$/);
     assert.equal(printed.version, "0.5.0-test");
@@ -251,7 +268,8 @@ describe("the certification script, as plans.json stands", () => {
       assert.equal(configuration.server.discoveryUrl, `${stand.base}/t/${plan.tenant}/.well-known/openid-configuration`);
       assert.deepEqual(
         Object.keys(configuration).sort(),
-        ["alias", "description", "server", ...Object.keys(plan.clients)].sort(),
+        ["alias", "description", "server", ...Object.keys(plan.configuration ?? {}),
+          ...Object.keys(plan.clients)].sort(),
       );
       for (const field of Object.keys(plan.clients)) {
         const client = hodor.tenants[plan.tenant].clients[configuration[field].client_id];
@@ -269,12 +287,38 @@ describe("the certification script, as plans.json stands", () => {
     }
   });
 
+  it("names the clients the suite registers for the Dynamic and 3rd Party-Init plans", () => {
+    const named = (plan) => printed.plans.find((entry) => entry.plan === plan).configuration.client;
+    assert.deepEqual(named("oidcc-dynamic-certification-test-plan"), { client_name: "Hodor Dynamic" });
+    assert.deepEqual(named("oidcc-3rdparty-init-login-certification-test-plan"), { client_name: "Hodor 3rd Party-Init" });
+  });
+
+  it("checks that each tenant's discovery names what its plans need, and that each client is accepted", () => {
+    const what = printed.checks.map((check) => check.what);
+    assert.ok(printed.checks.every((check) => check.held), JSON.stringify(printed.checks));
+    for (const expected of [
+      "discovery of certification names frontchannel_logout_supported",
+      "discovery of certification-session names check_session_iframe",
+      "discovery of certification-dynamic names registration_endpoint",
+    ]) {
+      assert.ok(what.includes(expected), expected);
+    }
+    // The Session plan's tenant is not asked for what only other plans need.
+    assert.ok(!what.includes("discovery of certification names check_session_iframe"));
+    const clients = Object.values(stand.hodor().tenants).flatMap((tenant) => Object.keys(tenant.clients));
+    assert.equal(what.filter((check) => / is accepted$/.test(check)).length, clients.length);
+    assert.equal(clients.length, 7);
+  });
+
   it("makes the person with a password the owner signs in with", () => {
     const person = stand.hodor().tenants.certification.users[printed.person.email];
     assert.equal(printed.person.email, "certification@example.com");
     assert.equal(person.password, printed.person.password);
     assert.ok(printed.person.password.length >= 24);
     assert.equal(person.claims.given_name, "Ada");
+    // The administrator who made the person, with a token of ten minutes.
+    const admins = Object.values(stand.hodor().tenants.certification.admins);
+    assert.deepEqual(admins.map((admin) => [admin.email, admin.minutes]), [["certification-operator@example.com", "10"]]);
   });
 
   it("makes no tenant, client or option for a feature not built", () => {
@@ -332,6 +376,10 @@ describe("the certification script, as plans.json stands", () => {
     assert.ok(Object.values(tenant.clients).every((client) => !client.enabled));
     assert.ok(Object.values(tenant.applications).every((application) => !application.enabled));
     assert.ok(tenant.keys.every((key) => key.status === "revoked"));
+    for (const made of Object.values(hodor.tenants)) {
+      assert.ok(Object.values(made.admins).every((admin) => !admin.role), "the administrator's role is taken away");
+    }
+    assert.equal(report.checks.filter((check) => /administrator's token .* is refused/.test(check.what)).length, 3);
     for (const entry of printed.plans) {
       const discovery = await fetch(entry.configuration.server.discoveryUrl);
       assert.equal(discovery.status, 403);
@@ -385,7 +433,7 @@ describe("the certification script, once more features are built", () => {
       assert.equal(made.status, 0, made.stderr);
       const printed = JSON.parse(made.stdout);
       const third = printed.plans.find((entry) => entry.plan === "oidcc-3rdparty-init-login-certification-test-plan");
-      assert.deepEqual(Object.keys(third.configuration).sort(), ["alias", "description", "server"]);
+      assert.deepEqual(Object.keys(third.configuration).sort(), ["alias", "client", "description", "server"]);
       const registration = stand.hodor().calls.find((call) => call[0] === "client-registration");
       assert.ok(registration.includes("www.certification.openid.net"));
       assert.equal(stand.hodor().tenants["certification-dynamic"].registration, "on");
@@ -419,10 +467,45 @@ describe("the certification script, once more features are built", () => {
   });
 });
 
+describe("the certification script, when what it made does not work", () => {
+  for (const [what, faults, failing] of [
+    ["a tenant's discovery lacks what its plans need", { withoutDiscovery: "check_session_iframe" },
+      /DOES NOT HOLD: discovery of certification-session names check_session_iframe/],
+    ["a client it made is refused", { refuseClients: true },
+      /DOES NOT HOLD: the client first of certification is accepted \(401 invalid_client\)/],
+  ]) {
+    it(`prints nothing and fails when ${what}, and what it made can still be retired`, async () => {
+      const stand = await deployment(PLANS, faults);
+      try {
+        const made = await run("make", stand.environment);
+        assert.equal(made.status, 1);
+        assert.equal(made.stdout, "");
+        assert.match(made.stderr, failing);
+        const state = JSON.parse(readFileSync(join(stand.environment.CERTIFICATION_OUTPUT, "state.json"), "utf8"));
+        assert.deepEqual(Object.keys(state.tenants).sort(), ["certification", "certification-dynamic", "certification-session"]);
+        await run("retire", stand.environment);
+        assert.ok(Object.values(stand.hodor().tenants).every((tenant) => tenant.status === "suspended"));
+      } finally {
+        await stand.close();
+        rmSync(stand.folder, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
 describe("reading plans.json", () => {
   it("refuses a feature it does not name", () => {
     const plans = structuredClone(PLANS);
     plans.plans[0].needs = ["teleportation"];
     assert.throws(() => readPlans(plans), /needs teleportation/);
+  });
+
+  it("asks of each tenant's discovery only what its ready plans need", () => {
+    assert.deepEqual(readPlans(PLANS).discovery("certification"), ["frontchannel_logout_supported"]);
+    assert.deepEqual(readPlans(PLANS).discovery("certification-session"), ["check_session_iframe"]);
+    assert.deepEqual(readPlans(PLANS).discovery("certification-dynamic"), ["registration_endpoint"]);
+    const plans = structuredClone(PLANS);
+    plans.features["front-channel-logout"].built = false;
+    assert.deepEqual(readPlans(plans).discovery("certification"), []);
   });
 });

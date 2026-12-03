@@ -1,5 +1,5 @@
 {
-  "$comment": "The plans of 0.5.0 on the OpenID Foundation's hosted suite, what each needs in Hodor, and which features are built. Turning a plan on when its feature is merged is one line: its feature's \"built\" becomes true. docs/operations/certification-deployment.md explains every field.",
+  "$comment": "The plans of 0.5.0 on the OpenID Foundation's hosted suite, what each needs in Hodor, and which features are built; every one is, since Issue-142. Turning a plan on when its feature is merged is one line: its feature's \"built\" becomes true. A feature's \"discovery\" names the members the discovery document of each tenant that needs it must name. docs/operations/certification-deployment.md explains every field.",
   "features": {
     "id-token-through-the-browser": {
       "built": true,
@@ -18,7 +18,8 @@
       "built": true,
       "issue": "Issue-139",
       "pullRequest": 184,
-      "what": "front-channel logout"
+      "what": "front-channel logout",
+      "discovery": ["frontchannel_logout_supported"]
     },
     "session-management": {
       "built": true,
@@ -26,13 +27,15 @@
       "pullRequest": 206,
       "what": "session management",
       "$comment": "tenantCommands turns session management on for each tenant that needs it.",
-      "tenantCommands": [["tenant", "session-management", "--slug", "{tenant}", "--enabled", "on"]]
+      "tenantCommands": [["tenant", "session-management", "--slug", "{tenant}", "--enabled", "on"]],
+      "discovery": ["check_session_iframe"]
     },
     "registration-endpoint": {
       "built": true,
       "issue": "Issue-133",
       "pullRequest": 179,
-      "what": "the registration endpoint"
+      "what": "the registration endpoint",
+      "discovery": ["registration_endpoint"]
     },
     "registration-management": {
       "built": true,
@@ -253,7 +256,8 @@
         "id-token-through-the-browser", "access-token-through-the-browser"
       ],
       "variant": { "response_type": "code" },
-      "clients": {}
+      "clients": {},
+      "configuration": { "client": { "client_name": "Hodor Dynamic" } }
     },
     {
       "name": "3rdparty-init",
@@ -262,7 +266,8 @@
       "tenant": "certification-dynamic",
       "needs": ["registration-endpoint", "registration-management"],
       "variant": { "response_type": "code" },
-      "clients": {}
+      "clients": {},
+      "configuration": { "client": { "client_name": "Hodor 3rd Party-Init" } }
     }
   ]
 }
