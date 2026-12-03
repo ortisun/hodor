@@ -1,0 +1,121 @@
+# Register a client
+
+A client is how an application talks to Hodor: registering one gives it a `client_id` and, for a confidential client, a secret. Register an application first, then one client for each place it runs, such as its web site and its mobile application.
+
+## Before you begin
+
+- A tenant, and an administrator of it, or `hodor-cli` on a machine that reaches the tenant's database. On the development stack, the [quick-start](../../operations/quick-start.md) makes both: the tenant `acme` in step 2, and an administrator's access token in step 4; `hodor-cli` runs there through Docker Compose, as [getting started](getting-started.md#step-1-register-the-application) shows.
+- The permission `applications:write`, which the role `tenant_administrator` holds, for the console and the administration interface.
+- The redirect addresses of the application: where Hodor sends the person back after they sign in. They must follow [the rules of a redirect address](concepts.md#redirect-address).
+- Which [type](concepts.md#client-types) the client is: `confidential` when it runs on a server, `public` when it runs in a browser or on a phone.
+
+## To register an application
+
+The application carries the name people see and decides whether they are asked for consent.
+
+#### With the administration console
+
+1. Open the console of the tenant, `https://<host>/t/<slug>/console`.
+2. Under **Access**, choose **Applications**.
+3. Choose **Register application**.
+4. Type the **Name shown to people**.
+5. Select **It belongs to whoever runs this tenant** if people should not be asked for consent.
+6. Choose **Save application**.
+
+#### With hodor-cli
+
+```bash
+hodor-cli application add --tenant acme --name "Billing" --first-party
+```
+
+```text
+application 01a23b99-b1f7-7211-ba5c-f78b3e9aba09 Billing
+```
+
+Leave out `--first-party` for a third-party application, whose people are asked for consent.
+
+#### With the administration interface
+
+```bash
+curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/applications -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"name": "Billing", "first_party": true}' | python3 -m json.tool
+```
+
+```json
+{
+    "id": "01a23b99-40db-73a4-8ac9-c09d00eea44d",
+    "name": "Billing",
+    "first_party": true,
+    "status": "enabled",
+    "created_at": "2026-12-03T11:10:29.083054178Z",
+    "updated_at": "2026-12-03T11:10:29.083054178Z"
+}
+```
+
+`first_party` is required.
+
+## To register a client
+
+#### With the administration console
+
+1. Under **Access**, choose **Applications**, then the application.
+2. Choose **Create client**.
+3. Type the **Name, for administrators**.
+4. Choose the **Type**: **Confidential** or **Public**. It never changes afterwards.
+5. Choose **How it proves who it is**, and **What it may ask for**, such as **Authorization code: a person signs in**.
+6. Type the **Redirect addresses**, one a line, and the **Scopes it may ask for**, separated by spaces, such as `openid email`.
+7. Choose **Save client**.
+8. For a client with a secret, copy the secret from **Keep this secret now**. It is shown this once.
+
+#### With hodor-cli
+
+A confidential client of a web site, which signs people in and stays signed in:
+
+```bash
+hodor-cli client add --tenant acme --application 01a23b99-b1f7-7211-ba5c-f78b3e9aba09 --name "Billing web site" --type confidential --grant authorization_code --grant refresh_token --redirect-uri https://billing.example.com/callback --scope openid --scope email
+```
+
+```text
+client 01a23b99-b5d2-7328-995e-52160bf13aba
+secret hodor_cs_4e1eddf8f4430e85d8cdcd2b1f3300ad2db81c796a2eabc77133a5db65f7215a
+expires 2027-12-03T11:10:59.026925303Z
+```
+
+A public client of a single-page application, which has no secret and always uses PKCE:
+
+```bash
+hodor-cli client add --tenant acme --application 01a23b99-b1f7-7211-ba5c-f78b3e9aba09 --name "Billing in the browser" --type public --grant authorization_code --redirect-uri https://billing.example.com/callback --scope openid --scope profile
+```
+
+```text
+client 01a23b99-bbbb-70c0-892b-08e91c525cd4
+```
+
+`--grant`, `--redirect-uri` and `--scope` are given once per value. `--method` chooses another [authentication method](concepts.md#client-authentication-methods), `--secret-days` the lifetime of the first secret, 365 days unless given. Every other option is in [the command-line tool of the OAuth context](../../architecture/contexts/oauth.md#the-command-line-tool), and `hodor-cli client add --help` describes them.
+
+#### With the administration interface
+
+```bash
+curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/applications/01a23b99-40db-73a4-8ac9-c09d00eea44d/clients -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"name": "Billing web site", "type": "confidential", "grant_types": ["authorization_code", "refresh_token"], "redirect_uris": ["https://billing.example.com/callback"], "allowed_scopes": ["openid", "email"]}' | python3 -c 'import json, sys; client = json.load(sys.stdin); print(client["id"], client["authentication_method"], client["client_secret"])'
+```
+
+```text
+01a23b99-41e9-748f-b300-29b770d3a878 client_secret_basic hodor_cs_af3b7e9fcdf89dbc8afcafadfc97b4570fb825a3d1a5d60f06a8b0b25a81f96c
+```
+
+The answer, `201`, is the whole client; `client_secret` is in this answer alone. `name`, `type` and `grant_types` are required. Every member a client may have is in [the administration interface](../../api/admin-api.md#applications-clients-and-resource-servers).
+
+> [!IMPORTANT]
+> The secret is shown once, in the answer that makes the client. Hodor keeps only its hash. If it is lost, [give the client a new one](rotate-a-client-secret.md).
+
+## What changes
+
+The client can now send people to the tenant's authorization endpoint with its `client_id`, and get tokens at the token endpoint. A request with any redirect address but those registered is refused before anything is sent to it.
+
+Hodor records `oauth.application_created` and `oauth.client_created` in the tenant's audit log, and `oauth.client_secret_issued` for a first secret, never the secret itself. A change that breaks a rule of a client is refused whole, with a code such as `oauth.client_redirect_uri_invalid`, and nothing is stored.
+
+## Related
+
+- [Getting started](getting-started.md), which registers a client and signs a person in with it
+- [Concepts: client](concepts.md#client)
+- [What a client may be](../../architecture/contexts/oauth.md#what-a-client-may-be): every rule a client is checked against
+- [Troubleshooting](troubleshooting.md)

@@ -134,6 +134,19 @@ validation:
 
 nav:
   - Home: index.md
+  - User guide:
+      - guide/README.md
+      - guide/how-hodor-works.md
+      - Applications:
+          - guide/applications/README.md
+          - guide/applications/how-it-works.md
+          - guide/applications/concepts.md
+          - guide/applications/getting-started.md
+          - guide/applications/register-a-client.md
+          - guide/applications/rotate-a-client-secret.md
+          - guide/applications/security.md
+          - guide/applications/quotas.md
+          - guide/applications/troubleshooting.md
   - Get started:
       - Quick-start: operations/quick-start.md
       - Local setup: development/local-setup.md
