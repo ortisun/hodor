@@ -9,6 +9,8 @@
 // It also keeps what a PUT gives it and answers it to every GET of the same
 // path, so that the demonstration of Milestone 13 has a client's address
 // for request objects that Hodor can fetch, and it remembers each such GET.
+// The demonstration of Milestone 19 uses it as the notification endpoint of
+// a client of backchannel authentication.
 //
 // One file, no dependencies: Node.js and its standard library.
 // See docs/development/local-setup.md.
@@ -28,7 +30,9 @@ const kept = new Map();
 /** The GETs of what a PUT gave, oldest first. */
 const fetched = [];
 
-const HEADERS = ["content-type", "webhook-id", "webhook-timestamp", "webhook-signature"];
+// `authorization` too: the bearer token a ping of backchannel
+// authentication carries, which the demonstration of Milestone 19 checks.
+const HEADERS = ["content-type", "authorization", "webhook-id", "webhook-timestamp", "webhook-signature"];
 
 function json(response, status, body) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });

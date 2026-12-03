@@ -68,7 +68,7 @@ A client is what talks to Hodor's endpoints. Its identifier is the `client_id` o
 | Linkerd identity | For a client using `linkerd_identity`, and for one using `tls_client_auth` without a SPIFFE identifier: the workload's Linkerd identity, such as `web.shop.serviceaccount.identity.linkerd.cluster.local`. See [an identity forwarded by a proxy](#an-identity-forwarded-by-a-proxy) |
 | Certificate-bound access tokens | Whether its access tokens are bound to the certificate its requests come with, its `tls_client_certificate_bound_access_tokens` of RFC 8705. `false` unless chosen. See [certificate-bound access tokens](#certificate-bound-access-tokens) |
 | DPoP-bound access tokens | Whether every token request of the client must come with a DPoP proof, so that its access tokens are always bound to its key, its `dpop_bound_access_tokens` of RFC 9449. `false` unless chosen. See [DPoP](#dpop) |
-| Security profile | The profile the client is held to, `fapi2_security` for the FAPI 2.0 Security Profile, `fapi2_message_signing` for FAPI 2.0 Message Signing, `fapi1_advanced` for FAPI 1.0 Advanced, or none. None unless chosen. See [security profiles](#security-profiles) |
+| Security profile | The profile the client is held to, `fapi2_security` for the FAPI 2.0 Security Profile, `fapi2_message_signing` for FAPI 2.0 Message Signing, `fapi1_advanced` for FAPI 1.0 Advanced, `fapi_ciba` for FAPI-CIBA, or none. None unless chosen. See [security profiles](#security-profiles) |
 | Application type | Its `application_type` of OpenID Connect Registration, `web` or `native`, or none, as for every client an administrator makes. A `web` client's redirect addresses are all HTTPS. Set by [the registration endpoint](#the-registration-endpoint) |
 | Addresses a person is shown | Its `client_uri`, `logo_uri`, `policy_uri` and `tos_uri` of OpenID Connect Registration: its home page, its logo, its privacy policy and its terms of service, each optional. See [addresses a person is shown](#addresses-a-person-is-shown). Set by the registration endpoint |
 | Login initiation address | Its `initiate_login_uri` of OpenID Connect Registration: where a sign-in at the client can be started by someone else, such as the account page. Optional. See [the login initiation address](#the-login-initiation-address). Set by the registration endpoint |
@@ -348,7 +348,7 @@ How the JWT-SVID is checked is in [checking a JWT-SVID](#checking-a-jwt-svid), a
 
 ### Security profiles
 
-Issues 145, 150 and 151. A client may be held to a security profile: a set of rules from a specification of the OpenID Foundation that the client keeps, checked when the client is saved and again at every request ([Decision 0052](../../decisions/0052-security-profiles.md), [Decision 0092](../../decisions/0092-the-fapi-2-0-security-profile-as-built-first.md)). Three profiles are built: **`fapi2_security`**, the [FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html), whose rules follow; **`fapi2_message_signing`**, [FAPI 2.0 Message Signing](https://openid.net/specs/fapi-message-signing-2_0-final.html) (Issue-150, [Decision 0098](../../decisions/0098-the-fapi-2-0-message-signing-profile.md)), which holds a client to every rule of the first and [more](#fapi-20-message-signing); and **`fapi1_advanced`**, [FAPI 1.0 Advanced](#fapi-10-advanced), whose rules are below them ([Decision 0099](../../decisions/0099-fapi-1-0-advanced-as-a-profile-of-a-client.md)). A client is held to no profile unless an administrator chooses one, and a client that registers itself never is.
+Issues 145, 150, 151 and 157. A client may be held to a security profile: a set of rules from a specification of the OpenID Foundation that the client keeps, checked when the client is saved and again at every request ([Decision 0052](../../decisions/0052-security-profiles.md), [Decision 0092](../../decisions/0092-the-fapi-2-0-security-profile-as-built-first.md)). Four profiles are built: **`fapi2_security`**, the [FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html), whose rules follow; **`fapi2_message_signing`**, [FAPI 2.0 Message Signing](https://openid.net/specs/fapi-message-signing-2_0-final.html) (Issue-150, [Decision 0098](../../decisions/0098-the-fapi-2-0-message-signing-profile.md)), which holds a client to every rule of the first and [more](#fapi-20-message-signing); **`fapi1_advanced`**, [FAPI 1.0 Advanced](#fapi-10-advanced), whose rules are below them ([Decision 0099](../../decisions/0099-fapi-1-0-advanced-as-a-profile-of-a-client.md)); and **`fapi_ciba`**, [FAPI-CIBA](#fapi-ciba), the profile of backchannel authentication ([Decision 0104](../../decisions/0104-fapi-ciba-as-a-profile-of-a-client.md)). A client is held to no profile unless an administrator chooses one, and a client that registers itself never is.
 
 **When the client is saved.** A client held to `fapi2_security` or `fapi2_message_signing` keeps every rule below. A client that would break one, when it is made or changed, is refused with `oauth.client_security_profile_unkept`, and the detail names the rule. The rules are checked against the client as it would be after the change, so a change that takes away what the profile needs is refused as well.
 
@@ -357,7 +357,7 @@ Issues 145, 150 and 151. A client may be held to a security profile: a set of ru
 | Confidential | Not a public client |
 | How it proves who it is | `private_key_jwt`, `tls_client_auth`, with a SPIFFE identifier, a Linkerd identity or a [subject value](#the-certificate-of-a-client-of-mutual-tls), or `self_signed_tls_client_auth`. Never a secret, and never `spiffe_jwt`, `spiffe_x509` or `linkerd_identity` |
 | Push | Never the `push` mode of backchannel authentication, which sends tokens to an address. Checked before the grants, so that it holds for every profile, FAPI-CIBA among them ([Decision 0101](../../decisions/0101-ping-and-push-notifications-from-the-worker.md#which-clients-may-push)) |
-| Grants | Only `authorization_code`, `refresh_token` and `client_credentials`: never token exchange, and never the backchannel authentication grant, which belongs to FAPI-CIBA, a profile of its own ([which clients](#which-clients)) |
+| Grants | Only `authorization_code`, `refresh_token` and `client_credentials`: never token exchange, and never the backchannel authentication grant, which belongs to [FAPI-CIBA](#fapi-ciba), a profile of its own ([which clients](#which-clients)) |
 | Response types | `code` only |
 | PKCE | `require_pkce`, with the `authorization_code` grant |
 | Pushed requests | `require_pushed_authorization_requests`, with the `authorization_code` grant |
@@ -379,7 +379,7 @@ Issues 145, 150 and 151. A client may be held to a security profile: a set of ru
 
 PKCE with `S256`, `code` and `iss` in every authorization response, and codes of 60 seconds, hold for every client already.
 
-**Signed answers.** Each profile names the algorithms a [signed answer](#signed-answers) to its client may be signed with (Issue-148, [Decision 0093](../../decisions/0093-signed-authorization-responses.md)): `PS256`, `ES256` and `EdDSA` for `fapi2_security` and `fapi2_message_signing`, as for everything else Hodor signs for such a client ([Decision 0098](../../decisions/0098-the-fapi-2-0-message-signing-profile.md)); `PS256` and `ES256` alone for `fapi1_advanced`. It is checked when the client is saved, as the rule *Hodor's signatures for it*, at every request with the other rules, and again when the answer is signed: an answer the client's profile does not accept is never sent.
+**Signed answers.** Each profile names the algorithms a [signed answer](#signed-answers) to its client may be signed with (Issue-148, [Decision 0093](../../decisions/0093-signed-authorization-responses.md)): `PS256`, `ES256` and `EdDSA` for `fapi2_security` and `fapi2_message_signing`, as for everything else Hodor signs for such a client ([Decision 0098](../../decisions/0098-the-fapi-2-0-message-signing-profile.md)); `PS256` and `ES256` alone for `fapi1_advanced` and `fapi_ciba`. It is checked when the client is saved, as the rule *Hodor's signatures for it*, at every request with the other rules, and again when the answer is signed: an answer the client's profile does not accept is never sent.
 
 **Refresh tokens are not rotated.** A family started by a code of a client held to the profile is bound to the client's certificate when the client asks for certificate-bound tokens, and never to its DPoP key: the client is confidential, and its refresh tokens are bound by its authentication, as every confidential client's are ([RFC 9449, section 5](https://www.rfc-editor.org/rfc/rfc9449#section-5); [Decision 0098](../../decisions/0098-the-fapi-2-0-message-signing-profile.md) amends [Decision 0092](../../decisions/0092-the-fapi-2-0-security-profile-as-built-first.md) here). While the client is held to the profile, a refresh answers with the same refresh token that was presented and the family stays at its generation ([refresh tokens](#refresh-tokens)). Every other check of a refresh still applies: without the certificate the answer is `invalid_grant` and nothing is revoked, a refresh with a proof of another DPoP key gets an access token bound to that key, and a token presented by another client revokes the family.
 
@@ -419,7 +419,7 @@ Issue-151. A client held to **`fapi1_advanced`** keeps the rules of [FAPI 1.0 Ad
 | Confidential | Not a public client |
 | How it proves who it is | `private_key_jwt`, `tls_client_auth` or `self_signed_tls_client_auth`, as for `fapi2_security` |
 | Push | Never the `push` mode of backchannel authentication, as for `fapi2_security` |
-| Grants | Only `authorization_code`, `refresh_token` and `client_credentials`: never token exchange, and never the backchannel authentication grant, which belongs to FAPI-CIBA ([which clients](#which-clients)) |
+| Grants | Only `authorization_code`, `refresh_token` and `client_credentials`: never token exchange, and never the backchannel authentication grant, which belongs to [FAPI-CIBA](#fapi-ciba) ([which clients](#which-clients)) |
 | Response types | `code id_token`, `code`, or both. `code` is answered only in a mode of [JARM](#signed-answers), which each request names |
 | Bound tokens | `tls_client_certificate_bound_access_tokens`, whatever the way it proves who it is: the access tokens of a client of `private_key_jwt` are bound to the certificate its requests come with, as those of a client of mutual TLS are ([certificate-bound access tokens](#certificate-bound-access-tokens)). `dpop_bound_access_tokens` may be set beside it, and a token then needs both |
 | Hodor's signatures for it | `id_token_signed_response_alg`, `authorization_signed_response_alg`, `introspection_signed_response_alg`, and `userinfo_signed_response_alg` when set, are `PS256` or `ES256`: never `RS256`, and never `EdDSA` |
@@ -452,6 +452,41 @@ The ID token of `code id_token` through the browser carries `c_hash` of the code
 - **A pushed request lives the tenant's life**, not the 599 seconds of `fapi2_security`.
 - **A client assertion** names in `aud` the issuer, the token endpoint, the endpoint it is sent to, or one of those at [the address for mutual TLS](#the-endpoints-for-mutual-tls), as a string or in a list ([checking a client assertion](#checking-a-client-assertion)). It is signed with `PS256` or `ES256`, `RS256` being refused with `invalid_client`.
 - **Refresh tokens are rotated** as for every confidential client, and the family is not bound to the certificate: each access token is bound to the certificate of the request that got it.
+
+#### FAPI-CIBA
+
+Issue-157. A client held to **`fapi_ciba`** keeps the rules of [FAPI-CIBA](https://openid.net/specs/openid-financial-api-ciba-ID1.html), in its first implementer's draft, which the conformance suite's `fapi-ciba-id1-test-plan` tests, as [Decision 0104](../../decisions/0104-fapi-ciba-as-a-profile-of-a-client.md) builds them. It is the profile of [client-initiated backchannel authentication](#client-initiated-backchannel-authentication): the client asks for a person's sign-in without a browser, and nothing of it reaches the authorization endpoint.
+
+**When the client is saved.** A client that would break one of these rules is refused with `oauth.client_security_profile_unkept`, and the detail names the rule:
+
+| Rule | What the client must be |
+|---|---|
+| Confidential | Not a public client |
+| How it proves who it is | `private_key_jwt`, `tls_client_auth` or `self_signed_tls_client_auth`, as for the other profiles |
+| Push | Never the `push` mode of backchannel authentication, as for every profile: its modes are `poll` and `ping` |
+| Grants | The backchannel authentication grant, `urn:openid:params:grant-type:ciba`, and besides it only `refresh_token`: never `authorization_code`, `client_credentials` or token exchange. With no code grant it has no response type and no redirect address |
+| Signed requests | `backchannel_authentication_request_signing_alg` is `PS256` or `ES256`: named, so that every [request of the client is signed](#signed-requests) with it |
+| Bound tokens | `tls_client_certificate_bound_access_tokens`, whatever the way it proves who it is, as for `fapi1_advanced`. `dpop_bound_access_tokens` may be set beside it, and a token then needs both |
+| Hodor's signatures for it | `id_token_signed_response_alg`, `authorization_signed_response_alg`, `introspection_signed_response_alg`, and `userinfo_signed_response_alg` when set, are `PS256` or `ES256` |
+
+**At every request.** The rules above are checked again against the client as it is stored, wherever it proves who it is, and a client that does not keep them is refused with `unauthorized_client`, as for every profile. Besides, the [backchannel authentication endpoint](#the-backchannel-authentication-endpoint) checks each request, every refusal `invalid_request`, as for every signed request there:
+
+| What the request does | Checked |
+|---|---|
+| It is not signed: its parameters are in the form, without `request`. A client whose stored settings no longer name an algorithm breaks the profile and is refused before, with `unauthorized_client`; the endpoint still requires the signature of a client of a profile whatever its settings say | With the signed request, step 4 of [the checks](#the-backchannel-authentication-endpoint) |
+| Its signed request is signed with an algorithm other than `PS256` and `ES256`, `RS256` among them | With the signed request's algorithm |
+| Its signed request's `exp` is more than 60 minutes after its `nbf`, or its `nbf` more than 60 minutes before now. The minute allowed for clocks does not widen either bound | With the signed request's claims, once `exp`, `iat` and `nbf` are read |
+
+Every other check of a signed request is the one every client gets: `iss` the client, `aud` holding the issuer, `exp`, `iat`, `nbf` and `jti` required, `jti` remembered until `exp`, so a request is accepted once.
+
+**As for every client.** What the profile does not ask for is what every client of backchannel authentication gets:
+
+- **`binding_message` is not required.** FAPI-CIBA asks for one only when the request has no unique authorization context, and Hodor gives each request one: the account page and the authentication device service each show and answer one request alone, with the client's name, its scopes, its binding message when it has one and when it expires ([approving and denying](#approving-and-denying)).
+- **Its tokens are bound to its certificate** at the token endpoint, as for every client that asks for it: a poll that comes without the certificate is refused with `invalid_request` before the request is touched, and the client polls again with it ([certificate-bound access tokens](#certificate-bound-access-tokens)).
+- **A client assertion** names in `aud` the issuer, the token endpoint, the endpoint it is sent to, the backchannel authentication endpoint among them, or one of those at [the address for mutual TLS](#the-endpoints-for-mutual-tls), as a string or in a list. It is signed with `PS256` or `ES256`, `RS256` being refused with `invalid_client`.
+- **Refresh tokens are rotated** as for every confidential client, and the family is not bound to the certificate: each access token is bound to the certificate of the request that got it.
+- **`acr`** is in the ID token when the approving sign-in reached a level of the tenant, as for every backchannel request ([polling the token endpoint](#polling-the-token-endpoint)).
+- **Discovery** stays the tenant's: it names the three modes and the three algorithms of signed requests for every client of the tenant.
 
 ### The certificate of a client of mutual TLS
 
@@ -601,7 +636,7 @@ Every table is a tenant table under row-level security, in the schema `oauth`. R
 | `linkerd_identity` | `text` | The [Linkerd identity](#the-spiffe-identifier-of-a-client) of a client using `linkerd_identity` or `tls_client_auth`, or null, compared byte for byte (`COLLATE "C"`). Check constraints keep its shape (`client_linkerd_identity_shape`), its method (`client_identity_of_its_method`) and a principal with it (`client_linkerd_identity_needs_principal`). The partial index `client_linkerd_identity_bound` (migration 0084, which replaced the unique index of migration 0080) finds its clients, and the store keeps it to one principal per tenant as for `spiffe_id` |
 | `certificate_bound_access_tokens` | `boolean` | Whether the client asks for [certificate-bound access tokens](#certificate-bound-access-tokens); `false` for a client made before it existed (migration 0082). A check constraint (`client_certificate_bound_not_linkerd`) refuses it with `linkerd_identity` |
 | `dpop_bound_access_tokens` | `boolean` | Whether every token request of the client must come with a [DPoP](#dpop) proof; `false` for a client made before it existed (migration 0128). A check constraint (`client_dpop_bound_no_browser_access_tokens`) refuses it together with the mark for access tokens through the browser |
-| `security_profile` | `text` | The [security profile](#security-profiles) the client is held to, `fapi2_security`, `fapi2_message_signing` or `fapi1_advanced`, or null, as for every client made before it existed (migration 0132). A check constraint (`client_security_profile_known`) keeps it to the profiles built, `fapi2_message_signing` among them since migration 0141 and `fapi1_advanced` since migration 0140; the rules of the profile are checked by the domain, when the client is saved and when it is used |
+| `security_profile` | `text` | The [security profile](#security-profiles) the client is held to, `fapi2_security`, `fapi2_message_signing`, `fapi1_advanced` or `fapi_ciba`, or null, as for every client made before it existed (migration 0132). A check constraint (`client_security_profile_known`) keeps it to the profiles built, `fapi2_message_signing` among them since migration 0141, `fapi1_advanced` since migration 0140 and `fapi_ciba` since migration 0147; the rules of the profile are checked by the domain, when the client is saved and when it is used |
 | `exchange_rules` | `jsonb` | The exchange rules, a list of `{"subject_audience": …, "audience": …}`; empty unless the client has the token exchange grant |
 | `id_token_algorithm` | `text` | `ES256`, `RS256`, `PS256` or `EdDSA`, by a check constraint (`PS256` and `EdDSA` since migration 0109); `ES256` for a client made before it existed |
 | `userinfo_signed_response_alg` | `text` | `ES256`, `RS256`, `PS256` or `EdDSA`, by a check constraint, or null for a client whose UserInfo answers are JSON, as for every client made before it existed (migration 0109) |
@@ -3225,7 +3260,7 @@ A registered client is a row of `oauth.client`, with `registered` true and `regi
 
 Issue-154. A client with no browser, a call centre or a shop's terminal, asks Hodor to have a person approve a sign-in on a device of theirs, and gets the person's tokens without ever seeing the person's browser ([OpenID Connect Client-Initiated Backchannel Authentication Flow - Core 1.0](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html), "the specification" in this section). How the person is reached and how the modes work is [Decision 0054](../../decisions/0054-backchannel-authentication.md); what Issue-154 builds of it, and how, is [Decision 0095](../../decisions/0095-backchannel-authentication-as-built-first.md).
 
-Issue-154 builds the request and the **poll** mode: the client posts its request to the backchannel authentication endpoint and polls the token endpoint until the person has answered. Issue-155 reaches the person and records their answer, on the account page, by email and through the tenant's authentication device service ([approving and denying](#approving-and-denying), [Decision 0100](../../decisions/0100-approving-a-backchannel-authentication-request.md)). Issue-156 builds the **ping** mode, in which Hodor tells the client that the person answered and the client then asks the token endpoint, and the **push** mode, in which Hodor sends the client its tokens ([ping and push](#ping-and-push), [Decision 0101](../../decisions/0101-ping-and-push-notifications-from-the-worker.md)). The FAPI-CIBA profile is Issue-157.
+Issue-154 builds the request and the **poll** mode: the client posts its request to the backchannel authentication endpoint and polls the token endpoint until the person has answered. Issue-155 reaches the person and records their answer, on the account page, by email and through the tenant's authentication device service ([approving and denying](#approving-and-denying), [Decision 0100](../../decisions/0100-approving-a-backchannel-authentication-request.md)). Issue-156 builds the **ping** mode, in which Hodor tells the client that the person answered and the client then asks the token endpoint, and the **push** mode, in which Hodor sends the client its tokens ([ping and push](#ping-and-push), [Decision 0101](../../decisions/0101-ping-and-push-notifications-from-the-worker.md)). Issue-157 holds a client to [FAPI-CIBA](#fapi-ciba), the security profile of backchannel authentication ([Decision 0104](../../decisions/0104-fapi-ciba-as-a-profile-of-a-client.md)).
 
 ### Whether a tenant offers it
 
@@ -3251,7 +3286,7 @@ A client asks for backchannel authentication with the grant **`urn:openid:params
 
 A client is checked against these rules whenever it is saved, by the administration interface, the command-line tool or [a registration](#what-a-registration-may-name), and they are kept by the database too.
 
-**Security profiles.** A client held to any security profile may not have the `push` mode, a rule of each profile checked before its grants, so that it holds for FAPI-CIBA too ([Decision 0101](../../decisions/0101-ping-and-push-notifications-from-the-worker.md#which-clients-may-push)): refused with `oauth.client_security_profile_unkept`, the detail naming push. A client held to the [FAPI 2.0 Security Profile](#security-profiles) or to [FAPI 1.0 Advanced](#fapi-10-advanced) may not have the grant at all: each profile's grants are `authorization_code`, `refresh_token` and `client_credentials`, and neither defines backchannel authentication. A client that would have both is refused with `oauth.client_security_profile_unkept`. Backchannel authentication under a profile is FAPI-CIBA, a profile of its own that Issue-157 builds ([Decision 0095](../../decisions/0095-backchannel-authentication-as-built-first.md#security-profiles)).
+**Security profiles.** A client held to any security profile may not have the `push` mode, a rule of each profile checked before its grants ([Decision 0101](../../decisions/0101-ping-and-push-notifications-from-the-worker.md#which-clients-may-push)): refused with `oauth.client_security_profile_unkept`, the detail naming push. A client held to the [FAPI 2.0 Security Profile](#security-profiles) or to [FAPI 1.0 Advanced](#fapi-10-advanced) may not have the grant at all: each profile's grants are `authorization_code`, `refresh_token` and `client_credentials`, and neither defines backchannel authentication. A client that would have both is refused with `oauth.client_security_profile_unkept` ([Decision 0095](../../decisions/0095-backchannel-authentication-as-built-first.md#security-profiles)). Backchannel authentication under a profile is [FAPI-CIBA](#fapi-ciba), `fapi_ciba`, a profile of its own: the grant, `poll` or `ping`, every request signed with `PS256` or `ES256` and written for an hour at most, and tokens bound to the client's certificate ([Decision 0104](../../decisions/0104-fapi-ciba-as-a-profile-of-a-client.md)).
 
 ### The backchannel authentication endpoint
 
@@ -3282,7 +3317,7 @@ The endpoint is at `/t/{slug}/oauth2/bc-authorize` and answers `POST` with a for
 1. The tenant's policy is on; otherwise `404`.
 2. The body is a form, the parameters are given once, and the client proves who it is.
 3. The client has the grant, in any mode; otherwise `unauthorized_client`.
-4. The signed request, when there is one, or a client that must sign and sent none: `invalid_request` ([signed requests](#signed-requests)).
+4. The signed request, when there is one, or a client that must sign and sent none, a client of a security profile among them: `invalid_request` ([signed requests](#signed-requests)).
 5. `client_id`, `user_code` and `request_uri`; `client_notification_token` for a client of the ping or push mode; then exactly one hint.
 6. `scope` and `resource`; then `binding_message`, `acr_values` and `requested_expiry`.
 7. Only now is the hint read, and the person it names found ([the person the hint names](#the-person-the-hint-names)).
@@ -3310,16 +3345,16 @@ A client may send its request as a JSON Web Token in `request`, signed with its 
 | Check | Refused when |
 |---|---|
 | Size and shape | It is larger than 16 kibibytes, is not three parts of base64url, or its header or claims are not JSON objects |
-| Algorithm | The header's `alg` is not `ES256`, `RS256` or `PS256`, or is not the client's algorithm when it has one, or is one the client's security profile refuses. `none` and the shared-secret algorithms are refused always |
+| Algorithm | The header's `alg` is not `ES256`, `RS256` or `PS256`, or is not the client's algorithm when it has one, or is one the client's security profile refuses: `RS256` for [FAPI-CIBA](#fapi-ciba). `none` and the shared-secret algorithms are refused always |
 | Key and signature | As for [a request object](#request-objects): the client's keys, those kept by Hodor or at its key set address; only a client of `private_key_jwt` has any |
 | `iss` | It is not the client's identifier |
 | `aud` | It is missing, or does not hold the tenant's issuer |
-| `exp`, `iat`, `nbf` | One is missing or not a whole number of seconds; `exp` is in the past, or `iat` or `nbf` in the future, allowing 60 seconds |
+| `exp`, `iat`, `nbf` | One is missing or not a whole number of seconds; `exp` is in the past, or `iat` or `nbf` in the future, allowing 60 seconds. For a client of a security profile, [FAPI-CIBA](#fapi-ciba): `exp` more than 60 minutes after `nbf`, or `nbf` more than 60 minutes in the past, without that allowance |
 | `jti` | It is missing, is not text of 1 to 200 characters, or was seen before from this client |
 | `client_id` | It is given and is not the client's identifier |
 | Its parameters | It holds `request` or `request_uri`, or a value that is a list of anything but text |
 
-**Its claims are the request.** Once checked, its claims but `iss`, `aud`, `exp`, `iat`, `nbf` and `jti` are the parameters, read as a request object's are; of the parameters outside it, only those that prove who the client is and `client_id` are read. A signed request is remembered by its `jti`, with the client's assertions, until its `exp`, so it is accepted once ([Threat-OpenID-57](../../security/threat-model.md)). The 60-minute bound between `nbf` and `exp`, and the algorithms of FAPI-CIBA, are Issue-157's.
+**Its claims are the request.** Once checked, its claims but `iss`, `aud`, `exp`, `iat`, `nbf` and `jti` are the parameters, read as a request object's are; of the parameters outside it, only those that prove who the client is and `client_id` are read. A signed request is remembered by its `jti`, with the client's assertions, until its `exp`, so it is accepted once ([Threat-OpenID-57](../../security/threat-model.md)). A client of a security profile must sign every request, whatever its settings say in storage, and within the profile's bounds; the only profile that may have the grant is [FAPI-CIBA](#fapi-ciba) ([Threat-OpenID-80](../../security/threat-model.md)).
 
 ### The answer
 
@@ -3358,18 +3393,7 @@ The errors are answered as every error of the token endpoint, status `400`, with
 
 ### The states of a request
 
-```mermaid
-stateDiagram-v2
-    [*] --> Pending: the endpoint accepts the request
-    Pending --> Approved: the person approves
-    Pending --> Denied: the person denies
-    Approved --> Redeemed: a poll, or a push, takes the tokens
-    Redeemed --> Redeemed: a push attempt issues anew
-    Pending --> [*]: expires
-    Approved --> [*]: expires
-    Denied --> [*]: expires
-    Redeemed --> [*]: removed by the cleanup
-```
+![The states of a backchannel authentication request: the endpoint accepts it as pending; the person approves or denies it; a poll or a push takes the tokens of an approved request, which becomes redeemed, and a push attempt may issue anew from redeemed; a pending, approved or denied request ends when it expires, and a redeemed one when the cleanup removes it](../../images/diagrams/oauth-backchannel-request-states.svg)
 
 | State | A poll answers | May become |
 |---|---|---|
@@ -3723,10 +3747,8 @@ A partial index on `next_attempt_at` of the pending notifications serves the wor
 | The response types that return an access token through the browser, `token`, `id_token token`, `code token` and `code id_token token`, for a client an administrator marks | 0.5.0, [Issue-128](../../product/epics.md#slice-response-types-and-modes-epic-10) ([Decision 0046](../../decisions/0046-responses-through-the-browser.md)) |
 | The response modes of JWT Secured Authorization Response Mode | 0.6.0, [Milestone 18](../../product/epics.md#milestone-18-fapi-20-message-signing-and-fapi-10-advanced) |
 | Response types in the console's client screens: they are set through the administration interface and the command-line tool | With the console pages of clients |
-| The ping and push modes of backchannel authentication, and the client's notification endpoint | 0.6.0, Issue-156 |
-| FAPI-CIBA: backchannel authentication under a security profile, with signed requests required and bound tokens | 0.6.0, Issue-157 |
 | A backchannel authentication request whose `id_token_hint` was issued to a pairwise client: the `sub` names nobody Hodor can find, and the request is answered `unknown_user_id` | When a client needs it |
 | A `login_hint_token` naming the person by a telephone number, or in any format of RFC 9493 but `email`: a person has no other identifier Hodor finds them by | With telephone numbers as identifiers |
 | `user_code` in backchannel authentication | Not planned |
 | The backchannel authentication policy and a client's backchannel settings in the admin console: they are set through the administration interface and the command-line tool; the console offers the grant | With the console pages of clients and of the tenant's settings |
-| DPoP, security profiles for FAPI, encryption, and the rest of client-initiated backchannel authentication | 0.6.0, [Milestones 17 to 19](../../product/epics.md#milestone-17-fapi-20-security-profile) ([Decision 0044](../../decisions/0044-what-0.5.0-and-0.6.0-hold.md)) |
+| DPoP, security profiles for FAPI, and encryption | 0.6.0, [Milestones 17 to 19](../../product/epics.md#milestone-17-fapi-20-security-profile) ([Decision 0044](../../decisions/0044-what-0.5.0-and-0.6.0-hold.md)) |

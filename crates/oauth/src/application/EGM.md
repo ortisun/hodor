@@ -686,7 +686,9 @@ the token, then `check_presented_access_token`.
 persons, issuers, notices })`. `backchannel_authenticate(tenant, issuer, endpoint,
 form, BackchannelBounds { lifetime, interval, email }, correlation_id)` authenticates
 the client as `push` does, asks for the grant in poll mode
-(`unauthorized_client`), checks a signed request and remembers its `jti`
+(`unauthorized_client`), requires a signed request of a client that names
+an algorithm or is held to a security profile (Decision 0104), checks a
+signed request and remembers its `jti`
 under `backchannel:` with `ClientAssertionStore::remember`, reads the
 request, the scopes (with `openid`) and resources, and only then the hint:
 `HintedPersons::person_named` for `login_hint` and a `login_hint_token`'s

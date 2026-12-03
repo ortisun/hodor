@@ -30,6 +30,7 @@ use crate::domain::event::OauthEvent;
 use crate::domain::logout::check_id_token_hint;
 use crate::domain::openid::asks_for_openid;
 use crate::domain::pairwise::SubjectType;
+use crate::domain::profile::SecurityProfile;
 use crate::domain::refresh::OFFLINE_ACCESS;
 use crate::domain::software_statement::{IssuerKeys, signed_claims};
 use crate::domain::token::TokenError;
@@ -325,11 +326,16 @@ impl TokenService {
                 uow.commit().await?;
                 checked.parameters
             }
+            // A client of a security profile signs every request, whatever
+            // its settings say in storage (Decision 0104).
             None if client
                 .snapshot()
                 .settings
                 .backchannel_signing_algorithm
-                .is_some() =>
+                .is_some()
+                || client
+                    .security_profile()
+                    .is_some_and(SecurityProfile::signs_backchannel_requests) =>
             {
                 return Ok(Err(TokenError::invalid_request(
                     "this client's backchannel authentication requests must be signed",

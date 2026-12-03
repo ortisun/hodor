@@ -45,6 +45,10 @@
     { "name": "dynamic-id-token", "core": false },
     { "name": "dynamic-code-id-token", "core": false },
     { "name": "fapi2-message-signing", "core": false },
-    { "name": "fapi2-message-signing-jarm", "core": false }
+    { "name": "fapi2-message-signing-jarm", "core": false },
+    { "name": "fapi-ciba-poll-private-key", "core": false, "waits_for": "the stack's address for mutual TLS, Issue-153: every run presents the client's certificate at the token endpoint" },
+    { "name": "fapi-ciba-ping-private-key", "core": false, "waits_for": "the stack's address for mutual TLS, Issue-153: every run presents the client's certificate at the token endpoint" },
+    { "name": "fapi-ciba-poll-mtls", "core": false, "waits_for": "the stack's address for mutual TLS, Issue-153: every run presents the client's certificate at the token endpoint" },
+    { "name": "fapi-ciba-ping-mtls", "core": false, "waits_for": "the stack's address for mutual TLS, Issue-153: every run presents the client's certificate at the token endpoint" }
   ]
 }

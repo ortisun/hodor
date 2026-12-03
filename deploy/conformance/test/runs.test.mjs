@@ -31,6 +31,7 @@ const PLANS = [
   { name: "config", core: true },
   { name: "formpost-basic", core: false },
   { name: "3rdparty-init", core: false },
+  { name: "fapi-ciba-poll", core: false, waitsFor: "the stack's address for mutual TLS" },
 ];
 
 const EXPECTED = {
@@ -80,9 +81,44 @@ test("plans.json is refused for a name given twice, a name that is not a short n
   );
 });
 
+test("a plan may wait for something, said in words, and is then of no set", () => {
+  assert.deepEqual(
+    checkPlans({
+      plans: [
+        { name: "basic", core: true },
+        { name: "fapi-ciba-poll", core: false, waits_for: "the stack's address for mutual TLS" },
+        { name: "fapi-ciba-ping", core: false, waits_for: "" },
+        { name: "fapi-ciba-later", core: true, waits_for: "the address" },
+      ],
+    }),
+    [
+      "fapi-ciba-ping says in `waits_for` what it waits for, or leaves `waits_for` out",
+      "fapi-ciba-later waits for something, so it is not of the core set",
+    ],
+  );
+});
+
 test("plans.json is refused without a list of plans, or without a plan of the core set", () => {
   assert.deepEqual(checkPlans({}), ["it holds no list `plans`"]);
   assert.deepEqual(checkPlans({ plans: [{ name: "basic", core: false }] }), ["no plan is of the core set"]);
+});
+
+test("readPlans reads what a plan waits for", () => {
+  const directory = mkdtempSync(join(tmpdir(), "conformance-plans-"));
+  const file = join(directory, "plans.json");
+  writeFileSync(
+    file,
+    JSON.stringify({
+      plans: [
+        { name: "basic", core: true },
+        { name: "fapi-ciba-poll", core: false, waits_for: "the address" },
+      ],
+    }),
+  );
+  assert.deepEqual(readPlans(file), [
+    { name: "basic", core: true, waitsFor: null },
+    { name: "fapi-ciba-poll", core: false, waitsFor: "the address" },
+  ]);
 });
 
 test("readPlans names the file and every problem", () => {
@@ -137,6 +173,7 @@ test("a result is allowed only in the plans named for it", () => {
 // ---------------------------------------------------------------------------
 
 const CORE = ["basic", "config"];
+// Every plan but the one that waits.
 const EVERY = ["basic", "config", "formpost-basic", "3rdparty-init"];
 
 test("a pull request into develop runs the core set", () => {
@@ -172,6 +209,14 @@ test("the night runs every plan, and a push the core set", () => {
   assert.deepEqual(choose("push", { ref: "refs/heads/develop" }, PLANS).plans, CORE);
 });
 
+test("a plan that waits runs with no set, and every set names it", () => {
+  for (const chosen of [choose("schedule", {}, PLANS), choose("push", { ref: "refs/heads/develop" }, PLANS)]) {
+    assert.ok(!chosen.plans.includes("fapi-ciba-poll"));
+    assert.deepEqual(chosen.waiting, ["fapi-ciba-poll"]);
+  }
+  assert.deepEqual(choose("pull_request", pullRequest({ base: "main" }), PLANS).plans, EVERY);
+});
+
 test("an event nobody chose a set for is refused", () => {
   assert.throws(() => choose("workflow_dispatch", {}, PLANS), /no set of plans is chosen for the event workflow_dispatch/);
 });
@@ -188,7 +233,10 @@ test("choose prints the set and the plans for GITHUB_OUTPUT", () => {
   const lines = printed.trim().split("\n");
   assert.equal(lines[0], "set=every");
   assert.match(lines[1], /^plans=\[.*\]$/);
-  assert.deepEqual(JSON.parse(lines[1].slice("plans=".length)), readPlans().map((plan) => plan.name));
+  assert.deepEqual(
+    JSON.parse(lines[1].slice("plans=".length)),
+    readPlans().filter((plan) => plan.waitsFor === null).map((plan) => plan.name),
+  );
 });
 
 // ---------------------------------------------------------------------------

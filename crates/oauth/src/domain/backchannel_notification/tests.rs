@@ -136,6 +136,7 @@ fn no_security_profile_lets_a_client_push() {
     for profile in [
         SecurityProfile::Fapi2Security,
         SecurityProfile::Fapi1Advanced,
+        SecurityProfile::FapiCiba,
     ] {
         let push = call_centre(BackchannelDeliveryMode::Push, Some(ENDPOINT));
         let breach = profile

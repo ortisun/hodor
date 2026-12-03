@@ -1,0 +1,23 @@
+# The states of a backchannel authentication request and the transitions
+# between them. Shown in docs/architecture/contexts/oauth.md, section "The
+# states of a request".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+start: "" {class: start}
+pending: Pending {class: box; width: 130}
+approved: Approved {class: box; width: 130}
+denied: Denied {class: box; width: 130}
+redeemed: Redeemed {class: box; width: 130}
+end: "" {class: end}
+
+start -> pending: "the endpoint accepts\nthe request" {class: flow}
+pending -> approved: "the person\napproves" {class: flow}
+pending -> denied: "the person\ndenies" {class: flow}
+approved -> redeemed: "a poll or a push\ntakes the tokens" {class: flow}
+redeemed -> redeemed: "a push attempt\nissues anew" {class: flow}
+pending -> end: "expires" {class: flow}
+approved -> end: "expires" {class: flow}
+denied -> end: "expires" {class: flow}
+redeemed -> end: "removed by\nthe cleanup" {class: flow}

@@ -267,6 +267,11 @@ fn secret_box(database: &TestDatabase, root: &str) -> TenantSecretBox {
 
 /// The tenant `acme` and Ana, a person of it who may sign in.
 async fn acme(database: &TestDatabase) -> (TenantContext, UserId) {
+    tenant_named(database, "acme").await
+}
+
+/// The tenant `slug` and Ana, a person of it who may sign in.
+async fn tenant_named(database: &TestDatabase, slug: &str) -> (TenantContext, UserId) {
     let units = Arc::new(database.app().clone());
     let made = TenantService::new(
         units.clone(),
@@ -276,8 +281,8 @@ async fn acme(database: &TestDatabase) -> (TenantContext, UserId) {
     )
     .create(
         CreateTenant {
-            slug: "acme".to_owned(),
-            display_name: "Acme".to_owned(),
+            slug: slug.to_owned(),
+            display_name: slug.to_owned(),
             open_registration: false,
             system: false,
         },
@@ -416,6 +421,17 @@ impl World {
     /// `auth_req_id` sealed in the request. Answers the request and its
     /// `auth_req_id`.
     async fn ask(&self, client: &Client, token: &str) -> (BackchannelRequestId, String) {
+        self.ask_in(&self.tenant, self.ana, client, token).await
+    }
+
+    /// The same in `tenant`, for its person `person`.
+    async fn ask_in(
+        &self,
+        tenant: &TenantContext,
+        person: UserId,
+        client: &Client,
+        token: &str,
+    ) -> (BackchannelRequestId, String) {
         let mode = client
             .snapshot()
             .settings
@@ -424,7 +440,7 @@ impl World {
         let (mut request, auth_req_id) = BackchannelRequest::receive(
             NewBackchannelRequest {
                 client_id: client.id(),
-                user_id: self.ana,
+                user_id: person,
                 scopes: vec!["openid".to_owned(), "offline_access".to_owned()],
                 audiences: Vec::new(),
                 acr_values: None,
@@ -439,11 +455,13 @@ impl World {
         );
         request
             .keep_for_notification(NotificationSecrets {
-                token: self.seal(NOTIFICATION_TOKEN_PURPOSE, token).await,
-                auth_req_id: self.seal(AUTH_REQ_ID_PURPOSE, auth_req_id.expose()).await,
+                token: self.seal(tenant, NOTIFICATION_TOKEN_PURPOSE, token).await,
+                auth_req_id: self
+                    .seal(tenant, AUTH_REQ_ID_PURPOSE, auth_req_id.expose())
+                    .await,
             })
             .expect("a mode that notifies");
-        let mut uow = UnitOfWorkFactory::begin(self.database.app(), &self.tenant)
+        let mut uow = UnitOfWorkFactory::begin(self.database.app(), tenant)
             .await
             .expect("begin");
         PgBackchannelRequestStore
@@ -454,13 +472,14 @@ impl World {
         (request.id(), auth_req_id.expose().to_owned())
     }
 
-    async fn seal(&self, purpose: &str, value: &str) -> hodor_kernel::SealedSecret {
+    async fn seal(
+        &self,
+        tenant: &TenantContext,
+        purpose: &str,
+        value: &str,
+    ) -> hodor_kernel::SealedSecret {
         secret_box(&self.database, &self.root)
-            .seal(
-                &self.tenant,
-                purpose,
-                &Secret::from(value.as_bytes().to_vec()),
-            )
+            .seal(tenant, purpose, &Secret::from(value.as_bytes().to_vec()))
             .await
             .expect("sealed")
     }
@@ -479,13 +498,25 @@ impl World {
     /// Ana approves on the account page, after a sign-in that reaches the
     /// level asked.
     async fn approve(&self, request: BackchannelRequestId) {
+        self.approve_in(&self.tenant, self.ana, request)
+            .await
+            .expect("approved");
+    }
+
+    /// `person` approves `request` on the account page of `tenant`.
+    async fn approve_in(
+        &self,
+        tenant: &TenantContext,
+        person: UserId,
+        request: BackchannelRequestId,
+    ) -> Result<(), DomainError> {
         self.answers()
             .approve(
-                &self.tenant,
+                tenant,
                 request,
                 Approver {
                     person: &SignedInPerson {
-                        user_id: self.ana,
+                        user_id: person,
                         session_id: SessionId::generate(),
                         signed_in_at: SystemClock.now(),
                         methods: vec!["pwd".to_owned(), "otp".to_owned()],
@@ -498,7 +529,7 @@ impl World {
                 Caller::system(),
             )
             .await
-            .expect("approved");
+            .map(|_| ())
     }
 
     async fn deny(&self, request: BackchannelRequestId) {
@@ -957,4 +988,70 @@ async fn an_endpoint_on_a_private_network_is_refused_and_an_expired_request_is_n
     assert!(!world.keeps_sealed(expired).await);
     stop(worker).await;
     assert!(endpoint.received().is_empty(), "nothing was connected to");
+}
+
+#[tokio::test]
+async fn a_notification_of_one_tenant_never_reaches_another() {
+    let world = World::start().await;
+    let acme = &world.tenant;
+    let (globex, bea) = tenant_named(&world.database, "globex").await;
+    let (acme_endpoint, globex_endpoint) = (
+        Endpoint::start(&[answer(204)]).await,
+        Endpoint::start(&[answer(204)]).await,
+    );
+    let hosts = vec![acme_endpoint.host(), globex_endpoint.host()];
+    let acme_desk = Applications::of(&world.database, acme, guarded(&hosts))
+        .await
+        .client(acme, BackchannelDeliveryMode::Ping, acme_endpoint.url())
+        .await;
+    let globex_desk = Applications::of(&world.database, &globex, guarded(&hosts))
+        .await
+        .client(
+            &globex,
+            BackchannelDeliveryMode::Ping,
+            globex_endpoint.url(),
+        )
+        .await;
+    let (acme_request, acme_id) = world.ask(&acme_desk, "acme-token").await;
+    let (globex_request, globex_id) = world
+        .ask_in(&globex, bea, &globex_desk, "globex-token")
+        .await;
+
+    // Acme's request is not found through Globex, by its person or by
+    // Globex's: nothing is answered, and nothing is to be sent.
+    for person in [world.ana, bea] {
+        let refused = world
+            .approve_in(&globex, person, acme_request)
+            .await
+            .expect_err("another tenant's request");
+        assert_eq!(refused.code(), "oauth.backchannel_request_not_waiting");
+    }
+    assert!(world.notification(acme_request).await.is_none());
+
+    // Approved in its own tenant, it is told to its own client alone, with
+    // its own token, by one worker serving both tenants.
+    let worker = world.worker(&[("HODOR_OUTBOUND_DEVELOPMENT_HOSTS", hosts.join(","))]);
+    world.approve(acme_request).await;
+    assert!(world.ended_as(acme_request, "delivered").await);
+    let told = acme_endpoint.received();
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].header("authorization"), "Bearer acme-token");
+    assert_eq!(told[0].json(), json!({ "auth_req_id": acme_id }));
+    assert!(
+        globex_endpoint.received().is_empty(),
+        "Globex waits for Bea"
+    );
+    assert!(world.notification(globex_request).await.is_none());
+
+    world
+        .approve_in(&globex, bea, globex_request)
+        .await
+        .expect("approved");
+    assert!(world.ended_as(globex_request, "delivered").await);
+    let told = globex_endpoint.received();
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].header("authorization"), "Bearer globex-token");
+    assert_eq!(told[0].json(), json!({ "auth_req_id": globex_id }));
+    stop(worker).await;
+    assert_eq!(acme_endpoint.received().len(), 1, "Acme told once");
 }

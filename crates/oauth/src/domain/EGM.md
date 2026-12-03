@@ -294,10 +294,11 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `SUPPORTED_GRANT_TYPES`, the grants the discovery document names; and,
   inside the crate, `access_token_header`, `decode_json`, `signing_input`
   and `compact`. Its cases are in `token/tests.rs`.
-- `profile.rs`: security profiles (Decisions 0092, 0098 and 0099).
+- `profile.rs`: security profiles (Decisions 0092, 0098, 0099 and 0104).
   `SecurityProfile`, `Fapi2Security` (`fapi2_security`),
   `Fapi2MessageSigning` (`fapi2_message_signing`), which keeps the rules
-  of `fapi2_security`, and `Fapi1Advanced` (`fapi1_advanced`), with `parse`
+  of `fapi2_security`, `Fapi1Advanced` (`fapi1_advanced`) and `FapiCiba`
+  (`fapi_ciba`), with `parse`
   (`oauth.client_security_profile_invalid`), `breach(client_type,
   settings)`, the first rule of the profile the settings break as a
   sentence naming it, which `ClientSettings::checked` turns into
@@ -311,15 +312,22 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   seconds) for `fapi2_security` and `fapi2_message_signing`. Each profile
   answers for itself `requires_pushed_requests`, `issuer_audience_only`
   and `keeps_refresh_tokens` (all three for `fapi2_security` and
-  `fapi2_message_signing`, none for `fapi1_advanced`),
+  `fapi2_message_signing`, none for `fapi1_advanced` and `fapi_ciba`),
   `requires_request_objects` (a signed request object at every request,
   with `exp`, `nbf` and `aud` within `LONGEST_REQUEST_OBJECT_SPAN`, 60
-  minutes, exact: `fapi2_message_signing` and `fapi1_advanced`), and
+  minutes, exact: `fapi2_message_signing` and `fapi1_advanced`),
+  `signs_backchannel_requests` (every backchannel authentication request
+  signed whatever the settings say, within the same 60 minutes, without
+  the allowance for clocks: every profile, though only `fapi_ciba` has the
+  grant), and
   `request_breach(RequestShape)`, the rules about each request read by
   `check_request` once every other check passed, as an `error` and its
   description. The rules of FAPI 1.0 Advanced are in `profile/fapi1.rs`,
-  `breach` and `request_breach`. Its cases are in `profile/tests.rs` and
-  `profile/fapi1_tests.rs`.
+  `breach` and `request_breach`, and those of the FAPI-CIBA client in
+  `profile/fapi_ciba.rs`, `breach`; its client never reaches the
+  authorization endpoint, so its `request_breach` is none. Its cases are
+  in `profile/tests.rs`, `profile/fapi1_tests.rs` and
+  `profile/fapi_ciba_tests.rs`.
 - `signed_response.rs`: the signed answers of JWT Secured Authorization
   Response Mode (Issue-148, Decision 0093). `signed_answer_algorithm(client)`,
   the client's `authorization_algorithm` unless its security profile does
@@ -807,7 +815,9 @@ but `resource`, is `invalid_request`); `read_backchannel_request` checks
 `binding_message` (`invalid_binding_message`), `acr_values` and
 `requested_expiry`. `check_signed_request` checks a signed request (ES256,
 RS256 or PS256, the client's algorithm when it has one, `iss`, `aud`,
-`exp`, `iat`, `nbf`, `jti`) and answers its parameters.
+`exp`, `iat`, `nbf`, `jti`; for a client of a security profile, `exp` at
+most 60 minutes after `nbf` and `nbf` at most 60 minutes in the past) and
+answers its parameters.
 `hint_token_issuer` and `hint_token_subject` read a `login_hint_token`
 whose `sub_id` has the format `email`. A request keeps the
 `delivery_mode` its client had when it was made; one of ping or push keeps

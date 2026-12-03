@@ -17,7 +17,10 @@
 # Inside it, the worker sends logout tokens to the suite through
 # `suite-relay`, at http://suite-relay:8080, and `hodor-cli` reads the
 # sector identifier document of a pairwise client from `sector-document`,
-# at http://sector-document:8080. Inside it too, the suite's name leads to
+# at http://sector-document:8080; the suite approves backchannel
+# authentication requests through `ciba-approver`, at
+# http://ciba-approver:8090, which `run.mjs` starts for the FAPI-CIBA plan.
+# Inside it too, the suite's name leads to
 # `suite-for-hodor`, a web server whose certificate Hodor trusts, so that
 # Hodor can fetch what the suite publishes for the clients it registers.
 
@@ -82,8 +85,10 @@ services:
       # key sets, request objects and sector identifier documents. Hodor
       # reaches them at a private address, which only this exception
       # allows, and over HTTPS behind `suite-for-hodor`, whose authority
-      # is the only one it trusts here. Never anywhere real.
-      HODOR_OUTBOUND_DEVELOPMENT_HOSTS: localhost.emobix.co.uk:8443
+      # is the only one it trusts here. The ping clients of the FAPI-CIBA
+      # plan are notified through `suite-relay`, whose address the server
+      # checks when such a client is made. Never anywhere real.
+      HODOR_OUTBOUND_DEVELOPMENT_HOSTS: localhost.emobix.co.uk:8443,suite-relay:8080
       SSL_CERT_FILE: /suite-trust/root.crt
     volumes:
       - suite-trust:/suite-trust:ro
@@ -143,6 +148,28 @@ services:
     command: ["caddy", "reverse-proxy", "--from", "http://:8080", "--to", "https://localhost.emobix.co.uk:8443", "--change-host-header", "--insecure"]
     depends_on:
       - suite-https
+
+  # The tenant's authentication device service for the FAPI-CIBA plan: the
+  # address the suite calls as `automated_ciba_approval_url`, at
+  # http://ciba-approver:8090/ciba. It answers the person's requests
+  # through Hodor's administration interface, with the key of a service
+  # account `run.mjs` makes, for the clients it makes, so it starts only
+  # when `run.mjs` starts it, with those values, for that plan.
+  ciba-approver:
+    image: node:24-alpine
+    profiles: ["ciba"]
+    command: ["node", "/approver/ciba-approver.mjs"]
+    volumes:
+      - ./ciba-approver.mjs:/approver/ciba-approver.mjs:ro
+    environment:
+      HODOR_ADMIN_URL: http://hodor:8080/t/conformance-ciba/api/v1/admin
+      HODOR_DEVICE_SERVICE_KEY: ${CIBA_DEVICE_SERVICE_KEY:-}
+      CIBA_USER_ID: ${CIBA_USER_ID:-}
+      CIBA_CLIENT_ID: ${CIBA_CLIENT_ID:-}
+      CIBA_APPROVER_PORT: "8090"
+    depends_on:
+      hodor:
+        condition: service_healthy
 
   # The sector identifier address of the second pairwise client: the JSON
   # array of the suite's redirect address, whatever the path. Its host,

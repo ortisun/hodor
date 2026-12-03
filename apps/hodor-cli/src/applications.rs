@@ -291,7 +291,8 @@ pub(crate) enum ClientCommand {
         /// Hold it to a security profile, whose rules it must keep when it
         /// is saved and at every request: `fapi2_security`, the FAPI 2.0
         /// Security Profile, `fapi2_message_signing`, FAPI 2.0 Message
-        /// Signing, or `fapi1_advanced`, FAPI 1.0 Advanced.
+        /// Signing, `fapi1_advanced`, FAPI 1.0 Advanced, or `fapi_ciba`,
+        /// FAPI-CIBA.
         #[arg(long)]
         security_profile: Option<String>,
         /// Mark it for access tokens through the browser, which the

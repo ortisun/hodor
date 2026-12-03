@@ -825,7 +825,10 @@ async fn a_client_is_stored_with_its_secrets_and_keys(ports: Ports<'_>) {
 }
 
 async fn a_client_is_stored_with_its_security_profile(ports: Ports<'_>) {
-    use crate::api::{AuthenticationMethod, IdTokenAlgorithm, SecurityProfile};
+    use crate::api::{
+        AuthenticationMethod, BackchannelDeliveryMode, BackchannelSigningAlgorithm, GrantType,
+        IdTokenAlgorithm, SecurityProfile,
+    };
     let tenant = tenant();
     let owner = application("Payroll", MOMENT);
     store_application(ports, &tenant, &owner).await;
@@ -884,6 +887,38 @@ async fn a_client_is_stored_with_its_security_profile(ports: Ports<'_>) {
         found.security_profile(),
         Some(SecurityProfile::Fapi1Advanced),
         "FAPI 1.0 Advanced reads back"
+    );
+
+    // Held to FAPI-CIBA instead: a client of backchannel authentication
+    // alone, which the store takes too (migration 0147).
+    let mut ciba = found;
+    let mut settings = ciba.snapshot().settings.clone();
+    settings.grant_types = vec![GrantType::Ciba, GrantType::RefreshToken];
+    settings.response_types = Vec::new();
+    settings.redirect_uris = Vec::new();
+    settings.post_logout_redirect_uris = Vec::new();
+    settings.backchannel_logout_uri = None;
+    settings.backchannel_logout_session_required = false;
+    settings.frontchannel_logout_uri = None;
+    settings.frontchannel_logout_session_required = false;
+    settings.require_pushed_requests = false;
+    settings.backchannel_delivery_mode = Some(BackchannelDeliveryMode::Poll);
+    settings.backchannel_signing_algorithm = Some(BackchannelSigningAlgorithm::Es256);
+    settings.security_profile = Some(SecurityProfile::FapiCiba);
+    ciba.change(settings, MOMENT + Duration::seconds(45))
+        .expect("held to FAPI-CIBA");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    ports
+        .clients
+        .update(uow.as_mut(), &ciba)
+        .await
+        .expect("update");
+    uow.commit().await.expect("commit");
+    let found = load_client(ports, &tenant, held.id()).await.expect("there");
+    assert_eq!(
+        found.security_profile(),
+        Some(SecurityProfile::FapiCiba),
+        "FAPI-CIBA reads back"
     );
 
     let mut released = found;

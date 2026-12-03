@@ -17,7 +17,7 @@ Routes:
 | Route | Behavior |
 | --- | --- |
 | `GET /health` | `200 ok`, used by the compose health check |
-| `GET /received` | `{ "items": [ … ] }`, oldest first, each `{ path, headers, body, received_at }`; `headers` holds `content-type`, `webhook-id`, `webhook-timestamp` and `webhook-signature`, `null` when absent; `body` is the text as sent. `?path=` keeps those sent to one path, `?webhook-id=` those of one event |
+| `GET /received` | `{ "items": [ … ] }`, oldest first, each `{ path, headers, body, received_at }`; `headers` holds `content-type`, `authorization`, `webhook-id`, `webhook-timestamp` and `webhook-signature`, `null` when absent; `body` is the text as sent. `?path=` keeps those sent to one path, `?webhook-id=` those of one event |
 | `GET /fetched` | `{ "items": [ … ] }`, oldest first, each `{ path, accept, fetched_at }`: the `GET`s answered with what a `PUT` gave. `?path=` keeps those of one path |
 | `POST` on any path | keeps the request and answers `204` |
 | `PUT` on any path | keeps the body as the answer to every later `GET` of that path, and answers `204` |
