@@ -59,8 +59,9 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `remove_key`, `set_status`, `accepts_redirect_uri` (exact equality) and
   `accepts_secret` (hash compared in constant time with every secret that
   has not expired). Changes return their `OauthEvent`s. `add_key` takes a
-  key of any use for a method of `AuthenticationMethod::uses_keys`
-  (`private_key_jwt` and `self_signed_tls_client_auth`) and only a key of
+  key of any use for a method of `AuthenticationMethod::keeps_signing_keys`
+  (`private_key_jwt`, `self_signed_tls_client_auth` and `tls_client_auth`,
+  whose keys check only what it signs, Decision 0103) and only a key of
   `use` `enc` for another confidential client (`oauth.client_key_not_allowed` otherwise);
   `check_encryption_keys` refuses, with
   `oauth.client_encryption_key_required` naming the member, a client that
@@ -104,7 +105,10 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   (`Certificate { certificate, chain }`, `Names { uris, dns_names, hash }`,
   `Linkerd`) and its `thumbprint(digest)`, with `presented_thumbprint`;
   `CertificateNames`; `names_match(method, identity, names)`;
-  `advertise_forwarded_methods(document, methods)` and
+  `advertise_forwarded_methods(document, methods)`,
+  `advertise_mtls_endpoint_aliases(document, issuer, alias_issuer)` (the
+  six endpoints of `ALIASED_ENDPOINTS`, the backchannel authentication
+  endpoint among them, Decision 0103) and
   `advertise_certificate_bound_tokens(document)`; the bounds
   `MAX_FORWARDED_CERTIFICATE_BYTES`, `MAX_FORWARDED_CHAIN`,
   `MAX_LINKERD_IDENTITY_LENGTH`.
@@ -323,7 +327,8 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `fapi2_message_signing`, none for `fapi1_advanced` and `fapi_ciba`),
   `requires_request_objects` (a signed request object at every request,
   with `exp`, `nbf` and `aud` within `LONGEST_REQUEST_OBJECT_SPAN`, 60
-  minutes, exact: `fapi2_message_signing` and `fapi1_advanced`),
+  minutes, exact: `fapi2_message_signing` and `fapi1_advanced`, and with
+  `scope` too for `fapi1_advanced`, Decision 0103),
   `signs_backchannel_requests` (every backchannel authentication request
   signed whatever the settings say, within the same 60 minutes, without
   the allowance for clocks: every profile, though only `fapi_ciba` has the
@@ -391,7 +396,8 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   issuer of `RequestObjectCheck`), `exp` and `nbf` with the clock
   allowance, and for a client whose profile `requires_request_objects` no
   `none`, and `exp`, `nbf` and `aud` required within
-  `LONGEST_REQUEST_OBJECT_SPAN`, without the allowance; it answers the object's claims as `AuthorizationParameters`
+  `LONGEST_REQUEST_OBJECT_SPAN`, without the allowance, and `scope` too
+  for `fapi1_advanced` (Decision 0103); it answers the object's claims as `AuthorizationParameters`
   (text as it is, numbers, booleans and objects as JSON, lists once per
   element, without `iss`, `aud`, `exp`, `nbf`, `iat` and `jti`, with the
   client's own `client_id`), after checking that `response_type` and

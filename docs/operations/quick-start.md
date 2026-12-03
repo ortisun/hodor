@@ -544,6 +544,28 @@ The rest of the milestone's demonstration script is run elsewhere. The OpenID co
 
 It ends with `The demonstration of Milestone 16 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 15. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_WEBHOOK_RECEIVER_URL` where the receiver is, `http://localhost:9600` unless given.
 
+## The demonstration of Milestone 17
+
+[Milestone 17](../product/epics.md#milestone-17-fapi-20-security-profile) holds a client to the FAPI 2.0 Security Profile: its requests are pushed, its tokens bound to its key by DPoP or to its certificate by mutual TLS, and it proves who it is with a signed assertion or its certificate. Its demonstration plays an administrator, a bank's two clients and a person against the development stack, and needs `openssl`:
+
+```bash
+python3 deploy/demo/security_profile.py
+```
+
+| Step | What it shows |
+|---|---|
+| A tenant, its administrator, and a person | A tenant and its first administrator, made with the command-line tool; Ana in it, choosing a password through a recovery link; a first-party application with a resource server |
+| A client held to the profile cannot be given a secret, nor `RS256` | A client of `client_secret_basic` held to `fapi2_security`, and one whose ID tokens would be signed with `RS256`, are refused with `oauth.client_security_profile_unkept`, the detail naming the rule; one of `private_key_jwt` with a P-256 key of its own keeps it |
+| A request that was not pushed | The authorization endpoint sends the browser back with `invalid_request` |
+| Pushed, signed in, and the code redeemed with a DPoP proof | The pushed request lives less than 600 seconds; the answer names the issuer in `iss`; the code is redeemed with an assertion whose `aud` is the issuer and a DPoP proof, for a token of type `DPoP` whose `cnf.jkt` is the key's thumbprint |
+| UserInfo with the bound token | Read with a new proof of the key; refused with `401` as `Bearer`, with a proof of another key, and with a proof sent a second time |
+| Refreshed twice | The same refresh token comes back each time, as the profile asks; without a proof, the refresh is refused |
+| An authority for client certificates, and a client of `tls_client_auth` | The tenant is given the bank's authority, made with `openssl`; a client names the subject of its certificate; discovery names the token endpoint at the address for mutual TLS, the stack's `edge` at port 8444; there the certificate alone gets a token whose `cnf.x5t#S256` is its thumbprint, and nothing without it |
+
+The FAPI 2.0 Security Profile plan of the OpenID conformance suite runs in its eight variants in [the conformance job](conformance.md), with every plan, every night and on a pull request labelled `conformance: full` ([expected results](conformance.md#expected-results)).
+
+It ends with `The demonstration of Milestone 17 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 16. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_MTLS_URL` where the address for mutual TLS is, `https://localhost:8444` unless given. The stack's certificate there is of Caddy's own authority, which the script does not check.
+
 ## The demonstration of Milestone 19
 
 [Milestone 19](../product/epics.md#milestone-19-client-initiated-backchannel-authentication) lets a client ask for a person's sign-in without a browser: a call centre's terminal names the person, and the person approves on her own device. Its demonstration plays an administrator, the call centre's clients, a person and the tenant's authentication device service:
@@ -564,9 +586,9 @@ python3 deploy/demo/backchannel_authentication.py
 | What is refused | Bruno, a person of the other tenant, is `unknown_user_id`, and the client is nobody there; a request of five seconds polled after it expired is `expired_token` |
 | A client held to FAPI-CIBA | Refused with `oauth.client_security_profile_unkept` with a secret, with requests that need not be signed and with tokens bound to nothing, the detail naming the rule; made once it keeps them, with a P-256 key the script makes. An unsigned request and a signed one written for seventy minutes are `invalid_request`; one signed as the profile asks is approved by the device service, and its poll without a client certificate is `invalid_request`, since its tokens are bound to one |
 
-Ana approves with an authenticator application rather than a passkey; the script plays both factors as [the demonstration of Milestone 4](#the-demonstration-of-milestone-4) does. The development stack forwards no client certificate, so the FAPI-CIBA client's tokens are not issued here: the server's tests bind them ([FAPI-CIBA](../architecture/contexts/oauth.md#fapi-ciba)), and the OpenID conformance suite's FAPI-CIBA plan, in poll and ping, is written in [the conformance stack](conformance.md#the-fapi-ciba-plan), where it waits for the address for mutual TLS.
+Ana approves with an authenticator application rather than a passkey; the script plays both factors as [the demonstration of Milestone 4](#the-demonstration-of-milestone-4) does. The script asks for no token of the FAPI-CIBA client, which would need its certificate: the server's tests bind them ([FAPI-CIBA](../architecture/contexts/oauth.md#fapi-ciba)), and the OpenID conformance suite's FAPI-CIBA plan, in poll and ping, runs in [the conformance stack](conformance.md#the-fapi-ciba-plan) at its address for mutual TLS.
 
-It ends with `The demonstration of Milestone 19 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 16. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_WEBHOOK_RECEIVER_URL` where the receiver of webhooks is.
+It ends with `The demonstration of Milestone 19 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 17. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_WEBHOOK_RECEIVER_URL` where the receiver of webhooks is.
 
 ## Stop
 

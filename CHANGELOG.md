@@ -36,6 +36,16 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 - The admin console's client form sets whether a client's tokens are bound to a key with DPoP, whether it requires pushed requests, its security profile, the FAPI 2.0 Security Profile, FAPI 2.0 Message Signing, FAPI 1.0 Advanced or FAPI-CIBA, how its ID tokens, UserInfo answers, signed authorization answers and signed introspection answers are encrypted to it, and how its request objects must be encrypted to the tenant; the client's page shows them, and a client refused for a rule of its profile is told which rule ([Decision 0102](docs/decisions/0102-finishing-dpop-security-profiles-and-encryption.md)).
 
+**The FAPI plans of the conformance suite**
+
+- The conformance stack has a second address, `https://mtls.hodor.localhost:8454`, where its web server, now set by `deploy/conformance/Caddyfile`, asks for client certificates and writes the one presented into `Client-Cert`, and Hodor names it as `mtls_endpoint_aliases`; both addresses offer TLS 1.2 and 1.3 with the cipher suites of FAPI 1.0 Advanced (Issue-146).
+- The FAPI 2.0 Security Profile plan runs with every plan in eight variants, `private_key_jwt` and mutual TLS, each with DPoP and with mutual TLS, with OpenID Connect and for client credentials, and the FAPI 1.0 Advanced plan in its eight, `private_key_jwt` and mutual TLS, by value and pushed, plain and with JARM, against a tenant of their own with an authority for client certificates the script makes for the run (Issues 147 and 153, [conformance](docs/operations/conformance.md)).
+- The demonstration of Milestone 17, `deploy/demo/security_profile.py`, runs in continuous integration against the image: a client held to the FAPI 2.0 Security Profile refused a secret and `RS256`; a request that was not pushed refused; a code redeemed with a DPoP proof; UserInfo with a new proof, refused as `Bearer`, with another key and with a proof sent twice; the same refresh token after two refreshes; and a client of `tls_client_auth` given a token bound to its certificate at the address for mutual TLS, which the development stack's `edge` now serves at port 8444.
+- The Certification of Conformance is drafted for the profiles of the FAPI 2.0 Security Profile and FAPI 1.0 Advanced, as drafts not signed ([the drafts](docs/operations/certification-of-conformance.md)).
+- UserInfo and the Authorization API answer `x-fapi-interaction-id`: the client's own when it is one UUID, otherwise the request's identifier (FAPI 1.0, Part 1, section 6.2.1, [Decision 0103](docs/decisions/0103-what-the-fapi-plans-asked-of-hodor.md)).
+- A client of `tls_client_auth` keeps keys of any use, to check the request objects it signs, which FAPI 1.0 Advanced requires of it; they never prove who it is (Decision 0103).
+- Discovery names the backchannel authentication endpoint in `mtls_endpoint_aliases` too, when the tenant has it, so that a client of FAPI-CIBA presents its certificate there at the address for mutual TLS (Decision 0103).
+
 ### Changed
 
 - `GET /applications`, `GET /applications/{application_id}/clients` and `GET /identity-providers` of the administration interface answer a page at a time, 50 items unless `limit` says otherwise, with `next_cursor` when more follow, as every other list does; they answered every item at once.
@@ -44,6 +54,13 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 - A tenant that holds a client of a security profile takes no open registration: the registration endpoint refuses a registration without an initial access token or a software statement there, whatever the tenant's settings say; the administration interface refuses settings that turn registration on with `open` in such a tenant, and refuses to hold a client to a profile while the tenant allows open registration ([Decision 0102](docs/decisions/0102-finishing-dpop-security-profiles-and-encryption.md)).
 - The documentation site no longer loads Mermaid: every diagram of `docs/` is drawn with D2, so `site/mkdocs.yml` drops the Mermaid script, fetched from `unpkg.com`, and the `mermaid` fence ([the documentation site](docs/development/documentation-site.md#diagrams)).
 - The readme is the project's front door again, and current: what Hodor is and does today, where 0.5.0 and 0.6.0 stand, the context of the system drawn with D2, and how to start, with the user guide and the pages of `docs/` in place of the concepts, structure and flows it drew with Mermaid, which those pages own. Why the diagrams are drawn with D2 is [Decision 0108](docs/decisions/0108-diagrams-are-drawn-with-d2.md).
+- A request of a client held to FAPI 1.0 Advanced for `code` in a mode that is not JARM is refused with `invalid_request`, where it was `unsupported_response_type`, as the FAPI 1.0 Advanced plan asks (Decision 0103).
+- A request object of a client held to FAPI 1.0 Advanced without `scope` is refused with `invalid_request_object`, where the request was refused with `invalid_scope` (Decision 0103).
+- A pushed request's reference that cannot be used, of a client held to FAPI 1.0 Advanced naming `code` outside and no mode, is answered in `query.jwt`, where it was answered in plain `query` (Decision 0103).
+
+### Fixed
+
+- A DPoP proof's `htu` is compared as RFC 3986 normalizes an address, so that a scheme or a host written in capitals, or a default port, is the same address (Decision 0103).
 
 ## [0.5.0] - 2026-12-03
 
