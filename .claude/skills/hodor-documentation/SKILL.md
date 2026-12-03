@@ -60,7 +60,7 @@ once per session before writing a page.
 
 Every diagram is a D2 source in `docs/diagrams/<name>.d2` that imports the project's style,
 drawn into `docs/images/diagrams/<name>.svg`, which the page shows. Both are committed.
-**Never write a Mermaid diagram**; when you edit a page that still has one, replace it.
+**Never write a Mermaid diagram**: no page has one, and the site does not load it ([Decision 0108](../../../docs/decisions/0108-diagrams-are-drawn-with-d2.md)).
 
 ```d2
 # What the diagram shows. Shown in docs/guide/oauth/how-it-works.md.

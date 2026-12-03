@@ -37,7 +37,7 @@ A new page in `docs/` is added in the same change to [the documentation map](../
 
 ## Diagrams
 
-The diagrams look like the architecture diagrams in the documentation of Amazon Web Services: square icons coloured by what they stand for, framed areas that say where things run, and numbered steps that a numbered list under the picture explains. They are drawn by [D2](https://d2lang.com) from text, so a diagram is reviewed like code and drawn the same way every time. The rules for drawing one, and when to use which kind, are in the skill [`.claude/skills/hodor-documentation`](https://github.com/ortisun/hodor/blob/develop/.claude/skills/hodor-documentation/reference/diagrams.md).
+The diagrams look like the architecture diagrams in the documentation of Amazon Web Services: square icons coloured by what they stand for, framed areas that say where things run, and numbered steps that a numbered list under the picture explains. They are drawn by [D2](https://d2lang.com) from text, so a diagram is reviewed like code and drawn the same way every time. Why they are drawn this way is [Decision 0108](../decisions/0108-diagrams-are-drawn-with-d2.md). The rules for drawing one, and when to use which kind, are in the skill [`.claude/skills/hodor-documentation`](https://github.com/ortisun/hodor/blob/develop/.claude/skills/hodor-documentation/reference/diagrams.md).
 
 | What | Where |
 |---|---|
