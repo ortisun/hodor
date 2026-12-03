@@ -1,6 +1,6 @@
 // Which plans of the OpenID conformance suite a run of continuous
-// integration runs, the results each test may end with in each plan, and
-// what the issue of a failed night says. docs/operations/conformance.md,
+// integration runs, the results each test may end with in each plan, what
+// a failed test's log says, and what the issue of a failed night says. docs/operations/conformance.md,
 // "When each plan runs" and "Expected results", is the human-maintained
 // page; `run.mjs` and the tests in `test/` import what is exported here.
 //
@@ -190,6 +190,40 @@ export function choose(eventName, event, plans) {
     default:
       throw new Error(`no set of plans is chosen for the event ${eventName}`);
   }
+}
+
+// ---------------------------------------------------------------------------
+// What a failed test's log says
+// ---------------------------------------------------------------------------
+
+/** What a line of the suite's log holds besides what `whatFailed` prints. */
+const LOG_NOISE = new Set([
+  "_id", "testId", "testOwner", "src", "msg", "time", "result", "requirements",
+  "upload", "blockId", "startBlock", "http",
+]);
+
+/** The longest line `whatFailed` prints for one entry. */
+const LONGEST_REASON = 600;
+
+/**
+ * The entries of a test's log, as `GET api/log/{module}` of the suite gives
+ * it, that failed or warned: one line each, the condition, its message and
+ * what else the entry holds, such as `expected` and `actual`, cut at 600
+ * characters. An entry without a condition is the test's own, such as its
+ * interruption. Nothing else of the log, such as the HTTP requests, is
+ * printed.
+ */
+export function whatFailed(log) {
+  const lines = [];
+  for (const entry of Array.isArray(log) ? log : []) {
+    if (entry?.result !== "FAILURE" && entry?.result !== "WARNING") {
+      continue;
+    }
+    const rest = Object.fromEntries(Object.entries(entry).filter(([name]) => !LOG_NOISE.has(name)));
+    const extra = Object.keys(rest).length > 0 ? ` ${JSON.stringify(rest)}` : "";
+    lines.push(`${entry.src ?? "the test"}: ${entry.msg ?? ""}${extra}`.slice(0, LONGEST_REASON));
+  }
+  return lines;
 }
 
 // ---------------------------------------------------------------------------

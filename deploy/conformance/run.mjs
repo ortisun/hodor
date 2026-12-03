@@ -47,7 +47,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { allowedResults, readExpected, readPlans } from "./runs.mjs";
+import { allowedResults, readExpected, readPlans, whatFailed } from "./runs.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const COMPOSE_FILE = join(HERE, "compose.yaml");
@@ -1433,6 +1433,18 @@ async function main() {
       }
     }
     if (unexpected.length > 0) {
+      // What the suite's log says of each, for a run nobody can open the
+      // suite's pages of, such as one in continuous integration.
+      for (const result of unexpected) {
+        console.log(`\nWhy ${result.name} (${result.plan}) ended ${result.outcome}:`);
+        const log = await suite("GET", `api/log/${result.module}`).catch((error) => {
+          console.log(`  the log could not be read: ${error.message}`);
+          return [];
+        });
+        for (const line of whatFailed(log)) {
+          console.log(`  ${line}`);
+        }
+      }
       console.log(`\n${unexpected.length} tests did not end as expected.json expects for their plan.`);
       process.exitCode = 1;
     }
