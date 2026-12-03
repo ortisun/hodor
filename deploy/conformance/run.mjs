@@ -1019,18 +1019,16 @@ async function cibaAdmin(token, method, path, body) {
 }
 
 /**
- * A P-256 key pair, as the suite takes it, its private key in `jwks`, and
- * as Hodor registers it, its public key alone; and `certificate`, one the
- * run's authority signed for the client, which the suite presents.
+ * An RSA key pair for `PS256`, as the suite takes it, its private key in
+ * `jwks`, and as Hodor registers it, its public key alone: RSA, so that the
+ * suite can also sign with `RS256` and see it refused. And `certificate`,
+ * one the run's authority signed for the client, which the suite presents.
  */
 function cibaCredentials(name, certificate) {
-  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const kid = `${name}-${randomUUID()}`;
-  const jwk = { ...privateKey.export({ format: "jwk" }), kid, alg: "ES256", use: "sig" };
-  const { d: _private, ...publicJwk } = jwk;
+  const key = signingKey("PS256", `${name}-${randomUUID()}`);
   return {
-    jwks: { keys: [jwk] },
-    publicJwk,
+    jwks: key.jwks,
+    publicJwk: key.public,
     subject: certificate.subject,
     mtls: { cert: certificate.cert, key: certificate.key, ca: certificate.ca },
   };
@@ -1080,7 +1078,7 @@ async function seedCiba(browser, mode, auth) {
       allowed_scopes: ["openid", "profile", "email", "offline_access"],
       authentication_method: auth === "mtls" ? "tls_client_auth" : "private_key_jwt",
       backchannel_token_delivery_mode: mode,
-      backchannel_authentication_request_signing_alg: "ES256",
+      backchannel_authentication_request_signing_alg: "PS256",
       tls_client_certificate_bound_access_tokens: true,
       id_token_signed_response_alg: "PS256",
       security_profile: "fapi_ciba",
@@ -1110,9 +1108,13 @@ async function seedCiba(browser, mode, auth) {
       CIBA_CLIENT_ID: `${first.id},${second.id}`,
     },
   });
+  // `offline_access`: the device service's approval names no session of
+  // Hodor, and its refresh tokens last only with it (Decision 0100). The
+  // level asked for is the one the device service vouches for.
   const suiteClient = (made) => ({
     client_id: made.id,
-    scope: "openid profile email",
+    scope: "openid profile email offline_access",
+    acr_value: "urn:hodor:acr:mfa",
     jwks: made.jwks,
     hint_type: "login_hint",
     hint_value: PERSON,
