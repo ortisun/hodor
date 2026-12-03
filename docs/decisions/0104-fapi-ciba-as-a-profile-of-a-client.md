@@ -1,4 +1,4 @@
-# Decision 0104: FAPI-CIBA is a third profile of a client: backchannel authentication alone, every request signed with `PS256` or `ES256` and written for an hour at most, poll or ping, and tokens bound to its certificate
+# Decision 0104: FAPI-CIBA is a fourth profile of a client: backchannel authentication alone, every request signed with `PS256` or `ES256` and written for an hour at most, poll or ping, and tokens bound to its certificate
 
 Status: Proposed (requested by the project owner, who asked for every OpenID certification profile). It builds the last part of [Decision 0054](0054-backchannel-authentication.md), beside the profiles of [Decision 0092](0092-the-fapi-2-0-security-profile-as-built-first.md) and [Decision 0099](0099-fapi-1-0-advanced-as-a-profile-of-a-client.md).
 
@@ -30,7 +30,7 @@ Building the profile raises questions none of those answers:
 
 ### A client may be held to `fapi_ciba`
 
-- **`security_profile` takes `fapi_ciba`** beside `fapi2_security`, `fapi1_advanced` and, with Issue-150, `fapi2_message_signing`, through the administration interface and `hodor-cli client add --security-profile`, and in `oauth.client`, whose check constraint takes every profile name (migration 0147).
+- **`security_profile` takes `fapi_ciba`** beside `fapi2_security`, `fapi2_message_signing` and `fapi1_advanced`, through the administration interface and `hodor-cli client add --security-profile`, and in `oauth.client`, whose check constraint takes every profile name (migration 0147).
 - **A client that registers itself is still never held to a profile**, and a tenant has no default profile, as [Decision 0092](0092-the-fapi-2-0-security-profile-as-built-first.md) says.
 - **The profile answers every question a request asks of it**, as [Decision 0099](0099-fapi-1-0-advanced-as-a-profile-of-a-client.md#a-client-may-be-held-to-fapi1_advanced) has each profile do.
 

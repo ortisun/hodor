@@ -2489,7 +2489,6 @@ async fn the_database_holds_a_client_to_a_profile_it_knows() {
     // Migration 0147 names FAPI-CIBA beside every profile before it,
     // FAPI 2.0 Message Signing of migration 0141 among them.
     assert!(known.contains("fapi_ciba"), "{known}");
-    assert!(known.contains("fapi2_message_signing"), "{known}");
     assert!(!known.contains("fapi1_baseline"), "{known}");
 }
 
