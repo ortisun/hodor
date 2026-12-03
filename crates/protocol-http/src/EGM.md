@@ -368,15 +368,17 @@ answering `{ status: "approved" | "denied" }`; otherwise it starts a step-up
 with `AuthenticationService::start_step_up` and answers `{ status:
 "step_up", continue: "/t/{slug}/account/sign-in?continue=account" }` with
 the sign-in cookie, or `403` `oauth.backchannel_assurance_unreachable`.
-A client's JSON carries `backchannel_token_delivery_mode` and
+A client's JSON carries `backchannel_token_delivery_mode`,
+`backchannel_client_notification_endpoint` (ping and push, Issue-156) and
 `backchannel_authentication_request_signing_alg`; a change that takes the
-grant away drops both unless it names them.
+grant away drops them unless it names them, and a change of the mode to
+`poll` drops the endpoint.
 
 `POST /oauth2/bc-authorize` (`backchannel_authenticate` in `token.rs`)
 answers `404 route.not_found` while the tenant's policy is off, then reads
 the form and `Basic` credentials as `/par` does and answers
 `TokenService::backchannel_authenticate`: `{ auth_req_id, expires_in,
-interval }` with `no-store`, or the refusal as the token endpoint writes
+interval }` with `no-store`, without `interval` for a push client, or the refusal as the token endpoint writes
 it (`access_denied` with `403`, as section 13 of the specification says). `/oauth2/token` answers the grant `urn:openid:params:grant-type:ciba`
 with `unsupported_grant_type` while the policy is off, before the client
 is authenticated. Discovery adds the endpoint, the grant and their members

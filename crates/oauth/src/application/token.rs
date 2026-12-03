@@ -17,6 +17,7 @@ use crate::domain::authorization::{
     AuthorizationCode, AuthorizationRequest, Grant, SignedInPerson, still_answerable,
 };
 use crate::domain::authorization::{CodePresentation, GrantStatus};
+use crate::domain::backchannel_notification::{AUTH_REQ_ID_CLAIM, REFRESH_TOKEN_HASH_CLAIM};
 use crate::domain::binding::{Binding, CONFIRMATION_CLAIM, CertificateThumbprint, Presented};
 use crate::domain::browser_access::{browser_access_token_lifetime, browser_access_token_scopes};
 use crate::domain::claim_mapper::{ClaimTarget, add_mapped_claims};
@@ -864,6 +865,7 @@ impl TokenService {
         subject: &str,
         asked: &[String],
         mapped: &Map<String, Value>,
+        pushed: &Map<String, Value>,
     ) -> Result<Result<Secret<String>, TokenError>, DomainError> {
         let lifetime = client.snapshot().settings.token_policy.id_token;
         if lifetime > TokenPolicy::LONGEST_SIGNED_LIFETIME {
@@ -887,7 +889,7 @@ impl TokenService {
             client.snapshot().settings.id_token_algorithm,
             self.ports.digest.as_ref(),
         );
-        self.finish_id_token(tenant, client, claims, code.user_id, asked, mapped)
+        self.finish_id_token(tenant, client, claims, code.user_id, asked, mapped, pushed)
             .await
     }
 
@@ -895,6 +897,10 @@ impl TokenService {
     /// client's mappers add, and signs them with the client's ID token
     /// algorithm; then, for a client that asks for it, encrypts the signed
     /// token to a key of the client's.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the claims of the mappers and those of a push are two parts of what is signed"
+    )]
     async fn finish_id_token(
         &self,
         tenant: &TenantContext,
@@ -903,6 +909,7 @@ impl TokenService {
         user: UserId,
         asked: &[String],
         mapped: &Map<String, Value>,
+        pushed: &Map<String, Value>,
     ) -> Result<Result<Secret<String>, TokenError>, DomainError> {
         if !asked.is_empty() {
             let person =
@@ -910,6 +917,10 @@ impl TokenService {
             add_asked_claims(&mut claims, asked, &person, mapped);
         }
         add_mapped_claims(&mut claims, mapped);
+        // What a push adds names the request: no mapper replaces it.
+        if let Some(members) = claims.as_object_mut() {
+            members.extend(pushed.clone());
+        }
         let algorithm = client
             .snapshot()
             .settings
@@ -1183,8 +1194,16 @@ impl TokenService {
             )
             .await?
             .of(ClaimTarget::IdToken);
-        self.finish_id_token(tenant, &client, claims, person.user_id, &asked, &mapped)
-            .await
+        self.finish_id_token(
+            tenant,
+            &client,
+            claims,
+            person.user_id,
+            &asked,
+            &mapped,
+            &Map::new(),
+        )
+        .await
     }
 
     /// Signs the answer of the authorization endpoint to `client_id`,
@@ -1352,6 +1371,7 @@ impl TokenService {
             &grant,
             bound,
             correlation_id,
+            None,
         )
         .await
     }
@@ -1373,6 +1393,7 @@ impl TokenService {
         grant: &Grant,
         bound: Binding,
         correlation_id: CorrelationId,
+        pushed: Option<&str>,
     ) -> Result<Result<IssuedTokens, TokenError>, DomainError> {
         let settings = &client.snapshot().settings;
         // The person as the client knows them: pairwise for a pairwise
@@ -1414,28 +1435,6 @@ impl TokenService {
             Err(refusal) => return Ok(Err(refusal)),
         };
 
-        let id_token = if asks_for_openid(&redeemed.scopes) {
-            match self
-                .sign_id_token(
-                    tenant,
-                    issuer,
-                    client,
-                    redeemed,
-                    grant.organization,
-                    &signed.token,
-                    &known_as,
-                    &grant.claims.id_token,
-                    &mapped.of(ClaimTarget::IdToken),
-                )
-                .await?
-            {
-                Ok(id_token) => Some(id_token),
-                Err(refusal) => return Ok(Err(refusal)),
-            }
-        } else {
-            None
-        };
-
         // A refresh token comes with the code for a client allowed one.
         let family = if settings.grant_types.contains(&GrantType::RefreshToken) {
             let secret = FamilySecret::generate(self.ports.random.as_ref());
@@ -1467,6 +1466,45 @@ impl TokenService {
                 family
             };
             Some((family, first))
+        } else {
+            None
+        };
+
+        // A pushed ID token names its request, and the refresh token that
+        // comes with it (section 10.3.1 of the backchannel specification).
+        let mut pushed_claims = Map::new();
+        if let Some(auth_req_id) = pushed {
+            pushed_claims.insert(AUTH_REQ_ID_CLAIM.to_owned(), Value::from(auth_req_id));
+            if let Some((_, first)) = &family {
+                pushed_claims.insert(
+                    REFRESH_TOKEN_HASH_CLAIM.to_owned(),
+                    Value::from(left_half_hash(
+                        first.expose(),
+                        settings.id_token_algorithm,
+                        self.ports.digest.as_ref(),
+                    )),
+                );
+            }
+        }
+        let id_token = if asks_for_openid(&redeemed.scopes) {
+            match self
+                .sign_id_token(
+                    tenant,
+                    issuer,
+                    client,
+                    redeemed,
+                    grant.organization,
+                    &signed.token,
+                    &known_as,
+                    &grant.claims.id_token,
+                    &mapped.of(ClaimTarget::IdToken),
+                    &pushed_claims,
+                )
+                .await?
+            {
+                Ok(id_token) => Some(id_token),
+                Err(refusal) => return Ok(Err(refusal)),
+            }
         } else {
             None
         };

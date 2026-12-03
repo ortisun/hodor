@@ -405,6 +405,8 @@ pub fn read_client_metadata(
     if let Some(name) = members.text("backchannel_token_delivery_mode")? {
         settings.backchannel_delivery_mode = Some(BackchannelDeliveryMode::parse(&name)?);
     }
+    settings.backchannel_notification_endpoint =
+        members.text("backchannel_client_notification_endpoint")?;
     settings.backchannel_signing_algorithm = members
         .text("backchannel_authentication_request_signing_alg")?
         .map(|name| BackchannelSigningAlgorithm::parse(&name))
@@ -619,6 +621,10 @@ pub fn registration_answer(
                 .backchannel_delivery_mode
                 .map(BackchannelDeliveryMode::as_str)
         ),
+    );
+    put(
+        "backchannel_client_notification_endpoint",
+        json!(settings.backchannel_notification_endpoint),
     );
     put(
         "backchannel_authentication_request_signing_alg",

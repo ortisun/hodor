@@ -282,6 +282,20 @@ follows is `docs/architecture/contexts/oauth.md`.
   discovery. `testing` has `InMemoryBackchannelRequests`, `HintedPersonsOf`
   and `run_backchannel_request_contract` with
   `BackchannelRequestStorePorts`.
+- The ping and push modes (Issue-156, Decision 0101): the ports
+  `BackchannelNotificationStore` and `DueBackchannelNotifications`; the
+  outbox handler `BackchannelNotificationFanOut`; the worker's
+  `BackchannelNotificationSender`, `NotificationSenderPorts`,
+  `NotificationLease` and `NotificationOutcome`; `PushedTokens` and
+  `PushAttempt`, implemented by `TokenService`; the domain:
+  `BackchannelNotification`, `BackchannelNotificationId`,
+  `BackchannelNotificationSnapshot`, `NotificationStatus`,
+  `NotificationSecrets`, `PushedTokenFields`, `check_notification_endpoint`,
+  `check_notification_token`, `ping_body`, `push_body`, `push_error_body`,
+  `is_tried_again` and the constants of the claims, purposes and limits.
+  `testing` has `InMemoryBackchannelNotifications` and
+  `run_backchannel_notification_contract` with
+  `BackchannelNotificationStorePorts`.
 
 ## Invariants
 

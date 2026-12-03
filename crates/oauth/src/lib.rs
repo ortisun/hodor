@@ -33,7 +33,17 @@ pub mod api {
     pub use crate::application::backchannel_authentication::{
         Approver, BackchannelAnswer, BackchannelAnswerPorts, BackchannelAnswers, BackchannelBounds,
         BackchannelNotice, BackchannelNotices, BackchannelPorts, BackchannelRequestStore,
-        HintedPersons, Vouched, WaitingCount, WaitingRequest,
+        HintedPersons, PushAttempt, PushedTokens, Vouched, WaitingCount, WaitingRequest,
+    };
+    pub use crate::application::backchannel_notification::fan_out::{
+        BACKCHANNEL_APPROVED, BACKCHANNEL_DENIED, BackchannelNotificationFanOut,
+    };
+    pub use crate::application::backchannel_notification::ports::{
+        BackchannelNotificationStore, DueBackchannelNotifications,
+    };
+    pub use crate::application::backchannel_notification::sender::{
+        BackchannelNotificationSender, NotificationLease, NotificationOutcome,
+        NotificationSenderPorts,
     };
     pub use crate::application::claim_mapper::{
         ClaimMapperPorts, ClaimMapperService, ClaimMapping, MappedClaims, MappedToken,
@@ -103,11 +113,20 @@ pub mod api {
         CheckedSignedRequest, Hint, HintTokenRefusal, LONGEST_INTERVAL, LONGEST_REQUEST_LIFETIME,
         MAX_ACR_VALUES_LENGTH, MAX_BINDING_MESSAGE_LENGTH, MAX_LOGIN_HINT_LENGTH,
         MAX_SIGNED_REQUEST_BYTES, MAX_SIGNED_REQUEST_ID_LENGTH, MOST_WAITING_FOR_A_PERSON,
-        MOST_WAITING_OF_A_CLIENT, NewBackchannelRequest, PollAnswer, ReadBackchannelRequest,
-        SIGNED_REQUEST_MARK_PREFIX, SLOW_DOWN_STEP, SignedRequestCheck, assurance_unmet,
-        check_signed_request, demanded_assurance, hint_token_issuer, hint_token_subject,
-        not_waiting as backchannel_request_not_waiting, read_backchannel_request, request_lifetime,
-        too_many_waiting, unknown_request as unknown_backchannel_request, vouched_sign_in,
+        MOST_WAITING_OF_A_CLIENT, NewBackchannelRequest, NotificationSecrets, PollAnswer,
+        ReadBackchannelRequest, SIGNED_REQUEST_MARK_PREFIX, SLOW_DOWN_STEP, SignedRequestCheck,
+        assurance_unmet, check_signed_request, demanded_assurance, hint_token_issuer,
+        hint_token_subject, not_waiting as backchannel_request_not_waiting,
+        read_backchannel_request, request_lifetime, too_many_waiting,
+        unknown_request as unknown_backchannel_request, vouched_sign_in,
+    };
+    pub use crate::domain::backchannel_notification::{
+        AUTH_REQ_ID_CLAIM, AUTH_REQ_ID_PURPOSE, BackchannelNotification, BackchannelNotificationId,
+        BackchannelNotificationSnapshot, MAX_NOTIFICATION_ERROR_LENGTH,
+        MAX_NOTIFICATION_TOKEN_LENGTH, NOTIFICATION_TOKEN_PURPOSE, NotificationStatus,
+        PUSH_NOT_DELIVERED, PushedTokenFields, REFRESH_TOKEN_HASH_CLAIM,
+        check_notification_endpoint, check_notification_token, is_tried_again, ping_body,
+        push_body, push_error_body,
     };
     pub use crate::domain::binding::{
         Binding, CERTIFICATE_THUMBPRINT_MEMBER, CONFIRMATION_CLAIM, CertificateThumbprint,

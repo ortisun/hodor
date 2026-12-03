@@ -11,12 +11,18 @@ use crate::application::ports::{ApplicationStore, ClientStore, ResourceServerSto
 use crate::application::registration::SoftwareStatementIssuerStore;
 use crate::application::token::{IssuedTokens, Issuer, TokenService};
 use crate::application::userinfo::published_keys;
+use crate::domain::authorization::GrantId;
 use crate::domain::authorization::{SignedInPerson, requested_scopes, requested_targets};
+use crate::domain::backchannel_authentication::BackchannelStatus;
 use crate::domain::backchannel_authentication::{
     AnswerChannel, Approval, AuthRequestHash, AuthRequestId, BackchannelForm, BackchannelRequest,
-    BackchannelRequestId, Hint, NewBackchannelRequest, PollAnswer, SIGNED_REQUEST_MARK_PREFIX,
-    SignedRequestCheck, check_signed_request, hint_token_issuer, hint_token_subject, not_waiting,
-    read_backchannel_request, request_lifetime, too_many_waiting, unknown_request, vouched_sign_in,
+    BackchannelRequestId, Hint, NewBackchannelRequest, NotificationSecrets, PollAnswer,
+    SIGNED_REQUEST_MARK_PREFIX, SignedRequestCheck, check_signed_request, hint_token_issuer,
+    hint_token_subject, not_waiting, read_backchannel_request, request_lifetime, too_many_waiting,
+    unknown_request, vouched_sign_in,
+};
+use crate::domain::backchannel_notification::{
+    AUTH_REQ_ID_PURPOSE, NOTIFICATION_TOKEN_PURPOSE, PUSH_NOT_DELIVERED,
 };
 use crate::domain::binding::Binding;
 use crate::domain::client::{BackchannelDeliveryMode, Client, ClientId, GrantType};
@@ -28,8 +34,8 @@ use crate::domain::refresh::OFFLINE_ACCESS;
 use crate::domain::software_statement::{IssuerKeys, signed_claims};
 use crate::domain::token::TokenError;
 use hodor_kernel::{
-    Actor, Caller, Clock, CorrelationId, DomainError, EventEnvelope, EventMetadata, TenantContext,
-    Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
+    Actor, Caller, Clock, CorrelationId, DomainError, EventEnvelope, EventMetadata, Secret,
+    TenantContext, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
 };
 use hodor_session::api::Assurance;
 use std::fmt;
@@ -213,8 +219,9 @@ pub struct BackchannelAnswer {
     pub auth_req_id: AuthRequestId,
     /// How many seconds the request lives.
     pub expires_in: i64,
-    /// How many seconds the client waits between two polls.
-    pub interval: i64,
+    /// How many seconds the client waits between two polls; none for a
+    /// client of the push mode, which does not poll (section 7.3).
+    pub interval: Option<i64>,
 }
 
 /// The answer to a hint that names nobody who may sign in: one for all.
@@ -229,10 +236,14 @@ fn not_wired() -> TokenError {
     TokenError::server_error("this server offers no backchannel authentication")
 }
 
-fn has_poll_grant(client: &Client) -> bool {
+/// The client's delivery mode, for a client with the grant.
+fn delivery_mode(client: &Client) -> Option<BackchannelDeliveryMode> {
     let settings = &client.snapshot().settings;
-    settings.grant_types.contains(&GrantType::Ciba)
-        && settings.backchannel_delivery_mode == Some(BackchannelDeliveryMode::Poll)
+    settings
+        .grant_types
+        .contains(&GrantType::Ciba)
+        .then_some(settings.backchannel_delivery_mode)
+        .flatten()
 }
 
 impl TokenService {
@@ -271,11 +282,11 @@ impl TokenService {
             Ok(client) => client,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        if !has_poll_grant(&client) {
+        let Some(mode) = delivery_mode(&client) else {
             return Ok(Err(TokenError::unauthorized_client(
                 "the client may not use backchannel authentication",
             )));
-        }
+        };
         let now = self.ports.clock.now();
 
         // A signed request is the request: its parameters, not the form's.
@@ -361,7 +372,7 @@ impl TokenService {
             Err(refusal) => return Ok(Err(refusal)),
         };
 
-        let (request, auth_req_id) = BackchannelRequest::receive(
+        let (mut request, auth_req_id) = BackchannelRequest::receive(
             NewBackchannelRequest {
                 client_id: client.id(),
                 user_id: user,
@@ -371,11 +382,34 @@ impl TokenService {
                 binding_message: read.binding_message,
                 lifetime: request_lifetime(read.requested_expiry, bounds.lifetime),
                 interval: bounds.interval,
+                delivery_mode: mode,
             },
             now,
             self.ports.random.as_ref(),
             self.ports.digest.as_ref(),
         );
+        // What the notification is written with, sealed: never kept in the
+        // clear (Decision 0101).
+        if let Some(token) = &read.notification_token {
+            let secrets = &self.ports.secrets;
+            let sealed = NotificationSecrets {
+                token: secrets
+                    .seal(
+                        tenant,
+                        NOTIFICATION_TOKEN_PURPOSE,
+                        &Secret::from(token.expose().as_bytes().to_vec()),
+                    )
+                    .await?,
+                auth_req_id: secrets
+                    .seal(
+                        tenant,
+                        AUTH_REQ_ID_PURPOSE,
+                        &Secret::from(auth_req_id.expose().as_bytes().to_vec()),
+                    )
+                    .await?,
+            };
+            request.keep_for_notification(sealed)?;
+        }
         let mut uow = self.ports.units_of_work.begin(tenant).await?;
         let waiting = ports
             .requests
@@ -423,7 +457,9 @@ impl TokenService {
         Ok(Ok(BackchannelAnswer {
             auth_req_id,
             expires_in: request.expires_in(now),
-            interval: request.snapshot().interval.whole_seconds(),
+            interval: mode
+                .polls()
+                .then(|| request.snapshot().interval.whole_seconds()),
         }))
     }
 
@@ -519,9 +555,11 @@ impl TokenService {
                 "this server offers no backchannel authentication",
             )));
         };
-        if !has_poll_grant(client) {
+        // A client of the push mode is sent its tokens and never polls
+        // (section 10.1).
+        if !delivery_mode(client).is_some_and(BackchannelDeliveryMode::polls) {
             return Ok(Err(TokenError::unauthorized_client(
-                "the client may not use backchannel authentication",
+                "the client may not poll for backchannel authentication",
             )));
         }
         let Some(hash) = AuthRequestHash::of_presented(auth_req_id, self.ports.digest.as_ref())
@@ -559,10 +597,205 @@ impl TokenService {
                 ports.requests.update(uow.as_mut(), &request).await?;
                 uow.commit().await?;
                 let code = request.as_code(grant.id)?;
-                self.issue_for_code(tenant, issuer, client, &code, &grant, bound, correlation_id)
-                    .await
+                self.issue_for_code(
+                    tenant,
+                    issuer,
+                    client,
+                    &code,
+                    &grant,
+                    bound,
+                    correlation_id,
+                    None,
+                )
+                .await
             }
         }
+    }
+}
+
+/// What a push attempt sends to the client.
+pub enum PushAttempt {
+    /// The tokens, issued under `grant_id` for this attempt.
+    Tokens {
+        /// The tokens.
+        tokens: IssuedTokens,
+        /// The grant they were issued under, revoked if they do not reach
+        /// the client.
+        grant_id: GrantId,
+    },
+    /// The error `access_denied`: the person denied the request, or may no
+    /// longer sign in.
+    Refused {
+        /// The `error_description`.
+        description: &'static str,
+    },
+    /// Nothing may be sent: the request has expired, is gone, or was never
+    /// answered.
+    Nothing,
+}
+
+impl fmt::Debug for PushAttempt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Tokens { grant_id, .. } => f
+                .debug_struct("Tokens")
+                .field("grant_id", grant_id)
+                .finish_non_exhaustive(),
+            Self::Refused { description } => f
+                .debug_struct("Refused")
+                .field("description", description)
+                .finish(),
+            Self::Nothing => f.write_str("Nothing"),
+        }
+    }
+}
+
+/// Issues the tokens of a push attempt, and revokes those of an attempt
+/// that did not reach the client. The token service implements it.
+#[async_trait::async_trait]
+pub trait PushedTokens: Send + Sync {
+    /// What the push attempt of the request `request` of `client` sends,
+    /// its ID token naming `auth_req_id`, issued as by `issuer`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or the tokens cannot be issued:
+    /// a failed attempt.
+    async fn issue(
+        &self,
+        tenant: &TenantContext,
+        issuer: &str,
+        client: &Client,
+        request: BackchannelRequestId,
+        auth_req_id: &str,
+    ) -> Result<PushAttempt, DomainError>;
+
+    /// Revokes `grant`, whose tokens did not reach the client.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn revoke(&self, tenant: &TenantContext, grant: GrantId) -> Result<(), DomainError>;
+}
+
+impl TokenService {
+    /// Revokes `grant` in `uow`, with the reason of a push not delivered.
+    async fn revoke_pushed_in(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        tenant: &TenantContext,
+        grant: GrantId,
+    ) -> Result<(), DomainError> {
+        if let Some(mut grant) = self.ports.grants.get(uow, grant).await?
+            && let Some(event) = grant.revoke(PUSH_NOT_DELIVERED, self.ports.clock.now())
+        {
+            self.ports.grants.update(uow, &grant).await?;
+            self.record(uow, tenant, Caller::system(), &event)?;
+        }
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl PushedTokens for TokenService {
+    async fn issue(
+        &self,
+        tenant: &TenantContext,
+        issuer: &str,
+        client: &Client,
+        request_id: BackchannelRequestId,
+        auth_req_id: &str,
+    ) -> Result<PushAttempt, DomainError> {
+        let Some(ports) = &self.backchannel else {
+            return Ok(PushAttempt::Nothing);
+        };
+        let now = self.ports.clock.now();
+        let mut uow = self.ports.units_of_work.begin(tenant).await?;
+        let Some(mut request) = ports
+            .requests
+            .get_for_update(uow.as_mut(), request_id)
+            .await?
+        else {
+            return Ok(PushAttempt::Nothing);
+        };
+        let state = request.snapshot();
+        if state.client_id != client.id() || request.has_expired(now) {
+            return Ok(PushAttempt::Nothing);
+        }
+        // The grant of an earlier attempt whose result was never recorded.
+        let earlier = (state.status == BackchannelStatus::Redeemed)
+            .then_some(state.grant_id)
+            .flatten();
+        let refused = match state.status {
+            BackchannelStatus::Pending => return Ok(PushAttempt::Nothing),
+            BackchannelStatus::Denied => Some("the person denied the request"),
+            BackchannelStatus::Approved | BackchannelStatus::Redeemed => {
+                if self
+                    .ports
+                    .standing
+                    .may_sign_in(tenant, state.user_id)
+                    .await?
+                {
+                    None
+                } else {
+                    Some("the person may no longer sign in")
+                }
+            }
+        };
+        if let Some(description) = refused {
+            if let Some(earlier) = earlier {
+                self.revoke_pushed_in(uow.as_mut(), tenant, earlier).await?;
+                uow.commit().await?;
+            }
+            return Ok(PushAttempt::Refused { description });
+        }
+        let (grant, earlier) = request.push(now)?;
+        if let Some(earlier) = earlier {
+            self.revoke_pushed_in(uow.as_mut(), tenant, earlier).await?;
+        }
+        self.ports.grants.insert(uow.as_mut(), &grant).await?;
+        ports.requests.update(uow.as_mut(), &request).await?;
+        uow.commit().await?;
+        let code = request.as_code(grant.id)?;
+        let token_endpoint = format!("{issuer}/oauth2/token");
+        let issued = self
+            .issue_for_code(
+                tenant,
+                Issuer {
+                    issuer,
+                    token_endpoint: &token_endpoint,
+                },
+                client,
+                &code,
+                &grant,
+                Binding::NONE,
+                Caller::system().correlation_id,
+                Some(auth_req_id),
+            )
+            .await;
+        let failure = match issued {
+            Ok(Ok(tokens)) => {
+                return Ok(PushAttempt::Tokens {
+                    tokens,
+                    grant_id: grant.id,
+                });
+            }
+            Ok(Err(refusal)) => DomainError::internal(
+                "oauth.pushed_tokens_not_issued",
+                "the tokens of a push could not be issued",
+            )
+            .with_detail(refusal.error),
+            Err(error) => error,
+        };
+        // Tokens half issued are revoked with their grant.
+        PushedTokens::revoke(self, tenant, grant.id).await?;
+        Err(failure)
+    }
+
+    async fn revoke(&self, tenant: &TenantContext, grant: GrantId) -> Result<(), DomainError> {
+        let mut uow = self.ports.units_of_work.begin(tenant).await?;
+        self.revoke_pushed_in(uow.as_mut(), tenant, grant).await?;
+        uow.commit().await
     }
 }
 

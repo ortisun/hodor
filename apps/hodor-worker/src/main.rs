@@ -1,16 +1,23 @@
 //! Background jobs composition root.
 //!
 //! The worker delivers outbox events to their handlers, the audit log, the
-//! fan-out of webhooks and the fan-out of back-channel logout, delivers
-//! queued messages to the mail server, sends webhooks and logout tokens,
+//! fan-out of webhooks, the fan-out of back-channel logout and that of the
+//! notifications of backchannel authentication, delivers queued messages to
+//! the mail server, sends webhooks, logout tokens and notifications,
 //! fetches the bundles of trust domains from their endpoints, runs the
 //! cleanup jobs, rotates the tenants' signing keys, and checks,
 //! tests and simulates policy versions with the `opa` binary. See
 //! `docs/operations/deployment.md`, "The worker".
 
+// What the OAuth context asks of a person, over the session and identity
+// contexts: the server's own code, so that a pushed token says what a
+// polled one does.
+#[path = "../../hodor-server/src/standing.rs"]
+mod standing;
+
 use clap::{Parser, ValueEnum};
 use hodor_adapters_crypto::{
-    AwsLcHmacSha256, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest,
+    AwsLcHmacSha256, AwsLcVerifier, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest,
 };
 use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient};
 use hodor_adapters_kms::KeyProviderSettings;
@@ -24,6 +31,13 @@ use hodor_adapters_postgres::{
     PolicyCheckJob, connect_pool, ping_pool,
 };
 use hodor_adapters_postgres::{
+    PgAccessTokenRecordStore, PgAuthorizationCodeStore, PgAuthorizationRequestStore,
+    PgBackchannelNotificationStore, PgBackchannelRequestStore, PgClaimMapperStore,
+    PgClientAssertionStore, PgDueBackchannelNotifications, PgGrantStore, PgGroupRepository,
+    PgOrganizationRepository, PgRefreshTokenStore, PgResourceServerStore, PgSessionStore,
+    PgUserRepository,
+};
+use hodor_adapters_postgres::{
     PgApplicationStore, PgClientStore, PgDueLogoutDeliveries, PgLogoutDeliveryStore,
     PgPairwiseSecretStore, PgSessionClients, PgTenantDirectory, PgTenantRepository,
 };
@@ -31,6 +45,7 @@ use hodor_adapters_postgres::{PgDueRefreshes, PgTrustDomainStore};
 use hodor_adapters_smtp::SmtpSender;
 use hodor_audit::api::{AuditHandler, AuditService};
 use hodor_authorization_opa::api::{BundleService, PolicyService};
+use hodor_identity::api::IdentityService;
 use hodor_kernel::{
     Clock as _, DomainError, HttpClient, Secret, SystemClock, TenantContext, Timestamp,
 };
@@ -40,17 +55,22 @@ use hodor_keys::api::{
 };
 use hodor_notification::api::DeliveryService;
 use hodor_oauth::api::{
-    BackChannelLogoutFanOut, BackChannelLogoutSender, LogoutDeliverySettings, LogoutRetryPolicy,
-    LogoutSenderPorts, PairwisePorts, PairwiseSubjects, TenantIssuer,
+    AuthorizationCodePorts, AuthorizationCodeService, BackChannelLogoutFanOut,
+    BackChannelLogoutSender, BackchannelNotificationFanOut, BackchannelNotificationSender,
+    BackchannelPorts, ClaimMapping, LogoutDeliverySettings, LogoutRetryPolicy, LogoutSenderPorts,
+    NotificationSenderPorts, PairwisePorts, PairwiseSubjects, TenantIssuer, TokenPorts,
+    TokenService,
 };
 use hodor_observability::{LogFormat, Telemetry};
 use hodor_protocol_http::{Health, ReadinessCheck, ops_router, serve};
+use hodor_session::api::SessionService;
 use hodor_tenant::api::TenantService;
 use hodor_webhooks::api::{
     DeliverySettings, RetryPolicy, SenderPorts, WebhookFanOut, WebhookSender,
 };
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::Counter;
+use standing::{ServerClaimSources, ServerMemberships, ServerStanding};
 use std::collections::HashMap;
 use std::error::Error;
 use std::net::SocketAddr;
@@ -446,6 +466,24 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         )?)),
         None => None,
     };
+    // Notifications open what their requests sealed, and push tokens
+    // signed with the tenant's key, naming its issuer.
+    let notification_sender = match (&root_keys, &config.public_url) {
+        (Some(root), Some(public_url)) => Some(Arc::new(notification_sender(
+            development_hosts.clone(),
+            &database,
+            &platform,
+            root,
+            public_url,
+            logout_settings,
+        )?)),
+        _ => {
+            tracing::warn!(
+                "HODOR_SECRET_KEYS or HODOR_PUBLIC_URL is not set: no notification of backchannel authentication is sent, and notifications wait"
+            );
+            None
+        }
+    };
     // Logout tokens are signed with the tenant's key and name its issuer.
     let logout_sender = match (&root_keys, &config.public_url) {
         (Some(root), Some(public_url)) => Some(Arc::new(logout_sender(
@@ -522,6 +560,13 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         Arc::new(PgLogoutDeliveryStore),
         Arc::new(SystemClock),
     );
+    // Nor does the fan-out of the notifications of backchannel
+    // authentication: every answer of a ping or push request makes one.
+    let notification_fan_out = BackchannelNotificationFanOut::new(
+        Arc::new(PgBackchannelRequestStore),
+        Arc::new(PgBackchannelNotificationStore),
+        Arc::new(SystemClock),
+    );
     let dispatcher = OutboxDispatcher::new(
         platform,
         database,
@@ -529,6 +574,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             Arc::new(AuditHandler::new(audit)),
             Arc::new(fan_out),
             Arc::new(logout_fan_out),
+            Arc::new(notification_fan_out),
         ],
     );
 
@@ -580,6 +626,13 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         sending_loop(
             logout_sender,
             &LOGOUT_TOKENS,
+            LogoutDeliverySettings::CONCURRENCY as usize,
+            Duration::from_millis(config.backchannel_logout_poll_interval_ms),
+            stopped.clone(),
+        ),
+        sending_loop(
+            notification_sender,
+            &NOTIFICATIONS,
             LogoutDeliverySettings::CONCURRENCY as usize,
             Duration::from_millis(config.backchannel_logout_poll_interval_ms),
             stopped.clone(),
@@ -1076,6 +1129,19 @@ impl LeasedSends for BackChannelLogoutSender {
 }
 
 #[async_trait::async_trait]
+impl LeasedSends for BackchannelNotificationSender {
+    type Lease = hodor_oauth::api::NotificationLease;
+
+    async fn lease_due(&self, limit: u32) -> Result<Vec<Self::Lease>, DomainError> {
+        Self::lease_due(self, limit).await
+    }
+
+    async fn send_one(&self, lease: Self::Lease) -> Result<&'static str, DomainError> {
+        self.send(lease).await.map(|outcome| outcome.as_str())
+    }
+}
+
+#[async_trait::async_trait]
 impl LeasedSends for BundleRefresher {
     type Lease = hodor_keys::api::RefreshLease;
 
@@ -1114,6 +1180,12 @@ const LOGOUT_TOKENS: LoopNames = LoopNames {
     attempts: "hodor.backchannel_logout.attempts",
     passes: "hodor.backchannel_logout.passes",
     what: "logout token",
+};
+
+const NOTIFICATIONS: LoopNames = LoopNames {
+    attempts: "hodor.backchannel_notification.attempts",
+    passes: "hodor.backchannel_notification.passes",
+    what: "backchannel notification",
 };
 
 /// Counts what one send did, and says what went wrong.
@@ -1287,22 +1359,13 @@ fn logout_sender(
         key_provider(root.clone())?,
         Arc::new(SystemClock),
     );
-    let tenants = TenantService::new(
-        Arc::new(database.clone()),
-        Arc::new(PgTenantRepository),
-        Arc::new(PgTenantDirectory::new(database.clone())),
-        Arc::new(SystemClock),
-    );
     Ok(BackChannelLogoutSender::new(
         LogoutSenderPorts {
             units_of_work: Arc::new(database.clone()),
             clients: Arc::new(PgClientStore),
             deliveries: Arc::new(PgLogoutDeliveryStore),
             due: Arc::new(PgDueLogoutDeliveries::new(platform.clone())),
-            issuers: Arc::new(TenantIssuers {
-                tenants,
-                public_url: public_url.to_owned(),
-            }),
+            issuers: Arc::new(tenant_issuers(database, public_url)),
             keys,
             http: Arc::new(http),
             random: Arc::new(OsRandom),
@@ -1313,21 +1376,158 @@ fn logout_sender(
     // A pairwise client is told of the person and the session as it knows
     // them, with the tenant's pairwise secret, opened with the same root
     // keys as the server's.
-    .with_pairwise_subjects(PairwiseSubjects::new(PairwisePorts {
+    .with_pairwise_subjects(pairwise_subjects(database, root)))
+}
+
+/// The issuers of the tenants, under `public_url`.
+fn tenant_issuers(database: &Database, public_url: &str) -> TenantIssuers {
+    TenantIssuers {
+        tenants: TenantService::new(
+            Arc::new(database.clone()),
+            Arc::new(PgTenantRepository),
+            Arc::new(PgTenantDirectory::new(database.clone())),
+            Arc::new(SystemClock),
+        ),
+        public_url: public_url.to_owned(),
+    }
+}
+
+/// The tenants' secrets, sealed and opened with the same root keys as the
+/// server's.
+fn secret_box(database: &Database, root: &Arc<SecretKeys>) -> TenantSecretBox {
+    TenantSecretBox::new(
+        Arc::new(database.clone()),
+        Arc::new(PgKeyStore),
+        Arc::new(LocalKeyProvider::new(root.clone())),
+        Arc::new(PgSealingStateStore),
+        Some(root.clone()),
+        Arc::new(SystemClock),
+    )
+}
+
+/// The person and the session as a pairwise client knows them, with the
+/// tenant's pairwise secret.
+fn pairwise_subjects(database: &Database, root: &Arc<SecretKeys>) -> PairwiseSubjects {
+    PairwiseSubjects::new(PairwisePorts {
         units_of_work: Arc::new(database.clone()),
         secrets: Arc::new(PgPairwiseSecretStore),
-        secret_box: Arc::new(TenantSecretBox::new(
-            Arc::new(database.clone()),
-            Arc::new(PgKeyStore),
-            Arc::new(LocalKeyProvider::new(root.clone())),
-            Arc::new(PgSealingStateStore),
-            Some(root.clone()),
-            Arc::new(SystemClock),
-        )),
+        secret_box: Arc::new(secret_box(database, root)),
         mac: Arc::new(AwsLcHmacSha256),
         random: Arc::new(OsRandom),
         clock: Arc::new(SystemClock),
-    })))
+    })
+}
+
+/// The token service that issues the tokens of a push, built as the
+/// server's is for the tokens of a poll: the person's standing,
+/// memberships and claims are read from the session and identity contexts
+/// with the server's own code, and the tokens are signed with the tenant's
+/// keys. It is given nothing a push does not use: no proof of possession,
+/// trust domain or client key set.
+fn push_tokens(database: &Database, keys: KeyService, root: &Arc<SecretKeys>) -> TokenService {
+    let units = || -> Arc<dyn hodor_kernel::UnitOfWorkFactory> { Arc::new(database.clone()) };
+    let clock = Arc::new(SystemClock);
+    let memberships = || Arc::new(ServerMemberships::over(database, clock.clone()));
+    let standing = ServerStanding {
+        sessions: SessionService::new(
+            units(),
+            Arc::new(PgSessionStore),
+            Arc::new(Sha256Digest),
+            Arc::new(OsRandom),
+            clock.clone(),
+        ),
+        identity: IdentityService::new(units(), Arc::new(PgUserRepository), clock.clone())
+            .with_groups(Arc::new(PgGroupRepository))
+            .with_organizations(Arc::new(PgOrganizationRepository)),
+    };
+    let codes = AuthorizationCodeService::new(AuthorizationCodePorts {
+        units_of_work: units(),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        requests: Arc::new(PgAuthorizationRequestStore),
+        grants: Arc::new(PgGrantStore),
+        memberships: memberships(),
+        codes: Arc::new(PgAuthorizationCodeStore),
+        verifier: Arc::new(AwsLcVerifier),
+        digest: Arc::new(Sha256Digest),
+        random: Arc::new(OsRandom),
+        clock: clock.clone(),
+    });
+    TokenService::new(TokenPorts {
+        units_of_work: units(),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        grants: Arc::new(PgGrantStore),
+        assertions: Arc::new(PgClientAssertionStore),
+        refresh_tokens: Arc::new(PgRefreshTokenStore),
+        access_tokens: Arc::new(PgAccessTokenRecordStore),
+        standing: Arc::new(standing.clone()),
+        memberships: memberships(),
+        mapping: ClaimMapping::new(
+            units(),
+            Arc::new(PgClaimMapperStore),
+            memberships(),
+            Arc::new(ServerClaimSources::over(database, clock.clone())),
+        ),
+        secrets: Arc::new(secret_box(database, root)),
+        codes,
+        keys,
+        verifier: Arc::new(AwsLcVerifier),
+        digest: Arc::new(Sha256Digest),
+        random: Arc::new(OsRandom),
+        clock,
+    })
+    .with_pairwise_subjects(pairwise_subjects(database, root))
+    .with_backchannel_authentication(BackchannelPorts {
+        requests: Arc::new(PgBackchannelRequestStore),
+        persons: Arc::new(standing),
+        issuers: None,
+        notices: None,
+    })
+}
+
+/// What sends the notifications of backchannel authentication: the guarded
+/// outbound client as for logout tokens, the sealed values of the requests
+/// opened, and the tokens of a push issued by a token service of the
+/// worker's own.
+fn notification_sender(
+    development_hosts: Vec<String>,
+    database: &Database,
+    platform: &PgPool,
+    root: &Arc<SecretKeys>,
+    public_url: &str,
+    settings: LogoutDeliverySettings,
+) -> Result<BackchannelNotificationSender, Box<dyn Error>> {
+    let http = GuardedHttpClient::new(OutboundPolicy {
+        timeout: settings.time_limit,
+        connect_timeout: settings.time_limit.min(Duration::from_secs(5)),
+        max_response_bytes: 64 * 1024,
+        development_hosts,
+    })?;
+    let keys = KeyService::new(
+        Arc::new(database.clone()),
+        Arc::new(PgKeyStore),
+        key_provider(root.clone())?,
+        Arc::new(SystemClock),
+    );
+    Ok(BackchannelNotificationSender::new(
+        NotificationSenderPorts {
+            units_of_work: Arc::new(database.clone()),
+            clients: Arc::new(PgClientStore),
+            applications: Arc::new(PgApplicationStore),
+            requests: Arc::new(PgBackchannelRequestStore),
+            notifications: Arc::new(PgBackchannelNotificationStore),
+            due: Arc::new(PgDueBackchannelNotifications::new(platform.clone())),
+            issuers: Arc::new(tenant_issuers(database, public_url)),
+            secrets: Arc::new(secret_box(database, root)),
+            pushed: Arc::new(push_tokens(database, keys, root)),
+            http: Arc::new(http),
+            clock: Arc::new(SystemClock),
+        },
+        settings,
+    ))
 }
 
 /// Sets up the mail server, if one is configured.

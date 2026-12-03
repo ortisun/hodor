@@ -59,6 +59,18 @@ pub const SEALED_COLUMNS: &[SealedColumn] = &[
         purpose: hodor_oauth::api::PAIRWISE_SECRET_PURPOSE,
     },
     SealedColumn {
+        table: "oauth.backchannel_authentication_request",
+        key: "id",
+        column: "sealed_notification_token",
+        purpose: hodor_oauth::api::NOTIFICATION_TOKEN_PURPOSE,
+    },
+    SealedColumn {
+        table: "oauth.backchannel_authentication_request",
+        key: "id",
+        column: "sealed_auth_req_id",
+        purpose: hodor_oauth::api::AUTH_REQ_ID_PURPOSE,
+    },
+    SealedColumn {
         table: "webhooks.signing_secret",
         key: "id",
         column: "sealed_secret",
@@ -124,6 +136,7 @@ async fn reseal_column(
     let select = format!(
         "SELECT {key}, {sealed_column} FROM {table}
          WHERE tenant_id = $1 AND ($2::uuid IS NULL OR {key} > $2)
+           AND {sealed_column} IS NOT NULL
          ORDER BY {key} LIMIT $3"
     );
     let update = format!(

@@ -295,7 +295,8 @@ const CLIENT_COLUMNS: &str = "id, application_id, name, client_type, authenticat
      userinfo_encrypted_response_alg, userinfo_encrypted_response_enc, \
      request_object_encryption_alg, request_object_encryption_enc, \
      authorization_encrypted_response_alg, authorization_encrypted_response_enc, \
-     introspection_encrypted_response_alg, introspection_encrypted_response_enc";
+     introspection_encrypted_response_alg, introspection_encrypted_response_enc, \
+     backchannel_client_notification_endpoint";
 
 /// A client's subject value, from its two columns.
 fn subject_of(row: &PgRow) -> Result<Option<CertificateSubject>, DomainError> {
@@ -469,6 +470,9 @@ async fn load_client(
                         .map_err(|_| corrupted("backchannel token delivery mode"))
                 })
                 .transpose()?,
+            backchannel_notification_endpoint: row
+                .try_get("backchannel_client_notification_endpoint")
+                .map_err(get)?,
             backchannel_signing_algorithm: row
                 .try_get::<Option<String>, _>("backchannel_authentication_request_signing_alg")
                 .map_err(get)?
@@ -707,13 +711,13 @@ impl ClientStore for PgClientStore {
                   request_object_encryption_alg, request_object_encryption_enc,
                   authorization_encrypted_response_alg, authorization_encrypted_response_enc,
                   introspection_encrypted_response_alg, introspection_encrypted_response_enc,
-                  version)
+                  backchannel_client_notification_endpoint, version)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
                      $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
                      $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42,
                      $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56,
                      $57, $58, $59, $60, $61, $62, $63, $64, $65, $66,
-                     $67, $68, 0)",
+                     $67, $68, $69, 0)",
         )
         .bind(tenant)
         .bind(state.id.as_uuid())
@@ -815,6 +819,7 @@ impl ClientStore for PgClientStore {
         .bind(encryption_columns(settings.authorization_encryption).1)
         .bind(encryption_columns(settings.introspection_encryption).0)
         .bind(encryption_columns(settings.introspection_encryption).1)
+        .bind(settings.backchannel_notification_endpoint.as_deref())
         .execute(&mut *connection)
         .await;
         match inserted {
@@ -873,6 +878,7 @@ impl ClientStore for PgClientStore {
                  authorization_encrypted_response_enc = $62,
                  introspection_encrypted_response_alg = $63,
                  introspection_encrypted_response_enc = $64,
+                 backchannel_client_notification_endpoint = $65,
                  version = version + 1
              WHERE tenant_id = $1 AND id = $2 AND version = $17",
         )
@@ -967,6 +973,7 @@ impl ClientStore for PgClientStore {
         .bind(encryption_columns(settings.authorization_encryption).1)
         .bind(encryption_columns(settings.introspection_encryption).0)
         .bind(encryption_columns(settings.introspection_encryption).1)
+        .bind(settings.backchannel_notification_endpoint.as_deref())
         .execute(&mut *connection)
         .await
         .map_err(get)?;

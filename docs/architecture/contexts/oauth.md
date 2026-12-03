@@ -3419,38 +3419,20 @@ When a request is stored, the person is told in up to two ways, besides the acco
 
 Issue-156. A client of the **ping** mode is told, at its notification endpoint, that the person answered its request, and then asks the token endpoint as a poll client does; a client of the **push** mode is sent its tokens there, or the person's refusal (sections 10.2, 10.3 and 12 of the specification). Hodor's worker sends both, as it sends [logout tokens](#back-channel-logout). Why it is built this way is [Decision 0101](../../decisions/0101-ping-and-push-notifications-from-the-worker.md).
 
-```mermaid
-sequenceDiagram
-    participant Client as The client
-    participant Server as hodor-server
-    participant Outbox as The outbox
-    participant Worker as hodor-worker
-    participant Endpoint as The client's notification endpoint
+How a notification goes, from the request to the client's answer:
 
-    Client->>Server: POST bc-authorize, with client_notification_token
-    Server->>Server: keep the request, its token and auth_req_id sealed
-    Server-->>Client: auth_req_id, expires_in
-    Note over Server: the person approves or denies
-    Server->>Outbox: oauth.backchannel_authentication_approved or …_denied
-    Worker->>Outbox: take the event; one notification for the request
-    Worker->>Worker: lease it; open the token and auth_req_id
-    alt ping
-        Worker->>Endpoint: POST {"auth_req_id"}, Bearer client_notification_token
-        Client->>Server: the token endpoint, with auth_req_id
-    else push, approved
-        Worker->>Worker: issue the tokens under a new grant
-        Worker->>Endpoint: POST the tokens, Bearer client_notification_token
-    else push, denied
-        Worker->>Endpoint: POST {"error": "access_denied", "auth_req_id"}
-    end
-    alt 2xx
-        Worker->>Worker: delivered; the sealed values erased
-    else no answer, 5xx, 408 or 429
-        Worker->>Worker: try again after a longer wait; a push attempt's grant revoked
-    else any other answer
-        Worker->>Worker: set aside at once
-    end
-```
+1. The client posts its request to `bc-authorize` with its `client_notification_token`. The server keeps the request with the token and the `auth_req_id` sealed, and answers `auth_req_id` and `expires_in`.
+2. The person approves or denies, which records `oauth.backchannel_authentication_approved` or `oauth.backchannel_authentication_denied` in the outbox.
+3. The worker takes the event and makes one notification for the request.
+4. The worker leases the notification and opens the token and the `auth_req_id`.
+5. It posts to the client's notification endpoint, with `Bearer` and the `client_notification_token`:
+   - for ping, `{"auth_req_id": "…"}`, after which the client asks the token endpoint with `auth_req_id`;
+   - for push of an approval, the tokens, which the worker issues under a new grant;
+   - for push of a denial, `{"error": "access_denied", "auth_req_id": "…"}`.
+6. What the client answered decides what follows:
+   - a status from 200 to 299: delivered, and the sealed values are erased;
+   - no answer, `5xx`, `408` or `429`: tried again after a longer wait, and a push attempt's grant is revoked;
+   - any other answer: set aside at once.
 
 #### When a client is notified
 

@@ -942,10 +942,10 @@ fn a_client_registers_for_backchannel_authentication_in_poll_mode() {
     );
     assert_eq!(answer["backchannel_user_code_parameter"], false);
     assert!(answer.get("redirect_uris").is_none());
-    // Only `poll`, only the three algorithms, and no user code.
+    // Only the three modes, only the three algorithms, and no user code.
     for (member, value) in [
-        ("backchannel_token_delivery_mode", json!("ping")),
-        ("backchannel_token_delivery_mode", json!("push")),
+        ("backchannel_token_delivery_mode", json!("pull")),
+        ("backchannel_token_delivery_mode", json!("PING")),
         (
             "backchannel_authentication_request_signing_alg",
             json!("none"),
@@ -969,9 +969,35 @@ fn a_client_registers_for_backchannel_authentication_in_poll_mode() {
     let answer = registration_answer(&plain, None, None);
     for member in [
         "backchannel_token_delivery_mode",
+        "backchannel_client_notification_endpoint",
         "backchannel_authentication_request_signing_alg",
         "backchannel_user_code_parameter",
     ] {
         assert!(answer.get(member).is_none(), "{member}");
+    }
+}
+
+#[test]
+fn a_client_registers_for_ping_and_push_with_its_notification_endpoint() {
+    for mode in ["ping", "push"] {
+        let body = json!({
+            "grant_types": ["urn:openid:params:grant-type:ciba"],
+            "backchannel_token_delivery_mode": mode,
+            "backchannel_client_notification_endpoint": "https://desk.example.com/notify",
+        });
+        let read = read(body.clone()).expect("read");
+        assert_eq!(
+            read.settings
+                .backchannel_delivery_mode
+                .map(BackchannelDeliveryMode::as_str),
+            Some(mode)
+        );
+        let (client, _) = registered(body);
+        let answer = registration_answer(&client, None, None);
+        assert_eq!(answer["backchannel_token_delivery_mode"], mode);
+        assert_eq!(
+            answer["backchannel_client_notification_endpoint"],
+            "https://desk.example.com/notify"
+        );
     }
 }

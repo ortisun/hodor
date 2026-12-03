@@ -28,6 +28,7 @@ mod oauth;
 mod oauth_access_token;
 mod oauth_authorization;
 mod oauth_backchannel_authentication;
+mod oauth_backchannel_notification;
 mod oauth_claim_mapper;
 mod oauth_client_certificate_authority;
 mod oauth_consent;
@@ -86,6 +87,9 @@ pub use oauth_authorization::{
     PgAuthorizationCodeStore, PgAuthorizationRequestStore, PgGrantStore,
 };
 pub use oauth_backchannel_authentication::PgBackchannelRequestStore;
+pub use oauth_backchannel_notification::{
+    PgBackchannelNotificationStore, PgDueBackchannelNotifications,
+};
 pub use oauth_claim_mapper::PgClaimMapperStore;
 pub use oauth_client_certificate_authority::PgClientCertificateAuthorityStore;
 pub use oauth_consent::PgConsentStore;

@@ -5,6 +5,7 @@ use crate::domain::application::ApplicationId;
 use crate::domain::authorization::GrantId;
 use crate::domain::backchannel::LogoutDeliveryId;
 use crate::domain::backchannel_authentication::BackchannelRequestId;
+use crate::domain::backchannel_notification::BackchannelNotificationId;
 use crate::domain::claim_mapper::ClaimMapperId;
 use crate::domain::client::ClientId;
 use crate::domain::client_certificate::ClientCertificateAuthorityId;
@@ -492,6 +493,19 @@ pub enum OauthEvent {
         /// Where the answer came from: `account_page` or `device_service`.
         through: &'static str,
     },
+    /// A notification of ping or push failed for the last time, was
+    /// refused by its client, or could no longer be sent. Never carries the
+    /// address, the notification token or `auth_req_id`.
+    BackchannelNotificationSetAside {
+        /// The notification.
+        notification_id: BackchannelNotificationId,
+        /// The request it was about.
+        request_id: BackchannelRequestId,
+        /// The client it was for.
+        client_id: ClientId,
+        /// How many attempts were made.
+        attempts: u32,
+    },
 }
 
 impl DomainEvent for OauthEvent {
@@ -560,6 +574,9 @@ impl DomainEvent for OauthEvent {
             }
             Self::BackchannelAuthenticationDenied { .. } => {
                 "oauth.backchannel_authentication_denied"
+            }
+            Self::BackchannelNotificationSetAside { .. } => {
+                "oauth.backchannel_notification_set_aside"
             }
         }
     }

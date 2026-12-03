@@ -773,7 +773,8 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
 
 ### Client-initiated backchannel authentication (`backchannel_authentication.rs`)
 
-Issue-154, poll mode only. `BackchannelRequest::receive(NewBackchannelRequest,
+Issue-154, then the ping and push modes of Issue-156.
+`BackchannelRequest::receive(NewBackchannelRequest,
 now, random, digest)` makes a pending request and its `AuthRequestId`, 32
 random bytes in base64url, kept only as `AuthRequestHash` (SHA-256; a
 presented value not of 43 base64url characters is never hashed). The life
@@ -806,7 +807,33 @@ but `resource`, is `invalid_request`); `read_backchannel_request` checks
 RS256 or PS256, the client's algorithm when it has one, `iss`, `aud`,
 `exp`, `iat`, `nbf`, `jti`) and answers its parameters.
 `hint_token_issuer` and `hint_token_subject` read a `login_hint_token`
-whose `sub_id` has the format `email`. `authorization.rs` gives
+whose `sub_id` has the format `email`. A request keeps the
+`delivery_mode` its client had when it was made; one of ping or push keeps
+its `client_notification_token` and `auth_req_id` sealed
+(`keep_for_notification`, `NotificationSecrets`, refused for poll with
+`oauth.backchannel_request_not_notified`) until `forget_notification`.
+`push(now)` redeems an approved push request for each attempt, answering
+the grant of the attempt before so that it can be revoked.
+`read_backchannel_request` requires `client_notification_token` from a
+ping or push client (`check_notification_token`: RFC 6750's `b64token`, at
+most 1024 characters).
+
+### Ping and push notifications (`backchannel_notification.rs`)
+
+Issue-156, Decision 0101. `BackchannelNotification::make(request, client,
+mode, now)` is one notification per answered request of ping or push, none
+for poll. `lease`, `record_success` and `record_failure` follow the logout
+delivery's lease and `LogoutRetryPolicy`, except that only no answer,
+`5xx`, `408` and `429` are tried again (`is_tried_again`): any other answer
+sets the notification aside at once, with the event
+`oauth.backchannel_notification_set_aside`. `ping_body`, `push_body` and
+`push_error_body` are the three bodies of the specification.
+`check_notification_endpoint` checks the address as a back-channel logout
+address is (`check_called_address` of `backchannel.rs`). `client.rs` keeps
+`backchannel_notification_endpoint`, required for ping and push and absent
+otherwise, and refuses push with bound tokens; `profile.rs` refuses push
+for every security profile. Its cases are in
+`backchannel_notification/tests.rs`. `authorization.rs` gives
 `requested_scopes` and `requested_targets` to it, and
 `software_statement.rs` `signed_claims`.
 

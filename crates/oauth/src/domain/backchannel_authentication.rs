@@ -11,8 +11,9 @@ use crate::domain::authorization::{
     AuthorizationCode, AuthorizationParameters, CodeHash, Given, Grant, GrantId, GrantStatus,
     SignedInPerson, TOKEN_LENGTH, is_base64url, random_token,
 };
+use crate::domain::backchannel_notification::check_notification_token;
 use crate::domain::claims_parameter::GrantClaims;
-use crate::domain::client::{Client, ClientId};
+use crate::domain::client::{BackchannelDeliveryMode, Client, ClientId};
 use crate::domain::event::OauthEvent;
 use crate::domain::key::ClientKey;
 use crate::domain::request_object::{moment, parameters_of};
@@ -23,8 +24,8 @@ use crate::domain::token::{
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hodor_kernel::{
-    Digest, DomainError, RandomSource, Secret, SignatureAlgorithm, SignatureVerifier, Timestamp,
-    UserId,
+    Digest, DomainError, RandomSource, SealedSecret, Secret, SignatureAlgorithm, SignatureVerifier,
+    Timestamp, UserId,
 };
 use hodor_session::api::{Assurance, SessionId};
 use serde_json::{Map, Value};
@@ -298,6 +299,24 @@ pub struct BackchannelRequestSnapshot {
     pub grant_id: Option<GrantId>,
     /// When the tokens were given.
     pub redeemed_at: Option<Timestamp>,
+    /// How its client gets the tokens, as the client said when the request
+    /// was accepted.
+    pub delivery_mode: BackchannelDeliveryMode,
+    /// For a request of the ping or push mode, until its notification
+    /// ends: what the notification is written with, sealed.
+    pub notification: Option<NotificationSecrets>,
+}
+
+/// What the notification of a request of the ping or push mode is written
+/// with, each sealed for the request's tenant and a purpose of its own:
+/// never kept in the clear.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotificationSecrets {
+    /// The `client_notification_token`, sealed for
+    /// `oauth.backchannel_notification_token`.
+    pub token: SealedSecret,
+    /// The `auth_req_id`, sealed for `oauth.backchannel_auth_req_id`.
+    pub auth_req_id: SealedSecret,
 }
 
 /// What a request is made of when the endpoint accepts it.
@@ -319,6 +338,8 @@ pub struct NewBackchannelRequest {
     pub lifetime: Duration,
     /// The tenant's interval between two polls.
     pub interval: Duration,
+    /// The client's delivery mode.
+    pub delivery_mode: BackchannelDeliveryMode,
 }
 
 /// The `auth_req_id` of a request, given to the client once. Only its
@@ -405,6 +426,14 @@ pub fn not_waiting() -> DomainError {
     )
 }
 
+/// The refusal of what only a request of the ping or push mode has.
+fn not_notified() -> DomainError {
+    DomainError::conflict(
+        "oauth.backchannel_request_not_notified",
+        "the backchannel authentication request is not of a mode that is notified",
+    )
+}
+
 /// A backchannel authentication request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackchannelRequest {
@@ -448,6 +477,8 @@ impl BackchannelRequest {
                 sign_in: None,
                 grant_id: None,
                 redeemed_at: None,
+                delivery_mode: new.delivery_mode,
+                notification: None,
             },
         };
         (request, AuthRequestId(Secret::from(value)))
@@ -475,6 +506,42 @@ impl BackchannelRequest {
     #[must_use]
     pub const fn status(&self) -> BackchannelStatus {
         self.state.status
+    }
+
+    /// How its client gets the tokens.
+    #[must_use]
+    pub const fn delivery_mode(&self) -> BackchannelDeliveryMode {
+        self.state.delivery_mode
+    }
+
+    /// Keeps, sealed, what its notification is written with. Only a request
+    /// of the ping or push mode keeps them.
+    ///
+    /// # Errors
+    ///
+    /// `oauth.backchannel_request_not_notified` for a request of the poll
+    /// mode.
+    pub fn keep_for_notification(
+        &mut self,
+        secrets: NotificationSecrets,
+    ) -> Result<(), DomainError> {
+        if !self.state.delivery_mode.notifies() {
+            return Err(not_notified());
+        }
+        self.state.notification = Some(secrets);
+        Ok(())
+    }
+
+    /// What its notification is written with, while it is kept.
+    #[must_use]
+    pub const fn notification_secrets(&self) -> Option<&NotificationSecrets> {
+        self.state.notification.as_ref()
+    }
+
+    /// Erases what its notification is written with, once the notification
+    /// ended.
+    pub fn forget_notification(&mut self) {
+        self.state.notification = None;
     }
 
     /// Whether it has expired at `now`.
@@ -639,6 +706,31 @@ impl BackchannelRequest {
         Ok(grant)
     }
 
+    /// Gives its tokens to a push attempt at `now`: the grant they are given
+    /// under, made now, and the grant of an earlier attempt that did not
+    /// reach the client, to be revoked. An approved request becomes
+    /// redeemed; a redeemed one is redeemed again under the new grant.
+    ///
+    /// # Errors
+    ///
+    /// `oauth.backchannel_request_not_notified` for a request of another
+    /// mode, and `oauth.backchannel_request_not_waiting` for one that is
+    /// not approved or redeemed.
+    pub fn push(&mut self, now: Timestamp) -> Result<(Grant, Option<GrantId>), DomainError> {
+        if self.state.delivery_mode != BackchannelDeliveryMode::Push {
+            return Err(not_notified());
+        }
+        let earlier = match self.state.status {
+            BackchannelStatus::Redeemed => self.state.grant_id,
+            _ => None,
+        };
+        if self.state.status == BackchannelStatus::Redeemed {
+            self.state.status = BackchannelStatus::Approved;
+        }
+        let grant = self.redeem(now)?;
+        Ok((grant, earlier))
+    }
+
     /// What its tokens are issued from, as a code's are: the person, the
     /// approving sign-in, the scopes and audiences, under `grant`. It has no
     /// redirect address, challenge, key or `nonce`.
@@ -743,10 +835,13 @@ impl fmt::Debug for Hint {
 
 /// What a request asks, once read; the scopes and resources are checked
 /// against the tenant's resource servers apart.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ReadBackchannelRequest {
     /// The one hint.
     pub hint: Hint,
+    /// The bearer token the client is notified with, for a client of the
+    /// ping or push mode; never read for one of the poll mode.
+    pub notification_token: Option<Secret<String>>,
     /// The levels asked for.
     pub acr_values: Option<String>,
     /// The binding message.
@@ -787,6 +882,22 @@ pub fn read_backchannel_request(
             "a backchannel authentication request is never read from an address",
         ));
     }
+    let notifies = client
+        .snapshot()
+        .settings
+        .backchannel_delivery_mode
+        .is_some_and(BackchannelDeliveryMode::notifies);
+    let notification_token = if notifies {
+        let Some(token) = parameters.once("client_notification_token") else {
+            return Err(invalid_request(
+                "a client of the ping or push mode sends a client_notification_token",
+            ));
+        };
+        check_notification_token(token).map_err(invalid_request)?;
+        Some(Secret::from(token.to_owned()))
+    } else {
+        None
+    };
     let hints = [
         ("login_hint", parameters.once("login_hint")),
         ("id_token_hint", parameters.once("id_token_hint")),
@@ -853,6 +964,7 @@ pub fn read_backchannel_request(
     };
     Ok(ReadBackchannelRequest {
         hint,
+        notification_token,
         acr_values,
         binding_message,
         requested_expiry,

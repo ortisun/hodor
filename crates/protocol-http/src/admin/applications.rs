@@ -479,8 +479,10 @@ struct ClientBody {
     /// its tokens to the proof's key (RFC 9449).
     dpop_bound_access_tokens: bool,
     /// How a client with the backchannel authentication grant gets its
-    /// tokens, `poll`, or `null` without the grant.
+    /// tokens, `poll`, `ping` or `push`, or `null` without the grant.
     backchannel_token_delivery_mode: Option<&'static str>,
+    /// Where a client of the `ping` or `push` mode is notified, or `null`.
+    backchannel_client_notification_endpoint: Option<String>,
     /// The algorithm every backchannel authentication request of the
     /// client is signed with, or `null` when none is chosen.
     backchannel_authentication_request_signing_alg: Option<&'static str>,
@@ -588,6 +590,9 @@ impl From<&Client> for ClientBody {
             backchannel_token_delivery_mode: settings
                 .backchannel_delivery_mode
                 .map(BackchannelDeliveryMode::as_str),
+            backchannel_client_notification_endpoint: settings
+                .backchannel_notification_endpoint
+                .clone(),
             backchannel_authentication_request_signing_alg: settings
                 .backchannel_signing_algorithm
                 .map(BackchannelSigningAlgorithm::as_str),
@@ -700,6 +705,7 @@ struct NewClientBody {
     tls_client_certificate_bound_access_tokens: Option<bool>,
     dpop_bound_access_tokens: Option<bool>,
     backchannel_token_delivery_mode: Option<String>,
+    backchannel_client_notification_endpoint: Option<String>,
     backchannel_authentication_request_signing_alg: Option<String>,
     security_profile: Option<String>,
     browser_access_tokens: Option<MarkBody>,
@@ -841,6 +847,10 @@ struct ClientChangesBody {
     /// authentication grant away; `null`: removed; a mode: replaced.
     #[serde(default, deserialize_with = "present")]
     backchannel_token_delivery_mode: Option<Option<String>>,
+    /// Left out: unchanged while the mode is `ping` or `push`, removed
+    /// otherwise; `null`: removed; an address: replaced.
+    #[serde(default, deserialize_with = "present")]
+    backchannel_client_notification_endpoint: Option<Option<String>>,
     /// Left out: unchanged, unless the change takes the backchannel
     /// authentication grant away; `null`: removed; a name: replaced.
     #[serde(default, deserialize_with = "present")]
@@ -1205,6 +1215,8 @@ async fn create_client(
                 settings.backchannel_delivery_mode =
                     Some(BackchannelDeliveryMode::parse(&mode).map_err(failed)?);
             }
+            settings.backchannel_notification_endpoint =
+                new.backchannel_client_notification_endpoint;
             if let Some(algorithm) = new.backchannel_authentication_request_signing_alg {
                 settings.backchannel_signing_algorithm =
                     Some(BackchannelSigningAlgorithm::parse(&algorithm).map_err(failed)?);
@@ -1343,6 +1355,17 @@ async fn change_client(
                 None if backchannel => now.backchannel_delivery_mode,
                 None => None,
             };
+            // The endpoint goes with a mode that is notified.
+            let backchannel_notification_endpoint =
+                match changes.backchannel_client_notification_endpoint {
+                    Some(given) => given,
+                    None if backchannel_delivery_mode
+                        .is_some_and(BackchannelDeliveryMode::notifies) =>
+                    {
+                        now.backchannel_notification_endpoint.clone()
+                    }
+                    None => None,
+                };
             let backchannel_signing_algorithm =
                 match changes.backchannel_authentication_request_signing_alg {
                     Some(Some(algorithm)) => {
@@ -1512,6 +1535,7 @@ async fn change_client(
                     .dpop_bound_access_tokens
                     .unwrap_or(now.dpop_bound_access_tokens),
                 backchannel_delivery_mode,
+                backchannel_notification_endpoint,
                 backchannel_signing_algorithm,
                 security_profile: match changes.security_profile {
                     None => now.security_profile,

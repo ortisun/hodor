@@ -2458,6 +2458,7 @@ dependencies = [
  "hodor-adapters-smtp",
  "hodor-audit",
  "hodor-authorization-opa",
+ "hodor-identity",
  "hodor-kernel",
  "hodor-keys",
  "hodor-notification",

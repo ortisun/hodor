@@ -2,6 +2,7 @@
 
 use crate::domain::application::{ApplicationId, Status, stored_data_invalid};
 use crate::domain::backchannel::check_backchannel_logout_uri;
+use crate::domain::backchannel_notification::check_notification_endpoint;
 use crate::domain::browser_access::{BrowserAccessTokens, mark_invalid};
 use crate::domain::client_certificate::{CertificateSubject, subject_invalid};
 use crate::domain::consent::{
@@ -768,22 +769,46 @@ pub const TOKEN_EXCHANGE_GRANT: &str = "urn:ietf:params:oauth:grant-type:token-e
 pub const CIBA_GRANT: &str = "urn:openid:params:grant-type:ciba";
 
 /// How a client of the backchannel authentication grant gets its tokens,
-/// its `backchannel_token_delivery_mode`. Only poll is built; ping and push
-/// are Issue-156. See `docs/architecture/contexts/oauth.md`, "Which
-/// clients".
+/// its `backchannel_token_delivery_mode`. See
+/// `docs/architecture/contexts/oauth.md`, "Which clients" and "Ping and
+/// push".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackchannelDeliveryMode {
     /// The client polls the token endpoint.
     Poll,
+    /// Hodor tells the client that the person answered; the client then
+    /// asks the token endpoint.
+    Ping,
+    /// Hodor sends the client its tokens.
+    Push,
 }
 
 impl BackchannelDeliveryMode {
+    /// Every mode, as discovery lists them.
+    pub const ALL: [Self; 3] = [Self::Poll, Self::Ping, Self::Push];
+
     /// The name the specification gives it, which is also the stored name.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Poll => "poll",
+            Self::Ping => "ping",
+            Self::Push => "push",
         }
+    }
+
+    /// Whether the client of this mode is called at its notification
+    /// endpoint, and so has one.
+    #[must_use]
+    pub const fn notifies(self) -> bool {
+        matches!(self, Self::Ping | Self::Push)
+    }
+
+    /// Whether the client of this mode asks the token endpoint for its
+    /// tokens: every mode but push (section 10.1 of the specification).
+    #[must_use]
+    pub const fn polls(self) -> bool {
+        matches!(self, Self::Poll | Self::Ping)
     }
 
     /// Reads the name the specification gives it.
@@ -791,17 +816,14 @@ impl BackchannelDeliveryMode {
     /// # Errors
     ///
     /// Returns `oauth.client_backchannel_authentication_invalid` for any
-    /// other name, `ping` and `push` among them.
+    /// other name.
     pub fn parse(value: &str) -> Result<Self, DomainError> {
-        match value {
-            "poll" => Ok(Self::Poll),
-            "ping" | "push" => Err(backchannel_authentication_invalid(
-                "only the poll mode of backchannel authentication is offered",
-            )),
-            _ => Err(backchannel_authentication_invalid(
-                "the delivery mode is not one Hodor knows",
-            )),
-        }
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.as_str() == value)
+            .ok_or_else(|| {
+                backchannel_authentication_invalid("the delivery mode is not one Hodor knows")
+            })
     }
 }
 
@@ -865,7 +887,8 @@ pub(crate) fn backchannel_authentication_invalid(reason: &'static str) -> Domain
     DomainError::invalid(
         "oauth.client_backchannel_authentication_invalid",
         "only a confidential client with the backchannel authentication grant has a delivery \
-         mode, `poll`, and a request signing algorithm, `ES256`, `RS256` or `PS256`",
+         mode, `poll`, `ping` or `push`, a notification endpoint with `ping` or `push` alone, \
+         and a request signing algorithm, `ES256`, `RS256` or `PS256`",
     )
     .with_detail(reason)
 }
@@ -1058,6 +1081,10 @@ pub struct ClientSettings {
     /// `backchannel_token_delivery_mode`: `poll` for a client with the
     /// grant, none without it.
     pub backchannel_delivery_mode: Option<BackchannelDeliveryMode>,
+    /// Where it is notified, or sent its tokens, in the ping and push
+    /// modes: its `backchannel_client_notification_endpoint`. Required with
+    /// those modes and allowed with no other.
+    pub backchannel_notification_endpoint: Option<String>,
     /// The algorithm every backchannel authentication request of it is
     /// signed with, its `backchannel_authentication_request_signing_alg`,
     /// if it named one: its requests must then be signed.
@@ -1380,6 +1407,7 @@ impl ClientSettings {
             request_object_encryption: None,
             require_pushed_requests: false,
             backchannel_delivery_mode,
+            backchannel_notification_endpoint: None,
             backchannel_signing_algorithm: None,
             request_uris: Vec::new(),
             backchannel_logout_uri: None,
@@ -1475,6 +1503,34 @@ impl ClientSettings {
                 ));
             }
         };
+        // The notification endpoint goes with the ping and push modes, and
+        // only with them.
+        match (
+            backchannel_delivery_mode.is_some_and(BackchannelDeliveryMode::notifies),
+            &self.backchannel_notification_endpoint,
+        ) {
+            (true, Some(endpoint)) => check_notification_endpoint(endpoint)?,
+            (true, None) => {
+                return Err(backchannel_authentication_invalid(
+                    "a client of the ping or push mode has a notification endpoint",
+                ));
+            }
+            (false, Some(_)) => {
+                return Err(backchannel_authentication_invalid(
+                    "only a client of the ping or push mode has a notification endpoint",
+                ));
+            }
+            (false, None) => {}
+        }
+        // Pushed tokens are issued without a request of the client, so
+        // there is nothing to bind them to.
+        if backchannel_delivery_mode == Some(BackchannelDeliveryMode::Push)
+            && (self.certificate_bound_access_tokens || self.dpop_bound_access_tokens)
+        {
+            return Err(backchannel_authentication_invalid(
+                "a client whose access tokens are bound may not have the push mode",
+            ));
+        }
         if !backchannel && self.backchannel_signing_algorithm.is_some() {
             return Err(backchannel_authentication_invalid(
                 "a client without the backchannel authentication grant has no request signing \
@@ -1779,6 +1835,7 @@ impl ClientSettings {
             request_object_encryption: self.request_object_encryption,
             require_pushed_requests: self.require_pushed_requests,
             backchannel_delivery_mode,
+            backchannel_notification_endpoint: self.backchannel_notification_endpoint,
             backchannel_signing_algorithm: self.backchannel_signing_algorithm,
             request_uris,
             backchannel_logout_uri: self.backchannel_logout_uri,
@@ -2139,6 +2196,16 @@ impl Client {
     #[must_use]
     pub fn backchannel_logout_uri(&self) -> Option<&str> {
         self.state.settings.backchannel_logout_uri.as_deref()
+    }
+
+    /// Where it is told of an answered backchannel authentication request,
+    /// for a client of the ping or push mode.
+    #[must_use]
+    pub fn backchannel_notification_endpoint(&self) -> Option<&str> {
+        self.state
+            .settings
+            .backchannel_notification_endpoint
+            .as_deref()
     }
 
     /// Where the client publishes its keys itself, if it does.
@@ -2670,8 +2737,9 @@ mod tests {
             "oauth.client_grants_invalid"
         );
 
-        // Ping and push wait for Issue-156; `none` is never an algorithm.
-        for mode in ["ping", "push", "Poll"] {
+        // Only the three modes, named as written; `none` is never an
+        // algorithm.
+        for mode in ["pull", "PING", "Poll"] {
             assert_eq!(
                 BackchannelDeliveryMode::parse(mode)
                     .expect_err("refused")

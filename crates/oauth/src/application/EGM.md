@@ -718,6 +718,29 @@ closure over the request's `acr_values`, and call the domain's `approve`;
 refuses a claim above the tenant's bound. `deny(tenant, id, user, through,
 caller)`. Each records its event in the same unit of work. `waiting_for`
 answers the requests alone, for tests.
+For a ping or push client the endpoint seals the `client_notification_token`
+and the `auth_req_id` with the tenant's `SecretBox` and keeps them in the
+request; a push client is answered without `interval`, and its poll is
+`unauthorized_client`. `PushedTokens` (`issue`, `revoke`), implemented by
+`TokenService`, issues the tokens of one push attempt: `PushAttempt::Tokens`
+with the grant, `Refused` for a denial or a person who may no longer sign
+in, `Nothing` for a request gone, expired or still pending. The ID token
+carries `urn:openid:params:jwt:claim:auth_req_id` and
+`urn:openid:params:jwt:claim:rt_hash`.
+
+### Ping and push notifications (`backchannel_notification/`)
+
+`ports.rs`: `BackchannelNotificationStore` and
+`DueBackchannelNotifications`. `fan_out.rs`: `BackchannelNotificationFanOut`,
+the outbox handler `oauth_backchannel_notification`, makes one notification
+for each `oauth.backchannel_authentication_approved` or `_denied` of a ping
+or push request. `sender.rs`: `BackchannelNotificationSender::new(
+NotificationSenderPorts, LogoutDeliverySettings)`; `lease_due` sets aside
+without a request a notification whose request expired or whose client may
+no longer be sent to; `send` opens the sealed values, posts the body as
+JSON with `Authorization: Bearer` through the guarded client, revokes the
+grant of a push that did not arrive (`push_not_delivered`), and erases the
+sealed values once the notification ends.
 
 ### UserInfo (`userinfo.rs`)
 

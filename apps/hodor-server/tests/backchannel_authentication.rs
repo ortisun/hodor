@@ -603,7 +603,7 @@ async fn a_tenant_offers_it_only_once_it_turns_it_on() {
     );
     assert_eq!(
         document["backchannel_token_delivery_modes_supported"],
-        json!(["poll"])
+        json!(["poll", "ping", "push"])
     );
     assert_eq!(
         document["backchannel_authentication_request_signing_alg_values_supported"],
@@ -1306,4 +1306,511 @@ async fn at_most_five_requests_of_a_client_wait_for_a_person() {
     let waiting = world.waiting_for_ana().await;
     world.device_answers(&waiting[1], "deny", None).await;
     world.ask(&desk, ANA).await;
+}
+
+/// Where the clients of ping and push are notified; a recording client
+/// stands in for it, so it is never called.
+const NOTIFY: &str = "https://desk.example.com/ciba/notify";
+
+/// The issuer the server names, for the worker's use cases in these tests.
+struct IssuerOf;
+
+#[async_trait::async_trait]
+impl hodor_oauth::api::TenantIssuer for IssuerOf {
+    async fn issuer(&self, _tenant: &TenantContext) -> Result<String, hodor_kernel::DomainError> {
+        Ok(ISSUER.to_owned())
+    }
+}
+
+/// What a ping sender has no use for: it never issues tokens.
+struct NoPush;
+
+#[async_trait::async_trait]
+impl hodor_oauth::api::PushedTokens for NoPush {
+    async fn issue(
+        &self,
+        _tenant: &TenantContext,
+        _issuer: &str,
+        _client: &hodor_oauth::api::Client,
+        _request: hodor_oauth::api::BackchannelRequestId,
+        _auth_req_id: &str,
+    ) -> Result<hodor_oauth::api::PushAttempt, hodor_kernel::DomainError> {
+        panic!("a ping issues no tokens")
+    }
+
+    async fn revoke(
+        &self,
+        _tenant: &TenantContext,
+        _grant: hodor_oauth::api::GrantId,
+    ) -> Result<(), hodor_kernel::DomainError> {
+        Ok(())
+    }
+}
+
+fn root() -> Arc<hodor_adapters_crypto::SecretKeys> {
+    Arc::new(
+        hodor_adapters_crypto::SecretKeys::parse(&hodor_kernel::Secret::from(ROOT_KEY.to_owned()))
+            .expect("root"),
+    )
+}
+
+/// The tenant's secrets, opened with the server's root key.
+fn tenant_secrets(database: &TestDatabase) -> Arc<hodor_keys::api::TenantSecretBox> {
+    let root = root();
+    Arc::new(hodor_keys::api::TenantSecretBox::new(
+        Arc::new(database.app().clone()),
+        Arc::new(hodor_adapters_postgres::PgKeyStore),
+        Arc::new(hodor_adapters_crypto::LocalKeyProvider::new(root.clone())),
+        Arc::new(hodor_adapters_postgres::PgSealingStateStore),
+        Some(root),
+        Arc::new(SystemClock),
+    ))
+}
+
+fn signing_keys(database: &TestDatabase) -> hodor_keys::api::KeyService {
+    hodor_keys::api::KeyService::new(
+        Arc::new(database.app().clone()),
+        Arc::new(hodor_adapters_postgres::PgKeyStore),
+        Arc::new(hodor_adapters_crypto::LocalKeyProvider::new(root())),
+        Arc::new(SystemClock),
+    )
+}
+
+/// A token service such as the worker builds to push tokens, over the
+/// same database and keys as the server, with stand-ins for the identity
+/// context, which these tests do not exercise.
+fn push_tokens(database: &TestDatabase) -> hodor_oauth::api::TokenService {
+    use hodor_adapters_postgres::{
+        PgAccessTokenRecordStore, PgApplicationStore, PgAuthorizationCodeStore,
+        PgAuthorizationRequestStore, PgClaimMapperStore, PgClientAssertionStore, PgClientStore,
+        PgGrantStore, PgRefreshTokenStore, PgResourceServerStore,
+    };
+    use hodor_oauth::api::{
+        AuthorizationCodePorts, AuthorizationCodeService, BackchannelPorts, ClaimMapping,
+        TokenPorts, TokenService,
+    };
+    use hodor_oauth::testing::{ClaimSourcesOf, MembershipsOf, StandingOf};
+    let units = || -> Arc<dyn hodor_kernel::UnitOfWorkFactory> { Arc::new(database.app().clone()) };
+    let clock = Arc::new(SystemClock);
+    let codes = AuthorizationCodeService::new(AuthorizationCodePorts {
+        units_of_work: units(),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        requests: Arc::new(PgAuthorizationRequestStore),
+        grants: Arc::new(PgGrantStore),
+        memberships: Arc::new(MembershipsOf::default()),
+        codes: Arc::new(PgAuthorizationCodeStore),
+        verifier: Arc::new(hodor_adapters_crypto::AwsLcVerifier),
+        digest: Arc::new(Sha256Digest),
+        random: Arc::new(OsRandom),
+        clock: clock.clone(),
+    });
+    TokenService::new(TokenPorts {
+        units_of_work: units(),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        grants: Arc::new(PgGrantStore),
+        assertions: Arc::new(PgClientAssertionStore),
+        refresh_tokens: Arc::new(PgRefreshTokenStore),
+        access_tokens: Arc::new(PgAccessTokenRecordStore),
+        standing: Arc::new(StandingOf::default()),
+        memberships: Arc::new(MembershipsOf::default()),
+        mapping: ClaimMapping::new(
+            units(),
+            Arc::new(PgClaimMapperStore),
+            Arc::new(MembershipsOf::default()),
+            Arc::new(ClaimSourcesOf::default()),
+        ),
+        secrets: tenant_secrets(database),
+        codes,
+        keys: signing_keys(database),
+        verifier: Arc::new(hodor_adapters_crypto::AwsLcVerifier),
+        digest: Arc::new(Sha256Digest),
+        random: Arc::new(OsRandom),
+        clock,
+    })
+    .with_backchannel_authentication(BackchannelPorts {
+        requests: Arc::new(hodor_adapters_postgres::PgBackchannelRequestStore),
+        persons: Arc::new(hodor_oauth::testing::HintedPersonsOf::default()),
+        issuers: None,
+        notices: None,
+    })
+}
+
+impl World {
+    /// A client of `mode`, notified at [`NOTIFY`], made through the use
+    /// case with a stand-in for the check of its endpoint, which is no real
+    /// address.
+    async fn notified_desk(&self, mode: hodor_oauth::api::BackchannelDeliveryMode) -> Desk {
+        use hodor_adapters_postgres::{PgApplicationStore, PgClientStore, PgResourceServerStore};
+        use hodor_oauth::api::{
+            ApplicationPorts, ApplicationService, ClientSettings, ClientType, CreateClient,
+            GrantType,
+        };
+        let mut settings = ClientSettings::new(
+            "Call centre desk",
+            ClientType::Confidential,
+            vec![GrantType::Ciba, GrantType::RefreshToken],
+            Vec::new(),
+        );
+        settings.allowed_scopes = vec!["openid".to_owned(), "offline_access".to_owned()];
+        settings.backchannel_delivery_mode = Some(mode);
+        settings.backchannel_notification_endpoint = Some(NOTIFY.to_owned());
+        let (client, secret) = ApplicationService::new(ApplicationPorts {
+            units_of_work: Arc::new(self.database.app().clone()),
+            applications: Arc::new(PgApplicationStore),
+            clients: Arc::new(PgClientStore),
+            resource_servers: Arc::new(PgResourceServerStore),
+            digest: Arc::new(Sha256Digest),
+            random: Arc::new(OsRandom),
+            clock: Arc::new(SystemClock),
+        })
+        .with_destinations(Arc::new(hodor_oauth::testing::FakeDestinations))
+        .create_client(
+            &self.context,
+            CreateClient {
+                application_id: self.application.parse().expect("an application"),
+                client_type: ClientType::Confidential,
+                settings,
+                secret_lifetime: None,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("client");
+        Desk {
+            id: client.id().to_string(),
+            secret: secret.expect("a secret").expose().to_owned(),
+        }
+    }
+
+    /// The worker's part, with its use cases: the outbox makes the
+    /// notifications, and the sender writes and sends them through `http`.
+    async fn notify(
+        &self,
+        http: &hodor_oauth::testing::RecordingClients,
+        pushed: Arc<dyn hodor_oauth::api::PushedTokens>,
+    ) {
+        use hodor_adapters_postgres::{
+            OutboxDispatcher, PgApplicationStore, PgBackchannelNotificationStore, PgClientStore,
+            PgDueBackchannelNotifications,
+        };
+        use hodor_oauth::api::{
+            BackchannelNotificationFanOut, BackchannelNotificationSender, LogoutDeliverySettings,
+            NotificationSenderPorts,
+        };
+        let dispatcher = OutboxDispatcher::new(
+            self.database.platform().clone(),
+            self.database.app().clone(),
+            vec![Arc::new(BackchannelNotificationFanOut::new(
+                Arc::new(hodor_adapters_postgres::PgBackchannelRequestStore),
+                Arc::new(PgBackchannelNotificationStore),
+                Arc::new(SystemClock),
+            ))],
+        );
+        while dispatcher
+            .dispatch_batch(100)
+            .await
+            .expect("dispatch")
+            .delivered
+            > 0
+        {}
+        let sender = BackchannelNotificationSender::new(
+            NotificationSenderPorts {
+                units_of_work: Arc::new(self.database.app().clone()),
+                clients: Arc::new(PgClientStore),
+                applications: Arc::new(PgApplicationStore),
+                requests: Arc::new(hodor_adapters_postgres::PgBackchannelRequestStore),
+                notifications: Arc::new(PgBackchannelNotificationStore),
+                due: Arc::new(PgDueBackchannelNotifications::new(
+                    self.database.platform().clone(),
+                )),
+                issuers: Arc::new(IssuerOf),
+                secrets: tenant_secrets(&self.database),
+                pushed,
+                http: Arc::new(http.clone()),
+                clock: Arc::new(SystemClock),
+            },
+            LogoutDeliverySettings::default(),
+        );
+        let leases = sender.lease_due(10).await.expect("leased");
+        assert_eq!(leases.len(), 1, "one notification for the one answer");
+        for lease in leases {
+            assert_eq!(
+                sender.send(lease).await.expect("sent").as_str(),
+                "delivered"
+            );
+        }
+    }
+
+    /// Whether any request keeps sealed values.
+    async fn keeps_sealed(&self) -> bool {
+        sqlx::query_scalar(
+            "SELECT bool_or(sealed_notification_token IS NOT NULL AND sealed_auth_req_id IS NOT NULL)
+             FROM oauth.backchannel_authentication_request",
+        )
+        .fetch_one(self.database.owner())
+        .await
+        .expect("requests")
+    }
+}
+
+#[tokio::test]
+async fn a_ping_client_is_told_of_the_answer_and_then_polls_for_its_tokens() {
+    let world = world().await;
+    world.offer(true).await;
+    let desk = world
+        .notified_desk(hodor_oauth::api::BackchannelDeliveryMode::Ping)
+        .await;
+    // A client that is notified gives the bearer token it is notified with.
+    let (status, _, refused) = world
+        .post(
+            "bc-authorize",
+            &desk,
+            &[("scope", "openid offline_access"), ("login_hint", ANA)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused["error"], "invalid_request");
+    let token = "8d67dc78-7faa-4d41-aabd-67707b374255";
+    let (status, _, answer) = world
+        .post(
+            "bc-authorize",
+            &desk,
+            &[
+                ("scope", "openid offline_access"),
+                ("login_hint", ANA),
+                ("client_notification_token", token),
+            ],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["interval"], 5, "a ping client may poll");
+    let auth_req_id = answer["auth_req_id"].as_str().expect("an id").to_owned();
+    // Kept sealed: neither is stored in the clear.
+    assert!(world.keeps_sealed().await);
+    let everything: String = sqlx::query_scalar(
+        "SELECT string_agg(to_jsonb(t)::text, '') FROM oauth.backchannel_authentication_request t",
+    )
+    .fetch_one(world.database.owner())
+    .await
+    .expect("rows");
+    assert!(!everything.contains(token));
+    assert!(!everything.contains(&auth_req_id));
+
+    let waiting = world.waiting_for_ana().await;
+    world.ana_approves(&waiting[0]).await;
+    let http = hodor_oauth::testing::RecordingClients::default();
+    world.notify(&http, Arc::new(NoPush)).await;
+    let sent = http.requests();
+    assert_eq!(sent.len(), 1);
+    let ping = &sent[0];
+    assert_eq!(ping.url, NOTIFY);
+    let header = |name: &str| {
+        ping.headers
+            .iter()
+            .find(|(header, _)| header.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.clone())
+    };
+    assert_eq!(header("authorization"), Some(format!("Bearer {token}")));
+    assert_eq!(header("content-type").as_deref(), Some("application/json"));
+    let body: Value = serde_json::from_slice(ping.body.as_deref().expect("a body")).expect("JSON");
+    assert_eq!(body, json!({ "auth_req_id": auth_req_id }));
+    assert!(!world.keeps_sealed().await, "erased once delivered");
+
+    // Told, the client polls for its tokens.
+    let (status, tokens) = world.poll(&desk, &auth_req_id).await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    assert_eq!(
+        payload(tokens["id_token"].as_str().expect("an ID token"))["sub"],
+        world.ana.to_string()
+    );
+}
+
+#[tokio::test]
+async fn a_push_client_is_sent_tokens_the_server_accepts_and_never_polls() {
+    let world = world().await;
+    world.offer(true).await;
+    let desk = world
+        .notified_desk(hodor_oauth::api::BackchannelDeliveryMode::Push)
+        .await;
+    let (status, _, answer) = world
+        .post(
+            "bc-authorize",
+            &desk,
+            &[
+                ("scope", "openid offline_access"),
+                ("login_hint", ANA),
+                ("client_notification_token", "push-token"),
+            ],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(
+        answer.get("interval").is_none(),
+        "a push client never polls"
+    );
+    let auth_req_id = answer["auth_req_id"].as_str().expect("an id").to_owned();
+    let (status, refused) = world.poll(&desk, &auth_req_id).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused["error"], "unauthorized_client");
+
+    let waiting = world.waiting_for_ana().await;
+    world.ana_approves(&waiting[0]).await;
+    let http = hodor_oauth::testing::RecordingClients::default();
+    world
+        .notify(&http, Arc::new(push_tokens(&world.database)))
+        .await;
+    let sent = http.requests();
+    assert_eq!(sent.len(), 1);
+    let pushed: Value =
+        serde_json::from_slice(sent[0].body.as_deref().expect("a body")).expect("JSON");
+    assert_eq!(pushed["auth_req_id"], auth_req_id);
+    assert_eq!(pushed["token_type"], "Bearer");
+    let id_token = payload(pushed["id_token"].as_str().expect("an ID token"));
+    assert_eq!(id_token["iss"], ISSUER);
+    assert_eq!(id_token["aud"], desk.id);
+    assert_eq!(
+        id_token["urn:openid:params:jwt:claim:auth_req_id"],
+        auth_req_id
+    );
+    assert!(id_token["at_hash"].is_string());
+    assert!(id_token["urn:openid:params:jwt:claim:rt_hash"].is_string());
+
+    // The server takes the pushed tokens as its own.
+    let access_token = pushed["access_token"].as_str().expect("an access token");
+    let userinfo = Client::new()
+        .get(format!("{}/t/acme/oauth2/userinfo", world.server.base))
+        .bearer_auth(access_token)
+        .send()
+        .await
+        .expect("response");
+    assert_eq!(userinfo.status(), StatusCode::OK);
+    let person: Value = userinfo.json().await.expect("JSON");
+    assert_eq!(person["sub"], world.ana.to_string());
+    let refresh_token = pushed["refresh_token"].as_str().expect("a refresh token");
+    let (status, _, refreshed) = world
+        .post(
+            "token",
+            &desk,
+            &[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh_token),
+            ],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{refreshed}");
+    // The request was redeemed by the push: no poll gets anything more.
+    let (status, _) = world.poll(&desk, &auth_req_id).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn the_rules_of_ping_and_push_hold_through_the_administration_interface() {
+    let world = world().await;
+    let path = format!("/applications/{}/clients", world.application);
+    let desk = |more: Value| {
+        let mut body = json!({
+            "name": "Desk", "type": "confidential", "grant_types": [CIBA],
+            "allowed_scopes": ["openid"],
+        });
+        for (name, value) in more.as_object().expect("members") {
+            body[name] = value.clone();
+        }
+        body
+    };
+    for (body, code) in [
+        // A notification endpoint on a private network is refused.
+        (
+            desk(json!({
+                "backchannel_token_delivery_mode": "ping",
+                "backchannel_client_notification_endpoint": "https://10.0.0.7/notify",
+            })),
+            "oauth.client_backchannel_notification_endpoint_forbidden",
+        ),
+        (
+            desk(json!({
+                "backchannel_token_delivery_mode": "push",
+                "backchannel_client_notification_endpoint": "https://localhost/notify",
+            })),
+            "oauth.client_backchannel_notification_endpoint_forbidden",
+        ),
+        // Ping and push need one, and poll has none.
+        (
+            desk(json!({ "backchannel_token_delivery_mode": "push" })),
+            "oauth.client_backchannel_authentication_invalid",
+        ),
+        (
+            desk(json!({
+                "backchannel_token_delivery_mode": "poll",
+                "backchannel_client_notification_endpoint": NOTIFY,
+            })),
+            "oauth.client_backchannel_authentication_invalid",
+        ),
+        // A client whose tokens are bound may not push.
+        (
+            desk(json!({
+                "backchannel_token_delivery_mode": "push",
+                "backchannel_client_notification_endpoint": NOTIFY,
+                "dpop_bound_access_tokens": true,
+            })),
+            "oauth.client_backchannel_authentication_invalid",
+        ),
+        // Nor may a client held to a security profile.
+        (
+            desk(json!({
+                "backchannel_token_delivery_mode": "push",
+                "backchannel_client_notification_endpoint": NOTIFY,
+                "authentication_method": "private_key_jwt",
+                "security_profile": "fapi1_advanced",
+            })),
+            "oauth.client_security_profile_unkept",
+        ),
+    ] {
+        let (status, answer) = world
+            .admin_answer(Method::POST, &path, Some(body.clone()))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body} {answer}");
+        assert_eq!(answer["code"], code, "{body}");
+    }
+
+    // Changing a poll client to ping checks the new endpoint; going back
+    // to poll drops it.
+    let made = world
+        .admin(Method::POST, &path, Some(desk(json!({}))))
+        .await;
+    assert_eq!(
+        made["backchannel_client_notification_endpoint"],
+        Value::Null
+    );
+    let client = format!("/clients/{}", made["id"].as_str().expect("id"));
+    let (status, answer) = world
+        .admin_answer(
+            Method::PATCH,
+            &client,
+            Some(json!({
+                "backchannel_token_delivery_mode": "ping",
+                "backchannel_client_notification_endpoint": "https://192.168.1.5/notify",
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert_eq!(
+        answer["code"],
+        "oauth.client_backchannel_notification_endpoint_forbidden"
+    );
+    let (status, answer) = world
+        .admin_answer(
+            Method::PATCH,
+            &client,
+            Some(json!({ "backchannel_token_delivery_mode": "ping" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert_eq!(
+        answer["code"],
+        "oauth.client_backchannel_authentication_invalid"
+    );
 }
