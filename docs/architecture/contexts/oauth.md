@@ -4,7 +4,7 @@ The `oauth` context makes Hodor an OAuth 2.x authorization server and an OpenID 
 
 It does not sign anyone in. When a request needs a person, it hands the request to the `authentication` context and takes the session that comes back. The two contexts do not depend on each other: the HTTP layer joins them ([crates.md](../crates.md)).
 
-This page specifies what Issue-53 builds: applications, clients and resource servers, and the rules they keep; what Issue-55 builds: the authorization endpoint, grants and authorization codes; what Issue-56 builds: the token endpoint, client authentication and access tokens; what Issue-59 builds: the OpenID Provider; what Issue-60 builds: logout initiated by the relying party; what Issue-62 builds: [consent](#consent); what Issue-93 builds: [clients that act as a workload](#clients-that-act-as-a-workload); what Issue-106 builds: [a JWT-SVID as a client's proof](#checking-a-jwt-svid); what Issue-107 builds: [an identity forwarded by a proxy](#an-identity-forwarded-by-a-proxy) as a client's proof; what Issue-95 builds: [token exchange](#token-exchange); what Issue-100 builds: [back-channel logout](#back-channel-logout); what Issue-98 builds: [pairwise subject identifiers](#pairwise-subject-identifiers); and what Issue-99 builds: [claim mappers](#claim-mappers); what Issue-120 builds: [request objects](#request-objects); what Issue-121 builds: [pushed authorization requests](#pushed-authorization-requests); what Issue-122 builds: [request objects at a client's address](#request-objects-at-a-clients-address); and what Issue-125 builds: the parameters of a request that were still ignored, `id_token_hint`, `display` and `prompt=create`, a client's [defaults for a sign-in](#defaults-for-a-sign-in), the access token in a form body at [UserInfo](#userinfo); and what Issue-132 builds: [the settings of client registration](#client-registration) and initial access tokens; what Issue-139 builds: [front-channel logout](#front-channel-logout); what Issue-127 builds: [response types and modes](#response-types-and-modes) and [the ID token through the browser](#the-id-token-through-the-browser); and what Issue-133 builds: [the registration endpoint](#the-registration-endpoint), where a client registers itself; and what Issue-148 builds: [signed answers](#signed-answers) of the authorization endpoint; and what Issue-149 builds: [signed introspection answers](#signed-introspection-answers); and what Issue-154 builds: [client-initiated backchannel authentication](#client-initiated-backchannel-authentication) in poll mode. The other endpoints and tokens are added by Issue-57 and Issue-58, under the headings at the end of this page.
+This page specifies what Issue-53 builds: applications, clients and resource servers, and the rules they keep; what Issue-55 builds: the authorization endpoint, grants and authorization codes; what Issue-56 builds: the token endpoint, client authentication and access tokens; what Issue-59 builds: the OpenID Provider; what Issue-60 builds: logout initiated by the relying party; what Issue-62 builds: [consent](#consent); what Issue-93 builds: [clients that act as a workload](#clients-that-act-as-a-workload); what Issue-106 builds: [a JWT-SVID as a client's proof](#checking-a-jwt-svid); what Issue-107 builds: [an identity forwarded by a proxy](#an-identity-forwarded-by-a-proxy) as a client's proof; what Issue-95 builds: [token exchange](#token-exchange); what Issue-100 builds: [back-channel logout](#back-channel-logout); what Issue-98 builds: [pairwise subject identifiers](#pairwise-subject-identifiers); and what Issue-99 builds: [claim mappers](#claim-mappers); what Issue-120 builds: [request objects](#request-objects); what Issue-121 builds: [pushed authorization requests](#pushed-authorization-requests); what Issue-122 builds: [request objects at a client's address](#request-objects-at-a-clients-address); and what Issue-125 builds: the parameters of a request that were still ignored, `id_token_hint`, `display` and `prompt=create`, a client's [defaults for a sign-in](#defaults-for-a-sign-in), the access token in a form body at [UserInfo](#userinfo); and what Issue-132 builds: [the settings of client registration](#client-registration) and initial access tokens; what Issue-139 builds: [front-channel logout](#front-channel-logout); what Issue-127 builds: [response types and modes](#response-types-and-modes) and [the ID token through the browser](#the-id-token-through-the-browser); and what Issue-133 builds: [the registration endpoint](#the-registration-endpoint), where a client registers itself; and what Issue-148 builds: [signed answers](#signed-answers) of the authorization endpoint; and what Issue-149 builds: [signed introspection answers](#signed-introspection-answers); and what Issue-154 builds: [client-initiated backchannel authentication](#client-initiated-backchannel-authentication) in poll mode; and what Issue-156 builds: its [ping and push modes](#ping-and-push). The other endpoints and tokens are added by Issue-57 and Issue-58, under the headings at the end of this page.
 
 ## Applications
 
@@ -53,7 +53,8 @@ A client is what talks to Hodor's endpoints. Its identifier is the `client_id` o
 | Encrypted introspection answers | The algorithms its [signed introspection answers](#signed-introspection-answers) are encrypted to it with, its `introspection_encrypted_response_alg` and `introspection_encrypted_response_enc` of RFC 9701: none unless chosen, and those answers are only signed. See [encrypted answers](#encrypted-answers) |
 | Request object encryption | The algorithms it encrypts its [request objects](#encrypted-request-objects) to the tenant with, its `request_object_encryption_alg` and `request_object_encryption_enc`: none unless chosen, and it may send them encrypted or not. See [encrypted request objects](#encrypted-request-objects) |
 | Request object addresses | Where the client keeps [request objects](#request-objects) that Hodor may fetch, its `request_uris` of OpenID Connect Registration. At most 10. See [request object addresses](#request-object-addresses) |
-| Backchannel token delivery mode | For a client with the backchannel authentication grant: how it gets its tokens, its `backchannel_token_delivery_mode`, `poll`, the only mode built. See [which clients](#which-clients) |
+| Backchannel token delivery mode | For a client with the backchannel authentication grant: how it gets its tokens, its `backchannel_token_delivery_mode`, `poll`, `ping` or `push`. See [which clients](#which-clients) |
+| Backchannel client notification endpoint | For a client of the ping or push mode only, and required for it: where Hodor tells it that a request was answered, or sends it its tokens, its `backchannel_client_notification_endpoint`. See [the notification endpoint](#the-notification-endpoint) |
 | Backchannel authentication request signing algorithm | Optional, for a client with the backchannel authentication grant: the algorithm every one of its [backchannel requests](#signed-requests) is signed with, its `backchannel_authentication_request_signing_alg`, `ES256`, `RS256` or `PS256`; none unless chosen |
 | Pushed requests required | Whether every request of the client must be [pushed](#pushed-authorization-requests) to Hodor first, its `require_pushed_authorization_requests` of RFC 9126: `false` unless chosen. A tenant may require it of every client ([requiring pushed requests](#requiring-pushed-requests)) |
 | Subject type | How it knows a person, its `subject_type` of OpenID Connect Registration: `public`, the person's user identifier, unless changed, or `pairwise`, an identifier of its sector alone. See [pairwise subject identifiers](#pairwise-subject-identifiers) |
@@ -88,7 +89,7 @@ Every change to a client is checked against all of these at once; a change that 
 - **A confidential client proves who it is.** Its method is `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `spiffe_jwt`, `tls_client_auth`, `self_signed_tls_client_auth`, `spiffe_x509` or `linkerd_identity`, never `none`.
 - **`client_credentials` is for confidential clients only**, since that grant is the client acting as itself.
 - **`refresh_token` comes with `authorization_code` or the backchannel authentication grant.** A refresh token is only ever issued with tokens from a code or from an approved [backchannel authentication request](#client-initiated-backchannel-authentication), both of which name a person.
-- **The backchannel authentication grant, `urn:openid:params:grant-type:ciba`, is for confidential clients without a principal only.** Such a client has a backchannel token delivery mode, `poll`, and may have a backchannel authentication request signing algorithm, `ES256`, `RS256` or `PS256`; a client without the grant has neither. Refused with `oauth.client_backchannel_authentication_invalid` ([which clients](#which-clients)).
+- **The backchannel authentication grant, `urn:openid:params:grant-type:ciba`, is for confidential clients without a principal only.** Such a client has a backchannel token delivery mode, `poll`, `ping` or `push`, a notification endpoint with `ping` or `push` and only then, and may have a backchannel authentication request signing algorithm, `ES256`, `RS256` or `PS256`; a client without the grant has none of them. A client whose access tokens are bound to its certificate or to DPoP may not have `push`. Refused with `oauth.client_backchannel_authentication_invalid` ([which clients](#which-clients)), and a notification endpoint that may not be called as [the notification endpoint](#the-notification-endpoint) says.
 - **A client with `authorization_code` has at least one redirect address, and one without it has none.**
 - **A client with `authorization_code` has at least one response type, and one without it has none.** The grant is what lets a client send people to the authorization endpoint, whatever it is answered with there ([response types of a client](#response-types-of-a-client)).
 - **Only a marked client has a type that returns an access token; only a client with `authorization_code` is marked, and never one whose access tokens are bound to its certificate** ([the mark for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser)).
@@ -355,6 +356,7 @@ Issues 145 and 151. A client may be held to a security profile: a set of rules f
 |---|---|
 | Confidential | Not a public client |
 | How it proves who it is | `private_key_jwt`, `tls_client_auth`, with a SPIFFE identifier, a Linkerd identity or a [subject value](#the-certificate-of-a-client-of-mutual-tls), or `self_signed_tls_client_auth`. Never a secret, and never `spiffe_jwt`, `spiffe_x509` or `linkerd_identity` |
+| Push | Never the `push` mode of backchannel authentication, which sends tokens to an address. Checked before the grants, so that it holds for every profile, FAPI-CIBA among them ([Decision 0101](../../decisions/0101-ping-and-push-notifications-from-the-worker.md#which-clients-may-push)) |
 | Grants | Only `authorization_code`, `refresh_token` and `client_credentials`: never token exchange, and never the backchannel authentication grant, which belongs to FAPI-CIBA, a profile of its own ([which clients](#which-clients)) |
 | Response types | `code` only |
 | PKCE | `require_pkce`, with the `authorization_code` grant |
@@ -393,6 +395,7 @@ Issue-151. A client held to **`fapi1_advanced`** keeps the rules of [FAPI 1.0 Ad
 |---|---|
 | Confidential | Not a public client |
 | How it proves who it is | `private_key_jwt`, `tls_client_auth` or `self_signed_tls_client_auth`, as for `fapi2_security` |
+| Push | Never the `push` mode of backchannel authentication, as for `fapi2_security` |
 | Grants | Only `authorization_code`, `refresh_token` and `client_credentials`: never token exchange, and never the backchannel authentication grant, which belongs to FAPI-CIBA ([which clients](#which-clients)) |
 | Response types | `code id_token`, `code`, or both. `code` is answered only in a mode of [JARM](#signed-answers), which each request names |
 | Bound tokens | `tls_client_certificate_bound_access_tokens`, whatever the way it proves who it is: the access tokens of a client of `private_key_jwt` are bound to the certificate its requests come with, as those of a client of mutual TLS are ([certificate-bound access tokens](#certificate-bound-access-tokens)). `dpop_bound_access_tokens` may be set beside it, and a token then needs both |
@@ -503,7 +506,7 @@ For an operator who can reach the database, as for tenants and identity provider
 | `hodor-cli application add --tenant acme --name Billing [--first-party]` | Registers an application, enabled; third party unless `--first-party` is given. Prints its identifier |
 | `hodor-cli application list --tenant acme` | One line per application: identifier, status, first or third party, name |
 | `hodor-cli application disable --tenant acme --id …`, `enable` | |
-| `hodor-cli client add --tenant acme --application … --name … --type confidential --grant authorization_code --redirect-uri https://… --scope openid` | Creates a client. `--grant`, `--redirect-uri`, `--post-logout-redirect-uri`, `--scope` and `--response-type` are given once per value, a [response type](#response-types-of-a-client) of two words in quotes, `code` alone unless given; `--method` chooses the authentication method, `--secret-days` the lifetime of the first secret, `--without-pkce` lets a confidential client redeem a code without PKCE, `--id-token-algorithm` signs its ID tokens with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--userinfo-signed-response-alg` signs its [UserInfo answers](#signed-userinfo-answers) with one of the four, `--authorization-signed-response-alg` signs its [signed answers](#signed-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--introspection-signed-response-alg` signs its [introspection answers](#signed-introspection-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--request-object-signing-alg` chooses its [request object algorithm](#request-objects), `ES256`, `RS256`, `PS256` or `none`, `--require-pushed-authorization-requests` has every request of it [pushed](#pushed-authorization-requests) first, `--request-uri`, once per value, gives it a [request object address](#request-object-addresses), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-uri` gives it a [back-channel logout address](#the-back-channel-logout-address), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-session-required` records that it needs `sid`, `--frontchannel-logout-uri` gives it a [front-channel logout address](#the-front-channel-logout-address), `--frontchannel-logout-session-required` records that it needs `iss` and `sid` in it, `--subject-type pairwise` makes it [pairwise](#pairwise-subject-identifiers), `--sector-identifier-uri` gives it a [sector identifier address](#the-sector-identifier-address), fetched through a guarded client with the same development exception, `--jwks-uri` gives a confidential client its [key set address](#keys-at-the-clients-address), checked with the same development exception, `--id-token-encrypted-response-alg` and `--id-token-encrypted-response-enc`, `--userinfo-encrypted-response-alg` and `--userinfo-encrypted-response-enc` have its ID tokens and UserInfo answers [encrypted](#encrypted-answers) to a key at that address, and `--request-object-encryption-alg` and `--request-object-encryption-enc` name how it [encrypts its request objects](#encrypted-request-objects), `--principal` binds it to a service account or an agent, `--exchange-rule '<subject audience>=><audience>'`, once per rule, gives an agent's client its exchange rules, `--spiffe-id` and `--linkerd-identity` bind a service account's client using `spiffe_jwt`, `spiffe_x509`, `tls_client_auth` or `linkerd_identity` to [its workload's identity](#an-identity-forwarded-by-a-proxy), `--tls-client-auth-subject-dn`, `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and `--tls-client-auth-san-email`, one of them, give a client using `tls_client_auth` its [subject value](#the-certificate-of-a-client-of-mutual-tls), and `--bound-tokens` asks for [certificate-bound access tokens](#certificate-bound-access-tokens), and `--dpop-bound-tokens` has every token request of it come with a [DPoP](#dpop) proof, and `--security-profile fapi2_security` holds it to the [FAPI 2.0 Security Profile](#security-profiles), and `--security-profile fapi1_advanced` to [FAPI 1.0 Advanced](#fapi-10-advanced), and `--browser-access-tokens` [marks it for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), with `--browser-access-token-scope`, once per scope and only beside it, for the scopes of the mark; the mark is recorded as set by Hodor. `--grant urn:openid:params:grant-type:ciba` gives it [backchannel authentication](#which-clients) in poll mode, and `--backchannel-signing-alg` its backchannel authentication request signing algorithm, `ES256`, `RS256` or `PS256`. Prints the `client_id` and, for a client with a secret method, the secret, once |
+| `hodor-cli client add --tenant acme --application … --name … --type confidential --grant authorization_code --redirect-uri https://… --scope openid` | Creates a client. `--grant`, `--redirect-uri`, `--post-logout-redirect-uri`, `--scope` and `--response-type` are given once per value, a [response type](#response-types-of-a-client) of two words in quotes, `code` alone unless given; `--method` chooses the authentication method, `--secret-days` the lifetime of the first secret, `--without-pkce` lets a confidential client redeem a code without PKCE, `--id-token-algorithm` signs its ID tokens with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--userinfo-signed-response-alg` signs its [UserInfo answers](#signed-userinfo-answers) with one of the four, `--authorization-signed-response-alg` signs its [signed answers](#signed-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--introspection-signed-response-alg` signs its [introspection answers](#signed-introspection-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--request-object-signing-alg` chooses its [request object algorithm](#request-objects), `ES256`, `RS256`, `PS256` or `none`, `--require-pushed-authorization-requests` has every request of it [pushed](#pushed-authorization-requests) first, `--request-uri`, once per value, gives it a [request object address](#request-object-addresses), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-uri` gives it a [back-channel logout address](#the-back-channel-logout-address), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-session-required` records that it needs `sid`, `--frontchannel-logout-uri` gives it a [front-channel logout address](#the-front-channel-logout-address), `--frontchannel-logout-session-required` records that it needs `iss` and `sid` in it, `--subject-type pairwise` makes it [pairwise](#pairwise-subject-identifiers), `--sector-identifier-uri` gives it a [sector identifier address](#the-sector-identifier-address), fetched through a guarded client with the same development exception, `--jwks-uri` gives a confidential client its [key set address](#keys-at-the-clients-address), checked with the same development exception, `--id-token-encrypted-response-alg` and `--id-token-encrypted-response-enc`, `--userinfo-encrypted-response-alg` and `--userinfo-encrypted-response-enc` have its ID tokens and UserInfo answers [encrypted](#encrypted-answers) to a key at that address, and `--request-object-encryption-alg` and `--request-object-encryption-enc` name how it [encrypts its request objects](#encrypted-request-objects), `--principal` binds it to a service account or an agent, `--exchange-rule '<subject audience>=><audience>'`, once per rule, gives an agent's client its exchange rules, `--spiffe-id` and `--linkerd-identity` bind a service account's client using `spiffe_jwt`, `spiffe_x509`, `tls_client_auth` or `linkerd_identity` to [its workload's identity](#an-identity-forwarded-by-a-proxy), `--tls-client-auth-subject-dn`, `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and `--tls-client-auth-san-email`, one of them, give a client using `tls_client_auth` its [subject value](#the-certificate-of-a-client-of-mutual-tls), and `--bound-tokens` asks for [certificate-bound access tokens](#certificate-bound-access-tokens), and `--dpop-bound-tokens` has every token request of it come with a [DPoP](#dpop) proof, and `--security-profile fapi2_security` holds it to the [FAPI 2.0 Security Profile](#security-profiles), and `--security-profile fapi1_advanced` to [FAPI 1.0 Advanced](#fapi-10-advanced), and `--browser-access-tokens` [marks it for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), with `--browser-access-token-scope`, once per scope and only beside it, for the scopes of the mark; the mark is recorded as set by Hodor. `--grant urn:openid:params:grant-type:ciba` gives it [backchannel authentication](#which-clients), in poll mode unless `--backchannel-delivery-mode ping` or `push` chooses another, with `--backchannel-notification-endpoint` its [notification endpoint](#the-notification-endpoint), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, and `--backchannel-signing-alg` its backchannel authentication request signing algorithm, `ES256`, `RS256` or `PS256`. Prints the `client_id` and, for a client with a secret method, the secret, once |
 | `hodor-cli client list --tenant acme --application …` | One line per client: `client_id`, status, type, authentication method, name |
 | `hodor-cli client rotate-secret --tenant acme --id … [--lifetime-days 365] [--keep-previous-days 7]` | Gives a client a new secret and prints it, once |
 | `hodor-cli client disable --tenant acme --id …`, `enable` | |
@@ -587,7 +590,8 @@ Every table is a tenant table under row-level security, in the schema `oauth`. R
 | `authorization_encrypted_response_alg`, `authorization_encrypted_response_enc` | `text` | How the authorization endpoint's [signed answers](#signed-answers) are [encrypted](#encrypted-answers) to the client, or null (migration 0138), held by the same three constraints |
 | `introspection_encrypted_response_alg`, `introspection_encrypted_response_enc` | `text` | How its [signed introspection answers](#signed-introspection-answers) are [encrypted](#encrypted-answers) to the client, or null (migration 0138), held by the same three constraints |
 | `require_pushed_authorization_requests` | `boolean` | Whether its requests must be pushed; `false` for a client made before it existed |
-| `backchannel_token_delivery_mode` | `text` | The [backchannel token delivery mode](#which-clients), `poll`, or null (migration 0135). A check constraint (`client_backchannel_delivery_mode_known`) keeps it to `poll`, and another (`client_backchannel_needs_grant`) requires it with the grant `urn:openid:params:grant-type:ciba` and allows it only with it |
+| `backchannel_token_delivery_mode` | `text` | The [backchannel token delivery mode](#which-clients), `poll`, `ping` or `push`, or null (migration 0135; `ping` and `push` since migration 0144). A check constraint (`client_backchannel_delivery_mode_known`) keeps it to the three, and another (`client_backchannel_needs_grant`) requires it with the grant `urn:openid:params:grant-type:ciba` and allows it only with it |
+| `backchannel_client_notification_endpoint` | `text` | The [notification endpoint](#the-notification-endpoint), or null (migration 0144). At most 2000 characters, `https://` or `http://`, compared byte for byte (`COLLATE "C"`); a check constraint (`client_backchannel_notification_endpoint_needs_mode`) requires it with the `ping` and `push` modes and allows it only with them |
 | `backchannel_authentication_request_signing_alg` | `text` | The [backchannel authentication request signing algorithm](#signed-requests), `ES256`, `RS256` or `PS256`, or null (migration 0135), by a check constraint (`client_backchannel_signing_alg_known`); allowed only with the grant (`client_backchannel_signing_alg_needs_grant`) |
 | `request_uris` | `text[]` | The [request object addresses](#request-object-addresses), compared byte for byte (`COLLATE "C"`); empty for a client made before it existed. Check constraints allow at most 10, and any only with the `authorization_code` grant |
 | `backchannel_logout_uri` | `text` | The [back-channel logout address](#the-back-channel-logout-address), or null. At most 2000 characters, `https://` or `http://`, compared byte for byte (`COLLATE "C"`); a check constraint allows it only with the `authorization_code` grant |
@@ -1959,7 +1963,7 @@ It names only what is built:
 | `frontchannel_logout_supported`, `frontchannel_logout_session_supported` | `true`: [front-channel logout](#front-channel-logout) is offered, and the address of every frame carries `iss` and `sid` |
 | `check_session_iframe` | `{issuer}/oauth2/check-session`, only while the tenant turns [session management](#session-management) on. Left out otherwise, and the address answers `404` |
 | `backchannel_authentication_endpoint` | `{issuer}/oauth2/bc-authorize`, only while the tenant offers [backchannel authentication](#client-initiated-backchannel-authentication). Left out otherwise, with the three members below, and the address answers `404` |
-| `backchannel_token_delivery_modes_supported` | `poll`: the only mode built |
+| `backchannel_token_delivery_modes_supported` | `poll`, `ping` and `push` |
 | `backchannel_authentication_request_signing_alg_values_supported` | `ES256`, `RS256`, `PS256`: the algorithms of a [signed request](#signed-requests) |
 | `backchannel_user_code_parameter_supported` | `false`: Hodor offers no user code |
 | `tls_client_certificate_bound_access_tokens` | `true` when the operator names a header that forwards certificates, `client-cert` or `x-forwarded-client-cert`: [certificate-bound access tokens](#certificate-bound-access-tokens) are offered (RFC 8705, section 3.3). Left out otherwise |
@@ -2956,7 +2960,8 @@ Every member Hodor supports becomes a setting of the client, checked by the rule
 | `tls_client_certificate_bound_access_tokens` | Whether its access tokens are [bound to its certificate](#certificate-bound-access-tokens) | `false` |
 | `initiate_login_uri` | Its [login initiation address](#the-login-initiation-address), an HTTPS address that Hodor never calls | None |
 | `dpop_bound_access_tokens` | Whether every token request of the client must come with a [DPoP](#dpop) proof | `false` |
-| `backchannel_token_delivery_mode` | Its [backchannel token delivery mode](#which-clients): `poll`, with the backchannel authentication grant only. `ping` and `push` are refused with `oauth.client_backchannel_authentication_invalid`, answered `invalid_client_metadata`, until Issue-156 | `poll` with the grant, none without it |
+| `backchannel_token_delivery_mode` | Its [backchannel token delivery mode](#which-clients): `poll`, `ping` or `push`, with the backchannel authentication grant only; `push` never for a client whose tokens are bound. Refused otherwise with `oauth.client_backchannel_authentication_invalid`, answered `invalid_client_metadata` | `poll` with the grant, none without it |
+| `backchannel_client_notification_endpoint` | Its [notification endpoint](#the-notification-endpoint), required with `ping` or `push` and refused otherwise, checked through the guarded outbound client's destination check, and bounded by the policy's hosts as every address of a registration is | None |
 | `backchannel_authentication_request_signing_alg` | Its [backchannel authentication request signing algorithm](#signed-requests), `ES256`, `RS256` or `PS256`, with the grant only | None |
 | `backchannel_user_code_parameter` | Checked, not kept: only `false` is accepted, since Hodor offers no user code; `true` is refused with `oauth.client_backchannel_authentication_invalid`. Answered as `false` to a client with the grant | `false` |
 
@@ -3196,7 +3201,7 @@ A registered client is a row of `oauth.client`, with `registered` true and `regi
 
 Issue-154. A client with no browser, a call centre or a shop's terminal, asks Hodor to have a person approve a sign-in on a device of theirs, and gets the person's tokens without ever seeing the person's browser ([OpenID Connect Client-Initiated Backchannel Authentication Flow - Core 1.0](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html), "the specification" in this section). How the person is reached and how the modes work is [Decision 0054](../../decisions/0054-backchannel-authentication.md); what Issue-154 builds of it, and how, is [Decision 0095](../../decisions/0095-backchannel-authentication-as-built-first.md).
 
-Issue-154 builds the request and the **poll** mode: the client posts its request to the backchannel authentication endpoint and polls the token endpoint until the person has answered. Issue-155 reaches the person and records their answer, on the account page, by email and through the tenant's authentication device service ([approving and denying](#approving-and-denying), [Decision 0100](../../decisions/0100-approving-a-backchannel-authentication-request.md)); the ping and push modes are Issue-156; the FAPI-CIBA profile Issue-157.
+Issue-154 builds the request and the **poll** mode: the client posts its request to the backchannel authentication endpoint and polls the token endpoint until the person has answered. Issue-155 reaches the person and records their answer, on the account page, by email and through the tenant's authentication device service ([approving and denying](#approving-and-denying), [Decision 0100](../../decisions/0100-approving-a-backchannel-authentication-request.md)). Issue-156 builds the **ping** mode, in which Hodor tells the client that the person answered and the client then asks the token endpoint, and the **push** mode, in which Hodor sends the client its tokens ([ping and push](#ping-and-push), [Decision 0101](../../decisions/0101-ping-and-push-notifications-from-the-worker.md)). The FAPI-CIBA profile is Issue-157.
 
 ### Whether a tenant offers it
 
@@ -3211,17 +3216,18 @@ The policy also says how long a request lives at most, 120 seconds unless the te
 
 ### Which clients
 
-A client asks for backchannel authentication with the grant **`urn:openid:params:grant-type:ciba`**, which the specification names (section 4). Only a confidential client, without a principal, may have it ([what a client may be](#what-a-client-may-be)). Three settings of the specification (section 4) go with it:
+A client asks for backchannel authentication with the grant **`urn:openid:params:grant-type:ciba`**, which the specification names (section 4). Only a confidential client, without a principal, may have it ([what a client may be](#what-a-client-may-be)). Four settings of the specification (section 4) go with it:
 
 | Setting | Rule |
 |---|---|
-| Backchannel token delivery mode | Its `backchannel_token_delivery_mode`: `poll`, the only mode built. A client with the grant has one, `poll` unless chosen; a client without it has none. `ping` and `push` are refused with `oauth.client_backchannel_authentication_invalid` until Issue-156 builds them |
+| Backchannel token delivery mode | Its `backchannel_token_delivery_mode`: `poll`, `ping` or `push`. A client with the grant has one, `poll` unless chosen; a client without it has none. `push` is refused for a client whose access tokens are bound to its certificate or to [DPoP](#dpop): its tokens are bound to what it presents at the token endpoint, and pushed tokens are issued without its request. Another name, or a mode without the grant, is refused with `oauth.client_backchannel_authentication_invalid` |
+| Backchannel client notification endpoint | Its `backchannel_client_notification_endpoint`: required with `ping` and `push`, refused with `poll` and without the grant, `oauth.client_backchannel_authentication_invalid` either way; checked as [the notification endpoint](#the-notification-endpoint) says |
 | Backchannel authentication request signing algorithm | Its `backchannel_authentication_request_signing_alg`: `ES256`, `RS256` or `PS256`, or none. With one, every request of the client must be [signed](#signed-requests) with it; without one, a request may be signed with any of the three, or not signed. Only a client with the grant has one. `none` and every other name are refused with `oauth.client_backchannel_authentication_invalid`: a signed request is never unsigned (section 7.1.1) |
 | User code | Its `backchannel_user_code_parameter`: always `false`. Hodor offers no user code; a registration that asks for one is refused, and the administration interface has no field for it |
 
 A client is checked against these rules whenever it is saved, by the administration interface, the command-line tool or [a registration](#what-a-registration-may-name), and they are kept by the database too.
 
-**Security profiles.** A client held to the [FAPI 2.0 Security Profile](#security-profiles) or to [FAPI 1.0 Advanced](#fapi-10-advanced) may not have the grant: each profile's grants are `authorization_code`, `refresh_token` and `client_credentials`, and neither defines backchannel authentication. A client that would have both is refused with `oauth.client_security_profile_unkept`. Backchannel authentication under a profile is FAPI-CIBA, a profile of its own that Issue-157 builds ([Decision 0095](../../decisions/0095-backchannel-authentication-as-built-first.md#security-profiles)).
+**Security profiles.** A client held to any security profile may not have the `push` mode, a rule of each profile checked before its grants, so that it holds for FAPI-CIBA too ([Decision 0101](../../decisions/0101-ping-and-push-notifications-from-the-worker.md#which-clients-may-push)): refused with `oauth.client_security_profile_unkept`, the detail naming push. A client held to the [FAPI 2.0 Security Profile](#security-profiles) or to [FAPI 1.0 Advanced](#fapi-10-advanced) may not have the grant at all: each profile's grants are `authorization_code`, `refresh_token` and `client_credentials`, and neither defines backchannel authentication. A client that would have both is refused with `oauth.client_security_profile_unkept`. Backchannel authentication under a profile is FAPI-CIBA, a profile of its own that Issue-157 builds ([Decision 0095](../../decisions/0095-backchannel-authentication-as-built-first.md#security-profiles)).
 
 ### The backchannel authentication endpoint
 
@@ -3242,7 +3248,7 @@ The endpoint is at `/t/{slug}/oauth2/bc-authorize` and answers `POST` with a for
 | `acr_values` | Optional: the levels the sign-in that approves the request must reach, as at the authorization endpoint; at most 255 printable characters, kept as given. The approval must reach the weakest level of the tenant it names ([the level of an approval](#the-level-of-an-approval)) |
 | `requested_expiry` | Optional: how many seconds the client wants the request to live, a whole number from 1, as text in the form, as text or a number in a signed request. Otherwise `invalid_request`. The request lives that long, or the tenant's life of a request when it asks for more or names none |
 | `user_code` | Refused with `invalid_request`: Hodor offers no user code |
-| `client_notification_token` | Not read: it is for the ping and push modes |
+| `client_notification_token` | Required of a client of the ping or push mode, and not read for one of the poll mode: the bearer token Hodor presents when it [notifies the client](#ping-and-push) of this request (section 7.1). 1 to 1024 characters in the syntax of a bearer token of [RFC 6750, section 2.1](https://www.rfc-editor.org/rfc/rfc6750#section-2.1): letters, digits and `-._~+/`, then any `=`. Otherwise `invalid_request`. Kept sealed, never logged ([what is kept for a notification](#what-is-kept-for-a-notification)) |
 | `request` | The [signed request](#signed-requests); `request_uri` is `invalid_request`, as Hodor reads no request at an address here |
 
 **Exactly one hint.** A request that names none of `login_hint`, `id_token_hint` and `login_hint_token`, or more than one, is `invalid_request`, before any hint is read (section 7.1).
@@ -3251,9 +3257,9 @@ The endpoint is at `/t/{slug}/oauth2/bc-authorize` and answers `POST` with a for
 
 1. The tenant's policy is on; otherwise `404`.
 2. The body is a form, the parameters are given once, and the client proves who it is.
-3. The client has the grant, with the poll mode; otherwise `unauthorized_client`.
+3. The client has the grant, in any mode; otherwise `unauthorized_client`.
 4. The signed request, when there is one, or a client that must sign and sent none: `invalid_request` ([signed requests](#signed-requests)).
-5. `client_id`, `user_code` and `request_uri`; then exactly one hint.
+5. `client_id`, `user_code` and `request_uri`; `client_notification_token` for a client of the ping or push mode; then exactly one hint.
 6. `scope` and `resource`; then `binding_message`, `acr_values` and `requested_expiry`.
 7. Only now is the hint read, and the person it names found ([the person the hint names](#the-person-the-hint-names)).
 8. The [limits per client and person](#limits-per-client-and-person): `access_denied` when too many requests wait for the person.
@@ -3305,13 +3311,15 @@ Status `200`, with `Cache-Control: no-store` and `Pragma: no-cache`:
 
 - **`auth_req_id`** is 32 random bytes from the operating system, written as base64url without padding, 43 characters. Hodor keeps only its SHA-256, as for a code; the identifier itself is stored nowhere, logged nowhere and carried by no event.
 - **`expires_in`** is how many seconds the request lives: `requested_expiry`, or the tenant's life of a request when it is longer or not given.
-- **`interval`** is the tenant's interval, 5 seconds unless it sets more: the client waits at least that long between two polls.
+- **`interval`** is the tenant's interval, 5 seconds unless it sets more: the client waits at least that long between two polls. A client of the push mode, which does not poll, is not given it (section 7.3).
+
+For a client of the ping or push mode, the request also keeps its mode and, sealed, the `client_notification_token` and the `auth_req_id`, for [its notification](#ping-and-push).
 
 ### Polling the token endpoint
 
 The client polls the token endpoint with `grant_type=urn:openid:params:grant-type:ciba` and `auth_req_id` ([section 10.1](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#token_request)). It proves who it is as for any grant, and a [DPoP](#dpop) proof or a [certificate](#certificate-bound-access-tokens) binds the tokens it gets as for any grant. The checks, in order:
 
-1. **The grant.** The client must have the grant with the poll mode; otherwise `unauthorized_client`. `auth_req_id` missing is `invalid_request`.
+1. **The grant.** The client must have the grant with the poll or the ping mode; otherwise `unauthorized_client`, a client of the push mode among them, which must not call the token endpoint with this grant (section 10.1). `auth_req_id` missing is `invalid_request`.
 2. **The request** is found by the SHA-256 of `auth_req_id`, only in the tenant of the address, and **its row is locked** until the poll is answered, so that two polls of one request are answered one after the other. A value that is not Hodor's shape, an unknown request, one of another tenant and one of another client are all `invalid_grant`, alike; a request of another client is not touched.
 3. **Used before**: a request whose tokens were given is `invalid_grant`.
 4. **Expired**: a request past its life is `expired_token`, whatever its state.
@@ -3331,7 +3339,8 @@ stateDiagram-v2
     [*] --> Pending: the endpoint accepts the request
     Pending --> Approved: the person approves
     Pending --> Denied: the person denies
-    Approved --> Redeemed: a poll takes the tokens
+    Approved --> Redeemed: a poll, or a push, takes the tokens
+    Redeemed --> Redeemed: a push attempt issues anew
     Pending --> [*]: expires
     Approved --> [*]: expires
     Denied --> [*]: expires
@@ -3341,9 +3350,9 @@ stateDiagram-v2
 | State | A poll answers | May become |
 |---|---|---|
 | Pending | `authorization_pending`, or `slow_down` | Approved or denied, by the person named, before it expires |
-| Approved | The tokens, once; `slow_down` before its interval | Redeemed |
+| Approved | The tokens, once; `slow_down` before its interval | Redeemed, by a poll or a push attempt |
 | Denied | `access_denied`; `slow_down` before its interval | Nothing |
-| Redeemed | `invalid_grant` | Nothing |
+| Redeemed | `invalid_grant` | Redeemed again, under a new grant, by a push attempt that finds the grant of an earlier attempt that did not reach the client ([push](#push)) |
 | Any state but redeemed, past its life | `expired_token` | Nothing |
 
 A request is answered once: an approved or denied request cannot be answered again, and an expired one cannot be answered at all. The rules are the domain's (`BackchannelRequest`), so that the account page and the operations of an authentication device service use the same transitions and the same check of the level.
@@ -3355,7 +3364,7 @@ Issue-155 ([Decision 0100](../../decisions/0100-approving-a-backchannel-authenti
 - **Approve** a pending request that has not expired, by its identifier, for the person it names, with the sign-in that approves it, once it [reaches the level](#the-level-of-an-approval) the approval demands. The request becomes approved, with `oauth.backchannel_authentication_approved`.
 - **Deny** a pending request that has not expired, by its identifier, for the person it names. It becomes denied, with `oauth.backchannel_authentication_denied`. Denying demands no level.
 
-A request that is not pending, has expired, is of another tenant or names another person is refused, with `oauth.backchannel_request_not_waiting`, and nothing changes; an unknown identifier is answered alike. A request is found by its identifier, never by `auth_req_id`, which only the client holds. An approval is also the person's consent to the scopes it shows, for that request only: it records no consent that a later request would find.
+A request that is not pending, has expired, is of another tenant or names another person is refused, with `oauth.backchannel_request_not_waiting`, and nothing changes; an unknown identifier is answered alike. A request is found by its identifier, never by `auth_req_id`, which only the client holds. An approval is also the person's consent to the scopes it shows, for that request only: it records no consent that a later request would find. Each answer of a request of the ping or push mode is [notified](#ping-and-push) to its client by the worker, from the event the answer records.
 
 #### From the request to the tokens
 
@@ -3406,6 +3415,113 @@ When a request is stored, the person is told in up to two ways, besides the acco
 - **The webhook.** `oauth.backchannel_authentication_requested` is in [the catalog of webhooks](webhooks.md#which-events-are-published). It names the request, the client, the person by identifier and when it expires; never the hint, the binding message or `auth_req_id`.
 - **The email**, when the tenant turns it on in its policy. A message `backchannel_authentication_request` ([templates](notification.md#templates)) goes to the person's primary email address, if it is verified, in the person's language, else in English: the tenant's name, the application's name, when the request expires, and a link to the tenant's account page, `{public URL}/t/{slug}/account`. It carries no credential, and neither the hint, the binding message nor `auth_req_id`: the person signs in on the account page as anywhere else and reads the binding message there. The binding message stays out of the email because the client's operator writes it, and a message the tenant's own address sends must not carry a client's words. It is enqueued in the unit of work that stores the request, so a request and its message stand or fall together, and it expires with the request. A person with no verified address is sent nothing.
 
+### Ping and push
+
+Issue-156. A client of the **ping** mode is told, at its notification endpoint, that the person answered its request, and then asks the token endpoint as a poll client does; a client of the **push** mode is sent its tokens there, or the person's refusal (sections 10.2, 10.3 and 12 of the specification). Hodor's worker sends both, as it sends [logout tokens](#back-channel-logout). Why it is built this way is [Decision 0101](../../decisions/0101-ping-and-push-notifications-from-the-worker.md).
+
+How a notification goes, from the request to the client's answer:
+
+1. The client posts its request to `bc-authorize` with its `client_notification_token`. The server keeps the request with the token and the `auth_req_id` sealed, and answers `auth_req_id` and `expires_in`.
+2. The person approves or denies, which records `oauth.backchannel_authentication_approved` or `oauth.backchannel_authentication_denied` in the outbox.
+3. The worker takes the event and makes one notification for the request.
+4. The worker leases the notification and opens the token and the `auth_req_id`.
+5. It posts to the client's notification endpoint, with `Bearer` and the `client_notification_token`:
+   - for ping, `{"auth_req_id": "…"}`, after which the client asks the token endpoint with `auth_req_id`;
+   - for push of an approval, the tokens, which the worker issues under a new grant;
+   - for push of a denial, `{"error": "access_denied", "auth_req_id": "…"}`.
+6. What the client answered decides what follows:
+   - a status from 200 to 299: delivered, and the sealed values are erased;
+   - no answer, `5xx`, `408` or `429`: tried again after a longer wait, and a push attempt's grant is revoked;
+   - any other answer: set aside at once.
+
+#### When a client is notified
+
+**When the person answers.** The outbox hands `oauth.backchannel_authentication_approved` and `oauth.backchannel_authentication_denied` to the OAuth context's handler `BackchannelNotificationFanOut`, beside the audit log; for a request of the ping or push mode it makes one notification, inside the dispatcher's transaction, unique per request, so an event handled again makes none twice. Both events are recorded by `BackchannelAnswers` in the transaction that answers the request ([approving and denying](#approving-and-denying)), so every answer is notified, whoever gives it: the person on the account page or the tenant's authentication device service.
+
+**Which mode.** The request's, recorded when the endpoint accepted it: a client changed meanwhile is notified as it asked when it made the request. A request of the poll mode makes no notification.
+
+**Only while the request lives.** A notification whose request has expired when it is due is set aside without a request: a ping would lead the client to `expired_token`, and no tokens are pushed for an expired request. A request that expires with no answer is not notified ([not built yet](#not-built-yet)).
+
+**Whom.** The request's client, at the notification endpoint it has at the time of each attempt, in the request's tenant only. A client that no longer has the grant, the request's mode or a notification endpoint, or that is disabled, or whose application is, is not called: its notification is set aside, with that reason.
+
+#### The notification endpoint
+
+The client's `backchannel_client_notification_endpoint`, required with the ping and push modes and allowed with no other:
+
+- **One absolute HTTPS address**, with a host, without a name and password or a fragment, at most 2000 characters, all of them printable ASCII without spaces, as a [back-channel logout address](#the-back-channel-logout-address) is. It is kept exactly as it was given.
+- **Checked when it is set**, through the `DestinationCheck` port, by the rules of [outbound HTTP](../../security/outbound-http.md): HTTPS only, and every address the name resolves to now must be public. An address that may not be called is refused with `oauth.client_backchannel_notification_endpoint_forbidden`, one that is not HTTPS or cannot be read with `oauth.client_backchannel_notification_endpoint_invalid`, a name that resolves to nothing with `oauth.client_backchannel_notification_endpoint_unresolvable`. The message never repeats what the name resolved to.
+- **Checked again at every attempt** by the guarded client, which resolves the name again and refuses a private address: a failed attempt.
+
+#### What is kept for a notification
+
+For a request of a client of the ping or push mode, the endpoint seals the `client_notification_token` and the `auth_req_id` with the tenant's data key ([secrets at rest](../../security/secrets-at-rest.md)), with the purposes `oauth.backchannel_notification_token` and `oauth.backchannel_auth_req_id`, and keeps them in the request's row beside the hash. Only the worker opens them, to write a notification. Both are erased when the notification is delivered or set aside; a request that is never answered keeps them until the cleanup removes it. Neither is ever logged or carried by an event, and the worker's logs of an attempt name the notification, never the address or what was sent.
+
+#### Ping
+
+| Part of the request | Value |
+|---|---|
+| Method and address | `POST` to the client's notification endpoint |
+| `authorization` | `Bearer` and the request's `client_notification_token` |
+| `content-type` | `application/json` |
+| Body | `{"auth_req_id": "…"}` |
+
+A ping is sent for an approval and for a denial alike; the client learns which at the token endpoint, which answers it as a poll ([polling the token endpoint](#polling-the-token-endpoint)). A ping client may also poll before its notification.
+
+#### Push
+
+**An approval** is sent with the tokens, in the same request as a ping:
+
+```json
+{
+  "auth_req_id": "q4Zx0b8mR1tYvKcJw3uE7nHsLp2aDf9gTi6oMkWzNy5",
+  "access_token": "eyJ…",
+  "token_type": "Bearer",
+  "expires_in": 600,
+  "refresh_token": "…",
+  "id_token": "eyJ…"
+}
+```
+
+- **The tokens are those of a poll** ([polling the token endpoint](#polling-the-token-endpoint)), issued by the worker through the same token service at the attempt: the request is locked, the person must still be allowed to sign in, the grant is made and the request marked redeemed in one unit of work, and the tokens are recorded as a code's are. `refresh_token` comes for a client allowed the `refresh_token` grant. The tokens are never bound: a client whose tokens must be bound may not push ([which clients](#which-clients)).
+- **The ID token** also carries `urn:openid:params:jwt:claim:auth_req_id`, the request's `auth_req_id`, and with a refresh token `urn:openid:params:jwt:claim:rt_hash`, the left half of its hash as `at_hash` is made, besides `at_hash` (section 10.3.1). The client checks them, so that it takes tokens only for a request it made.
+- **Each attempt issues its own tokens.** An attempt that fails revokes the grant its tokens were issued under, with the reason `push_not_delivered`, so that they are no longer in force wherever Hodor checks them. An attempt that finds the request redeemed under the grant of an earlier attempt whose result was never recorded, because a worker stopped, revokes that grant before it issues anew. A notification set aside revokes the grant of its last attempt.
+
+**A denial**, and an approval of a person who may no longer sign in, is sent as the error of section 12: `{"error": "access_denied", "error_description": "…", "auth_req_id": "…"}`.
+
+A client of the push mode never polls: the token endpoint answers it `unauthorized_client`.
+
+#### How a notification is sent
+
+As a [logout token](#how-it-is-sent) is: no cookie, no redirect followed, 10 seconds an attempt from connecting to the end of the answer, at most 64 kibibytes of an answer, of which Hodor reads only the status. **Delivered means a status from 200 to 299**; the specification asks for `204` and allows `200` with a body, which is not read.
+
+#### Notifications and retries
+
+Sending follows [back-channel logout](#deliveries-and-retries), rule for rule: a short transaction leases a due notification after counting, under a lock of its client, how many of the client's notifications are leased already; the request is made with no transaction open; another short transaction records the result if the notification is still as it was leased. A client never has more than 4 notifications in flight, and a worker sends up to 16 at once.
+
+| What the attempt met | What follows |
+|---|---|
+| A status from 200 to 299 | Delivered. The sealed values are erased |
+| No answer: the address may not be called, the connection failed, the time ran out | Tried again, after 30 seconds, then each wait twice the one before, up to an hour; set aside after the eighth attempt |
+| `500` to `599`, `408`, `429` | Tried again, as for no answer |
+| Any other status: a redirect, `400` to `499` | Set aside at once: the client refused the notification, and the same bearer token and body would be refused again ([Decision 0101](../../decisions/0101-ping-and-push-notifications-from-the-worker.md#sent-by-the-worker-as-a-logout-token-is)) |
+| The request has expired, or the client may no longer be sent to | Set aside without a request |
+
+A notification set aside records `oauth.backchannel_notification_set_aside`, and its sealed values are erased. Without `HODOR_SECRET_KEYS` or `HODOR_PUBLIC_URL` a worker sends nothing: it cannot open the sealed values, sign the tokens or name the issuer; notifications are still made, and wait.
+
+| What | Bound |
+|---|---|
+| A client's notification endpoint | 1, at most 2000 characters |
+| A `client_notification_token` | 1 to 1024 characters |
+| Notifications of one request | 1 |
+| Attempts of a notification | 8, from 1 to 20 with `HODOR_BACKCHANNEL_LOGOUT_MAX_ATTEMPTS` |
+| Waits between attempts | From 30 seconds (`HODOR_BACKCHANNEL_LOGOUT_FIRST_RETRY_MS`), doubling, up to 1 hour, and never past the request's life |
+| The time an attempt may take | 10 seconds, from 1 to 30 with `HODOR_BACKCHANNEL_LOGOUT_TIME_LIMIT_SECONDS` |
+| The answer of a client | 64 kibibytes, of which only the status is read |
+| Notifications in flight to one client, from one worker | 4, 16 |
+| How long a notification is kept | As long as its request, which the cleanup removes a day after it expired |
+
+The worker's metrics are `hodor.backchannel_notification.attempts`, by `outcome`, `delivered`, `retrying`, `set_aside` or `skipped`, and `hodor.backchannel_notification.passes`, by `outcome`, `ok` or `error`.
+
 ### Limits
 
 What bounds a client: every request it makes names one person and lives at most the tenant's life of a request, ten minutes at most, and the cleanup removes it a day later; a poll faster than the interval is `slow_down`, and each such poll makes the next wait longer. As at the token endpoint ([limits](#limits)), no limit on the number of requests per client or per address is built.
@@ -3428,8 +3544,9 @@ A waiting request is pending and has not expired: a person who answers, or lets 
 | `oauth.backchannel_authentication_requested` | The endpoint accepted a request. It carries the request's identifier, the client, the person it names and when it expires; never the hint, the binding message or `auth_req_id` |
 | `oauth.backchannel_authentication_approved` | The person approved; carries the request, the client, the person and `through`: `account_page`, or `device_service` for an authentication device service, whose service account is then the actor |
 | `oauth.backchannel_authentication_denied` | The person denied; carries the request, the client, the person and `through`, as above |
+| `oauth.backchannel_notification_set_aside` | A [notification](#ping-and-push) failed for the last time, its client refused it, or it could no longer be sent; carries the notification, the request, the client and the number of attempts, never the address or a token |
 
-The tokens of an approved request are recorded as a code's are, with `oauth.access_token_issued` and, with a refresh token, `oauth.refresh_token_family_started`. The events are recorded in the audit log; `oauth.backchannel_authentication_requested` is also offered to webhooks.
+The tokens of an approved request are recorded as a code's are, with `oauth.access_token_issued` and, with a refresh token, `oauth.refresh_token_family_started`, pushed ones too; the grant of a push attempt whose tokens did not reach the client is revoked with `oauth.grant_revoked`. The events are recorded in the audit log; `oauth.backchannel_authentication_requested` is also offered to webhooks.
 
 ### Ports
 
@@ -3440,6 +3557,11 @@ The tokens of an approved request are recorded as a code's are, with `oauth.acce
 | `HintedPersons` | Finds the person a login identifier names, if one of the tenant may sign in. The server implements it over the identity context. Whether the person of an `id_token_hint`, and the person who approved, may still sign in is asked of `PersonStanding`, as for a refresh |
 | `SoftwareStatementIssuerStore` | The issuers the tenant trusts, to check a `login_hint_token`; given with the others as `BackchannelPorts` through `with_backchannel_authentication` on the token service. Without it, every `login_hint_token` is `invalid_request` |
 | `ClientAssertionStore` | Remembers the `jti` of a signed request, as `backchannel:` followed by it, so that it is never taken for an assertion's |
+| `SecretBox` (kernel) | Seals the `client_notification_token` and the `auth_req_id` of a request of a ping or push client, and opens them in the worker |
+| `BackchannelNotificationStore` | Store a tenant's notifications, one per request; hold a client while its leases are counted; take a notification for a lease, skipping one another worker holds; count a client's leased notifications; record what an attempt did |
+| `DueBackchannelNotifications` | Find the notifications that are due, across tenants. Not bound to a tenant; only the worker is given it |
+| `PushedTokens` | Issues the tokens of a push attempt, and revokes those of an attempt that did not reach the client; the token service implements it |
+| `HttpClient`, `DestinationCheck` (kernel) | Send a notification, and check a notification endpoint when it is set: the guarded client |
 
 Without `with_backchannel_authentication`, the token service answers the grant with `unsupported_grant_type` and the endpoint with `server_error`.
 
@@ -3467,15 +3589,37 @@ Without `with_backchannel_authentication`, the token service answers the grant w
 | `session_id`, `signed_in_at`, `methods`, `acr` | `uuid`, `timestamptz`, `text[]`, `text` | The approving sign-in: set for an approved or redeemed request and only then, by a check constraint; `acr` null when no level was reached |
 | `grant_id` | `uuid` | The grant made when the tokens were given; set for a redeemed request and only then |
 | `redeemed_at` | `timestamptz` | When the tokens were given |
+| `delivery_mode` | `text` | `poll`, `ping` or `push`: the client's mode when the request was accepted (migration 0144); `poll` for a request made before |
+| `sealed_notification_token`, `sealed_auth_req_id` | `bytea` | For a request of a ping or push client: the `client_notification_token` and the `auth_req_id`, [sealed](../../security/secrets-at-rest.md) (migration 0144); null for a poll client's, and erased once its notification is delivered or set aside. A check constraint keeps both or neither, and neither for a request of the poll mode |
 
-Indexes: the hash, unique in the tenant; the pending requests of a person, for the account page; `expires_at`, for the cleanup. The client's two settings are columns of `oauth.client` (migration 0135), described [with the others](#oauthclient).
+Indexes: the hash, unique in the tenant; the pending requests of a person, for the account page; `expires_at`, for the cleanup. The client's settings are columns of `oauth.client` (migrations 0135 and 0144), described [with the others](#oauthclient).
 
-**The cleanup** removes a request a day after it expired, whatever its state, as `backchannel_authentication_requests` ([the cleanup](../../operations/deployment.md#cleanup)): until then a late poll is answered `expired_token`, and after it `invalid_grant`.
+`oauth.backchannel_notification` (migration 0144) holds one row per [notification](#ping-and-push), a tenant table under row-level security, its request and its client referenced with the tenant, so that its rows go when either goes:
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `id` | `uuid` | Primary key |
+| `request_id` | `uuid` | The request answered, unique in the tenant: one notification per request |
+| `client_id` | `uuid` | The client told |
+| `mode` | `text` | `ping` or `push` |
+| `status` | `text` | `pending`, `delivered` or `set_aside` |
+| `attempts` | `integer` | |
+| `next_attempt_at`, `leased_until` | `timestamptz` | |
+| `last_response_status` | `integer` | |
+| `last_error` | `text` | At most 500 characters |
+| `created_at`, `finished_at` | `timestamptz` | `finished_at` is set exactly when the notification is not pending |
+
+A partial index on `next_attempt_at` of the pending notifications serves the worker's search across tenants, through its platform connection; each notification is then leased and recorded inside its tenant. A notification goes with its request.
+
+**The cleanup** removes a request a day after it expired, whatever its state, as `backchannel_authentication_requests` ([the cleanup](../../operations/deployment.md#cleanup)), and its notification with it: until then a late poll is answered `expired_token`, and after it `invalid_grant`.
 
 ## Not built yet
 
 | Item | Planned in |
 |---|---|
+| Telling a client of the ping or push mode that its request expired with no answer, the push error `expired_token`: a ping client learns it at its next poll, a push client is not told ([Decision 0101](../../decisions/0101-ping-and-push-notifications-from-the-worker.md)) | When a client needs it |
+| The backchannel token delivery mode and the notification endpoint in the console's client screens: they are set through the administration interface, the command-line tool and the registration endpoint | With the console pages of clients |
+| Listing notifications and sending a set-aside one again, from the administration interface | Not scheduled |
 | Turning [session management](#session-management) on from the console: it is set through the administration interface and the command-line tool | With the console pages of the tenant's settings |
 | Session management for a client whose page is not served over HTTPS: the iframe may be framed only by a page served over HTTPS ([Decision 0088](../../decisions/0088-session-management-as-built.md)) | Not planned |
 | The iframe seeing at once a session that ends without the browser, by an administrator, a password reset, a directory or running out idle: it sees it at the browser's next authorization request or at the session's absolute end | Not planned: back-channel logout tells applications then ([Decision 0088](../../decisions/0088-session-management-as-built.md)) |

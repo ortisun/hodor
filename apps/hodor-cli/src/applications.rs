@@ -17,12 +17,12 @@ use hodor_identity::api::UserKind;
 use hodor_kernel::{DomainError, ErrorKind, SystemClock, TenantContext, UserId};
 use hodor_oauth::api::{
     Application, ApplicationId, ApplicationPorts, ApplicationService, ApplicationSettings,
-    AuthenticationMethod, BackchannelSigningAlgorithm, BrowserAccessTokens, CertificateSubject,
-    ClaimMapper, ClaimMapperId, ClaimMapperPorts, ClaimMapperService, ClaimMapperSettings,
-    ClaimSource, ClaimTarget, Client, ClientId, ClientSettings, ClientType, CreateClient,
-    CreateResourceServer, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm,
-    LinkerdIdentity, RequestObjectAlgorithm, ResourceServerSettings, ResponseType, RotateSecret,
-    ScopeDefinition, SecurityProfile, SpiffeId, Status, SubjectType,
+    AuthenticationMethod, BackchannelDeliveryMode, BackchannelSigningAlgorithm,
+    BrowserAccessTokens, CertificateSubject, ClaimMapper, ClaimMapperId, ClaimMapperPorts,
+    ClaimMapperService, ClaimMapperSettings, ClaimSource, ClaimTarget, Client, ClientId,
+    ClientSettings, ClientType, CreateClient, CreateResourceServer, EncryptionChoice, ExchangeRule,
+    GrantType, IdTokenAlgorithm, LinkerdIdentity, RequestObjectAlgorithm, ResourceServerSettings,
+    ResponseType, RotateSecret, ScopeDefinition, SecurityProfile, SpiffeId, Status, SubjectType,
 };
 use hodor_tenant::api::TenantService;
 use std::fmt::Write as _;
@@ -279,6 +279,15 @@ pub(crate) enum ClientCommand {
         /// requests is signed with, `ES256`, `RS256` or `PS256`.
         #[arg(long)]
         backchannel_signing_alg: Option<String>,
+        /// For a client with the grant `urn:openid:params:grant-type:ciba`:
+        /// how it gets its tokens, `poll` unless given, `ping` or `push`.
+        #[arg(long)]
+        backchannel_delivery_mode: Option<String>,
+        /// Where a client of the `ping` or `push` mode is notified: an
+        /// HTTPS address, checked by the same guarded client as a
+        /// back-channel logout address.
+        #[arg(long)]
+        backchannel_notification_endpoint: Option<String>,
         /// Hold it to a security profile, whose rules it must keep when it
         /// is saved and at every request: `fapi2_security`, the FAPI 2.0
         /// Security Profile, or `fapi1_advanced`, FAPI 1.0 Advanced.
@@ -651,6 +660,8 @@ pub(crate) async fn run_client(
             bound_tokens,
             dpop_bound_tokens,
             backchannel_signing_alg,
+            backchannel_delivery_mode,
+            backchannel_notification_endpoint,
             security_profile,
             browser_access_tokens,
             browser_access_token_scopes,
@@ -767,6 +778,10 @@ pub(crate) async fn run_client(
                 .as_deref()
                 .map(BackchannelSigningAlgorithm::parse)
                 .transpose()?;
+            if let Some(mode) = backchannel_delivery_mode.as_deref() {
+                settings.backchannel_delivery_mode = Some(BackchannelDeliveryMode::parse(mode)?);
+            }
+            settings.backchannel_notification_endpoint = backchannel_notification_endpoint;
             settings.security_profile = security_profile
                 .as_deref()
                 .map(SecurityProfile::parse)

@@ -71,6 +71,7 @@ fn request(client: ClientId, lifetime: i64) -> (BackchannelRequest, AuthRequestI
             binding_message: Some("Order 4711".to_owned()),
             lifetime: Duration::seconds(lifetime),
             interval: Duration::seconds(5),
+            delivery_mode: BackchannelDeliveryMode::Poll,
         },
         now(),
         &DistinctRandom,
@@ -795,4 +796,132 @@ fn a_login_hint_token_names_the_person_by_email() {
         .as_deref(),
         Some("https://ecosystem.example.org")
     );
+}
+
+fn request_in(mode: BackchannelDeliveryMode) -> (BackchannelRequest, UserId) {
+    let user = UserId::generate();
+    let (request, _) = BackchannelRequest::receive(
+        NewBackchannelRequest {
+            client_id: ClientId::generate(),
+            user_id: user,
+            scopes: vec!["openid".to_owned()],
+            audiences: Vec::new(),
+            acr_values: None,
+            binding_message: None,
+            lifetime: Duration::seconds(120),
+            interval: Duration::seconds(5),
+            delivery_mode: mode,
+        },
+        now(),
+        &DistinctRandom,
+        &FakeDigest,
+    );
+    (request, user)
+}
+
+fn sealed() -> NotificationSecrets {
+    NotificationSecrets {
+        token: SealedSecret::from_stored(vec![1, 2, 3]),
+        auth_req_id: SealedSecret::from_stored(vec![4, 5, 6]),
+    }
+}
+
+#[test]
+fn only_a_request_that_is_notified_keeps_what_its_notification_is_written_with() {
+    let (mut poll, _) = request_in(BackchannelDeliveryMode::Poll);
+    assert_eq!(
+        poll.keep_for_notification(sealed())
+            .expect_err("poll")
+            .code(),
+        "oauth.backchannel_request_not_notified"
+    );
+    assert_eq!(poll.notification_secrets(), None);
+    for mode in [BackchannelDeliveryMode::Ping, BackchannelDeliveryMode::Push] {
+        let (mut request, _) = request_in(mode);
+        assert_eq!(request.delivery_mode(), mode);
+        request.keep_for_notification(sealed()).expect("kept");
+        assert_eq!(request.notification_secrets(), Some(&sealed()));
+        request.forget_notification();
+        assert_eq!(request.notification_secrets(), None);
+    }
+}
+
+#[test]
+fn each_push_attempt_has_a_grant_of_its_own_and_names_the_one_before() {
+    let (mut ping, user) = request_in(BackchannelDeliveryMode::Ping);
+    ping.approve(on_the_page(&person(user)), now())
+        .expect("approved");
+    assert_eq!(
+        ping.push(now()).expect_err("ping").code(),
+        "oauth.backchannel_request_not_notified"
+    );
+
+    let (mut push, user) = request_in(BackchannelDeliveryMode::Push);
+    assert!(push.push(now()).is_err(), "not answered");
+    push.approve(on_the_page(&person(user)), now())
+        .expect("approved");
+    let (first, earlier) = push.push(now()).expect("first attempt");
+    assert_eq!(earlier, None);
+    assert_eq!(push.status(), BackchannelStatus::Redeemed);
+    assert_eq!(push.snapshot().grant_id, Some(first.id));
+    let (second, earlier) = push.push(now()).expect("second attempt");
+    assert_eq!(earlier, Some(first.id), "the grant to revoke");
+    assert_ne!(second.id, first.id);
+    assert_eq!(push.snapshot().grant_id, Some(second.id));
+
+    let (mut denied, user) = request_in(BackchannelDeliveryMode::Push);
+    denied
+        .deny(user, AnswerChannel::AccountPage, now())
+        .expect("denied");
+    assert!(denied.push(now()).is_err(), "a denial has no tokens");
+}
+
+#[test]
+fn a_client_that_is_notified_sends_a_bearer_token_with_each_request() {
+    let mut client = call_centre(None);
+    let mut settings = client.snapshot().settings.clone();
+    settings.backchannel_delivery_mode = Some(BackchannelDeliveryMode::Ping);
+    settings.backchannel_notification_endpoint = Some("https://desk.example.com/notify".to_owned());
+    client = Client::from_snapshot(crate::domain::client::ClientSnapshot {
+        settings,
+        ..client.snapshot().clone()
+    });
+    let read = |pairs: &[(&str, &str)]| read_backchannel_request(&parameters(pairs), &client);
+    assert_eq!(
+        read(&[("login_hint", "ana@example.com")])
+            .expect_err("no token")
+            .error,
+        "invalid_request"
+    );
+    assert_eq!(
+        read(&[
+            ("login_hint", "ana@example.com"),
+            ("client_notification_token", "not a token"),
+        ])
+        .expect_err("not a bearer token")
+        .error,
+        "invalid_request"
+    );
+    let kept = read(&[
+        ("login_hint", "ana@example.com"),
+        ("client_notification_token", "8d67dc78-7faa-4d41"),
+    ])
+    .expect("read");
+    assert_eq!(
+        kept.notification_token
+            .as_ref()
+            .map(|token| token.expose().as_str()),
+        Some("8d67dc78-7faa-4d41")
+    );
+    // A poll client's is never read.
+    let poll = call_centre(None);
+    let read = read_backchannel_request(
+        &parameters(&[
+            ("login_hint", "ana@example.com"),
+            ("client_notification_token", "8d67dc78"),
+        ]),
+        &poll,
+    )
+    .expect("read");
+    assert!(read.notification_token.is_none());
 }

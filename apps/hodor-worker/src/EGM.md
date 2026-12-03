@@ -8,6 +8,8 @@ record, the published ones into webhook deliveries and `session.revoked`
 into logout deliveries, the mail delivery loop, which sends queued messages
 over SMTP, the webhook loop, which sends webhook deliveries many at once,
 the logout loop, which signs and sends logout tokens many at once, the
+backchannel notification loop, which tells ping clients and pushes tokens
+to push clients many at once, the
 trust bundle loop, which fetches the bundles of trust domains from their
 endpoints again, four
 cleanup loops, one removing pending authorizations that expired, one
@@ -78,8 +80,10 @@ Symbols:
   `ExpiredRowCleanup::new(kind, retention_days, platform, database)` for
   each of `ExpiredKind::ALL`, and
   `OutboxDispatcher::new(platform, database, [AuditHandler, WebhookFanOut,
-  BackChannelLogoutFanOut])`, the last over `PgSessionClients`,
-  `PgClientStore`, `PgApplicationStore` and `PgLogoutDeliveryStore`,
+  BackChannelLogoutFanOut, BackchannelNotificationFanOut])`, the third over
+  `PgSessionClients`, `PgClientStore`, `PgApplicationStore` and
+  `PgLogoutDeliveryStore`, the last over `PgBackchannelRequestStore` and
+  `PgBackchannelNotificationStore`,
   and, with `HODOR_SECRET_KEYS`, `KeyRotationJob::new(platform, KeyService,
   policy)` over `PgKeyStore` and `LocalKeyProvider` and `webhook_sender`
   (a `WebhookSender` over the PostgreSQL stores, `TenantSecretBox`,
@@ -91,7 +95,14 @@ Symbols:
   `OsRandom` and a `GuardedHttpClient` limited in the same way, with
   `PairwiseSubjects` over `PgPairwiseSecretStore`, a `TenantSecretBox` and
   `AwsLcHmacSha256`, so that a pairwise client's logout token names the
-  person and the session as it knows them), and, with
+  person and the session as it knows them), and `notification_sender` (a
+  `BackchannelNotificationSender` over the PostgreSQL stores,
+  `PgDueBackchannelNotifications::new(platform)`, `TenantIssuers`, a
+  `TenantSecretBox` that opens the sealed `client_notification_token` and
+  `auth_req_id`, the client limited as the logout loop's, and `push_tokens`,
+  a `TokenService` over the PostgreSQL stores with `ServerStanding`,
+  `ServerMemberships` and `ServerClaimSources` from `standing.rs`, which
+  issues the tokens of a push), and, with
   `HODOR_OPEN_POLICY_AGENT_BINARY`, `OpaProcessChecker::verified` (the worker
   does not start with a binary it refuses) and
   `PolicyCheckJob::new(platform, policy_service(database), checker)`, and,
@@ -107,9 +118,10 @@ Symbols:
   value out of bounds stops the worker.
 - `TenantIssuers` implements the OAuth context's `TenantIssuer`:
   `{HODOR_PUBLIC_URL}/t/{slug}`, the slug read through `TenantService::get`.
-- `sending_loop` runs one `LeasedSends` (implemented for `WebhookSender`
-  and `BackChannelLogoutSender`), with the names of `WEBHOOKS` or
-  `LOGOUT_TOKENS`: it keeps up to a number of sends in a `JoinSet`
+- `sending_loop` runs one `LeasedSends` (implemented for `WebhookSender`,
+  `BackChannelLogoutSender` and `BackchannelNotificationSender`), with the
+  names of `WEBHOOKS`, `LOGOUT_TOKENS` or `NOTIFICATIONS`; the notifications
+  use the `HODOR_BACKCHANNEL_LOGOUT_*` settings and their poll interval: it keeps up to a number of sends in a `JoinSet`
   (`HODOR_WEBHOOK_CONCURRENCY`, or `LogoutDeliverySettings::CONCURRENCY`,
   16): while there is room it calls `lease_due` and spawns `send_one` for
   each lease; otherwise it waits for a send to finish, the poll interval or

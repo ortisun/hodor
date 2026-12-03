@@ -15139,6 +15139,7 @@
           "tls_client_certificate_bound_access_tokens",
           "dpop_bound_access_tokens",
           "backchannel_token_delivery_mode",
+          "backchannel_client_notification_endpoint",
           "backchannel_authentication_request_signing_alg",
           "security_profile",
           "application_type",
@@ -15639,9 +15640,18 @@
             ],
             "enum": [
               "poll",
+              "ping",
+              "push",
               null
             ],
-            "description": "How the client gets its tokens through client-initiated backchannel authentication: `poll`, the only mode, for a client with the grant `urn:openid:params:grant-type:ciba`; `null` without it."
+            "description": "How the client gets its tokens through client-initiated backchannel authentication, for a client with the grant `urn:openid:params:grant-type:ciba`: `poll`, `ping` or `push`; `null` without it."
+          },
+          "backchannel_client_notification_endpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where Hodor notifies a client of the `ping` mode, or sends a client of the `push` mode its tokens; `null` for any other client."
           },
           "backchannel_authentication_request_signing_alg": {
             "type": [
@@ -16154,9 +16164,16 @@
           "backchannel_token_delivery_mode": {
             "type": "string",
             "enum": [
-              "poll"
+              "poll",
+              "ping",
+              "push"
             ],
-            "description": "`poll` for a client with the grant `urn:openid:params:grant-type:ciba` unless given; only with the grant. `ping`, `push` and every other value are refused with `oauth.client_backchannel_authentication_invalid`."
+            "description": "`poll` for a client with the grant `urn:openid:params:grant-type:ciba` unless given; only with the grant. `push` is refused for a client held to a security profile (`oauth.client_security_profile_unkept`) and for one whose tokens are bound to its certificate or to DPoP. Every other value is refused with `oauth.client_backchannel_authentication_invalid`."
+          },
+          "backchannel_client_notification_endpoint": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "Required with `ping` and `push` and refused otherwise (`oauth.client_backchannel_authentication_invalid`): an HTTPS address, checked when it is given as a back-channel logout address is. One that leads to a private network is refused with `oauth.client_backchannel_notification_endpoint_forbidden`, a name that resolves to nothing with `oauth.client_backchannel_notification_endpoint_unresolvable`, and one that is not HTTPS or cannot be read with `oauth.client_backchannel_notification_endpoint_invalid`."
           },
           "backchannel_authentication_request_signing_alg": {
             "type": "string",
@@ -16612,9 +16629,19 @@
             ],
             "enum": [
               "poll",
+              "ping",
+              "push",
               null
             ],
-            "description": "`poll`, only with the grant `urn:openid:params:grant-type:ciba`. Left out, it is dropped when the change takes the grant away, and `poll` when the change gives the grant. `null` removes it."
+            "description": "`poll`, `ping` or `push`, only with the grant `urn:openid:params:grant-type:ciba`. Left out, it is dropped when the change takes the grant away, and `poll` when the change gives the grant. `null` removes it."
+          },
+          "backchannel_client_notification_endpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000,
+            "description": "Required with `ping` and `push` and refused otherwise. Left out, it is kept while the mode is `ping` or `push` and dropped otherwise; `null` removes it. A new address is checked as when it is given at creation."
           },
           "backchannel_authentication_request_signing_alg": {
             "type": [

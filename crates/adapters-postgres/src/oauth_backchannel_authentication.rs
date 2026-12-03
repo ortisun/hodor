@@ -6,11 +6,11 @@
 //! backchannel authentication", and Decisions 0095 and 0100.
 
 use crate::uow::{connection, database_error};
-use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
+use hodor_kernel::{DomainError, SealedSecret, Timestamp, UnitOfWork, UserId};
 use hodor_oauth::api::{
-    AnswerChannel, ApprovingSignIn, AuthRequestHash, BackchannelRequest, BackchannelRequestId,
-    BackchannelRequestSnapshot, BackchannelRequestStore, BackchannelStatus, ClientId, GrantId,
-    WaitingCount,
+    AnswerChannel, ApprovingSignIn, AuthRequestHash, BackchannelDeliveryMode, BackchannelRequest,
+    BackchannelRequestId, BackchannelRequestSnapshot, BackchannelRequestStore, BackchannelStatus,
+    ClientId, GrantId, NotificationSecrets, WaitingCount,
 };
 use hodor_session::api::SessionId;
 use sqlx::Row as _;
@@ -23,7 +23,8 @@ const CLIENT_CONSTRAINT: &str = "backchannel_authentication_request_client";
 const COLUMNS: &str = "id, request_hash, client_id, user_id, scopes, audiences, acr_values, \
      binding_message, status, interval_seconds, last_polled_at, received_at, expires_at, \
      answered_at, answered_through, session_id, signed_in_at, methods, acr, grant_id, \
-     redeemed_at";
+     redeemed_at, delivery_mode, \
+     sealed_notification_token, sealed_auth_req_id";
 
 fn corrupted(what: &str) -> DomainError {
     DomainError::internal(
@@ -67,6 +68,18 @@ fn request_from(row: &PgRow) -> Result<BackchannelRequest, DomainError> {
         }),
         _ => None,
     };
+    let mode: String = row.try_get("delivery_mode").map_err(get)?;
+    let delivery_mode = BackchannelDeliveryMode::parse(&mode)
+        .map_err(|_| corrupted("a backchannel request has an unknown delivery mode"))?;
+    let token: Option<Vec<u8>> = row.try_get("sealed_notification_token").map_err(get)?;
+    let auth_req_id: Option<Vec<u8>> = row.try_get("sealed_auth_req_id").map_err(get)?;
+    let notification = match (token, auth_req_id) {
+        (Some(token), Some(auth_req_id)) => Some(NotificationSecrets {
+            token: SealedSecret::from_stored(token),
+            auth_req_id: SealedSecret::from_stored(auth_req_id),
+        }),
+        _ => None,
+    };
     Ok(BackchannelRequest::from_snapshot(
         BackchannelRequestSnapshot {
             id: BackchannelRequestId::from_uuid(row.try_get("id").map_err(get)?),
@@ -90,8 +103,24 @@ fn request_from(row: &PgRow) -> Result<BackchannelRequest, DomainError> {
                 .map_err(get)?
                 .map(GrantId::from_uuid),
             redeemed_at: row.try_get("redeemed_at").map_err(get)?,
+            delivery_mode,
+            notification,
         },
     ))
+}
+
+fn sealed_token(state: &BackchannelRequestSnapshot) -> Option<&[u8]> {
+    state
+        .notification
+        .as_ref()
+        .map(|sealed| sealed.token.as_bytes())
+}
+
+fn sealed_auth_req_id(state: &BackchannelRequestSnapshot) -> Option<&[u8]> {
+    state
+        .notification
+        .as_ref()
+        .map(|sealed| sealed.auth_req_id.as_bytes())
 }
 
 fn interval_of(request: &BackchannelRequest) -> Result<i32, DomainError> {
@@ -116,8 +145,8 @@ impl BackchannelRequestStore for PgBackchannelRequestStore {
             "INSERT INTO oauth.backchannel_authentication_request
                  (tenant_id, id, request_hash, client_id, user_id, scopes, audiences,
                   acr_values, binding_message, status, interval_seconds, received_at,
-                  expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+                  expires_at, delivery_mode, sealed_notification_token, sealed_auth_req_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -132,6 +161,9 @@ impl BackchannelRequestStore for PgBackchannelRequestStore {
         .bind(interval_of(request)?)
         .bind(state.received_at)
         .bind(state.expires_at)
+        .bind(state.delivery_mode.as_str())
+        .bind(sealed_token(state))
+        .bind(sealed_auth_req_id(state))
         .execute(connection(uow)?)
         .await
         .map_err(|error| match &error {
@@ -195,7 +227,8 @@ impl BackchannelRequestStore for PgBackchannelRequestStore {
             "UPDATE oauth.backchannel_authentication_request
              SET status = $3, interval_seconds = $4, last_polled_at = $5, answered_at = $6,
                  session_id = $7, signed_in_at = $8, methods = $9, acr = $10,
-                 grant_id = $11, redeemed_at = $12, answered_through = $13
+                 grant_id = $11, redeemed_at = $12, answered_through = $13,
+                 sealed_notification_token = $14, sealed_auth_req_id = $15
              WHERE tenant_id = $1 AND id = $2",
         )
         .bind(tenant.as_uuid())
@@ -211,6 +244,8 @@ impl BackchannelRequestStore for PgBackchannelRequestStore {
         .bind(state.grant_id.map(|grant| grant.as_uuid()))
         .bind(state.redeemed_at)
         .bind(state.answered_through.map(AnswerChannel::as_str))
+        .bind(sealed_token(state))
+        .bind(sealed_auth_req_id(state))
         .execute(connection(uow)?)
         .await
         .map_err(get)?;

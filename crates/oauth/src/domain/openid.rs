@@ -831,7 +831,10 @@ pub fn with_backchannel_authentication(mut document: Value, issuer: &str, enable
         );
         members.insert(
             "backchannel_token_delivery_modes_supported".to_owned(),
-            json!(["poll"]),
+            json!(
+                crate::domain::client::BackchannelDeliveryMode::ALL
+                    .map(crate::domain::client::BackchannelDeliveryMode::as_str)
+            ),
         );
         members.insert(
             "backchannel_authentication_request_signing_alg_values_supported".to_owned(),
@@ -1046,7 +1049,7 @@ mod registration_tests {
         );
         assert_eq!(
             on["backchannel_token_delivery_modes_supported"],
-            json!(["poll"])
+            json!(["poll", "ping", "push"])
         );
         assert_eq!(
             on["backchannel_authentication_request_signing_alg_values_supported"],

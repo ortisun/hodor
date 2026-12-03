@@ -78,7 +78,9 @@ struct TokenAnswer<'a> {
 struct BackchannelAuthenticationAnswer<'a> {
     auth_req_id: &'a str,
     expires_in: i64,
-    interval: i64,
+    /// Omitted for a client of the push mode, which does not poll.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    interval: Option<i64>,
 }
 
 #[derive(Serialize)]

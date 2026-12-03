@@ -105,6 +105,27 @@ fn refused_address(error: DomainError) -> DomainError {
     }
 }
 
+/// What the guarded client said of a notification endpoint of
+/// backchannel authentication, in the OAuth context's words.
+fn refused_notification_endpoint(error: DomainError) -> DomainError {
+    match error.code() {
+        "http.url_invalid" => DomainError::invalid(
+            "oauth.client_backchannel_notification_endpoint_invalid",
+            "a notification endpoint is an HTTPS address of at most 2000 characters, with a host \
+             and without a name and password or a fragment",
+        ),
+        "http.destination_forbidden" => DomainError::invalid(
+            "oauth.client_backchannel_notification_endpoint_forbidden",
+            "the address leads somewhere Hodor may not call: it must be public",
+        ),
+        "http.unreachable" => DomainError::invalid(
+            "oauth.client_backchannel_notification_endpoint_unresolvable",
+            "the address's name does not resolve to any address",
+        ),
+        _ => error,
+    }
+}
+
 /// What the guarded client's check said of a sector identifier address,
 /// in the OAuth context's words.
 fn refused_sector_address(error: DomainError) -> DomainError {
@@ -359,6 +380,22 @@ impl ApplicationService {
         destinations.check(url).await.map_err(refused_address)
     }
 
+    /// Whether a notification endpoint of backchannel authentication could
+    /// be called now. See `docs/architecture/contexts/oauth.md`, "The
+    /// notification endpoint".
+    async fn check_notification_endpoint(&self, url: &str) -> Result<(), DomainError> {
+        let Some(destinations) = &self.destinations else {
+            return Err(DomainError::invalid(
+                "oauth.client_backchannel_notification_endpoint_forbidden",
+                "this installation cannot check a notification endpoint, so it accepts none",
+            ));
+        };
+        destinations
+            .check(url)
+            .await
+            .map_err(refused_notification_endpoint)
+    }
+
     /// Checks the addresses Hodor will call that a change of a client
     /// makes new, from `before` to `after`: an address the client already
     /// had is not checked again, so a name that leads elsewhere since does
@@ -372,6 +409,11 @@ impl ApplicationService {
             && before.backchannel_logout_uri.as_deref() != Some(url)
         {
             self.check_backchannel_address(url).await?;
+        }
+        if let Some(url) = after.backchannel_notification_endpoint.as_deref()
+            && before.backchannel_notification_endpoint.as_deref() != Some(url)
+        {
+            self.check_notification_endpoint(url).await?;
         }
         // Only a request object address new to the client is checked.
         let new_addresses: Vec<&String> = after
@@ -610,6 +652,9 @@ impl ApplicationService {
         client.check_encryption_keys()?;
         if let Some(url) = client.backchannel_logout_uri() {
             self.check_backchannel_address(url).await?;
+        }
+        if let Some(url) = client.backchannel_notification_endpoint() {
+            self.check_notification_endpoint(url).await?;
         }
         if let Some(url) = client.jwks_uri() {
             self.check_jwks_address(url).await?;

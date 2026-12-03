@@ -2,7 +2,7 @@
 
 ## Overview
 
-The PostgreSQL schema, as eighty-five numbered SQL files. A number is
+The PostgreSQL schema, as one hundred numbered SQL files. A number is
 reserved when a piece of work starts, so a number can be missing until that
 work merges; every file not yet applied is applied, in order. They are
 embedded in the binaries by `static MIGRATOR: Migrator = sqlx::migrate!("../../migrations")`
@@ -113,6 +113,7 @@ Tables created, by file:
 | `0140_oauth_client_security_profile_fapi1_advanced.sql` | `client_security_profile_known` takes `fapi1_advanced`, [FAPI 1.0 Advanced](../docs/architecture/contexts/oauth.md#fapi-10-advanced), beside `fapi2_security`; the rules of each profile are the domain's |
 | `0142_authorization_authentication_device_service.sql` | Adds `authentication_device_service` to the built-in roles `role_assignment_built_in` allows in `"authorization".role_assignment`: the role of a tenant's [authentication device service](../docs/architecture/contexts/oauth.md#through-an-authentication-device-service) (Decision 0100) |
 | `0143_oauth_backchannel_answered_through.sql` | `oauth.backchannel_authentication_request.answered_through`, who answered a request, `account_page` or `device_service`, null exactly while it is pending (`backchannel_authentication_request_answered_through`); a request answered before it is taken as answered on the account page (Decision 0100) |
+| `0144_oauth_backchannel_notification.sql` | `client_backchannel_delivery_mode_known` takes `ping` and `push`; the column `backchannel_client_notification_endpoint` of `oauth.client`, present exactly for those modes; the columns `delivery_mode`, `sealed_notification_token` and `sealed_auth_req_id` of `oauth.backchannel_authentication_request`; `oauth.backchannel_notification`, the [notifications of ping and push](../docs/architecture/contexts/oauth.md#ping-and-push), a tenant table under row-level security, one per request |
 
 No migration creates a type, an extension or seed rows; enumerations are text
 columns with `CHECK ... IN (...)` constraints.

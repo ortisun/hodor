@@ -4,9 +4,9 @@
 use super::{DistinctRandom, lock};
 use crate::api::{
     AnswerChannel, Application, ApplicationSettings, ApplicationStore, Approval, AuthRequestHash,
-    BackchannelRequest, BackchannelRequestId, BackchannelRequestStore, BackchannelStatus, Client,
-    ClientId, ClientSecret, ClientSettings, ClientStore, ClientType, GrantType, HintedPersons,
-    NewBackchannelRequest, SignedInPerson, WaitingCount,
+    BackchannelDeliveryMode, BackchannelRequest, BackchannelRequestId, BackchannelRequestStore,
+    BackchannelStatus, Client, ClientId, ClientSecret, ClientSettings, ClientStore, ClientType,
+    GrantType, HintedPersons, NewBackchannelRequest, SignedInPerson, WaitingCount,
 };
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{
@@ -233,6 +233,7 @@ fn received(client: &Client, user: UserId, at: Timestamp) -> BackchannelRequest 
             binding_message: Some("Order 4711".to_owned()),
             lifetime: Duration::seconds(120),
             interval: Duration::seconds(5),
+            delivery_mode: BackchannelDeliveryMode::Poll,
         },
         at,
         &DistinctRandom,

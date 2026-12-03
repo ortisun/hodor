@@ -7,8 +7,8 @@ use hodor_kernel::{DomainError, SignatureAlgorithm};
 use time::Duration;
 
 use super::client::{
-    AuthenticationMethod, ClientSettings, ClientType, GrantType, IdTokenAlgorithm,
-    RequestObjectAlgorithm,
+    AuthenticationMethod, BackchannelDeliveryMode, ClientSettings, ClientType, GrantType,
+    IdTokenAlgorithm, RequestObjectAlgorithm,
 };
 use super::response::{ResponseMode, ResponseType};
 
@@ -93,6 +93,15 @@ impl SecurityProfile {
         client_type: ClientType,
         settings: &ClientSettings,
     ) -> Option<&'static str> {
+        // Every profile, FAPI-CIBA among them, refuses tokens sent to an
+        // address: checked before the grants, so that it holds for a
+        // profile that allows the backchannel authentication grant.
+        if settings.backchannel_delivery_mode == Some(BackchannelDeliveryMode::Push) {
+            return Some(
+                "a client held to a security profile never has the push mode of backchannel \
+                 authentication",
+            );
+        }
         match self {
             Self::Fapi2Security => fapi2_security_breach(client_type, settings),
             Self::Fapi1Advanced => fapi1::breach(client_type, settings),

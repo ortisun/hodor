@@ -54,6 +54,17 @@ pub(crate) fn uri_invalid(reason: &'static str) -> DomainError {
 ///
 /// Returns `oauth.client_backchannel_logout_uri_invalid`.
 pub fn check_backchannel_logout_uri(value: &str) -> Result<(), DomainError> {
+    check_called_address(value, uri_invalid)
+}
+
+/// Checks the form of an address Hodor's worker calls, as a back-channel
+/// logout address is checked, answering `invalid` with the reason of a
+/// refusal. A client's notification endpoint of backchannel authentication
+/// is checked the same way.
+pub(crate) fn check_called_address(
+    value: &str,
+    uri_invalid: fn(&'static str) -> DomainError,
+) -> Result<(), DomainError> {
     if value.is_empty() || value.len() > MAX_BACKCHANNEL_LOGOUT_URI_LENGTH {
         return Err(uri_invalid("the address is empty or too long"));
     }

@@ -1353,6 +1353,72 @@ async fn a_client_may_ask_for_a_sign_in_through_the_backchannel() {
         text(&unsigned.stderr).contains("oauth.client_backchannel_authentication_invalid"),
         "{unsigned:?}"
     );
+
+    // Ping and push name where the client is notified, checked by the
+    // guarded client: a private network is refused, unless it is one of the
+    // development exception.
+    let notified = |mode: &str, address: &str, development_hosts: &str| {
+        Command::new(env!("CARGO_BIN_EXE_hodor-cli"))
+            .args([
+                "client",
+                "add",
+                "--tenant",
+                "acme",
+                "--application",
+                &application,
+                "--name",
+                "Call centre desk",
+                "--type",
+                "confidential",
+                "--grant",
+                "urn:openid:params:grant-type:ciba",
+                "--scope",
+                "openid",
+                "--backchannel-delivery-mode",
+                mode,
+                "--backchannel-notification-endpoint",
+                address,
+            ])
+            .env("HODOR_DATABASE_URL", database.app_url())
+            .env("HODOR_OUTBOUND_DEVELOPMENT_HOSTS", development_hosts)
+            .output()
+            .expect("the command-line tool should run")
+    };
+    for private in ["https://10.0.0.7/notify", "https://localhost/notify"] {
+        let refused = notified("ping", private, "");
+        assert!(!refused.status.success());
+        assert!(
+            text(&refused.stderr)
+                .contains("oauth.client_backchannel_notification_endpoint_forbidden"),
+            "{refused:?}"
+        );
+    }
+    let without = client(&["--backchannel-delivery-mode", "push"]);
+    assert!(!without.status.success(), "push needs an endpoint");
+    assert!(
+        text(&without.stderr).contains("oauth.client_backchannel_authentication_invalid"),
+        "{without:?}"
+    );
+    for mode in ["ping", "push"] {
+        let made = notified(mode, "http://desk:8080/notify", "desk:8080");
+        assert!(made.status.success(), "{made:?}");
+        let id = value(&made, "client");
+        let stored: (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT backchannel_token_delivery_mode, backchannel_client_notification_endpoint
+             FROM oauth.client WHERE id = $1::uuid",
+        )
+        .bind(&id)
+        .fetch_one(database.owner())
+        .await
+        .expect("client");
+        assert_eq!(
+            stored,
+            (
+                Some(mode.to_owned()),
+                Some("http://desk:8080/notify".to_owned())
+            )
+        );
+    }
 }
 
 #[tokio::test]
