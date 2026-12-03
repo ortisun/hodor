@@ -83,7 +83,7 @@ The specification's responsibilities list (role resolution, attribute, relations
 
 ### 13. Redis
 
-Marked optional in the stack, but rate limiting, replay protection and session caching usually assume it. The design requires a non-Redis implementation behind every such port and runs the contract suites against both ([Decision 0007](../decisions/0007-postgres-required-redis-optional.md)). The honest limitation: per-node rate limits without Redis are weaker by a factor of the replica count.
+Marked optional in the stack, but rate limiting, replay protection and session caching usually assume it. The design requires a non-Redis implementation behind every such port and runs the contract suites against both ([Decision 0007](../decisions/0007-postgres-required-redis-optional.md)). Limits on requests are counted in PostgreSQL without Redis, so they hold across every replica, at the cost of a short transaction per limited request ([Decision 0105](../decisions/0105-limits-on-requests.md)); Redis as the store of counters comes in Milestone 35, behind the same port.
 
 ### 14. Frontend cost
 
@@ -114,7 +114,7 @@ Ten kinds of plugin, manifests, lifecycle and WebAssembly before any feature exi
 | Issuer and URL design per tenant, custom domains | Added (Requirement-Tenancy-02, 03) |
 | Registration, email verification as explicit features | Added (Requirement-Authentication-04) |
 | Notification templates and deliverability | Minimal in Phase 1; bounce handling not designed |
-| Rate limiting design | Required by Requirement-Security-09; algorithm and limits not yet specified |
+| Limits on requests | Specified and built in Issue-159: fixed windows of one minute counted in PostgreSQL per address, client and tenant ([limits on requests](contexts/tenant.md#limits-on-requests), [Decision 0105](../decisions/0105-limits-on-requests.md)) |
 | Platform administrator model and support access | Sketched in multi-tenancy; needs its own design |
 | Outbox and job infrastructure | Added to Phase 0 |
 | Data residency, regional deployments | Not addressed; dedicated deployments are the only answer today |

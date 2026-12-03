@@ -236,6 +236,8 @@ A batch holds at most 100 requests and gives one answer per request, in order; a
 
 Applications ask through [the Authorization API](../../api/api-spec.md#authorization-api): `evaluate`, `batch` and `simulate` under `/t/{slug}/api/v1/authorization`. The context owns what is decided; the API only reads the caller's token, builds the request and writes the answer.
 
+Every request under that path is the limited endpoint `authorization_api` of [limits on requests](tenant.md#limits-on-requests), counted per address and per tenant before the caller's token is read: past a bound it is answered `429` with the code `request.too_many_requests`, `Retry-After` and the `RateLimit` headers, and nothing is evaluated. The defaults are high, 30,000 a minute from one address, since a proxy such as [`hodor-ext-authz`](../../operations/hodor-ext-authz.md) asks for every request of the applications behind it from a few addresses.
+
 ### Who may ask
 
 The caller presents an **access token of the tenant**, issued by [Hodor's token endpoint](oauth.md#token-endpoint-and-client-authentication) and checked as UserInfo checks one: signed by a published key of the tenant, from the tenant's issuer, not expired, presented with its certificate when it is [bound to one](oauth.md#certificate-bound-access-tokens), presented as `Authorization: DPoP` with a proof of its key when it is bound to a key with [DPoP](oauth.md#dpop), and still in force in [the register of access tokens](oauth.md#revocation-introspection-and-metadata), so a revoked token is refused at once.
@@ -1045,7 +1047,7 @@ All three are tenant tables under row-level security. The files and the reports 
 | Assigning and revoking roles through the administration interface. Today the only way to give a role is [the bootstrap command](../../api/admin-api.md#the-first-administrator), and there is no way to take one away | Phase 2 |
 | Conditions on per-resource access control lists, on policies that target a resource kind, and static type checking of conditions | Not planned before 0.2.0 ([Decision 0023](../../decisions/0023-what-0.2.0-holds.md), [Decision 0025](../../decisions/0025-condition-language.md)) |
 | The administration interface asking through the engine contract instead of the check above | With the management of Issue-80 |
-| Limits on the number of requests to the Authorization API, per client | When the limits of the OAuth endpoints are built |
+| A bound per client at the Authorization API: the caller is known only once its token or key is checked, which a limit is meant to spare; it is bounded per address and per tenant ([limits on requests](tenant.md#limits-on-requests)) | When a tenant needs it |
 | The record of decisions | Issue-76 |
 | Retention of the decisions instances upload, and joining them to the record of decisions | Issue-76 |
 | A discovery bundle, so that a shared instance learns the tenants it answers without listing them in its configuration | When the number of tenants calls for it |

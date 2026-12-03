@@ -154,6 +154,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /session-management` | `applications:write` | Set it |
 | `GET /backchannel-authentication` | `applications:read` | Read whether the tenant offers client-initiated backchannel authentication, and its bounds |
 | `PUT /backchannel-authentication` | `applications:write` | Set it |
+| `GET /request-limits` | `applications:read` | Read the tenant's own bounds on requests and every bound in force, with the installation's ceiling |
+| `PUT /request-limits` | `applications:write` | Replace the tenant's own bounds on requests |
 | `GET /users/{user_id}/backchannel-authentication-requests` | `backchannel-authentication:answer` | List the backchannel authentication requests waiting for a person |
 | `POST /backchannel-authentication-requests/{request_id}:approve` | `backchannel-authentication:answer` | Approve one on the person's behalf, vouching for an assurance |
 | `POST /backchannel-authentication-requests/{request_id}:deny` | `backchannel-authentication:answer` | Deny one on the person's behalf |
@@ -1135,6 +1137,30 @@ The tenant's [backchannel authentication policy](../architecture/contexts/tenant
 ```
 
 `GET /backchannel-authentication` answers the policy in force, off, `120`, `5`, `multi_factor`, `false` and `null` when none was set. `PUT /backchannel-authentication` takes the same document, `enabled`, `lifetime_seconds` and `interval_seconds` required and the three others taking the values above when left out, and answers it as it is now; a change applies to requests that arrive after it and to approvals given after it, and is recorded as `tenant.settings_changed`. A life outside 10 to 600 seconds, or an interval outside 5 to 60, is `422` with `tenant.settings_invalid`; an assurance other than `single_factor`, `multi_factor` and `phishing_resistant`, or another body, is `422` with `request.body_invalid`. Both need the permissions of clients, `applications:read` and `applications:write`.
+
+### Request limits
+
+The tenant's [request limit policy](../architecture/contexts/tenant.md#request-limit-policy): its own bounds on the requests of its [limited endpoints](../architecture/contexts/tenant.md#limited-endpoints-and-their-ceilings), each a count of requests a minute for one limited endpoint and one bound, `tenant`, `client` or `address`. The bound in force is the lower of the tenant's and the installation's ceiling.
+
+```json
+{
+  "limits": [
+    { "endpoint": "token", "bound": "address", "per_minute": 100 }
+  ],
+  "in_force": [
+    { "endpoint": "token", "bound": "tenant", "per_minute": 30000, "ceiling": 30000 },
+    { "endpoint": "token", "bound": "client", "per_minute": 3000, "ceiling": 3000 },
+    { "endpoint": "token", "bound": "address", "per_minute": 100, "ceiling": 600 }
+  ]
+}
+```
+
+`GET /request-limits` answers the tenant's own bounds, `limits`, empty when none was set, and `in_force`, every bound of every limited endpoint in the order of [the table of limited endpoints](../architecture/contexts/tenant.md#limited-endpoints-and-their-ceilings), tenant, client then address, with the count in force and the installation's ceiling (shortened above to the token endpoint). `PUT /request-limits` takes `limits`, required, and replaces the tenant's own bounds with it; `in_force`, when sent back, is not read. It answers as `GET` does. A change applies to requests that arrive after it, and is recorded as `tenant.settings_changed`. A tenant's bound above the ceiling is kept, and the ceiling is in force while it is lower.
+
+| Situation | Status | Code |
+|---|---|---|
+| A count outside 1 to 1,000,000, a bound the endpoint does not have (`client` for `authorization_api`, `interaction` and `identity_provider`), or one endpoint and bound given twice | `422` | `tenant.settings_invalid` |
+| An endpoint or a bound that is not one of the names, or another body | `422` | `request.body_invalid` |
 
 ### Backchannel authentication requests
 

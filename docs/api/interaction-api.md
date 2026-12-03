@@ -816,10 +816,19 @@ Neither form signs the person in.
 
 The address recorded for a sign-in, and used to limit attempts, is the [client address](api-spec.md#the-client-address). It is the address of the connection, or the address a trusted proxy forwarded. Behind a load balancer that is not named as a trusted proxy, every person shares the load balancer's address and so one attempt limit.
 
+## Limits on requests
+
+Every request under `/interaction` is counted per address and per tenant, as the limited endpoint `interaction`, and choosing an identity provider, `POST /interaction/sign-in/providers/{alias}`, as the limited endpoint `identity_provider`, before anything else is done ([limits on requests](../architecture/contexts/tenant.md#limits-on-requests)). These bounds come before the attempt limits of the steps above, which stay.
+
+| Situation | Status | Code |
+|---|---|---|
+| Too many requests from this address, or to this tenant, in the current minute | `429`, with `Retry-After`, `RateLimit-Policy` and `RateLimit` | `request.too_many_requests` |
+
+Every answer of these paths carries `RateLimit-Policy` and `RateLimit`. People behind one address, such as a company's network, share its bound: 1,200 requests a minute by default, which the operator may raise.
+
 ## Not built yet
 
 | Item | Planned in |
 |---|---|
-| Limiting requests per address on these paths, beyond the attempt limits of the password step | Later in Phase 1 |
 | The `__Host-` cookie variant for a tenant's own host | Phase 3 |
 | The history of a person's consents in the account pages | The account console, Phase 2 |

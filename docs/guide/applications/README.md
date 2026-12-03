@@ -60,7 +60,6 @@ This guide has no monitoring page yet: the audit events of applications are list
 
 ## What is not built yet
 
-- Limits on the number of requests to the token, revocation and introspection endpoints, per client and per address, come with Issue-159 ([Milestone 20](../../product/epics.md#milestone-20-limits-origins-and-breached-passwords)).
 - Calling the token endpoint and UserInfo from a browser on another origin comes with the origins of a client, Issue-160 ([Milestone 20](../../product/epics.md#milestone-20-limits-origins-and-breached-passwords)).
 - Every setting of a client in the administration console comes with Issue-174 ([Milestone 23](../../product/epics.md#milestone-23-the-consoles-completed)); until then, some settings are made through the administration interface or `hodor-cli`.
 - The device authorization grant, for devices without a browser, comes with Issue-195 ([Milestone 27](../../product/epics.md#milestone-27-devices-assertions-and-detailed-requests)).

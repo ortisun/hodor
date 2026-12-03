@@ -1763,9 +1763,14 @@ A resource server that keeps signed answers checks their age itself, through `ia
 
 ### Limits
 
-No limit on the number of requests is built for the token, revocation and introspection endpoints, per client or per address. The limits Hodor has today are the attempt counters of the [authentication context](authentication.md), and the OAuth context may not depend on it ([crates](../crates.md)). Limits per address wait for an address Hodor can trust behind a load balancer ([known gaps](../../product/progress.md#known-gaps-in-what-is-done)).
+Issue-159. The token, pushed request, backchannel authentication, revocation, introspection, authorization and registration endpoints are each a limited endpoint of [limits on requests](tenant.md#limits-on-requests), counted per address, per client and per tenant in fixed windows of one minute, across every server of an installation ([Decision 0105](../../decisions/0105-limits-on-requests.md)). The tenant context owns the bounds and their counters, which the OAuth context does not depend on: `protocol-http` counts the request before it reaches the OAuth context's use cases.
 
-A limit would not be stopping guesses here. Secrets, codes and refresh tokens are 256 bits, and an assertion is signed and used once. What it would stop is load, and that is listed in [not built yet](#not-built-yet).
+- **Before any work.** A request past a bound is answered `429` before the client is authenticated: no secret is hashed, no assertion's signature checked, no code, token or request object read, nothing stored but the counter. A refused request does nothing.
+- **The client is the one the request names**, before it proves anything: the user of `Authorization: Basic`, else `client_id` in the form or the query, else the `sub` of a `client_assertion`, read without checking its signature. At the management of a registration it is the client of the path. A request that names none is counted per address and per tenant only.
+- **The answer** is `429` with `Retry-After`, `RateLimit-Policy` and `RateLimit`, and the JSON of OAuth, `{"error": "temporarily_unavailable", "error_description": "…"}`, not kept by any cache, from every endpoint but the authorization endpoint. The authorization endpoint answers a problem document with the code `request.too_many_requests`, to the browser, without redirecting: the redirect address is not checked before the limit, and a redirect to an address that was not checked is never made. Every answer of these endpoints, admitted or refused, carries `RateLimit-Policy` and `RateLimit` ([the answer](tenant.md#the-answer)).
+- **The registration endpoint counts every request**, whatever its outcome, so that refused registrations are bounded too, and every request to the management of a registration, per its client. Its ten registrations a minute from one address ([bounds of registration](#bounds-of-registration)) stay beside these.
+
+What a limit stops here is load, and an endpoint used to probe: secrets, codes and refresh tokens are 256 bits, and an assertion is signed and used once, so guessing is not what it bounds.
 
 ### Events
 
@@ -3065,6 +3070,8 @@ Hodor calls none of a registration's addresses for a caller it has not admitted,
 
 Both are counted under the lock of the tenant's settings, so two registrations at the same moment cannot pass a bound together, and on every instance of the server alike.
 
+Before either, every request to the endpoint, whatever its outcome, is counted by [limits on requests](tenant.md#limits-on-requests) as the limited endpoint `registration`: per address and per tenant, and at the management of a registration per its client too. Past one of those bounds a request is answered `429` with `temporarily_unavailable` before it is read ([limits](#limits)).
+
 #### What a registration answers
 
 `201 Created`, with `Cache-Control: no-store`, and the client as it was kept ([RFC 7591, section 3.2.1](https://www.rfc-editor.org/rfc/rfc7591#section-3.2.1)):
@@ -3588,7 +3595,7 @@ The worker's metrics are `hodor.backchannel_notification.attempts`, by `outcome`
 
 ### Limits
 
-What bounds a client: every request it makes names one person and lives at most the tenant's life of a request, ten minutes at most, and the cleanup removes it a day later; a poll faster than the interval is `slow_down`, and each such poll makes the next wait longer. As at the token endpoint ([limits](#limits)), no limit on the number of requests per client or per address is built.
+What bounds a client: every request it makes names one person and lives at most the tenant's life of a request, ten minutes at most, and the cleanup removes it a day later; a poll faster than the interval is `slow_down`, and each such poll makes the next wait longer. The backchannel authentication endpoint is also the limited endpoint `backchannel_authentication` of [limits on requests](tenant.md#limits-on-requests), counted per address, client and tenant before the client is authenticated, as at the token endpoint ([limits](#limits)).
 
 #### Limits per client and person
 
@@ -3701,7 +3708,6 @@ A partial index on `next_attempt_at` of the pending notifications serves the wor
 | The access token in the query at UserInfo ([RFC 6750, section 2.3](https://www.rfc-editor.org/rfc/rfc6750#section-2.3)) | Not planned: an address with a token ends up in logs and histories |
 | The default max age, default assurance levels and requiring the time of the sign-in from the command-line tool and the console: the administration interface sets them | With the console pages of clients |
 | Filling in the registration page's address from `login_hint` when an application sends `prompt=create` | When an application asks for it |
-| Limits on the number of requests to the token, revocation and introspection endpoints, per client and per address ([limits](#limits)) | With the other limits per address, before any deployment behind a load balancer |
 | The metadata at the address RFC 8414 prefers for an issuer with a path, `/.well-known/oauth-authorization-server/t/{slug}`: it is outside the tenant's addresses, so only the address after the issuer is served | When a client needs it |
 | Calling UserInfo from a browser on another origin | With origins in the client settings |
 | More than one `resource` in a refresh or client credentials request: a parameter may be given once | With resource indicators given more than once at the token endpoint |
@@ -3711,10 +3717,8 @@ A partial index on `next_attempt_at` of the pending notifications serves the wor
 | A claim in more than one language, asked with a language tag such as `name#fr` or chosen by `claims_locales`: a person's claims have one language each | When a tenant needs claims in several languages |
 | The `value` and `values` of a claim of the `claims` parameter checked against the person's, but for `acr` and `sub` | Not planned: OpenID Connect leaves it to the provider, and the client checks what it gets |
 | A page where a person sees the history of their consents | The account console, Phase 2 |
-| Limits on requests to the authorization endpoint per address | With the other limits per address, before any deployment behind a load balancer |
 | Keeping a request object fetched from a client's address, to fetch it less often | Not planned: it is fetched for each request ([Decision 0045](../../decisions/0045-request-objects-and-pushed-requests.md)) |
 | Request object addresses from the console | With the console pages of clients |
-| A limit on the number of requests to the pushed request endpoint, per client | With the limits of the token endpoint ([limits](#limits)) |
 | FAPI 1.0 Advanced as a [security profile](#security-profiles) | 0.6.0, [Milestone 18](../../product/epics.md#milestone-18-fapi-20-message-signing-and-fapi-10-advanced) |
 | A tenant's default security profile for the clients made after it ([Decision 0052](../../decisions/0052-security-profiles.md)) | When a tenant asks for it |
 | A security profile chosen at the registration endpoint: a client that registers itself is never held to one, and an administrator may hold it to one afterwards ([Decision 0102](../../decisions/0102-finishing-dpop-security-profiles-and-encryption.md#a-security-profile-is-never-chosen-at-the-registration-endpoint)) | With the registration of FAPI ecosystems, when a tenant needs it |
@@ -3728,7 +3732,6 @@ A partial index on `next_attempt_at` of the pending notifications serves the wor
 | Finding a person by a pairwise identifier outside a token's record, for the Authorization API or a resource server | Not planned: it would undo what the identifier hides ([Decision 0040](../../decisions/0040-pairwise-subjects.md)) |
 | Replacing a client's registration access token at a read, or from the administration interface when it is thought stolen: a change replaces it, and an administrator disables the client | When a tenant needs it ([Decision 0084](../../decisions/0084-managing-a-registration.md)) |
 | Managing a registration made before Issue-134, which holds no registration access token | Not planned: its administrator manages it as any client |
-| A limit on the number of changes of a registration, per client: each change may make Hodor check and fetch its new addresses, within the policy's hosts | With the other limits per address, before any deployment behind a load balancer |
 | Keeping the signing keys of a client that uses neither `private_key_jwt` nor `self_signed_tls_client_auth`, to check its signed request objects: a registration's `jwks` keeps only its keys of `use` `enc` for such a client | 0.5.0, with the Dynamic plan, Issue-137 |
 | Removing a client from the administration interface: an administrator disables it; only a registered client removes itself | Not scheduled |
 | A software statement sent with a change of a registration (RFC 7592): a change that carries one is refused with `unapproved_software_statement` | When a tenant needs it, by [the rules of a statement](#when-a-software-statement-is-accepted) |
@@ -3736,7 +3739,6 @@ A partial index on `next_attempt_at` of the pending notifications serves the wor
 | A check of the [security posture](../../api/admin-api.md#the-security-posture) for a tenant whose registration policy lets confidential clients go without PKCE: the registration settings keep no actor, which every finding names ([Decision 0089](../../decisions/0089-confidential-clients-registered-without-pkce.md)) | With the console's posture screen, Requirement-Console-07 |
 | `contacts`, `software_id` and `software_version` of a registration, and members with a language tag: ignored, and left out of the answer | When a client needs them |
 | Setting a client's application type, addresses a person is shown and login initiation address through the administration interface, the command-line tool or the console: only a registration sets them, and the administration interface shows them | With the console pages of clients |
-| Counting refused registrations against an address: only the clients stored count | With the other limits per address, before any deployment behind a load balancer |
 | The settings of client registration and initial access tokens in the admin console: they are set through the administration interface and the command-line tool | With the console pages of clients |
 | An initial access token with a policy of its own, narrower than the tenant's, and a policy of its own for open registration | When a tenant needs it ([Decision 0075](../../decisions/0075-the-registration-settings-of-a-tenant.md)) |
 | Limits of the policy per member of an address, such as hosts for redirect addresses apart from hosts for `jwks_uri` | When a tenant needs it ([Decision 0075](../../decisions/0075-the-registration-settings-of-a-tenant.md)) |

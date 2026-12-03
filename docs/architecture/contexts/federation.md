@@ -345,6 +345,8 @@ Signing in through a provider is an [alternative](authentication.md#alternatives
 
 ![Signing in through a provider, between the browser, Hodor and the identity provider: the browser starts a sign-in and chooses a provider; Hodor keeps a pending authorization for this sign-in only and answers with the address at the provider; the browser goes there and signs in; the provider sends the browser back to Hodor's page with a code and the state; the browser finishes with them; Hodor takes the pending authorization, once, exchanges the code at the provider for the ID token, checks the token and finds or creates the user; Hodor answers signed in, or that it did not work](../../images/diagrams/federation-sign-in.svg)
 
+Choosing a provider, `POST /interaction/sign-in/providers/{alias}`, is the limited endpoint `identity_provider` of [limits on requests](tenant.md#limits-on-requests): per address and per tenant, counted before anything is kept or any address of the provider is built. Each sign-in started can make Hodor check one answer of a provider, a SAML response about two milliseconds for the largest, so the bound per address is low, 60 a minute by default. Coming back from the provider is part of the interaction interface, the limited endpoint `interaction`.
+
 ### The pending authorization
 
 When a person chooses a provider, Hodor keeps one **pending authorization** for their sign-in: what it needs to recognize the answer when the person comes back.
@@ -508,6 +510,5 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | Mapping what a provider says about a person to the user's groups or roles | Not scheduled |
 | Linking and unlinking by the person themself, routing by email domain | The account console |
 | Letting a person who already has an account connect an external identity to it, with proof of both | The account console |
-| Starting a sign-in is not limited. Each sign-in started can make Hodor check one SAML response, about two milliseconds for the largest | Limits on starting sign-ins, with the other limits per address of the interaction interface |
 | Bringing the name, the language and the standard claims up to date on later sign-ins, as a setting of the provider | When a tenant asks ([Decision 0065](../../decisions/0065-where-the-standard-claims-come-from.md)) |
 | Protection against a local account made in advance with someone else's address (Threat-Federation-02). Such an account keeps the person's external identity out; it is not taken over | With linking, in the account console |

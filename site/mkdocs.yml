@@ -314,6 +314,7 @@ nav:
       - decisions/0101-ping-and-push-notifications-from-the-worker.md
       - decisions/0102-finishing-dpop-security-profiles-and-encryption.md
       - decisions/0104-fapi-ciba-as-a-profile-of-a-client.md
+      - decisions/0105-limits-on-requests.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md
