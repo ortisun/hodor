@@ -845,8 +845,11 @@ async function runModule(plan, entry, browser) {
   const refuse = entry.testModule.endsWith("user-rejects-authentication");
   // The test in which the browser goes to the authorization endpoint twice
   // with one pushed reference, and signs in only the second time: it counts
-  // the visits the browser reports, so this browser reports each, and
-  // leaves the first page as it is.
+  // the visits the browser reports, so this browser reports each before it
+  // goes there, and leaves the first page as it is. Reported after, the
+  // answer to the second visit, Hodor's immediate refusal of the reused
+  // reference, could reach the suite before the report, which would take it
+  // for an answer to the first.
   const twice = entry.testModule.includes("reused-request-uri-prior-to-auth-completion");
   let visits = 0;
   if (refuse && fapiSeeded !== null) {
@@ -872,15 +875,15 @@ async function runModule(plan, entry, browser) {
     while (state !== "FINISHED" && state !== "INTERRUPTED" && Date.now() < until) {
       for (const url of await unvisited()) {
         visited.add(url);
-        await page.goto(url, { waitUntil: "domcontentloaded" }).catch(() => {});
         if (twice) {
           visits += 1;
           await suite("POST", `api/runner/browser/${module}/visit`, { query: { url } });
-          if (visits === 1) {
-            // The sign-in page, shown and left alone.
-            await page.waitForLoadState("networkidle").catch(() => {});
-            continue;
-          }
+        }
+        await page.goto(url, { waitUntil: "domcontentloaded" }).catch(() => {});
+        if (twice && visits === 1) {
+          // The sign-in page, shown and left alone.
+          await page.waitForLoadState("networkidle").catch(() => {});
+          continue;
         }
         // A test that sends the browser to the end-session endpoint is
         // signing the person out, not in.
