@@ -117,14 +117,19 @@ Open the PNG and check:
 - [ ] Nothing is smaller than the other labels, and the picture is readable at the page's width.
 - [ ] `python3 site/diagrams/render.py --check` passes.
 
-## Replacing a Mermaid diagram
+## Mermaid is gone
 
-1. Read the Mermaid diagram and the text around it: find the one idea it shows. If it shows
-   two, make two diagrams.
+No page of `docs/` has a Mermaid diagram, and the site no longer loads Mermaid: `site/mkdocs.yml`
+has neither its script nor a `mermaid` fence, so a fence marked `mermaid` shows as its source.
+Mermaid must not come back, on a page or in the site's configuration. Every diagram is a D2
+source drawn into a picture, as above.
+
+The repository's root `README.md`, which the site does not publish, still has Mermaid diagrams
+that GitHub draws. To replace one, or a Mermaid diagram brought from elsewhere:
+
+1. Read the diagram and the text around it: find the one idea it shows. If it shows two, make
+   two diagrams.
 2. Choose the kind of diagram above, write `docs/diagrams/<name>.d2`, name it after what it
    shows (`authorization-code-flow`, not `oauth-diagram-1`).
 3. Replace the fenced block with the image and, for steps, the numbered list.
 4. Check the picture as above, then remove nothing else from the page.
-
-When no page has a Mermaid diagram left, remove Mermaid from `site/mkdocs.yml` (the script in
-`extra_javascript` and the custom fence).

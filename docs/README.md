@@ -87,7 +87,7 @@ The user guide explains Hodor to the people who use it, one capability at a time
 
 - Documentation comes first: the code follows these pages. See the [working conventions](development/conventions.md).
 
-- Diagrams are Mermaid, versioned next to the text.
+- Diagrams are drawn with D2 from a source versioned next to the text. See [the documentation site](development/documentation-site.md#diagrams).
 - Requirements, threats and issues have stable identifiers made of whole words (`Requirement-Tenancy-01`, `Threat-OAuth-02`, `Issue-07`), referenced by epics and tests.
 - Words are written in full: no letter codes and no abbreviations. See the [working conventions](development/conventions.md#3-words-not-abbreviations).
 - Every decision that constrains the design becomes a decision record in `docs/decisions/`.

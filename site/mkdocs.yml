@@ -78,10 +78,6 @@ theme:
 extra_css:
   - assets/stylesheets/hodor.css
 
-# Mermaid at one exact version. Without it the theme loads the newest 11.x it finds.
-extra_javascript:
-  - https://unpkg.com/mermaid@11.17.2/dist/mermaid.min.js
-
 plugins:
   - search
   - swagger-ui-tag:
@@ -114,11 +110,7 @@ markdown_extensions:
   - pymdownx.highlight:
       anchor_linenums: true
   - pymdownx.inlinehilite
-  - pymdownx.superfences:
-      custom_fences:
-        - name: mermaid
-          class: mermaid
-          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.superfences
   - pymdownx.tabbed:
       alternate_style: true
 
