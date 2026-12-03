@@ -49,6 +49,7 @@ A client is what talks to Hodor's endpoints. Its identifier is the `client_id` o
 | Request object algorithm | How it signs its [request objects](#request-objects), its `request_object_signing_alg` of OpenID Connect Registration: none chosen unless changed, which accepts `ES256`, `RS256`, `PS256` and unsigned request objects ([Decision 0091](../../decisions/0091-registered-keys-without-a-kid-and-request-object-addresses-with-a-hash.md)); one of the three, which accepts only it; or `none`, which accepts only unsigned request objects |
 | Encrypted ID tokens | The algorithms its [ID tokens](#the-id-token) are encrypted to it with, its `id_token_encrypted_response_alg` and `id_token_encrypted_response_enc` of OpenID Connect Registration: none unless chosen, and its ID tokens are only signed. See [encrypted answers](#encrypted-answers) |
 | Encrypted UserInfo answers | The algorithms its [UserInfo answers](#userinfo) are encrypted to it with, its `userinfo_encrypted_response_alg` and `userinfo_encrypted_response_enc`: none unless chosen. See [encrypted answers](#encrypted-answers) |
+| Encrypted authorization answers | The algorithms the authorization endpoint's [signed answers](#signed-answers) to it are encrypted with, its `authorization_encrypted_response_alg` and `authorization_encrypted_response_enc` of JWT Secured Authorization Response Mode: none unless chosen, and those answers are only signed. See [encrypted answers](#encrypted-answers) |
 | Request object encryption | The algorithms it encrypts its [request objects](#encrypted-request-objects) to the tenant with, its `request_object_encryption_alg` and `request_object_encryption_enc`: none unless chosen, and it may send them encrypted or not. See [encrypted request objects](#encrypted-request-objects) |
 | Request object addresses | Where the client keeps [request objects](#request-objects) that Hodor may fetch, its `request_uris` of OpenID Connect Registration. At most 10. See [request object addresses](#request-object-addresses) |
 | Backchannel token delivery mode | For a client with the backchannel authentication grant: how it gets its tokens, its `backchannel_token_delivery_mode`, `poll`, the only mode built. See [which clients](#which-clients) |
@@ -255,14 +256,14 @@ A client's address and the set fetched from it belong to the client of one tenan
 
 ### Encrypted answers
 
-Issue-152. A client may ask for its ID tokens and its UserInfo answers to be encrypted to a public key of its own, besides being signed ([OpenID Connect Core, section 10.2](https://openid.net/specs/openid-connect-core-1_0.html#Encryption)), so that whatever carries them, a browser or a proxy that ends TLS, cannot read the person's claims. How Hodor encrypts is [JSON Web Encryption](keys.md#json-web-encryption) in the keys context; why it is built so is [Decision 0048](../../decisions/0048-encryption.md) and [Decision 0096](../../decisions/0096-json-web-encryption-as-built.md).
+Issue-152. A client may ask for its ID tokens, its UserInfo answers and the authorization endpoint's [signed answers](#signed-answers) to be encrypted to a public key of its own, besides being signed ([OpenID Connect Core, section 10.2](https://openid.net/specs/openid-connect-core-1_0.html#Encryption), [JARM, section 2.2](https://openid.net/specs/oauth-v2-jarm.html#name-signing-and-encryption)), so that whatever carries them, a browser or a proxy that ends TLS, cannot read the person's claims. How Hodor encrypts is [JSON Web Encryption](keys.md#json-web-encryption) in the keys context; why it is built so is [Decision 0048](../../decisions/0048-encryption.md) and [Decision 0096](../../decisions/0096-json-web-encryption-as-built.md).
 
-**What a client chooses**, through the administration interface, the command-line tool or [the registration endpoint](#the-registration-endpoint), each a pair of OpenID Connect Registration:
+**What a client chooses**, through the administration interface, the command-line tool or [the registration endpoint](#the-registration-endpoint), each a pair of OpenID Connect Registration, or of JWT Secured Authorization Response Mode for the authorization answers:
 
 | Member | Values | Unless given |
 |---|---|---|
-| `id_token_encrypted_response_alg`, `userinfo_encrypted_response_alg` | The key management algorithm: `RSA-OAEP`, `RSA-OAEP-256`, `ECDH-ES`, `ECDH-ES+A128KW` or `ECDH-ES+A256KW` | None: not encrypted |
-| `id_token_encrypted_response_enc`, `userinfo_encrypted_response_enc` | The content encryption: `A128CBC-HS256`, `A256CBC-HS512`, `A128GCM` or `A256GCM` | `A128CBC-HS256` when the algorithm is given, as OpenID Connect Registration says; none otherwise |
+| `id_token_encrypted_response_alg`, `userinfo_encrypted_response_alg`, `authorization_encrypted_response_alg` | The key management algorithm: `RSA-OAEP`, `RSA-OAEP-256`, `ECDH-ES`, `ECDH-ES+A128KW` or `ECDH-ES+A256KW` | None: not encrypted |
+| `id_token_encrypted_response_enc`, `userinfo_encrypted_response_enc`, `authorization_encrypted_response_enc` | The content encryption: `A128CBC-HS256`, `A256CBC-HS512`, `A128GCM` or `A256GCM` | `A128CBC-HS256` when the algorithm is given, as OpenID Connect Registration and JARM say; none otherwise |
 
 Any other name, `RSA1_5` and `dir` among them, is refused with `oauth.client_encryption_invalid`, whose detail names the member, and so is an `_enc` given without its `_alg`.
 
@@ -272,17 +273,18 @@ Any other name, `RSA1_5` and `dir` among them, is refused with `oauth.client_enc
 - has `use` `enc`, or no `use`; a key that says `enc` comes before one that says nothing;
 - has the algorithm chosen as its `alg`, when it has one.
 
-A client whose kept keys hold no such key, and that has no key set address, cannot be saved asking for the algorithm: `oauth.client_encryption_key_required`. When the address answers no such key, the answer is not given: the token endpoint answers `server_error`, the authorization endpoint `server_error` at the client's redirect address, and UserInfo `500`. **An answer the client asked to be encrypted is never given unencrypted.**
+A client whose kept keys hold no such key, and that has no key set address, cannot be saved asking for the algorithm: `oauth.client_encryption_key_required`. When the address answers no such key, the answer is not given: the token endpoint answers `server_error`, the authorization endpoint `server_error` at the client's redirect address for an ID token and its own page for a signed answer, and UserInfo `500`. **An answer the client asked to be encrypted is never given unencrypted.**
 
-**What is encrypted.** The answer is signed first, then encrypted, as OpenID Connect asks: an encrypted ID token holds the signed ID token, and its header says `cty` `JWT`. A UserInfo answer is encrypted whether or not the client chose a [UserInfo algorithm](#signed-userinfo-answers): with one, the encrypted answer holds the signed one and says `cty` `JWT`; without, it holds the claims of the signed answer, `iss` and `aud` among them, as JSON. The header names the client's key by its `kid` when it has one, and is written by [the layer](keys.md#json-web-encryption): `alg`, `enc`, `kid`, `cty`, `epk`.
+**What is encrypted.** The answer is signed first, then encrypted, as OpenID Connect asks: an encrypted ID token holds the signed ID token, and its header says `cty` `JWT`. A UserInfo answer is encrypted whether or not the client chose a [UserInfo algorithm](#signed-userinfo-answers): with one, the encrypted answer holds the signed one and says `cty` `JWT`; without, it holds the claims of the signed answer, `iss` and `aud` among them, as JSON. A signed answer of the authorization endpoint is encrypted as it is, its header saying `cty` `JWT`, as JARM says: signed, then encrypted. The header names the client's key by its `kid` when it has one, and is written by [the layer](keys.md#json-web-encryption): `alg`, `enc`, `kid`, `cty`, `epk`.
 
 | Where | What changes |
 |---|---|
 | The token endpoint | `id_token` is the encrypted ID token, for every grant that answers one |
 | The authorization endpoint | The ID token of `id_token` and `code id_token`, and of the types of [a marked client](#the-mark-for-access-tokens-through-the-browser), is the encrypted ID token; `c_hash`, `at_hash` and `s_hash` are in the signed token inside |
 | UserInfo | The answer is the encrypted one, with `Content-Type: application/jwt` |
+| The authorization endpoint, in a mode of JARM | `response` is the encrypted [signed answer](#signed-answers), an error included; an ID token inside it is encrypted too when the client chose `id_token_encrypted_response_alg` |
 
-A [logout token](#the-logout-token) is never encrypted: OpenID Connect Back-Channel Logout names no member for it. JWT Secured Authorization Response Mode and JWT introspection answers come with Issues 148 and 149, and their encryption after them.
+A [logout token](#the-logout-token) is never encrypted: OpenID Connect Back-Channel Logout names no member for it. JWT introspection answers come with Issue-149, and their encryption after it.
 
 ### Token policy
 
@@ -580,6 +582,7 @@ Every table is a tenant table under row-level security, in the schema `oauth`. R
 | `request_object_signing_alg` | `text` | `ES256`, `RS256`, `PS256` or `none`, by a check constraint, or null when none is chosen, as for every client made before it existed |
 | `id_token_encrypted_response_alg`, `id_token_encrypted_response_enc`, `userinfo_encrypted_response_alg`, `userinfo_encrypted_response_enc` | `text` | The client's [encrypted answers](#encrypted-answers), or null, as for every client made before they existed (migration 0138). Check constraints keep each to its names (`client_encryption_algorithms_known`), each `_enc` to a client whose `_alg` is set (`client_encryption_enc_needs_alg`), and all of them to a confidential client (`client_encryption_confidential`). That a key fits is checked by the domain |
 | `request_object_encryption_alg`, `request_object_encryption_enc` | `text` | How the client [encrypts its request objects](#encrypted-request-objects): `RSA-OAEP-256` or `ECDH-ES`, and one of the four content encryptions, or null (migration 0138), held by the same two constraints |
+| `authorization_encrypted_response_alg`, `authorization_encrypted_response_enc` | `text` | How the authorization endpoint's [signed answers](#signed-answers) are [encrypted](#encrypted-answers) to the client, or null (migration 0138), held by the same three constraints |
 | `require_pushed_authorization_requests` | `boolean` | Whether its requests must be pushed; `false` for a client made before it existed |
 | `backchannel_token_delivery_mode` | `text` | The [backchannel token delivery mode](#which-clients), `poll`, or null (migration 0135). A check constraint (`client_backchannel_delivery_mode_known`) keeps it to `poll`, and another (`client_backchannel_needs_grant`) requires it with the grant `urn:openid:params:grant-type:ciba` and allows it only with it |
 | `backchannel_authentication_request_signing_alg` | `text` | The [backchannel authentication request signing algorithm](#signed-requests), `ES256`, `RS256` or `PS256`, or null (migration 0135), by a check constraint (`client_backchannel_signing_alg_known`); allowed only with the grant (`client_backchannel_signing_alg_needs_grant`) |
@@ -1027,7 +1030,8 @@ Issue-148. In the four modes of [JWT Secured Authorization Response Mode for OAu
 - **An error is signed as an answer is**, in the mode the answer would have had ([response modes](#response-modes)): a client never has to read an unsigned error in a mode of JARM.
 - **The token is the only parameter**, `response`: in the query of the redirect address, after its own; in its fragment; or as the one hidden field of [the page of `form_post`](#the-page-of-form_post), with the same policy and headers.
 - **Never unsigned in place of signed.** When the answer cannot be signed, because the tenant has no key of the algorithm and none can be made, the client is gone, or the client's [security profile](#security-profiles) does not accept its algorithm, nothing is sent to the client: Hodor answers with its own page, `oauth.authorization_response_unsigned`, and its logs name the reason.
-- **Not encrypted yet.** `authorization_encrypted_response_alg` and `authorization_encrypted_response_enc` come with encryption, Issue-152 ([Decision 0048](../../decisions/0048-encryption.md)); until then `query.jwt` is refused for a type that returns a token, and a registration that names either member is refused.
+- **Encrypted for a client that asks for it.** A client that chose `authorization_encrypted_response_alg`, and `authorization_encrypted_response_enc` or `A128CBC-HS256`, gets the signed token nested in a JSON Web Encryption to a key of its own, `cty` `JWT`, as JARM, section 2.2, says: signed first, then encrypted, and still the one parameter `response` ([encrypted answers](#encrypted-answers), Issue-152). When it cannot be encrypted, because no key of the client fits, nothing is sent to the client either: Hodor's own page, `oauth.authorization_response_unsigned`, its logs naming the reason. Never signed alone in place of encrypted.
+- **`query.jwt` is refused for a type that returns a token, encrypted or not.** JARM allows it when the answer is encrypted; Hodor does not, so that no token ever sits in an address, which a browser keeps in its history and sends on in `Referer` ([Decision 0096](../../decisions/0096-json-web-encryption-as-built.md)).
 
 ### The ID token through the browser
 
@@ -1931,6 +1935,7 @@ It names only what is built:
 | `introspection_signing_alg_values_supported` | `ES256`, `RS256`, `PS256`, `EdDSA`: the algorithms of [signed introspection answers](#signed-introspection-answers) (RFC 9701, section 7). `none` is not named, and neither are the members of encryption, which RFC 9701 asks only of a server that encrypts |
 | `id_token_encryption_alg_values_supported`, `userinfo_encryption_alg_values_supported` | `RSA-OAEP`, `RSA-OAEP-256`, `ECDH-ES`, `ECDH-ES+A128KW`, `ECDH-ES+A256KW`: the algorithms of [encrypted answers](#encrypted-answers) |
 | `id_token_encryption_enc_values_supported`, `userinfo_encryption_enc_values_supported`, `request_object_encryption_enc_values_supported` | `A128CBC-HS256`, `A256CBC-HS512`, `A128GCM`, `A256GCM` |
+| `authorization_encryption_alg_values_supported`, `authorization_encryption_enc_values_supported` | As for ID tokens: the algorithms of [encrypted](#encrypted-answers) [signed answers](#signed-answers) (JARM, section 3) |
 | `request_object_encryption_alg_values_supported` | `RSA-OAEP-256`, `ECDH-ES`: the algorithms of the tenant's [encryption keys](keys.md#encryption-keys), which [encrypted request objects](#encrypted-request-objects) are decrypted with |
 | `subject_types_supported` | `public`, `pairwise` |
 | `scopes_supported` | `openid`, `profile`, `email`, `address`, `phone`, `groups`. A tenant's own scopes belong to its resource servers and are not listed |
@@ -2934,7 +2939,7 @@ Every member Hodor supports becomes a setting of the client, checked by the rule
 | `sector_identifier_uri` | Its [sector identifier address](#the-sector-identifier-address), checked and fetched through the guarded outbound client; its document must list every redirect address | None |
 | `request_uris` | Its [request object addresses](#request-object-addresses), each kept without its fragment, which a request names again and Hodor does not read ([Decision 0091](../../decisions/0091-registered-keys-without-a-kid-and-request-object-addresses-with-a-hash.md)); each checked by the guarded outbound client's destination check | None |
 | `require_pushed_authorization_requests` | Whether every request of it must be [pushed](#pushed-authorization-requests) first (RFC 9126, section 6) | `false` |
-| `id_token_encrypted_response_alg`, `id_token_encrypted_response_enc`, `userinfo_encrypted_response_alg`, `userinfo_encrypted_response_enc` | Its [encrypted answers](#encrypted-answers), by their rules: a key to encrypt to among its `jwks`, or a `jwks_uri` | None, and `A128CBC-HS256` for an `_enc` whose `_alg` is given |
+| `id_token_encrypted_response_alg`, `id_token_encrypted_response_enc`, `userinfo_encrypted_response_alg`, `userinfo_encrypted_response_enc`, `authorization_encrypted_response_alg`, `authorization_encrypted_response_enc` | Its [encrypted answers](#encrypted-answers), by their rules: a key to encrypt to among its `jwks`, or a `jwks_uri` | None, and `A128CBC-HS256` for an `_enc` whose `_alg` is given |
 | `request_object_encryption_alg`, `request_object_encryption_enc` | How it [encrypts its request objects](#encrypted-request-objects): `RSA-OAEP-256` or `ECDH-ES`, and one of the four content encryptions | None, and `A128CBC-HS256` for `_enc` when `_alg` is given |
 | `id_token_signed_response_alg` | Its ID token algorithm | `RS256`, the default of OpenID Connect Registration, where an administrator's client gets `ES256` |
 | `userinfo_signed_response_alg` | Its UserInfo algorithm | None: UserInfo answers in JSON |
@@ -2959,7 +2964,7 @@ A member of the wrong kind, such as a text where a list of texts is expected, is
 
 | Member | Until |
 |---|---|
-| `authorization_encrypted_response_alg`, `authorization_encrypted_response_enc` | JWT Secured Authorization Response Mode and its encryption, Issues 148 and 152 ([Decision 0096](../../decisions/0096-json-web-encryption-as-built.md#what-is-left-for-later)) |
+| `introspection_encrypted_response_alg`, `introspection_encrypted_response_enc` | JWT introspection answers and their encryption, Issues 149 and 152 ([Decision 0096](../../decisions/0096-json-web-encryption-as-built.md#what-is-left-for-later)) |
 
 **Ignored**, and left out of the answer, so that the client sees they were not kept: `contacts`, `software_id`, `software_version`, every member written with a language tag such as `client_name#ja`, and every member Hodor does not know.
 
@@ -3433,7 +3438,7 @@ Indexes: the hash, unique in the tenant; the pending requests of a person, for t
 | Calling the token endpoint from a browser on another origin: clients have no registered origins yet, so no cross-origin headers are sent | With origins in the client settings |
 | Client assertions, request objects and JWT-SVIDs signed with `ES384` or `EdDSA`, which client keys on P-384 and Ed25519 would need. The kernel's signature checking covers `EdDSA` since Issue-130, for the tenant's own signatures; no header of another's is read as `EdDSA` yet | When a client needs it; `ES384` when the kernel's signature checking covers it |
 | Choosing a client's ID token and UserInfo algorithms from the console | With the console pages of clients |
-| Encrypted JARM answers and introspection answers, `authorization_encrypted_response_alg` and `_enc`, `introspection_encrypted_response_alg` and `_enc` | When Issues 148 and 149 are merged ([Decision 0096](../../decisions/0096-json-web-encryption-as-built.md#what-is-left-for-later)) |
+| Encrypted introspection answers, `introspection_encrypted_response_alg` and `_enc` | When Issue-149 is merged ([Decision 0096](../../decisions/0096-json-web-encryption-as-built.md#what-is-left-for-later)) |
 | An `id_token_hint` encrypted to the tenant, which OpenID Connect RP-Initiated Logout lets a client send: it is refused as a hint that does not read | When a client needs it |
 | Choosing a client's encryption from the console | With the console pages of clients |
 | A claim in more than one language, asked with a language tag such as `name#fr` or chosen by `claims_locales`: a person's claims have one language each | When a tenant needs claims in several languages |

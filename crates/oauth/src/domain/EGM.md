@@ -677,7 +677,7 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `client_secret_basic`, `authorization_code`, `code`, `web`; the policy's
   scopes; `DEFAULT_REGISTERED_CLIENT_NAME`), `null` as left out; refuses a
   member of the wrong kind (`oauth.client_metadata_invalid`), `jwks` with
-  `jwks_uri`, `authorization_encrypted_response_alg` and `_enc`
+  `jwks_uri`, `introspection_encrypted_response_alg` and `_enc`
   (`oauth.registration_member_not_supported`),
   `response_types` Hodor does not offer (`oauth.client_response_types_invalid`), a
   `token_endpoint_auth_signing_alg` other than `ES256`, `RS256` and `PS256`

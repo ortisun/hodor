@@ -13,7 +13,7 @@ Status: Proposed (requested by the project owner, who asked for every OpenID cer
 - **What the layer reads.** RFC 7516 has a compact and a JSON serialization, several recipients, unprotected headers, compression, and headers that name keys by address or carry them.
 - **Which library checks the layer.** Decision 0048 asks for a library of another language; the tests of the workspace are Rust.
 - **Which keys of a client receive.** A client's keys are kept today for signatures alone, and only for a client using `private_key_jwt`. A client that proves who it is with a secret may want its ID tokens encrypted.
-- **JWT Secured Authorization Response Mode and JWT introspection answers.** Their encryption depends on Issues 148 and 149, built on branches of their own.
+- **JWT Secured Authorization Response Mode and JWT introspection answers.** Their encryption depends on Issues 148 and 149, built on branches of their own. JARM, merged first, lets an encrypted answer travel in `query.jwt` even for a type that returns a token.
 
 ## Decision
 
@@ -51,11 +51,12 @@ Status: Proposed (requested by the project owner, who asked for every OpenID cer
 - **A confidential client of any method may have keys, or a key set address, for encryption.** A client using `private_key_jwt` or `self_signed_tls_client_auth` may have keys of either use or none; a client of another method may have only keys of `use` `enc`, and only those are read at its address. A public client has no keys, and so no encrypted answers.
 - **The key an answer is encrypted to** is the client's first key, in the order kept or published, that is RSA of at least 2048 bits for `RSA-OAEP` and `RSA-OAEP-256`, or `EC` on `P-256` for the elliptic curve algorithms, whose `use` is `enc` or absent, and whose `alg`, when it has one, is the algorithm chosen; a key that says `use` `enc` comes before one without `use`. A client with no such key among its kept keys, and no key set address, cannot be saved asking for encryption. When its address answers no such key, the answer is not given, never given unencrypted instead.
 - **`_enc` without `_alg` is refused, and `_alg` without `_enc` takes `A128CBC-HS256`**, as OpenID Connect Registration says.
+- **The authorization endpoint's signed answers are encrypted as JARM says**, for a client that names `authorization_encrypted_response_alg`: the signed token nested in a JSON Web Encryption, `cty` `JWT`, still the one parameter `response`, an error included. One that cannot be encrypted is not sent, as one that cannot be signed is not. `query.jwt` stays refused for a type that returns a token even when the answer is encrypted: encryption keeps the token from being read, not from being kept in the browser's history or sent on in `Referer`, and `fragment.jwt` and `form_post.jwt` carry the same answer without that.
 - **A client that names `request_object_encryption_alg` has its request objects refused unless they are encrypted with it**, and with its `request_object_encryption_enc`, as a client that names a signing algorithm has objects of any other refused. A client that names none may send its objects encrypted or not.
 
 ### What is left for later
 
-- **The encryption of JARM answers and of introspection answers** (`authorization_encrypted_response_alg` and `_enc`, `introspection_encrypted_response_alg` and `_enc`) waits for Issues 148 and 149 to be merged; the registration endpoint goes on refusing their members until then.
+- **The encryption of introspection answers** (`introspection_encrypted_response_alg` and `_enc`) waits for Issue-149 to be merged; the registration endpoint goes on refusing its members until then.
 - **An `id_token_hint` encrypted to the tenant**, which OpenID Connect RP-Initiated Logout lets a client send, is refused as a hint that does not read.
 
 ## Consequences
