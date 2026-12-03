@@ -62,6 +62,7 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 ### Fixed
 
+- A pushed request's reference used a second time is refused with `invalid_request_uri` at the pushed request's redirect address, with its `state`, in its response mode, JARM included, where it was answered from the parameters outside, in plain `query` for a client that names only `client_id` and `request_uri`. The pushed request is kept, taken, until its life ends (`oauth.authorization_request.taken_at`, migration 0146; Decision 0103).
 - A backchannel authentication request the person has answered is answered at once, never `slow_down`, so that a ping client gets its tokens as soon as it is told (Decision 0103).
 - A DPoP proof's `htu` is compared as RFC 3986 normalizes an address, so that a scheme or a host written in capitals, or a default port, is the same address (Decision 0103).
 
