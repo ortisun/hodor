@@ -375,6 +375,17 @@ fn world() -> World {
             Arc::new(SequentialRandom::default()),
             clock.clone(),
         ),
+        backchannel_answers: {
+            let stores = hodor_oauth::testing::InMemoryStores::default();
+            hodor_oauth::api::BackchannelAnswers::new(hodor_oauth::api::BackchannelAnswerPorts {
+                units_of_work: units(),
+                requests: Arc::new(hodor_oauth::testing::InMemoryBackchannelRequests::default()),
+                clients: Arc::new(stores.clients),
+                applications: Arc::new(stores.applications),
+                resource_servers: Arc::new(stores.resource_servers),
+                clock: clock.clone(),
+            })
+        },
     };
     let router = public_router(
         Arc::new(Tenants {

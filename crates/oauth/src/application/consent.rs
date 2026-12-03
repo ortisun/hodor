@@ -19,7 +19,7 @@ use crate::domain::consent::{
 };
 use crate::domain::event::OauthEvent;
 use crate::domain::refresh::OFFLINE_ACCESS;
-use crate::domain::resource_server::OPENID_SCOPES;
+use crate::domain::resource_server::{OPENID_SCOPES, ResourceServer};
 use hodor_kernel::{
     Caller, Clock, Digest, DomainError, EventEnvelope, EventMetadata, RandomSource, TenantContext,
     Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
@@ -121,12 +121,60 @@ pub struct ListedConsent {
 /// The name a person knows a client by: its application's, or, for a
 /// client that registered itself, its own, since every registered client
 /// of a tenant shares one application.
-fn shown_name(client: &Client, application: &str) -> String {
+pub(crate) fn shown_name(client: &Client, application: &str) -> String {
     if client.is_registered() {
         client.snapshot().settings.name.clone()
     } else {
         application.to_owned()
     }
+}
+
+/// The scopes of a request as a person is shown them, without
+/// `offline_access`: those of OpenID Connect by their names, the others
+/// with what the resource server of one of the request's `audiences` says
+/// of them.
+pub(crate) fn asked_scopes(
+    requested: &[String],
+    audiences: &[String],
+    servers: &[ResourceServer],
+) -> Vec<AskedScope> {
+    let mut scopes = Vec::new();
+    for scope in requested {
+        if scope == OFFLINE_ACCESS {
+            continue;
+        }
+        if OPENID_SCOPES.contains(&scope.as_str()) {
+            scopes.push(AskedScope::OpenId {
+                scope: scope.clone(),
+            });
+            continue;
+        }
+        let defined = servers
+            .iter()
+            .filter(|server| {
+                audiences
+                    .iter()
+                    .any(|audience| audience == server.audience().as_str())
+            })
+            .find_map(|server| {
+                let settings = &server.snapshot().settings;
+                settings
+                    .scopes
+                    .iter()
+                    .find(|definition| &definition.name == scope)
+                    .map(|definition| (definition.description.clone(), settings.name.clone()))
+            });
+        // A scope is checked against these resource servers when the
+        // request arrives; one removed since is shown by its name.
+        let (description, resource_server) =
+            defined.unwrap_or_else(|| (scope.clone(), String::new()));
+        scopes.push(AskedScope::Resource {
+            scope: scope.clone(),
+            description,
+            resource_server,
+        });
+    }
+    scopes
 }
 
 fn consent_not_found() -> DomainError {
@@ -315,43 +363,7 @@ impl ConsentService {
             return Ok(None);
         };
         let servers = self.ports.resource_servers.list(uow.as_mut()).await?;
-        let mut scopes = Vec::new();
-        for scope in &request.scopes {
-            if scope == OFFLINE_ACCESS {
-                continue;
-            }
-            if OPENID_SCOPES.contains(&scope.as_str()) {
-                scopes.push(AskedScope::OpenId {
-                    scope: scope.clone(),
-                });
-                continue;
-            }
-            let defined = servers
-                .iter()
-                .filter(|server| {
-                    request
-                        .audiences
-                        .iter()
-                        .any(|audience| audience == server.audience().as_str())
-                })
-                .find_map(|server| {
-                    let settings = &server.snapshot().settings;
-                    settings
-                        .scopes
-                        .iter()
-                        .find(|definition| &definition.name == scope)
-                        .map(|definition| (definition.description.clone(), settings.name.clone()))
-                });
-            // A scope is checked against these resource servers when the
-            // request arrives; one removed since is shown by its name.
-            let (description, resource_server) =
-                defined.unwrap_or_else(|| (scope.clone(), String::new()));
-            scopes.push(AskedScope::Resource {
-                scope: scope.clone(),
-                description,
-                resource_server,
-            });
-        }
+        let scopes = asked_scopes(&request.scopes, &request.audiences, &servers);
         let registered = client.is_registered().then(|| {
             let settings = &client.snapshot().settings;
             SelfDescription {

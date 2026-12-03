@@ -6,16 +6,20 @@ use hodor_kernel::clock::testing::FixedClock;
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::sealing::testing::FakeSecretBox;
 use hodor_kernel::uow::testing::InMemoryUnitOfWorkFactory;
-use hodor_kernel::{Caller, Clock as _, CorrelationId, TenantContext, TenantId, Timestamp, UserId};
+use hodor_kernel::{
+    Caller, Clock as _, CorrelationId, DomainError, TenantContext, TenantId, Timestamp, UnitOfWork,
+    UserId,
+};
 use hodor_keys::api::KeyService;
 use hodor_keys::testing::{FakeKeyProvider, InMemoryKeys};
 use hodor_oauth::api::{
-    ApplicationPorts, ApplicationService, ApplicationSettings, AuthenticationMethod,
-    AuthorizationCodePorts, AuthorizationCodeService, BackchannelAnswer, BackchannelAnswerPorts,
-    BackchannelAnswers, BackchannelBounds, BackchannelDeliveryMode, BackchannelForm,
-    BackchannelPorts, BackchannelRequestId, BackchannelSigningAlgorithm, BasicCredentials,
-    ClientId, ClientSecretValue, ClientSettings, ClientType, CreateClient, GrantType, IssuedTokens,
-    Issuer, SignedInPerson, TokenError, TokenPorts, TokenRequest, TokenService,
+    AnswerChannel, ApplicationPorts, ApplicationService, ApplicationSettings, Approver, AskedScope,
+    AuthenticationMethod, AuthorizationCodePorts, AuthorizationCodeService, BackchannelAnswer,
+    BackchannelAnswerPorts, BackchannelAnswers, BackchannelBounds, BackchannelDeliveryMode,
+    BackchannelForm, BackchannelNotice, BackchannelNotices, BackchannelPorts, BackchannelRequestId,
+    BackchannelSigningAlgorithm, BasicCredentials, ClientId, ClientSecretValue, ClientSettings,
+    ClientType, CreateClient, GrantType, IssuedTokens, Issuer, SignedInPerson, TokenError,
+    TokenPorts, TokenRequest, TokenService,
 };
 use hodor_oauth::testing::{
     BackchannelRequestStorePorts, DistinctRandom, FakeVerifier, HintedPersonsOf,
@@ -23,8 +27,8 @@ use hodor_oauth::testing::{
     InMemoryBackchannelRequests, InMemoryClientAssertions, InMemoryGrants, InMemoryRefreshTokens,
     InMemoryStores, MembershipsOf, StandingOf, run_backchannel_request_contract,
 };
-use hodor_session::api::SessionId;
-use std::sync::Arc;
+use hodor_session::api::{Assurance, SessionId};
+use std::sync::{Arc, Mutex};
 use time::Duration;
 
 const ISSUER: &str = "https://hodor.example.com/t/acme";
@@ -45,6 +49,29 @@ struct World {
     persons: HintedPersonsOf,
     standing: StandingOf,
     requests: InMemoryBackchannelRequests,
+    notices: NoticesSent,
+}
+
+/// The messages the endpoint asked to send, kept in memory.
+#[derive(Debug, Clone, Default)]
+struct NoticesSent(Arc<Mutex<Vec<BackchannelNotice>>>);
+
+impl NoticesSent {
+    fn all(&self) -> Vec<BackchannelNotice> {
+        self.0.lock().expect("notices").clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl BackchannelNotices for NoticesSent {
+    async fn request_arrived(
+        &self,
+        _uow: &mut dyn UnitOfWork,
+        notice: &BackchannelNotice,
+    ) -> Result<(), DomainError> {
+        self.0.lock().expect("notices").push(notice.clone());
+        Ok(())
+    }
 }
 
 fn world() -> World {
@@ -71,6 +98,7 @@ fn world() -> World {
     });
     let requests = InMemoryBackchannelRequests::default();
     let persons = HintedPersonsOf::default();
+    let notices = NoticesSent::default();
     let tokens = TokenService::new(TokenPorts {
         units_of_work: Arc::new(units.clone()),
         applications: Arc::new(stores.applications.clone()),
@@ -107,10 +135,14 @@ fn world() -> World {
         requests: Arc::new(requests.clone()),
         persons: Arc::new(persons.clone()),
         issuers: None,
+        notices: Some(Arc::new(notices.clone())),
     });
     let answers = BackchannelAnswers::new(BackchannelAnswerPorts {
         units_of_work: Arc::new(units.clone()),
         requests: Arc::new(requests.clone()),
+        clients: Arc::new(stores.clients.clone()),
+        applications: Arc::new(stores.applications.clone()),
+        resource_servers: Arc::new(stores.resource_servers.clone()),
         clock: clock.clone(),
     });
     let applications = ApplicationService::new(ApplicationPorts {
@@ -130,12 +162,14 @@ fn world() -> World {
         persons,
         standing,
         requests,
+        notices,
     }
 }
 
 const BOUNDS: BackchannelBounds = BackchannelBounds {
     lifetime: Duration::seconds(120),
     interval: Duration::seconds(5),
+    email: false,
 };
 
 struct CallCentre {
@@ -250,9 +284,39 @@ fn approving(user: UserId, world: &World) -> SignedInPerson {
         user_id: user,
         session_id: SessionId::generate(),
         signed_in_at: world.clock.now(),
-        methods: vec!["pwd".to_owned()],
+        methods: vec!["pwd".to_owned(), "otp".to_owned()],
         acr: None,
     }
+}
+
+/// What a tenant demands that asks for multi-factor whatever the request
+/// says.
+fn multi_factor(_acr_values: Option<&str>) -> Assurance {
+    Assurance::MultiFactor
+}
+
+/// `user` approves the request on the account page, with a session that
+/// reached multi-factor.
+async fn approve(
+    world: &World,
+    tenant: &TenantContext,
+    user: UserId,
+) -> Result<hodor_oauth::api::BackchannelRequest, DomainError> {
+    let person = approving(user, world);
+    world
+        .answers
+        .approve(
+            tenant,
+            the_request(world),
+            Approver {
+                person: &person,
+                reached: Some(Assurance::MultiFactor),
+                through: AnswerChannel::AccountPage,
+            },
+            &multi_factor,
+            Caller::system(),
+        )
+        .await
 }
 
 fn error_of<T: std::fmt::Debug>(answer: Result<T, TokenError>) -> &'static str {
@@ -312,26 +376,30 @@ async fn a_client_gets_the_tokens_once_the_person_approved_and_only_once() {
         "slow_down"
     );
 
-    let waiting = world
-        .answers
-        .waiting_for(&tenant, ana)
-        .await
-        .expect("waiting");
+    let waiting = world.answers.listed(&tenant, ana).await.expect("waiting");
     assert_eq!(waiting.len(), 1);
     assert_eq!(
-        waiting[0].snapshot().binding_message.as_deref(),
+        waiting[0].request.snapshot().binding_message.as_deref(),
         Some("Order 4711")
     );
-    world
-        .answers
-        .approve(
-            &tenant,
-            the_request(&world),
-            &approving(ana, &world),
-            Caller::system(),
-        )
-        .await
-        .expect("approved");
+    assert_eq!(waiting[0].application, "Call centre");
+    assert_eq!(
+        waiting[0].scopes,
+        vec![
+            AskedScope::OpenId {
+                scope: "openid".to_owned()
+            },
+            AskedScope::OpenId {
+                scope: "email".to_owned()
+            }
+        ]
+    );
+    assert!(!waiting[0].offline_access);
+    assert!(
+        world.notices.all().is_empty(),
+        "no message unless the tenant sends one"
+    );
+    approve(&world, &tenant, ana).await.expect("approved");
 
     world.clock.advance(Duration::seconds(10));
     let tokens = poll(&world, &tenant, &client, &id).await.expect("tokens");
@@ -434,16 +502,7 @@ async fn an_auth_req_id_of_another_client_or_tenant_is_refused() {
     .auth_req_id
     .expose()
     .to_owned();
-    world
-        .answers
-        .approve(
-            &tenant,
-            the_request(&world),
-            &approving(ana, &world),
-            Caller::system(),
-        )
-        .await
-        .expect("approved");
+    approve(&world, &tenant, ana).await.expect("approved");
     assert_eq!(
         error_of(poll(&world, &tenant, &other, &id).await),
         "invalid_grant"
@@ -482,7 +541,13 @@ async fn a_denied_request_is_access_denied_and_an_old_one_expired() {
     .to_owned();
     world
         .answers
-        .deny(&tenant, the_request(&world), ana, Caller::system())
+        .deny(
+            &tenant,
+            the_request(&world),
+            ana,
+            AnswerChannel::AccountPage,
+            Caller::system(),
+        )
         .await
         .expect("denied");
     assert_eq!(
@@ -496,14 +561,7 @@ async fn a_denied_request_is_access_denied_and_an_old_one_expired() {
     );
     // Nobody answers it any more.
     assert_eq!(
-        world
-            .answers
-            .approve(
-                &tenant,
-                the_request(&world),
-                &approving(ana, &world),
-                Caller::system()
-            )
+        approve(&world, &tenant, ana)
             .await
             .expect_err("late")
             .code(),
@@ -599,4 +657,175 @@ async fn a_client_that_signs_its_requests_must_sign_every_one() {
         error_of(ask(&world, &tenant, &client, &[("request", "a.b.c")]).await),
         "invalid_request"
     );
+}
+
+#[tokio::test]
+async fn an_approval_must_reach_what_the_request_and_the_tenant_demand() {
+    let world = world();
+    let tenant = TenantContext::assume(TenantId::generate());
+    let ana = UserId::generate();
+    world.persons.add(tenant.tenant_id(), ANA, ana);
+    let client = call_centre(&world, &tenant, vec![GrantType::Ciba]).await;
+    ask(
+        &world,
+        &tenant,
+        &client,
+        &[
+            ("scope", "openid"),
+            ("login_hint", ANA),
+            ("acr_values", "urn:acme:phishing-resistant"),
+        ],
+    )
+    .await
+    .expect("accepted");
+    let person = approving(ana, &world);
+    let asked = std::sync::Mutex::new(None);
+    let demand = |acr_values: Option<&str>| {
+        *asked.lock().expect("asked") = acr_values.map(str::to_owned);
+        Assurance::PhishingResistant
+    };
+    let refused = world
+        .answers
+        .approve(
+            &tenant,
+            the_request(&world),
+            Approver {
+                person: &person,
+                reached: Some(Assurance::MultiFactor),
+                through: AnswerChannel::AccountPage,
+            },
+            &demand,
+            Caller::system(),
+        )
+        .await
+        .expect_err("below");
+    assert_eq!(refused.code(), "oauth.backchannel_assurance_unmet");
+    assert_eq!(
+        asked.lock().expect("asked").as_deref(),
+        Some("urn:acme:phishing-resistant"),
+        "the demand is read from the request's own acr_values"
+    );
+    assert_eq!(
+        world
+            .answers
+            .listed(&tenant, ana)
+            .await
+            .expect("listed")
+            .len(),
+        1,
+        "it still waits"
+    );
+    let approved = world
+        .answers
+        .approve(
+            &tenant,
+            the_request(&world),
+            Approver {
+                person: &person,
+                reached: Some(Assurance::PhishingResistant),
+                through: AnswerChannel::AccountPage,
+            },
+            &demand,
+            Caller::system(),
+        )
+        .await
+        .expect("approved");
+    assert_eq!(
+        approved.snapshot().answered_through,
+        Some(AnswerChannel::AccountPage)
+    );
+}
+
+#[tokio::test]
+async fn the_person_is_sent_a_message_without_the_hint_when_the_tenant_asks() {
+    let world = world();
+    let tenant = TenantContext::assume(TenantId::generate());
+    let ana = UserId::generate();
+    world.persons.add(tenant.tenant_id(), ANA, ana);
+    let client = call_centre(&world, &tenant, vec![GrantType::Ciba]).await;
+    let request = BackchannelForm::parse(
+        basic(&client),
+        form(&[
+            ("scope", "openid"),
+            ("login_hint", ANA),
+            ("binding_message", "Order 4711"),
+        ]),
+    )
+    .expect("read");
+    world
+        .tokens
+        .backchannel_authenticate(
+            &tenant,
+            ISSUER_OF,
+            ENDPOINT,
+            request,
+            BackchannelBounds {
+                email: true,
+                ..BOUNDS
+            },
+            CorrelationId::generate(),
+        )
+        .await
+        .expect("storage")
+        .expect("accepted");
+    let sent = world.notices.all();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].user_id, ana);
+    assert_eq!(sent[0].request_id, the_request(&world));
+    assert_eq!(sent[0].application, "Call centre");
+    let written = format!("{:?}", sent[0]);
+    assert!(!written.contains(ANA), "never the hint");
+    assert!(!written.contains("Order 4711"), "never the binding message");
+}
+
+#[tokio::test]
+async fn at_most_five_requests_of_a_client_and_twenty_in_all_wait_for_a_person() {
+    let world = world();
+    let tenant = TenantContext::assume(TenantId::generate());
+    let ana = UserId::generate();
+    world.persons.add(tenant.tenant_id(), ANA, ana);
+    let asking = [("scope", "openid"), ("login_hint", ANA)];
+    let first = call_centre(&world, &tenant, vec![GrantType::Ciba]).await;
+    for _ in 0..5 {
+        ask(&world, &tenant, &first, &asking)
+            .await
+            .expect("accepted");
+    }
+    assert_eq!(
+        error_of(ask(&world, &tenant, &first, &asking).await),
+        "access_denied",
+        "a sixth of one client"
+    );
+    assert_eq!(world.requests.len(), 5, "the refused one is not stored");
+    for _ in 0..3 {
+        let other = call_centre(&world, &tenant, vec![GrantType::Ciba]).await;
+        for _ in 0..5 {
+            ask(&world, &tenant, &other, &asking)
+                .await
+                .expect("accepted");
+        }
+    }
+    let last = call_centre(&world, &tenant, vec![GrantType::Ciba]).await;
+    assert_eq!(
+        error_of(ask(&world, &tenant, &last, &asking).await),
+        "access_denied",
+        "a twenty-first in all"
+    );
+    // Another person is not held back by Ana's requests.
+    world
+        .persons
+        .add(tenant.tenant_id(), "bea@example.com", UserId::generate());
+    ask(
+        &world,
+        &tenant,
+        &first,
+        &[("scope", "openid"), ("login_hint", "bea@example.com")],
+    )
+    .await
+    .expect("another person");
+    // Once they expire, Ana can be asked again.
+    world.clock.advance(Duration::seconds(120));
+    ask(&world, &tenant, &first, &asking)
+        .await
+        .expect("asked again");
 }

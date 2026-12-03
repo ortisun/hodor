@@ -478,6 +478,8 @@ pub enum OauthEvent {
         client_id: ClientId,
         /// The person.
         user_id: UserId,
+        /// Where the answer came from: `account_page` or `device_service`.
+        through: &'static str,
     },
     /// The person denied a backchannel authentication request.
     BackchannelAuthenticationDenied {
@@ -487,6 +489,8 @@ pub enum OauthEvent {
         client_id: ClientId,
         /// The person.
         user_id: UserId,
+        /// Where the answer came from: `account_page` or `device_service`.
+        through: &'static str,
     },
 }
 

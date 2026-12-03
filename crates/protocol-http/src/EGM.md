@@ -338,8 +338,36 @@ as `{ "enabled" }`, required and nothing else (`422`
 (`read_backchannel_authentication`, `set_backchannel_authentication` in
 `admin.rs`, `applications:read` and `applications:write`) read and replace
 the tenant's `backchannel_authentication` as `{ "enabled",
-"lifetime_seconds", "interval_seconds" }`, all required and nothing else
-(`422` `request.body_invalid`, or `tenant.settings_invalid` out of bounds).
+"lifetime_seconds", "interval_seconds", "approval_assurance", "email",
+"device_service_assurance" }`, the first three required, the others
+`multi_factor`, `false` and `null` unless given, nothing else (`422`
+`request.body_invalid`, or `tenant.settings_invalid` out of bounds).
+
+`GET /users/{user_id}/backchannel-authentication-requests`
+(`list_backchannel_requests`) and `POST
+/backchannel-authentication-requests/{request_id}:approve` and `:deny`
+(`answer_backchannel_request`, the action read from the last segment), each
+`backchannel-authentication:answer`, are the operations of an
+authentication device service (Issue-155, Decision 0100): the list answers
+`{ items }` of `BackchannelRequestBody`; an approval takes `{ user_id,
+assurance }` and calls `BackchannelAnswers::approve_vouched` with the
+tenant's `device_service_assurance` as the bound and `approval_demand`; a
+denial takes `{ user_id }`. A request that does not wait for that person in
+this tenant is `409` `oauth.backchannel_request_not_waiting`.
+
+`backchannel_requests.rs`: `backchannel_request_routes(BackchannelRequestsState
+{ answers, sessions, authentication, tenants, digest })`, merged under
+`/interaction`, the account page's: `GET /backchannel-requests` answers `{
+requests: [{ id, application, scopes, offline_access, binding_message?,
+expires_at }] }` for the session's person; `POST
+/backchannel-requests/{request_id}` with the CSRF token and `{ decision:
+"allow" | "deny" }` denies, or approves when the session's methods reach the
+requirement (`approval_demand`: the request's `acr_values` read as the
+authorization endpoint reads them, and the tenant's `approval_assurance`),
+answering `{ status: "approved" | "denied" }`; otherwise it starts a step-up
+with `AuthenticationService::start_step_up` and answers `{ status:
+"step_up", continue: "/t/{slug}/account/sign-in?continue=account" }` with
+the sign-in cookie, or `403` `oauth.backchannel_assurance_unreachable`.
 A client's JSON carries `backchannel_token_delivery_mode` and
 `backchannel_authentication_request_signing_alg`; a change that takes the
 grant away drops both unless it names them.
@@ -349,7 +377,7 @@ answers `404 route.not_found` while the tenant's policy is off, then reads
 the form and `Basic` credentials as `/par` does and answers
 `TokenService::backchannel_authenticate`: `{ auth_req_id, expires_in,
 interval }` with `no-store`, or the refusal as the token endpoint writes
-it. `/oauth2/token` answers the grant `urn:openid:params:grant-type:ciba`
+it (`access_denied` with `403`, as section 13 of the specification says). `/oauth2/token` answers the grant `urn:openid:params:grant-type:ciba`
 with `unsupported_grant_type` while the policy is off, before the client
 is authenticated. Discovery adds the endpoint, the grant and their members
 with `with_backchannel_authentication` while it is on.

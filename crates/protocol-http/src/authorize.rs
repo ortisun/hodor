@@ -381,7 +381,7 @@ async fn signed_in(
 }
 
 /// The requirement of a tenant's level, as the session context names it.
-const fn assurance_for(requirement: AssuranceRequirement) -> Assurance {
+pub(crate) const fn assurance_for(requirement: AssuranceRequirement) -> Assurance {
     match requirement {
         AssuranceRequirement::SingleFactor => Assurance::SingleFactor,
         AssuranceRequirement::MultiFactor => Assurance::MultiFactor,
@@ -390,7 +390,7 @@ const fn assurance_for(requirement: AssuranceRequirement) -> Assurance {
 }
 
 /// An assurance, as a tenant's levels name it.
-const fn requirement_for(assurance: Assurance) -> AssuranceRequirement {
+pub(crate) const fn requirement_for(assurance: Assurance) -> AssuranceRequirement {
     match assurance {
         Assurance::SingleFactor => AssuranceRequirement::SingleFactor,
         Assurance::MultiFactor => AssuranceRequirement::MultiFactor,

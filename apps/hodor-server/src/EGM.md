@@ -95,7 +95,15 @@ Routers, as assembled in `run`:
   `ServerStanding` as `HintedPersons` (`standing.rs`: the person a login
   identifier names, through `IdentityService::find_by_login`, only if they
   may sign in) and `PgSoftwareStatementIssuerStore` for a
-  `login_hint_token` (Issue-154, Decision 0095).
+  `login_hint_token` (Issue-154, Decision 0095), and
+  `ServerBackchannelNotices` (`backchannel_notices.rs`) as
+  `BackchannelNotices`: the message `backchannel_authentication_request` to
+  the person's verified primary email address in the person's language,
+  with the tenant's name, the application's name, the expiry and a link to
+  `{public_url}/t/{slug}/account`, never the hint (Issue-155, Decision 0100).
+- `backchannel_answers` builds `BackchannelAnswers` over the PostgreSQL
+  stores, given to the administration interface and to
+  `backchannel_request_routes`, which is merged into `/interaction`.
 - `dpop_proofs` builds `DpopProofs` over `PgDpopProofStore`, the
   `AwsLcVerifier`, SHA-256 and the system clock, with `with_nonces`:
   `TenantDpopNonces`, the tenant's `dpop.nonces_required` read through the

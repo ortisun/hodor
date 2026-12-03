@@ -264,8 +264,12 @@ follows is `docs/architecture/contexts/oauth.md`.
   `BackchannelPorts` given to `TokenService` by
   `with_backchannel_authentication`; `TokenService::backchannel_authenticate`
   with `BackchannelForm`, `BackchannelBounds` and `BackchannelAnswer`; the
-  person's answer, `BackchannelAnswers` and `BackchannelAnswerPorts`, which
-  only tests call until Issue-155; the domain: `BackchannelRequest`,
+  person's answer, `BackchannelAnswers` and `BackchannelAnswerPorts`, with
+  `WaitingRequest`, `Approver`, `Vouched` and `WaitingCount`, and the port of the email,
+  `BackchannelNotices` with `BackchannelNotice` (Issue-155, Decision 0100);
+  the domain: `BackchannelRequest`, `Approval`, `AnswerChannel`,
+  `demanded_assurance`, `vouched_sign_in`, `too_many_waiting`,
+  `MOST_WAITING_OF_A_CLIENT`, `MOST_WAITING_FOR_A_PERSON`,
   `BackchannelRequestId`, `BackchannelRequestSnapshot`, `BackchannelStatus`,
   `NewBackchannelRequest`, `ApprovingSignIn`, `AuthRequestHash`,
   `AuthRequestId`, `PollAnswer`, `Hint`, `ReadBackchannelRequest`,

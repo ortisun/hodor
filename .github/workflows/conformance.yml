@@ -56,6 +56,8 @@ jobs:
           node-version: 24
       - name: Test the choice of plans
         run: node --test deploy/conformance/test/runs.test.mjs
+      - name: Test the helper for backchannel authentication
+        run: node --test deploy/conformance/test/ciba-approver.test.mjs
       - name: Choose the plans
         id: choose
         run: |

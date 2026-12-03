@@ -45,8 +45,9 @@ its header); the pages see plain values.
     `recover`, `reset-password`, `consent`, `account`, `sign-out`,
     `security`, `profile`, `accept-invitation`, `sign-in-link`,
     `signed-out`.
-  - `continuationOf(search)` - `"authorization"`, `"security"` or `null`, from
-    `?continue=`; `signInAgainPath(tenant)` is
+  - `continuationOf(search)` - `"authorization"`, `"security"`, `"account"`
+    (a step-up started by approving a backchannel request on the account
+    page) or `null`, from `?continue=`; `signInAgainPath(tenant)` is
     `/t/{tenant}/account/sign-in?continue=security`.
   - `NOTICES` / `NoticeName` - `registered`, `password-changed`, `signed-out`,
     `provider-refused`, `provider-cancelled`.
@@ -115,6 +116,8 @@ its header); the pages see plain values.
     | `answerConsent("allow" or "deny")` | `POST /consent` (answers `continue`, refused unless it is an address of the tenant's authorization endpoint) |
     | `consents()` | `GET /consents` (answers `GivenConsent`s, each with `signInUri`, the address that starts a sign-in at the application, kept only when it is HTTPS) |
     | `withdrawConsent(clientId)` | `DELETE /consents/{clientId}` (404 is not an error) |
+    | `backchannelRequests()` | `GET /backchannel-requests` (answers `BackchannelRequest`s: `id`, `application`, `scopes` as `AskedScope`s, `offlineAccess`, `bindingMessage`, `expiresAt`) |
+    | `answerBackchannelRequest(id, "allow" or "deny")` | `POST /backchannel-requests/{id}` (answers `BackchannelAnswer`: `approved`, `denied`, or `step_up` with `continueTo`, refused unless it is `/t/{tenant}/account/sign-in?continue=account`) |
     | `profile()` | `GET /profile` (answers a `Profile`) |
     | `saveProfile(displayName, claims)` | `PUT /profile` `{ display_name?, claims }` (answers the `Profile` kept) |
     | `passkeyOptions()` | `POST /sign-in/steps/passkey/options` (answers `public_key`) |

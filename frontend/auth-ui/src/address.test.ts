@@ -141,6 +141,7 @@ describe("signing in again", () => {
     expect(placeOf("/t/acme/account/security")).toEqual({ tenant: "acme", page: "security" });
     expect(continuationOf("?continue=authorization")).toBe("authorization");
     expect(continuationOf("?continue=security")).toBe("security");
+    expect(continuationOf("?continue=account")).toBe("account");
     expect(continuationOf("?continue=https://elsewhere.example")).toBeNull();
     expect(continuationOf("")).toBeNull();
     expect(signInAgainPath("acme")).toBe("/t/acme/account/sign-in?continue=security");

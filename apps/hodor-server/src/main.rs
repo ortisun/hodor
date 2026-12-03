@@ -65,25 +65,26 @@ use hodor_keys::api::{
 use hodor_notification::api::Notifier;
 use hodor_oauth::api::{
     AccessTokenRegister, ApplicationPorts, ApplicationService, AuthorizationCodePorts,
-    AuthorizationCodeService, BackchannelPorts, ClaimMapperPorts, ClaimMapperService, ClaimMapping,
-    ClientCertificateAuthorityPorts, ClientCertificateAuthorityService, ClientKeySets,
-    ClientRegistrationPorts, ClientRegistrationService, ConsentPorts, ConsentService,
-    DpopNoncePolicy, DpopNonces, DpopProofPorts, DpopProofs, EndpointAliases,
-    FrontChannelLogoutPorts, FrontChannelLogoutService, LogoutPorts, LogoutService, PairwisePorts,
-    PairwiseSubjects, ResourceAccessPorts, ResourceAccessService, SoftwareStatementPorts,
-    TokenPorts, TokenService, UserInfoPorts, UserInfoService, WorkloadIdentity, WorkloadTokens,
+    AuthorizationCodeService, BackchannelAnswerPorts, BackchannelAnswers, BackchannelPorts,
+    ClaimMapperPorts, ClaimMapperService, ClaimMapping, ClientCertificateAuthorityPorts,
+    ClientCertificateAuthorityService, ClientKeySets, ClientRegistrationPorts,
+    ClientRegistrationService, ConsentPorts, ConsentService, DpopNoncePolicy, DpopNonces,
+    DpopProofPorts, DpopProofs, EndpointAliases, FrontChannelLogoutPorts,
+    FrontChannelLogoutService, LogoutPorts, LogoutService, PairwisePorts, PairwiseSubjects,
+    ResourceAccessPorts, ResourceAccessService, SoftwareStatementPorts, TokenPorts, TokenService,
+    UserInfoPorts, UserInfoService, WorkloadIdentity, WorkloadTokens,
 };
 use hodor_observability::{LogFormat, Telemetry};
 use hodor_protocol_http::{
-    AdminState, ApiKeyAccess, AuthorizationApiState, AuthorizationState, ConsentState,
-    ConsoleState, DiscoveryState, ForwardedHeader, FrontChannel, Health, IdentityHeader,
-    InteractionState, InvitationState, Limits, LogoutState, Pages, ReadinessCheck,
+    AdminState, ApiKeyAccess, AuthorizationApiState, AuthorizationState, BackchannelRequestsState,
+    ConsentState, ConsoleState, DiscoveryState, ForwardedHeader, FrontChannel, Health,
+    IdentityHeader, InteractionState, InvitationState, Limits, LogoutState, Pages, ReadinessCheck,
     RegistrationState, ResolvedTenant, ScimState, TenantResolver, TenantStatus as HttpTenantStatus,
     TokenState, TrustedProxies, UserInfoState, admin_routes, authority_bundle_routes,
-    authorization_api_routes, authorization_routes, consent_routes, console_routes,
-    discovery_routes, interaction_routes, invitation_routes, key_set_routes, logout_routes,
-    ops_router, parse_gateways, parse_ranges, policy_agent_routes, public_router_behind,
-    registration_routes, scim_routes, serve, token_routes, userinfo_routes,
+    authorization_api_routes, authorization_routes, backchannel_request_routes, consent_routes,
+    console_routes, discovery_routes, interaction_routes, invitation_routes, key_set_routes,
+    logout_routes, ops_router, parse_gateways, parse_ranges, policy_agent_routes,
+    public_router_behind, registration_routes, scim_routes, serve, token_routes, userinfo_routes,
 };
 use hodor_provisioning::api::{ProvisioningPorts, ProvisioningService};
 use hodor_session::api::SessionService;
@@ -98,6 +99,7 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+mod backchannel_notices;
 mod deprovisioning;
 mod standing;
 mod subjects;
@@ -478,6 +480,13 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
                 .merge(invitation_routes(InvitationState {
                     invitations: invitations.clone(),
                     sessions: authorization.sessions.clone(),
+                    digest: Arc::new(Sha256Digest),
+                }))
+                .merge(backchannel_request_routes(BackchannelRequestsState {
+                    answers: backchannel_answers(&database),
+                    sessions: authorization.sessions.clone(),
+                    authentication: authorization.authentication.clone(),
+                    tenants: authorization.tenants.clone(),
                     digest: Arc::new(Sha256Digest),
                 })),
         )
@@ -1023,6 +1032,12 @@ fn token(
     let random = Arc::new(OsRandom);
     let standing = standing(database);
     let hinted = standing.clone();
+    let notices = backchannel_notices::ServerBackchannelNotices {
+        identity: standing.identity.clone(),
+        tenants: tenant_service(database),
+        notifier: Notifier::new(Arc::new(PgMessageQueue), clock.clone()),
+        public_url: config.public_url.clone(),
+    };
     let pairwise = pairwise_subjects(database, secrets.clone());
     let tokens = TokenService::new(TokenPorts {
         units_of_work: units,
@@ -1062,11 +1077,13 @@ fn token(
     .with_encryption(Arc::new(AwsLcEncryption))
     // A client may ask for a person's sign-in through the backchannel,
     // where the tenant offers it; a `login_hint_token` is read from the
-    // issuers the tenant trusts for software statements.
+    // issuers the tenant trusts for software statements, and the person is
+    // sent a message when the tenant asks.
     .with_backchannel_authentication(BackchannelPorts {
         requests: Arc::new(PgBackchannelRequestStore),
         persons: Arc::new(hinted),
         issuers: Some(Arc::new(PgSoftwareStatementIssuerStore)),
+        notices: Some(Arc::new(notices)),
     });
     let tokens = match mtls_public_url(config)? {
         Some(address) => {
@@ -1807,6 +1824,19 @@ fn factor_service(
 
 /// What the OAuth context asks of a person or a workload, over the session
 /// and identity contexts.
+/// The person's answers to backchannel authentication requests, given on
+/// the account page and by the tenant's authentication device service.
+fn backchannel_answers(database: &Database) -> BackchannelAnswers {
+    BackchannelAnswers::new(BackchannelAnswerPorts {
+        units_of_work: Arc::new(database.clone()),
+        requests: Arc::new(PgBackchannelRequestStore),
+        clients: Arc::new(PgClientStore),
+        applications: Arc::new(PgApplicationStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        clock: Arc::new(SystemClock),
+    })
+}
+
 fn standing(database: &Database) -> ServerStanding {
     let units = || Arc::new(database.clone());
     let clock = Arc::new(SystemClock);
@@ -1972,6 +2002,7 @@ fn administration(
             clock.clone(),
         ),
         api_keys: api_keys(database),
+        backchannel_answers: backchannel_answers(database),
         sessions: SessionService::new(
             units(),
             Arc::new(PgSessionStore),

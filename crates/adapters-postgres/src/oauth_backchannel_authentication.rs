@@ -3,13 +3,14 @@
 //! expired.
 //!
 //! See `docs/architecture/contexts/oauth.md`, "Client-initiated
-//! backchannel authentication".
+//! backchannel authentication", and Decisions 0095 and 0100.
 
 use crate::uow::{connection, database_error};
 use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
 use hodor_oauth::api::{
-    ApprovingSignIn, AuthRequestHash, BackchannelRequest, BackchannelRequestId,
+    AnswerChannel, ApprovingSignIn, AuthRequestHash, BackchannelRequest, BackchannelRequestId,
     BackchannelRequestSnapshot, BackchannelRequestStore, BackchannelStatus, ClientId, GrantId,
+    WaitingCount,
 };
 use hodor_session::api::SessionId;
 use sqlx::Row as _;
@@ -21,7 +22,8 @@ const CLIENT_CONSTRAINT: &str = "backchannel_authentication_request_client";
 
 const COLUMNS: &str = "id, request_hash, client_id, user_id, scopes, audiences, acr_values, \
      binding_message, status, interval_seconds, last_polled_at, received_at, expires_at, \
-     answered_at, session_id, signed_in_at, methods, acr, grant_id, redeemed_at";
+     answered_at, answered_through, session_id, signed_in_at, methods, acr, grant_id, \
+     redeemed_at";
 
 fn corrupted(what: &str) -> DomainError {
     DomainError::internal(
@@ -47,6 +49,15 @@ fn request_from(row: &PgRow) -> Result<BackchannelRequest, DomainError> {
     let session: Option<Uuid> = row.try_get("session_id").map_err(get)?;
     let signed_in_at: Option<Timestamp> = row.try_get("signed_in_at").map_err(get)?;
     let methods: Option<Vec<String>> = row.try_get("methods").map_err(get)?;
+    let answered_through = row
+        .try_get::<Option<String>, _>("answered_through")
+        .map_err(get)?
+        .map(|through| {
+            AnswerChannel::parse(&through).ok_or_else(|| {
+                corrupted("a backchannel request was answered through an unknown way")
+            })
+        })
+        .transpose()?;
     let sign_in = match (session, signed_in_at, methods) {
         (Some(session), Some(signed_in_at), Some(methods)) => Some(ApprovingSignIn {
             session_id: SessionId::from_uuid(session),
@@ -72,6 +83,7 @@ fn request_from(row: &PgRow) -> Result<BackchannelRequest, DomainError> {
             received_at: row.try_get("received_at").map_err(get)?,
             expires_at: row.try_get("expires_at").map_err(get)?,
             answered_at: row.try_get("answered_at").map_err(get)?,
+            answered_through,
             sign_in,
             grant_id: row
                 .try_get::<Option<Uuid>, _>("grant_id")
@@ -183,7 +195,7 @@ impl BackchannelRequestStore for PgBackchannelRequestStore {
             "UPDATE oauth.backchannel_authentication_request
              SET status = $3, interval_seconds = $4, last_polled_at = $5, answered_at = $6,
                  session_id = $7, signed_in_at = $8, methods = $9, acr = $10,
-                 grant_id = $11, redeemed_at = $12
+                 grant_id = $11, redeemed_at = $12, answered_through = $13
              WHERE tenant_id = $1 AND id = $2",
         )
         .bind(tenant.as_uuid())
@@ -198,6 +210,7 @@ impl BackchannelRequestStore for PgBackchannelRequestStore {
         .bind(sign_in.and_then(|sign_in| sign_in.acr.as_deref()))
         .bind(state.grant_id.map(|grant| grant.as_uuid()))
         .bind(state.redeemed_at)
+        .bind(state.answered_through.map(AnswerChannel::as_str))
         .execute(connection(uow)?)
         .await
         .map_err(get)?;
@@ -223,5 +236,38 @@ impl BackchannelRequestStore for PgBackchannelRequestStore {
         .await
         .map_err(get)?;
         rows.iter().map(request_from).collect()
+    }
+
+    async fn count_waiting(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user: UserId,
+        client: ClientId,
+        now: Timestamp,
+    ) -> Result<WaitingCount, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        // Through the index of waiting requests: at most twenty rows of one
+        // person are pending and not expired, unless the limits were
+        // passed by requests made at the same moment.
+        let row = sqlx::query(
+            "SELECT count(*) FILTER (WHERE client_id = $3) AS of_client, count(*) AS in_all
+             FROM oauth.backchannel_authentication_request
+             WHERE tenant_id = $1 AND user_id = $2 AND status = 'pending' AND expires_at > $4",
+        )
+        .bind(tenant.as_uuid())
+        .bind(user.as_uuid())
+        .bind(client.as_uuid())
+        .bind(now)
+        .fetch_one(connection(uow)?)
+        .await
+        .map_err(get)?;
+        let count = |column: &str| -> Result<usize, DomainError> {
+            let counted: i64 = row.try_get(column).map_err(get)?;
+            usize::try_from(counted).map_err(|_| corrupted("a count does not fit"))
+        };
+        Ok(WaitingCount {
+            of_client: count("of_client")?,
+            in_all: count("in_all")?,
+        })
     }
 }

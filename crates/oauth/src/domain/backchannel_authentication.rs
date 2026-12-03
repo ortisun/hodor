@@ -26,7 +26,7 @@ use hodor_kernel::{
     Digest, DomainError, RandomSource, Secret, SignatureAlgorithm, SignatureVerifier, Timestamp,
     UserId,
 };
-use hodor_session::api::SessionId;
+use hodor_session::api::{Assurance, SessionId};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -57,6 +57,10 @@ pub const SLOW_DOWN_STEP: Duration = Duration::seconds(5);
 pub const LONGEST_INTERVAL: Duration = Duration::seconds(60);
 /// The longest a request lives, whatever the tenant says.
 pub const LONGEST_REQUEST_LIFETIME: Duration = Duration::seconds(600);
+/// The most requests of one client that may wait for one person.
+pub const MOST_WAITING_OF_A_CLIENT: usize = 5;
+/// The most requests, of every client, that may wait for one person.
+pub const MOST_WAITING_FOR_A_PERSON: usize = 20;
 
 /// The parameters that prove who the client is, not parameters of the
 /// request.
@@ -130,6 +134,117 @@ impl BackchannelStatus {
     }
 }
 
+/// Where a person's answer to a request came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerChannel {
+    /// The person, signed in on Hodor's account page.
+    AccountPage,
+    /// The tenant's authentication device service, through the
+    /// administration interface.
+    DeviceService,
+}
+
+impl AnswerChannel {
+    /// The stored name, and the `through` of the events.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AccountPage => "account_page",
+            Self::DeviceService => "device_service",
+        }
+    }
+
+    /// Reads a stored name.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::AccountPage, Self::DeviceService]
+            .into_iter()
+            .find(|channel| channel.as_str() == value)
+    }
+}
+
+/// An approval of a request: the sign-in that approves it, the assurance
+/// that sign-in reached, the assurance the approval must reach, and where
+/// it came from.
+#[derive(Debug, Clone, Copy)]
+pub struct Approval<'a> {
+    /// The person, with the sign-in their tokens will carry.
+    pub person: &'a SignedInPerson,
+    /// The assurance the sign-in reached; `None` when it reached none.
+    pub reached: Option<Assurance>,
+    /// The assurance the approval must reach: the stronger of the
+    /// request's level and the tenant's ([`demanded_assurance`]).
+    pub demanded: Assurance,
+    /// Where it came from.
+    pub through: AnswerChannel,
+}
+
+/// The assurance an approval must reach: the stronger of the request's
+/// own level, the weakest of the tenant's levels its `acr_values` name,
+/// and the tenant's approval assurance.
+#[must_use]
+pub fn demanded_assurance(requested: Option<Assurance>, tenant: Assurance) -> Assurance {
+    requested.map_or(tenant, |requested| requested.max(tenant))
+}
+
+/// The refusal of an approval whose sign-in does not reach the assurance
+/// demanded.
+#[must_use]
+pub fn assurance_unmet() -> DomainError {
+    DomainError::invalid(
+        "oauth.backchannel_assurance_unmet",
+        "the sign-in does not reach the assurance this approval demands",
+    )
+}
+
+/// The sign-in an authentication device service vouches for: no session
+/// of Hodor, so a new identifier that names none, the time of the
+/// approval, no method Hodor saw, and `acr`, the tenant's level the
+/// claimed assurance reaches. The claim must be within the tenant's
+/// `bound`.
+///
+/// # Errors
+///
+/// `oauth.backchannel_assurance_not_allowed` when the tenant lets no
+/// service vouch, or the claim is above what it lets.
+pub fn vouched_sign_in(
+    user: UserId,
+    claimed: Assurance,
+    bound: Option<Assurance>,
+    acr: Option<String>,
+    now: Timestamp,
+) -> Result<SignedInPerson, DomainError> {
+    if bound.is_none_or(|bound| claimed > bound) {
+        return Err(DomainError::invalid(
+            "oauth.backchannel_assurance_not_allowed",
+            "the tenant does not let an authentication device service vouch for this assurance",
+        ));
+    }
+    Ok(SignedInPerson {
+        user_id: user,
+        session_id: SessionId::generate(),
+        signed_in_at: now,
+        methods: Vec::new(),
+        acr,
+    })
+}
+
+/// The refusal of a request when too many already wait for its person:
+/// more than [`MOST_WAITING_OF_A_CLIENT`] of `of_client`, the requests of
+/// the client that wait, or [`MOST_WAITING_FOR_A_PERSON`] of `in_all`.
+/// `None` when the request may be stored.
+#[must_use]
+pub const fn too_many_waiting(of_client: usize, in_all: usize) -> Option<TokenError> {
+    if of_client >= MOST_WAITING_OF_A_CLIENT || in_all >= MOST_WAITING_FOR_A_PERSON {
+        Some(TokenError::refused(
+            "access_denied",
+            "too many requests wait for this person",
+        ))
+    } else {
+        None
+    }
+}
+
 /// The sign-in that approved a request: what its tokens say of how the
 /// person proved who they are.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,6 +290,8 @@ pub struct BackchannelRequestSnapshot {
     pub expires_at: Timestamp,
     /// When the person approved or denied it.
     pub answered_at: Option<Timestamp>,
+    /// Where the answer came from.
+    pub answered_through: Option<AnswerChannel>,
     /// The sign-in that approved it.
     pub sign_in: Option<ApprovingSignIn>,
     /// The grant made when the tokens were given.
@@ -327,6 +444,7 @@ impl BackchannelRequest {
                 received_at: now,
                 expires_at: now + lifetime,
                 answered_at: None,
+                answered_through: None,
                 sign_in: None,
                 grant_id: None,
                 redeemed_at: None,
@@ -393,21 +511,32 @@ impl BackchannelRequest {
         Ok(())
     }
 
-    /// The person it names approves it, with the sign-in `person`, while
-    /// it is pending and has not expired. Answers the event.
+    /// The person it names approves it, with the sign-in of `approval`,
+    /// while it is pending and has not expired, once that sign-in reaches
+    /// the assurance demanded. Answers the event.
     ///
     /// # Errors
     ///
     /// `oauth.backchannel_request_not_waiting` for a request that is not
-    /// pending, has expired, or names someone else; nothing changes.
+    /// pending, has expired, or names someone else;
+    /// `oauth.backchannel_assurance_unmet` for a sign-in below the
+    /// assurance demanded. Nothing changes.
     pub fn approve(
         &mut self,
-        person: &SignedInPerson,
+        approval: Approval<'_>,
         now: Timestamp,
     ) -> Result<OauthEvent, DomainError> {
+        let person = approval.person;
         self.answerable_by(person.user_id, now)?;
+        if approval
+            .reached
+            .is_none_or(|reached| reached < approval.demanded)
+        {
+            return Err(assurance_unmet());
+        }
         self.state.status = BackchannelStatus::Approved;
         self.state.answered_at = Some(now);
+        self.state.answered_through = Some(approval.through);
         self.state.sign_in = Some(ApprovingSignIn {
             session_id: person.session_id,
             signed_in_at: person.signed_in_at,
@@ -418,24 +547,32 @@ impl BackchannelRequest {
             request_id: self.state.id,
             client_id: self.state.client_id,
             user_id: self.state.user_id,
+            through: approval.through.as_str(),
         })
     }
 
     /// The person it names denies it, while it is pending and has not
-    /// expired. Answers the event.
+    /// expired; denying demands no assurance. Answers the event.
     ///
     /// # Errors
     ///
     /// `oauth.backchannel_request_not_waiting`, as for
     /// [`Self::approve`].
-    pub fn deny(&mut self, user: UserId, now: Timestamp) -> Result<OauthEvent, DomainError> {
+    pub fn deny(
+        &mut self,
+        user: UserId,
+        through: AnswerChannel,
+        now: Timestamp,
+    ) -> Result<OauthEvent, DomainError> {
         self.answerable_by(user, now)?;
         self.state.status = BackchannelStatus::Denied;
         self.state.answered_at = Some(now);
+        self.state.answered_through = Some(through);
         Ok(OauthEvent::BackchannelAuthenticationDenied {
             request_id: self.state.id,
             client_id: self.state.client_id,
             user_id: self.state.user_id,
+            through: through.as_str(),
         })
     }
 

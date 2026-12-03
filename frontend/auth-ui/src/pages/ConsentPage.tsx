@@ -1,37 +1,14 @@
 import { Link } from "@astryxdesign/core/Link";
 import { VStack } from "@astryxdesign/core/VStack";
 import { useEffect, useState } from "react";
-import type { AskedScope, ConsentQuestion, Failure, SelfDescription } from "../client";
+import type { ConsentQuestion, Failure, SelfDescription } from "../client";
 import type { Messages } from "../messages";
 import { describe } from "../messages";
 import { Frame } from "../parts/Frame";
 import { Notice } from "../parts/Notice";
 import { Action } from "../parts/Submit";
 import { PageLink, Ways, Words } from "../parts/Words";
-import { asFailure, type PageProps } from "./shared";
-
-/** What a scope lets the application do, in the person's language. */
-function wordsFor(scope: AskedScope, text: Messages): string {
-  if (scope.kind === "resource") {
-    return text.consentScopeOfResource(scope.description, scope.resourceServer);
-  }
-  switch (scope.scope) {
-    case "openid":
-      return text.consentScopeOpenid;
-    case "profile":
-      return text.consentScopeProfile;
-    case "email":
-      return text.consentScopeEmail;
-    case "address":
-      return text.consentScopeAddress;
-    case "phone":
-      return text.consentScopePhone;
-    case "groups":
-      return text.consentScopeGroups;
-    default:
-      return scope.scope;
-  }
-}
+import { asFailure, type PageProps, wordsFor } from "./shared";
 
 /**
  * What an application that registered itself says of itself: its logo,

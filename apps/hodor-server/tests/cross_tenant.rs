@@ -473,7 +473,8 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
                 .replace("{intermediate_id}", &globex.ana.to_string())
                 .replace("{authority_id}", &globex.ana.to_string())
                 .replace("{token_id}", &globex.ana.to_string())
-                .replace("{issuer_id}", &globex.ana.to_string());
+                .replace("{issuer_id}", &globex.ana.to_string())
+                .replace("{request_id}", &globex.ana.to_string());
             let method: Method = method.to_uppercase().parse().expect("method");
             let (status, body) = world
                 .admin(
@@ -492,7 +493,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 178, "every documented operation was tried");
+    assert_eq!(tried, 181, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -10306,8 +10307,6 @@ async fn backchannel_post(
 
 #[tokio::test]
 async fn a_backchannel_authentication_request_means_nothing_in_another_tenant() {
-    use hodor_adapters_postgres::PgBackchannelRequestStore;
-    use hodor_oauth::api::{BackchannelAnswerPorts, BackchannelAnswers, SignedInPerson};
     const CIBA: &str = "urn:openid:params:grant-type:ciba";
     let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
     let (acme, globex) = (&world.acme, &world.globex);
@@ -10356,52 +10355,182 @@ async fn a_backchannel_authentication_request_means_nothing_in_another_tenant() 
     let auth_req_id = asked["auth_req_id"].as_str().expect("an identifier");
     let poll = [("grant_type", CIBA), ("auth_req_id", auth_req_id)];
 
-    // Approved, as Issue-155 will let Ana approve it.
-    let answers = BackchannelAnswers::new(BackchannelAnswerPorts {
-        units_of_work: Arc::new(world.database.app().clone()),
-        requests: Arc::new(PgBackchannelRequestStore),
-        clock: Arc::new(SystemClock),
-    });
-    let waiting = answers
-        .waiting_for(&acme.context, acme.ana)
-        .await
-        .expect("waiting");
-    assert_eq!(waiting.len(), 1, "the request waits for Acme's Ana");
-    assert!(
-        answers
-            .waiting_for(&globex.context, globex.ana)
-            .await
-            .expect("waiting")
-            .is_empty(),
-        "and not for Globex's"
-    );
-    answers
-        .approve(
-            &acme.context,
-            waiting[0].id(),
-            &SignedInPerson {
-                user_id: acme.ana,
-                session_id: hodor_session::api::SessionId::generate(),
-                signed_in_at: hodor_kernel::Clock::now(&SystemClock),
-                methods: vec!["pwd".to_owned()],
-                acr: None,
-            },
+    // Each tenant's authentication device service: a service account
+    // holding `authentication_device_service`, with a key of the one scope.
+    let mut devices = Vec::new();
+    for tenant in [acme, globex] {
+        let (status, account) = world
+            .admin(
+                tenant,
+                &tenant.administrator_token,
+                Method::POST,
+                "/service-accounts",
+                Some(serde_json::json!({
+                    "name": "Telephone application", "owners": [tenant.administrator],
+                })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{account}");
+        let account = account["id"].as_str().expect("id").to_owned();
+        AuthorizationService::new(
+            Arc::new(world.database.app().clone()),
+            Arc::new(PgRoleAssignmentStore),
+            Arc::new(SystemClock),
+        )
+        .assign(
+            &tenant.context,
+            account.parse().expect("an identifier"),
+            Role::AuthenticationDeviceService,
             Caller::system(),
         )
         .await
-        .expect("approved");
-    // Globex cannot answer it either.
-    assert!(
-        answers
-            .deny(
-                &globex.context,
-                waiting[0].id(),
-                globex.ana,
-                Caller::system()
+        .expect("role");
+        let (status, made) = world
+            .admin(
+                tenant,
+                &tenant.administrator_token,
+                Method::POST,
+                &format!("/service-accounts/{account}/api-keys"),
+                Some(serde_json::json!({
+                    "name": "Telephone application",
+                    "scopes": ["backchannel-authentication:answer"],
+                })),
             )
-            .await
-            .is_err()
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        devices.push(made["api_key"].as_str().expect("the key").to_owned());
+    }
+    let (acme_device, globex_device) = (&devices[0], &devices[1]);
+    // Listed only for Acme's Ana, by Acme's service.
+    let list = |user: UserId| format!("/users/{user}/backchannel-authentication-requests");
+    let (status, waiting) = world
+        .admin(acme, acme_device, Method::GET, &list(acme.ana), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{waiting}");
+    assert_eq!(waiting["items"].as_array().expect("items").len(), 1);
+    let request = waiting["items"][0]["id"].as_str().expect("id").to_owned();
+    let (status, other) = world
+        .admin(globex, globex_device, Method::GET, &list(globex.ana), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{other}");
+    assert_eq!(
+        other["items"],
+        serde_json::json!([]),
+        "not for Globex's Ana"
     );
+    let (status, other) = world
+        .admin(globex, globex_device, Method::GET, &list(acme.ana), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        other["items"],
+        serde_json::json!([]),
+        "nor by Acme's identifier"
+    );
+    let (status, _) = world
+        .admin(globex, acme_device, Method::GET, &list(acme.ana), None)
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "Acme's key is nothing at Globex"
+    );
+
+    // Globex's service cannot answer it, either way, naming either Ana.
+    for (action, body) in [
+        (
+            "approve",
+            serde_json::json!({ "user_id": acme.ana, "assurance": "multi_factor" }),
+        ),
+        (
+            "approve",
+            serde_json::json!({ "user_id": globex.ana, "assurance": "multi_factor" }),
+        ),
+        ("deny", serde_json::json!({ "user_id": acme.ana })),
+        ("deny", serde_json::json!({ "user_id": globex.ana })),
+    ] {
+        let (status, refused) = world
+            .admin(
+                globex,
+                globex_device,
+                Method::POST,
+                &format!("/backchannel-authentication-requests/{request}:{action}"),
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{action} {body}");
+        assert_eq!(refused["code"], "oauth.backchannel_request_not_waiting");
+    }
+    // Acme's key at Globex is not authenticated.
+    let (status, _) = world
+        .admin(
+            globex,
+            acme_device,
+            Method::POST,
+            &format!("/backchannel-authentication-requests/{request}:deny"),
+            Some(serde_json::json!({ "user_id": acme.ana })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Nor does Ana's session of Globex list or answer it.
+    let (mut browser, _, _) = signed_in(&world, globex).await;
+    let cookie = browser
+        .cookies
+        .get(SESSION_COOKIE)
+        .expect("session")
+        .clone();
+    let (status, listed_there) = browser
+        .send(
+            Method::GET,
+            "/t/globex/interaction/backchannel-requests",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{listed_there}");
+    assert_eq!(listed_there["requests"], serde_json::json!([]));
+    let (status, refused) = browser
+        .send(
+            Method::POST,
+            &format!("/t/globex/interaction/backchannel-requests/{request}"),
+            Some(serde_json::json!({ "decision": "deny" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["code"], "oauth.backchannel_request_not_waiting");
+    let (status, _) = world
+        .with_session_cookie(acme, Method::GET, "/backchannel-requests", &cookie, None)
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "Globex's session is none at Acme"
+    );
+
+    // Acme's own service approves it, and the tenant lets it vouch.
+    let (status, _) = world
+        .admin(
+            acme,
+            &acme.administrator_token,
+            Method::PUT,
+            "/backchannel-authentication",
+            Some(serde_json::json!({
+                "enabled": true, "lifetime_seconds": 120, "interval_seconds": 5,
+                "device_service_assurance": "multi_factor",
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, approved) = world
+        .admin(
+            acme,
+            acme_device,
+            Method::POST,
+            &format!("/backchannel-authentication-requests/{request}:approve"),
+            Some(serde_json::json!({ "user_id": acme.ana, "assurance": "multi_factor" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{approved}");
 
     // Polled at Globex by Globex's own client, and by Acme's client named
     // there.

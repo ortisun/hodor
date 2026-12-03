@@ -143,6 +143,52 @@ function httpsAddress(value: unknown): string | null {
   return typeof value === "string" && value.startsWith("https://") ? value : null;
 }
 
+/**
+ * A sign-in an application asked for through the backchannel, waiting for
+ * the person's answer on the account page.
+ */
+export interface BackchannelRequest {
+  id: string;
+  /** The application's name; for one that registered itself, the name it gave itself. */
+  application: string;
+  scopes: AskedScope[];
+  /** Whether it asks to keep access when the person is not there. */
+  offlineAccess: boolean;
+  /** The words the application asked to show with its request, to match those it shows itself. */
+  bindingMessage: string | null;
+  expiresAt: string;
+}
+
+/**
+ * The answer to a backchannel request: done, or the session must reach
+ * more first, at the sign-in page this tenant's server named.
+ */
+export type BackchannelAnswer =
+  | { status: "approved" | "denied" }
+  | { status: "step_up"; continueTo: string };
+
+/** The scopes of a request as the server words them for a person. */
+function askedScopesOf(listed: unknown[]): AskedScope[] {
+  return listed.flatMap((entry: unknown): AskedScope[] => {
+    const fields = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
+    const scope = text(fields["scope"]);
+    if (scope === null) {
+      return [];
+    }
+    if (fields["kind"] === "openid") {
+      return [{ kind: "openid", scope }];
+    }
+    return [
+      {
+        kind: "resource",
+        scope,
+        description: text(fields["description"]) ?? scope,
+        resourceServer: text(fields["resource_server"]) ?? "",
+      },
+    ];
+  });
+}
+
 /** An application the person agreed to. */
 export interface GivenConsent {
   clientId: string;
@@ -249,11 +295,14 @@ export class Client {
   readonly #base: string;
   /** The only addresses a completed sign-in may continue to. */
   readonly #continues: string;
+  /** The only address an answer to a backchannel request may send the person to. */
+  readonly #stepUp: string;
   readonly #fetch: Fetch;
 
   constructor(tenant: string, fetch: Fetch = (...input) => globalThis.fetch(...input)) {
     this.#base = `/t/${tenant}/interaction`;
     this.#continues = `/t/${tenant}/oauth2/`;
+    this.#stepUp = `/t/${tenant}/account/sign-in?continue=account`;
     this.#fetch = fetch;
   }
 
@@ -593,24 +642,7 @@ export class Client {
     if (application === null || !Array.isArray(listed)) {
       throw new Failure(null, reply.status);
     }
-    const scopes = listed.flatMap((entry: unknown): AskedScope[] => {
-      const fields = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
-      const scope = text(fields["scope"]);
-      if (scope === null) {
-        return [];
-      }
-      if (fields["kind"] === "openid") {
-        return [{ kind: "openid", scope }];
-      }
-      return [
-        {
-          kind: "resource",
-          scope,
-          description: text(fields["description"]) ?? scope,
-          resourceServer: text(fields["resource_server"]) ?? "",
-        },
-      ];
-    });
+    const scopes = askedScopesOf(listed);
     const registered: SelfDescription | null =
       reply.body["registered"] === true
         ? {
@@ -692,6 +724,51 @@ export class Client {
       claims: body,
     });
     return profileOf(reply.body);
+  }
+
+  /** The sign-ins applications asked for through the backchannel, waiting for the person signed in, newest first. */
+  async backchannelRequests(): Promise<BackchannelRequest[]> {
+    const reply = await this.#send("GET", "/backchannel-requests");
+    const listed = reply.body["requests"];
+    if (!Array.isArray(listed)) {
+      return [];
+    }
+    return listed.flatMap((entry: unknown): BackchannelRequest[] => {
+      const fields = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
+      const id = text(fields["id"]);
+      const application = text(fields["application"]);
+      const expiresAt = text(fields["expires_at"]);
+      const scopes = Array.isArray(fields["scopes"]) ? askedScopesOf(fields["scopes"]) : [];
+      return id !== null && application !== null && expiresAt !== null
+        ? [
+            {
+              id,
+              application,
+              scopes,
+              offlineAccess: fields["offline_access"] === true,
+              bindingMessage: text(fields["binding_message"]),
+              expiresAt,
+            },
+          ]
+        : [];
+    });
+  }
+
+  /**
+   * Approves or denies a backchannel request. Needs `session()` to have
+   * answered first. A step-up goes only to this tenant's own sign-in page.
+   */
+  async answerBackchannelRequest(id: string, decision: "allow" | "deny"): Promise<BackchannelAnswer> {
+    const reply = await this.#send("POST", `/backchannel-requests/${encodeURIComponent(id)}`, { decision });
+    const status = reply.body["status"];
+    if (status === "approved" || status === "denied") {
+      return { status };
+    }
+    const next = text(reply.body["continue"]);
+    if (status === "step_up" && next === this.#stepUp) {
+      return { status, continueTo: next };
+    }
+    throw new Failure(null, reply.status);
   }
 
   /** Withdraws the person's agreement to one application. One already withdrawn is not an error. */

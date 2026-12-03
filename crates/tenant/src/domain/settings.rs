@@ -485,8 +485,10 @@ pub struct SessionManagementPolicy {
 
 /// Whether the tenant offers client-initiated backchannel authentication,
 /// how long a request lives at most and how long a client waits between
-/// two polls. Specified in `docs/architecture/contexts/tenant.md`,
-/// "Backchannel authentication policy", and Decision 0095.
+/// two polls; the least an approval must reach, whether the person is
+/// sent a message, and the most an authentication device service may
+/// vouch for. Specified in `docs/architecture/contexts/tenant.md`,
+/// "Backchannel authentication policy", and Decisions 0095 and 0100.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackchannelAuthenticationPolicy {
     /// Whether the tenant offers it. Off unless turned on.
@@ -496,6 +498,18 @@ pub struct BackchannelAuthenticationPolicy {
     pub lifetime_seconds: u16,
     /// How long a client waits between two polls, in seconds: 5 to 60.
     pub interval_seconds: u16,
+    /// The least an approval must reach, whatever the request asks.
+    /// Settings stored before it existed read as `multi_factor`.
+    #[serde(default = "BackchannelAuthenticationPolicy::default_approval_assurance")]
+    pub approval_assurance: AssuranceRequirement,
+    /// Whether the person a request names is sent a message by email when
+    /// it arrives. Off unless turned on.
+    #[serde(default)]
+    pub email: bool,
+    /// The most an authentication device service may vouch for when it
+    /// approves; `None`, the default, lets no service approve.
+    #[serde(default)]
+    pub device_service_assurance: Option<AssuranceRequirement>,
 }
 
 impl BackchannelAuthenticationPolicy {
@@ -507,6 +521,10 @@ impl BackchannelAuthenticationPolicy {
     pub const SHORTEST_INTERVAL_SECONDS: u16 = 5;
     /// The longest, in seconds.
     pub const LONGEST_INTERVAL_SECONDS: u16 = 60;
+
+    const fn default_approval_assurance() -> AssuranceRequirement {
+        AssuranceRequirement::MultiFactor
+    }
 
     fn validate(&self) -> Result<(), DomainError> {
         if !(Self::SHORTEST_LIFETIME_SECONDS..=Self::LONGEST_LIFETIME_SECONDS)
@@ -534,6 +552,9 @@ impl Default for BackchannelAuthenticationPolicy {
             enabled: false,
             lifetime_seconds: 120,
             interval_seconds: 5,
+            approval_assurance: Self::default_approval_assurance(),
+            email: false,
+            device_service_assurance: None,
         }
     }
 }
@@ -723,6 +744,45 @@ mod tests {
             settings.backchannel_authentication.interval_seconds = seconds;
             settings.validate().expect("valid");
         }
+    }
+
+    #[test]
+    fn an_approval_asks_for_multi_factor_and_no_service_may_vouch_unless_set() {
+        let policy = BackchannelAuthenticationPolicy::default();
+        assert_eq!(policy.approval_assurance, AssuranceRequirement::MultiFactor);
+        assert!(!policy.email);
+        assert_eq!(policy.device_service_assurance, None);
+        // A policy stored by Issue-154, with its three settings alone, reads
+        // the three of Issue-155 as their defaults.
+        let older = serde_json::json!({
+            "enabled": true,
+            "lifetime_seconds": 300,
+            "interval_seconds": 10
+        });
+        let read: BackchannelAuthenticationPolicy =
+            serde_json::from_value(older).expect("older policy reads");
+        assert_eq!(
+            read,
+            BackchannelAuthenticationPolicy {
+                enabled: true,
+                lifetime_seconds: 300,
+                interval_seconds: 10,
+                ..BackchannelAuthenticationPolicy::default()
+            }
+        );
+        let set = BackchannelAuthenticationPolicy {
+            approval_assurance: AssuranceRequirement::PhishingResistant,
+            email: true,
+            device_service_assurance: Some(AssuranceRequirement::SingleFactor),
+            ..policy
+        };
+        let written = serde_json::to_value(set).expect("serializes");
+        assert_eq!(written["approval_assurance"], "phishing_resistant");
+        assert_eq!(written["device_service_assurance"], "single_factor");
+        assert_eq!(
+            serde_json::from_value::<BackchannelAuthenticationPolicy>(written).expect("reads"),
+            set
+        );
     }
 
     #[test]

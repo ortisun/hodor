@@ -77,6 +77,10 @@ export function describe(failure: Failure, text: Messages): string {
       return text.methodNotOffered;
     case "credential.hashing_overloaded":
       return text.serverBusy;
+    case "oauth.backchannel_assurance_unreachable":
+      return text.backchannelUnreachable;
+    case "oauth.backchannel_request_not_waiting":
+      return text.backchannelGone;
     case "authentication.recent_sign_in_required":
       return text.recentSignInRequired;
     case "authentication.last_second_factor":

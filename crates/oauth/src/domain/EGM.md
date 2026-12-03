@@ -777,10 +777,21 @@ Issue-154, poll mode only. `BackchannelRequest::receive(NewBackchannelRequest,
 now, random, digest)` makes a pending request and its `AuthRequestId`, 32
 random bytes in base64url, kept only as `AuthRequestHash` (SHA-256; a
 presented value not of 43 base64url characters is never hashed). The life
-is the one asked, kept to `LONGEST_REQUEST_LIFETIME`. `approve(person, now)`
-and `deny(user, now)` answer it once, only for the person named and before
-it expires, else `oauth.backchannel_request_not_waiting`, and give the
-events `oauth.backchannel_authentication_approved` or `_denied`.
+is the one asked, kept to `LONGEST_REQUEST_LIFETIME`. `approve(Approval {
+person, reached, demanded, through }, now)` and `deny(user, through, now)`
+answer it once, only for the person named and before it expires, else
+`oauth.backchannel_request_not_waiting`; `approve` then refuses with
+`oauth.backchannel_assurance_unmet` when `reached` is below `demanded`,
+before anything changes (Issue-155, Decision 0100). Both record
+`answered_through`, an `AnswerChannel` (`account_page` or
+`device_service`), and give the events
+`oauth.backchannel_authentication_approved` or `_denied` with `through`.
+`demanded_assurance(requested, tenant)` is the stronger of the two;
+`vouched_sign_in(user, claimed, bound, acr, now)` is the sign-in of an
+authentication device service (a new session identifier, no method),
+refused with `oauth.backchannel_assurance_not_allowed` without a bound or
+above it; `too_many_waiting(of_client, in_all)` is `access_denied` from
+`MOST_WAITING_OF_A_CLIENT` (5) or `MOST_WAITING_FOR_A_PERSON` (20).
 `poll(client, now)` answers a `PollAnswer` in the documented order: another
 client (nothing changes), redeemed, expired, too fast (`SlowDown`, the
 interval grows by `SLOW_DOWN_STEP` to `LONGEST_INTERVAL`), pending, denied,

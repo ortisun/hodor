@@ -817,6 +817,23 @@ describe("the account page", () => {
       expires_at: "2026-11-20T15:03:11Z",
       csrf_token: "of-the-session",
     });
+  const noneWaiting = () => json(200, { requests: [] });
+  const waiting = () =>
+    json(200, {
+      requests: [
+        {
+          id: "r-1",
+          application: "Call centre",
+          scopes: [
+            { kind: "openid", scope: "openid" },
+            { kind: "resource", scope: "invoices:read", description: "Read invoices", resource_server: "Billing" },
+          ],
+          offline_access: false,
+          binding_message: "Order 4711",
+          expires_at: "2026-11-20T14:13:11Z",
+        },
+      ],
+    });
 
   it("sends a person who is not signed in to sign in", async () => {
     const { props, go } = page({ "GET /session": [nobody] });
@@ -827,6 +844,7 @@ describe("the account page", () => {
   it("signs out and says so on the sign-in page when no application is to be told", async () => {
     const { props, sent, go, leave, user } = page({
       "GET /session": [session],
+      "GET /backchannel-requests": [noneWaiting],
       "GET /consents": [json(200, { consents: [] })],
       "DELETE /session": [empty(204)],
       "GET /signed-out": [json(200, { frames: [] })],
@@ -842,6 +860,7 @@ describe("the account page", () => {
   it("signs out and goes to tell the applications first when the server kept frames", async () => {
     const { props, go, leave, user } = page({
       "GET /session": [session],
+      "GET /backchannel-requests": [noneWaiting],
       "GET /consents": [json(200, { consents: [] })],
       "DELETE /session": [empty(204)],
       "GET /signed-out": [json(200, { frames: ["https://payroll.example.com/fc?iss=x&sid=y"] })],
@@ -856,6 +875,7 @@ describe("the account page", () => {
   it("lists the applications the person let in and withdraws one", async () => {
     const { props, sent, user } = page({
       "GET /session": [session],
+      "GET /backchannel-requests": [noneWaiting],
       "GET /consents": [
         json(200, {
           consents: [
@@ -882,6 +902,7 @@ describe("the account page", () => {
   it("links to start a sign-in at an application that offers one, and only over HTTPS", async () => {
     const { props } = page({
       "GET /session": [session],
+      "GET /backchannel-requests": [noneWaiting],
       "GET /consents": [
         json(200, {
           consents: [
@@ -925,9 +946,105 @@ describe("the account page", () => {
   });
 
   it("says when no application was let in", async () => {
-    const { props } = page({ "GET /session": [session], "GET /consents": [json(200, { consents: [] })] });
+    const { props } = page({
+      "GET /session": [session],
+      "GET /backchannel-requests": [noneWaiting],
+      "GET /consents": [json(200, { consents: [] })],
+    });
     render(<AccountPage {...props} />);
     expect(await screen.findByText(en.givenConsentsNone)).toBeTruthy();
+  });
+
+  it("lists a sign-in waiting for the person, with its message, and approves it", async () => {
+    const { props, sent, user } = page({
+      "GET /session": [session],
+      "GET /consents": [json(200, { consents: [] })],
+      "GET /backchannel-requests": [waiting],
+      "POST /backchannel-requests/r-1": [json(200, { status: "approved" })],
+    });
+    render(<AccountPage {...props} />);
+    expect(await screen.findByRole("region", { name: en.backchannelRequestsTitle })).toBeTruthy();
+    expect(screen.getByText("Order 4711")).toBeTruthy();
+    expect(screen.getByText(en.consentScopeOfResource("Read invoices", "Billing"))).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: en.backchannelApprove("Call centre") }));
+
+    expect(await screen.findByText(en.backchannelApproved("Call centre"))).toBeTruthy();
+    expect(screen.queryByRole("button", { name: en.backchannelApprove("Call centre") })).toBeNull();
+    expect(sent.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/backchannel-requests/r-1",
+      body: { decision: "allow" },
+      csrfToken: "of-the-session",
+    });
+  });
+
+  it("goes to sign in again when the session does not reach the request's level", async () => {
+    const { props, leave, user } = page({
+      "GET /session": [session],
+      "GET /consents": [json(200, { consents: [] })],
+      "GET /backchannel-requests": [waiting],
+      "POST /backchannel-requests/r-1": [
+        json(200, { status: "step_up", continue: "/t/acme/account/sign-in?continue=account" }),
+      ],
+    });
+    render(<AccountPage {...props} />);
+    await user.click(await screen.findByRole("button", { name: en.backchannelApprove("Call centre") }));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/account/sign-in?continue=account"));
+  });
+
+  it("goes nowhere else than the tenant's own sign-in page", async () => {
+    const { props, leave, user } = page({
+      "GET /session": [session],
+      "GET /consents": [json(200, { consents: [] })],
+      "GET /backchannel-requests": [waiting],
+      "POST /backchannel-requests/r-1": [json(200, { status: "step_up", continue: "https://elsewhere.example/" })],
+    });
+    render(<AccountPage {...props} />);
+    await user.click(await screen.findByRole("button", { name: en.backchannelApprove("Call centre") }));
+    expect(await screen.findByText(new RegExp(en.somethingWentWrong))).toBeTruthy();
+    expect(leave).not.toHaveBeenCalled();
+  });
+
+  it("says when the account cannot reach the level, and denies", async () => {
+    const { props, sent, user } = page({
+      "GET /session": [session],
+      "GET /consents": [json(200, { consents: [] })],
+      "GET /backchannel-requests": [waiting],
+      "POST /backchannel-requests/r-1": [
+        problem(403, "oauth.backchannel_assurance_unreachable"),
+        json(200, { status: "denied" }),
+      ],
+    });
+    render(<AccountPage {...props} />);
+    await user.click(await screen.findByRole("button", { name: en.backchannelApprove("Call centre") }));
+    expect(await screen.findByText(en.backchannelUnreachable)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: en.backchannelDeny("Call centre") }));
+    expect(await screen.findByText(en.backchannelDenied("Call centre"))).toBeTruthy();
+    expect(sent.at(-1)).toMatchObject({ body: { decision: "deny" } });
+  });
+
+  it("takes away a request that was answered elsewhere or expired", async () => {
+    const { props, user } = page({
+      "GET /session": [session],
+      "GET /consents": [json(200, { consents: [] })],
+      "GET /backchannel-requests": [waiting],
+      "POST /backchannel-requests/r-1": [problem(409, "oauth.backchannel_request_not_waiting")],
+    });
+    render(<AccountPage {...props} />);
+    await user.click(await screen.findByRole("button", { name: en.backchannelDeny("Call centre") }));
+    expect(await screen.findByText(en.backchannelGone)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: en.backchannelDeny("Call centre") })).toBeNull();
+  });
+
+  it("shows no section when no sign-in waits", async () => {
+    const { props } = page({
+      "GET /session": [session],
+      "GET /consents": [json(200, { consents: [] })],
+      "GET /backchannel-requests": [noneWaiting],
+    });
+    render(<AccountPage {...props} />);
+    expect(await screen.findByText(en.givenConsentsNone)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: en.backchannelRequestsTitle })).toBeNull();
   });
 });
 

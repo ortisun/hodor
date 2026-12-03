@@ -4,31 +4,38 @@
 //! person's sign-in and polls until the person approved, and gets its
 //! tokens once; exactly one hint; a person who cannot be asked answered as
 //! nobody; another client's `auth_req_id`; the clients that may have the
-//! grant, through the administration interface and dynamic registration.
+//! grant, through the administration interface and dynamic registration;
+//! and the person's answer, on the account page after a sign-in that
+//! reaches the level of the approval, or through the tenant's
+//! authentication device service within the tenant's bound; the message by
+//! email and the event, which never carry the hint; the limits per client
+//! and person.
 //!
-//! The person's answer is Issue-155's: here the tests give it through the
-//! use case directly, as `docs/architecture/contexts/oauth.md`,
-//! "Approving and denying", says.
+//! Every answer goes through the server's own routes: the interaction
+//! interface the account page calls, and the operations of the
+//! administration interface the device service calls.
 //!
 //! Specified in `docs/architecture/contexts/oauth.md`, "Client-initiated
-//! backchannel authentication", and Decision 0095.
+//! backchannel authentication", and Decisions 0095 and 0100.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use hodor_adapters_crypto::{OsRandom, Sha256Digest};
+use hodor_adapters_crypto::{
+    Argon2Parameters, Argon2idHasher, AwsLcHmacSha1, HashingLimits, LocalKeyProvider, OsRandom,
+    SecretKeys, Sha256Digest,
+};
 use hodor_adapters_postgres::testing::TestDatabase;
 use hodor_adapters_postgres::{
-    PgAccessTokenStore, PgBackchannelRequestStore, PgRoleAssignmentStore, PgTenantDirectory,
-    PgTenantRepository, PgUserRepository,
+    PgAccessTokenStore, PgKeyStore, PgPasswordStore, PgRoleAssignmentStore, PgSealingStateStore,
+    PgTenantDirectory, PgTenantRepository, PgTotpStore, PgUserRepository,
 };
 use hodor_authorization::api::{AuthorizationService, Role};
-use hodor_credential::api::AccessTokenService;
-use hodor_identity::api::{CreateUser, IdentifierKind, IdentityService, Profile, UserKind};
-use hodor_kernel::{Caller, Clock as _, SystemClock, TenantContext, UserId};
-use hodor_oauth::api::{
-    BackchannelAnswerPorts, BackchannelAnswers, BackchannelRequestId, SignedInPerson,
+use hodor_credential::api::{
+    AccessTokenService, CredentialService, NewPassword, PasswordRules, TotpService, totp_code_at,
 };
-use hodor_session::api::SessionId;
+use hodor_identity::api::{CreateUser, IdentifierKind, IdentityService, Profile, UserKind};
+use hodor_kernel::{Caller, Clock as _, Secret, SystemClock, TenantContext, UserId};
+use hodor_keys::api::TenantSecretBox;
 use hodor_tenant::api::{CreateTenant, TenantService};
 use reqwest::header::HeaderMap;
 use reqwest::{Client, Method, StatusCode};
@@ -36,7 +43,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 mod support;
-use support::{Server, start_server_with};
+use support::{Browser, MEMORY_KIBIBYTES, PASSES, Server, base32, start_server_with};
 
 /// A root key for tests only, written here in the clear.
 const ROOT_KEY: &str = "test:gV8TjmTiZoYOlhsN4OdTTiWMwWa1t/o5RPNGCdbBNro=";
@@ -45,6 +52,7 @@ const ANA: &str = "ana@example.com";
 const BEA: &str = "bea@example.com";
 const CARL: &str = "carl@example.com";
 const ISSUER: &str = "http://localhost:8080/t/acme";
+const PASSWORD: &str = "correct horse battery staple";
 
 struct World {
     server: Server,
@@ -52,14 +60,21 @@ struct World {
     context: TenantContext,
     /// The administrator's access token of the credential context.
     administrator: String,
-    /// Ana, who may sign in.
+    /// The administrator.
+    root: UserId,
+    /// Ana, who may sign in, with a password.
     ana: UserId,
     /// The application the clients belong to.
     application: String,
+    /// The API key of the tenant's authentication device service: a
+    /// service account holding only `authentication_device_service`, with
+    /// a key of the one scope `backchannel-authentication:answer`.
+    device: String,
 }
 
-/// A tenant `acme` with an administrator, Ana, who may sign in, Bea, who
-/// is suspended, Carl, who was deactivated, and a signing key.
+/// A tenant `acme` with an administrator, Ana, who may sign in with a
+/// password, Bea, who is suspended, Carl, who was deactivated, a signing
+/// key and an authentication device service.
 async fn world() -> World {
     let database = TestDatabase::start().await;
     let units = || Arc::new(database.app().clone());
@@ -103,8 +118,56 @@ async fn world() -> World {
             )
             .await
             .unwrap_or_else(|error| panic!("{email}: {error:?}"));
+        if email == ANA {
+            // Ana proved her address: a message may be sent to it.
+            identity
+                .verify_identifier(
+                    &context,
+                    created.id(),
+                    created.identifiers()[0].id,
+                    Caller::system(),
+                )
+                .await
+                .expect("verified");
+        }
         people.push(created.id());
     }
+    let hasher = Argon2idHasher::new(
+        Argon2Parameters {
+            memory_kibibytes: MEMORY_KIBIBYTES,
+            passes: PASSES,
+            lanes: 1,
+        },
+        HashingLimits {
+            concurrent: 2,
+            queued: 8,
+        },
+        Arc::new(OsRandom),
+    )
+    .expect("hasher");
+    CredentialService::new(
+        units(),
+        Arc::new(PgPasswordStore),
+        Arc::new(hasher),
+        clock.clone(),
+    )
+    .set_password(
+        &context,
+        people[1],
+        NewPassword {
+            password: &Secret::from(PASSWORD.to_owned()),
+            rules: PasswordRules {
+                min_length: 12,
+                max_length: 128,
+                history_depth: 5,
+            },
+            own_names: &[],
+        },
+        false,
+        Caller::system(),
+    )
+    .await
+    .expect("password");
     identity
         .suspend(&context, people[2], "a test", Caller::system())
         .await
@@ -144,10 +207,44 @@ async fn world() -> World {
         database,
         context,
         administrator: secret.expose().to_owned(),
+        root: people[0],
         ana: people[1],
         application: String::new(),
+        device: String::new(),
     };
     world.admin(Method::POST, "/keys/sig:rotate", None).await;
+    let account = world
+        .admin(
+            Method::POST,
+            "/service-accounts",
+            Some(json!({ "name": "Telephone application", "owners": [world.root] })),
+        )
+        .await;
+    let account = account["id"].as_str().expect("id").to_owned();
+    AuthorizationService::new(
+        Arc::new(world.database.app().clone()),
+        Arc::new(PgRoleAssignmentStore),
+        Arc::new(SystemClock),
+    )
+    .assign(
+        &world.context,
+        account.parse().expect("an identifier"),
+        Role::AuthenticationDeviceService,
+        Caller::system(),
+    )
+    .await
+    .expect("role");
+    let made = world
+        .admin(
+            Method::POST,
+            &format!("/service-accounts/{account}/api-keys"),
+            Some(json!({
+                "name": "Telephone application",
+                "scopes": ["backchannel-authentication:answer"],
+            })),
+        )
+        .await;
+    world.device = made["api_key"].as_str().expect("the key").to_owned();
     let application = world
         .admin(
             Method::POST,
@@ -174,10 +271,19 @@ impl World {
         path: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
+        self.admin_as(&self.administrator, method, path, body).await
+    }
+
+    /// A request to the administration interface with `token`.
+    async fn admin_as(
+        &self,
+        token: &str,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
         let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
-        let mut request = Client::new()
-            .request(method, url)
-            .bearer_auth(&self.administrator);
+        let mut request = Client::new().request(method, url).bearer_auth(token);
         if let Some(body) = body {
             request = request.json(&body);
         }
@@ -193,14 +299,20 @@ impl World {
         answer
     }
 
-    /// Turns the tenant's backchannel authentication on, or off.
+    /// Turns the tenant's backchannel authentication on, or off, letting
+    /// its authentication device service vouch for multi-factor.
     async fn offer(&self, enabled: bool) {
-        self.admin(
-            Method::PUT,
-            "/backchannel-authentication",
-            Some(json!({ "enabled": enabled, "lifetime_seconds": 120, "interval_seconds": 5 })),
-        )
+        self.policy(json!({
+            "enabled": enabled, "lifetime_seconds": 120, "interval_seconds": 5,
+            "device_service_assurance": "multi_factor",
+        }))
         .await;
+    }
+
+    /// Sets the tenant's backchannel authentication policy.
+    async fn policy(&self, policy: Value) -> Value {
+        self.admin(Method::PUT, "/backchannel-authentication", Some(policy))
+            .await
     }
 
     /// A new client with the grant, made through the administration
@@ -298,43 +410,106 @@ impl World {
         .expect("the interval passes");
     }
 
-    fn answers(&self) -> BackchannelAnswers {
-        BackchannelAnswers::new(BackchannelAnswerPorts {
-            units_of_work: Arc::new(self.database.app().clone()),
-            requests: Arc::new(PgBackchannelRequestStore),
-            clock: Arc::new(SystemClock),
-        })
-    }
-
-    /// The request waiting for Ana, newest first.
-    async fn waiting_for_ana(&self) -> Vec<BackchannelRequestId> {
-        self.answers()
-            .waiting_for(&self.context, self.ana)
-            .await
-            .expect("waiting")
+    /// The identifiers of the requests waiting for Ana, newest first, as
+    /// the authentication device service reads them.
+    async fn waiting_for_ana(&self) -> Vec<String> {
+        let (status, listed) = self
+            .admin_as(
+                &self.device,
+                Method::GET,
+                &format!("/users/{}/backchannel-authentication-requests", self.ana),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{listed}");
+        listed["items"]
+            .as_array()
+            .expect("items")
             .iter()
-            .map(hodor_oauth::api::BackchannelRequest::id)
+            .map(|item| item["id"].as_str().expect("id").to_owned())
             .collect()
     }
 
-    /// Ana approves the request, as Issue-155's account page will let
-    /// her.
-    async fn ana_approves(&self, request: BackchannelRequestId) {
-        self.answers()
-            .approve(
-                &self.context,
-                request,
-                &SignedInPerson {
-                    user_id: self.ana,
-                    session_id: SessionId::generate(),
-                    signed_in_at: SystemClock.now(),
-                    methods: vec!["pwd".to_owned()],
-                    acr: None,
-                },
-                Caller::system(),
-            )
+    /// The authentication device service reports Ana's answer to a
+    /// request: `approve`, vouching for `assurance`, or `deny`.
+    async fn device_answers(
+        &self,
+        request: &str,
+        action: &str,
+        assurance: Option<&str>,
+    ) -> (StatusCode, Value) {
+        let mut body = json!({ "user_id": self.ana });
+        if let Some(assurance) = assurance {
+            body["assurance"] = json!(assurance);
+        }
+        self.admin_as(
+            &self.device,
+            Method::POST,
+            &format!("/backchannel-authentication-requests/{request}:{action}"),
+            Some(body),
+        )
+        .await
+    }
+
+    /// Ana approves the request through the tenant's authentication device
+    /// service, which vouches for multi-factor.
+    async fn ana_approves(&self, request: &str) {
+        let (status, answer) = self
+            .device_answers(request, "approve", Some("multi_factor"))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer["status"], "approved");
+    }
+
+    /// Ana, signed in with her password in a browser of her own, with the
+    /// CSRF token of her session.
+    async fn ana_signed_in(&self) -> Browser {
+        let mut browser = Browser::new(&self.server);
+        let (_, signed_in) = browser.sign_in("acme", ANA, PASSWORD).await;
+        assert_eq!(signed_in["status"], "completed", "{signed_in}");
+        let (status, _) = browser
+            .send(Method::GET, "/t/acme/interaction/session", None)
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        browser
+    }
+
+    /// Ana enrolls an authentication application, the tenant keeping its
+    /// secret; answers the secret's bytes.
+    async fn enroll_application(&self) -> Vec<u8> {
+        let units = Arc::new(self.database.app().clone());
+        let root = Arc::new(SecretKeys::parse(&Secret::from(ROOT_KEY.to_owned())).expect("root"));
+        let sealing = TenantSecretBox::new(
+            units.clone(),
+            Arc::new(PgKeyStore),
+            Arc::new(LocalKeyProvider::new(root.clone())),
+            Arc::new(PgSealingStateStore),
+            Some(root),
+            Arc::new(SystemClock),
+        );
+        let totp = TotpService::new(
+            units,
+            Arc::new(PgTotpStore),
+            Arc::new(sealing),
+            Arc::new(AwsLcHmacSha1),
+            Arc::new(OsRandom),
+            Arc::new(SystemClock),
+        );
+        let enrollment = totp
+            .begin_enrollment(&self.context, self.ana, "acme", ANA)
             .await
-            .expect("approved");
+            .expect("begin");
+        let secret = base32(enrollment.secret());
+        let code = totp_code_at(&AwsLcHmacSha1, &secret, SystemClock.now());
+        totp.confirm_enrollment(
+            &self.context,
+            self.ana,
+            &Secret::from(code),
+            Caller::system(),
+        )
+        .await
+        .expect("confirm");
+        secret
     }
 
     async fn discovery(&self) -> Value {
@@ -363,7 +538,11 @@ async fn a_tenant_offers_it_only_once_it_turns_it_on() {
         .await;
     assert_eq!(
         policy,
-        json!({ "enabled": false, "lifetime_seconds": 120, "interval_seconds": 5 })
+        json!({
+            "enabled": false, "lifetime_seconds": 120, "interval_seconds": 5,
+            "approval_assurance": "multi_factor", "email": false,
+            "device_service_assurance": null,
+        })
     );
     let desk = world.desk(json!({})).await;
     // Off: the endpoint does not exist, nor does the grant.
@@ -492,7 +671,7 @@ async fn a_client_gets_the_tokens_once_the_person_approved_and_only_once() {
 
     let waiting = world.waiting_for_ana().await;
     assert_eq!(waiting.len(), 1);
-    world.ana_approves(waiting[0]).await;
+    world.ana_approves(&waiting[0]).await;
     world.interval_passes().await;
     let (status, tokens) = world.poll(&desk, &auth_req_id).await;
     assert_eq!(status, StatusCode::OK, "{tokens}");
@@ -570,7 +749,7 @@ async fn an_auth_req_id_of_another_client_is_refused() {
     let desk = world.desk(json!({})).await;
     let other = world.desk(json!({})).await;
     let auth_req_id = world.ask(&desk, ANA).await;
-    world.ana_approves(world.waiting_for_ana().await[0]).await;
+    world.ana_approves(&world.waiting_for_ana().await[0]).await;
     let (status, answer) = world.poll(&other, &auth_req_id).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(answer["error"], "invalid_grant");
@@ -734,4 +913,397 @@ async fn a_client_registers_itself_for_backchannel_authentication() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{member}");
         assert_eq!(refused["error"], "invalid_client_metadata", "{member}");
     }
+}
+
+/// A code of Ana's application that has not been used: the next one,
+/// which the window accepts.
+fn next_code(secret: &[u8]) -> String {
+    totp_code_at(
+        &AwsLcHmacSha1,
+        secret,
+        SystemClock.now() + time::Duration::seconds(30),
+    )
+}
+
+#[tokio::test]
+async fn a_request_is_approved_on_the_account_page_only_after_a_sign_in_that_reaches_its_level() {
+    let world = world().await;
+    world.offer(true).await;
+    let desk = world.desk(json!({})).await;
+    let mut browser = world.ana_signed_in().await;
+    let secret = world.enroll_application().await;
+    let (status, _, asked) = world
+        .post(
+            "bc-authorize",
+            &desk,
+            &[
+                ("scope", "openid offline_access"),
+                ("login_hint", ANA),
+                ("binding_message", "Order 4711"),
+            ],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{asked}");
+    let auth_req_id = asked["auth_req_id"].as_str().expect("an id").to_owned();
+
+    // The account page lists it, with what it asks.
+    let (status, listed) = browser
+        .send(
+            Method::GET,
+            "/t/acme/interaction/backchannel-requests",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let requests = listed["requests"].as_array().expect("requests");
+    assert_eq!(requests.len(), 1, "{listed}");
+    let request = &requests[0];
+    assert_eq!(request["application"], "Call centre");
+    assert_eq!(request["binding_message"], "Order 4711");
+    assert_eq!(
+        request["scopes"],
+        json!([{ "scope": "openid", "kind": "openid" }])
+    );
+    assert_eq!(request["offline_access"], true);
+    let id = request["id"].as_str().expect("id").to_owned();
+    let answer = format!("/t/acme/interaction/backchannel-requests/{id}");
+
+    // A password is not the tenant's level for backchannel authentication,
+    // multi-factor unless it says otherwise: the session is stepped up.
+    let (status, stepped) = browser
+        .send(Method::POST, &answer, Some(json!({ "decision": "allow" })))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{stepped}");
+    assert_eq!(
+        stepped,
+        json!({ "status": "step_up", "continue": "/t/acme/account/sign-in?continue=account" })
+    );
+    let (_, pending) = world.poll(&desk, &auth_req_id).await;
+    assert_eq!(
+        pending["error"], "authorization_pending",
+        "not approved yet"
+    );
+
+    // The sign-in page finds the step-up and asks only for the code.
+    let (status, waiting) = browser
+        .send(Method::GET, "/t/acme/interaction/sign-in", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{waiting}");
+    assert_eq!(waiting["step"], "totp", "{waiting}");
+    let (status, done) = browser
+        .send(
+            Method::POST,
+            "/t/acme/interaction/sign-in/steps/totp",
+            Some(json!({ "code": next_code(&secret) })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["status"], "completed", "{done}");
+    // The raised session has a new token, and so a new CSRF token, which
+    // the account page reads again when it opens.
+    let (status, _) = browser
+        .send(Method::GET, "/t/acme/interaction/session", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Back on the account page, the request still waits; now approved.
+    let (status, approved) = browser
+        .send(Method::POST, &answer, Some(json!({ "decision": "allow" })))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    assert_eq!(approved, json!({ "status": "approved" }));
+    let (status, again) = browser
+        .send(Method::POST, &answer, Some(json!({ "decision": "deny" })))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "answered once");
+    assert_eq!(again["code"], "oauth.backchannel_request_not_waiting");
+
+    world.interval_passes().await;
+    let (status, tokens) = world.poll(&desk, &auth_req_id).await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    let id_token = payload(tokens["id_token"].as_str().expect("an ID token"));
+    assert_eq!(id_token["acr"], "urn:hodor:acr:mfa");
+    assert_eq!(id_token["amr"], json!(["pwd", "otp", "mfa"]));
+    assert!(id_token["sid"].is_string());
+
+    // Recorded once, as the account page's answer, with Ana as the actor.
+    let recorded: Vec<(Value, Value)> = sqlx::query_as(
+        "SELECT payload, actor FROM platform.outbox
+         WHERE event_type = 'oauth.backchannel_authentication_approved'",
+    )
+    .fetch_all(world.database.owner())
+    .await
+    .expect("events");
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].0["through"], "account_page");
+    assert!(recorded[0].1.to_string().contains(&world.ana.to_string()));
+}
+
+#[tokio::test]
+async fn a_person_who_cannot_reach_the_level_can_only_deny() {
+    let world = world().await;
+    world
+        .policy(json!({
+            "enabled": true, "lifetime_seconds": 120, "interval_seconds": 5,
+            "approval_assurance": "phishing_resistant",
+        }))
+        .await;
+    let desk = world.desk(json!({})).await;
+    let mut browser = world.ana_signed_in().await;
+    // An application is not phishing-resistant.
+    world.enroll_application().await;
+    let auth_req_id = world.ask(&desk, ANA).await;
+    let id = world.waiting_for_ana().await.remove(0);
+    let answer = format!("/t/acme/interaction/backchannel-requests/{id}");
+    let (status, refused) = browser
+        .send(Method::POST, &answer, Some(json!({ "decision": "allow" })))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["code"], "oauth.backchannel_assurance_unreachable");
+    assert_eq!(
+        world.waiting_for_ana().await,
+        vec![id.clone()],
+        "it still waits"
+    );
+
+    // Without the CSRF token of the session, nothing is answered.
+    let token = browser.csrf_token.take();
+    let (status, _) = browser
+        .send(Method::POST, &answer, Some(json!({ "decision": "deny" })))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    browser.csrf_token = token;
+    let (status, denied) = browser
+        .send(Method::POST, &answer, Some(json!({ "decision": "deny" })))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{denied}");
+    assert_eq!(denied, json!({ "status": "denied" }));
+    let (_, polled) = world.poll(&desk, &auth_req_id).await;
+    assert_eq!(polled["error"], "access_denied");
+
+    // Without a session, nothing is listed.
+    let (status, _) = Browser::new(&world.server)
+        .send(
+            Method::GET,
+            "/t/acme/interaction/backchannel-requests",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn an_authentication_device_service_answers_within_the_tenants_bound() {
+    let world = world().await;
+    world
+        .policy(json!({ "enabled": true, "lifetime_seconds": 120, "interval_seconds": 5 }))
+        .await;
+    let desk = world.desk(json!({})).await;
+    let first = world.ask(&desk, ANA).await;
+    let waiting = world.waiting_for_ana().await;
+    assert_eq!(waiting.len(), 1);
+    let listed = world
+        .admin_as(
+            &world.device,
+            Method::GET,
+            &format!("/users/{}/backchannel-authentication-requests", world.ana),
+            None,
+        )
+        .await
+        .1;
+    let item = &listed["items"][0];
+    assert_eq!(item["client_id"], desk.id);
+    assert_eq!(item["application"], "Call centre");
+    assert_eq!(item["user_id"], world.ana.to_string());
+    assert_eq!(item["status"], "pending");
+    assert!(!listed.to_string().contains(ANA), "never the hint");
+    assert!(!listed.to_string().contains(&first), "never auth_req_id");
+
+    // The tenant lets no service vouch until it says so.
+    let (status, refused) = world
+        .device_answers(&waiting[0], "approve", Some("single_factor"))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(refused["code"], "oauth.backchannel_assurance_not_allowed");
+    world
+        .policy(json!({
+            "enabled": true, "lifetime_seconds": 120, "interval_seconds": 5,
+            "device_service_assurance": "multi_factor",
+        }))
+        .await;
+    for (claimed, code) in [
+        (
+            "phishing_resistant",
+            "oauth.backchannel_assurance_not_allowed",
+        ),
+        ("single_factor", "oauth.backchannel_assurance_unmet"),
+    ] {
+        let (status, refused) = world
+            .device_answers(&waiting[0], "approve", Some(claimed))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{claimed}");
+        assert_eq!(refused["code"], code, "{claimed}");
+    }
+    // A request names one person: another is told it is not waiting.
+    let (status, refused) = world
+        .admin_as(
+            &world.device,
+            Method::POST,
+            &format!(
+                "/backchannel-authentication-requests/{}:approve",
+                waiting[0]
+            ),
+            Some(json!({ "user_id": world.root, "assurance": "multi_factor" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(refused["code"], "oauth.backchannel_request_not_waiting");
+    // The service's key does nothing else.
+    let (status, _) = world
+        .admin_as(&world.device, Method::GET, "/users", None)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, approved) = world
+        .device_answers(&waiting[0], "approve", Some("multi_factor"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    assert_eq!(approved["status"], "approved");
+    let (status, tokens) = world.poll(&desk, &first).await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    let id_token = payload(tokens["id_token"].as_str().expect("an ID token"));
+    assert_eq!(id_token["acr"], "urn:hodor:acr:mfa");
+    assert!(id_token.get("amr").is_none(), "no method Hodor saw");
+
+    // Denying is allowed whatever the bound.
+    let second = world.ask(&desk, ANA).await;
+    let waiting = world.waiting_for_ana().await;
+    let (status, denied) = world.device_answers(&waiting[0], "deny", None).await;
+    assert_eq!(status, StatusCode::OK, "{denied}");
+    assert_eq!(denied["status"], "denied");
+    let (_, polled) = world.poll(&desk, &second).await;
+    assert_eq!(polled["error"], "access_denied");
+    let through: Vec<Value> = sqlx::query_scalar(
+        "SELECT payload -> 'through' FROM platform.outbox
+         WHERE event_type LIKE 'oauth.backchannel_authentication_%ed'
+           AND event_type <> 'oauth.backchannel_authentication_requested'",
+    )
+    .fetch_all(world.database.owner())
+    .await
+    .expect("events");
+    assert_eq!(
+        through,
+        vec![json!("device_service"), json!("device_service")]
+    );
+}
+
+#[tokio::test]
+async fn the_email_and_the_event_never_carry_the_hint() {
+    let world = world().await;
+    world.offer(true).await;
+    let desk = world.desk(json!({})).await;
+    world.ask(&desk, ANA).await;
+    let messages = || async {
+        sqlx::query_as::<_, (String, Value)>(
+            "SELECT recipient, variables FROM notification.message
+             WHERE template = 'backchannel_authentication_request'",
+        )
+        .fetch_all(world.database.owner())
+        .await
+        .expect("messages")
+    };
+    assert!(
+        messages().await.is_empty(),
+        "no message unless the tenant sends one"
+    );
+
+    world
+        .policy(json!({
+            "enabled": true, "lifetime_seconds": 120, "interval_seconds": 5, "email": true,
+        }))
+        .await;
+    let (status, _, answer) = world
+        .post(
+            "bc-authorize",
+            &desk,
+            &[
+                ("scope", "openid"),
+                ("login_hint", ANA),
+                ("binding_message", "Order 4711"),
+            ],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let auth_req_id = answer["auth_req_id"].as_str().expect("an id");
+    let sent = messages().await;
+    assert_eq!(sent.len(), 1);
+    let (recipient, variables) = &sent[0];
+    // To the person's own verified address, which the hint happened to be.
+    assert_eq!(recipient, ANA);
+    assert_eq!(variables["application_name"], "Call centre");
+    assert_eq!(variables["tenant_name"], "Acme");
+    assert!(
+        variables["link"]
+            .as_str()
+            .expect("link")
+            .ends_with("/t/acme/account"),
+        "{variables}"
+    );
+    let written = variables.to_string();
+    assert!(!written.contains(ANA), "never the hint: {written}");
+    assert!(!written.contains("Order 4711"), "never the binding message");
+    assert!(!written.contains(auth_req_id), "never auth_req_id");
+
+    let events: Vec<Value> = sqlx::query_scalar(
+        "SELECT payload FROM platform.outbox
+         WHERE event_type = 'oauth.backchannel_authentication_requested'",
+    )
+    .fetch_all(world.database.owner())
+    .await
+    .expect("events");
+    assert_eq!(events.len(), 2);
+    for event in &events {
+        let written = event.to_string();
+        assert!(!written.contains(ANA), "never the hint: {written}");
+        assert!(!written.contains("Order 4711"), "never the binding message");
+        assert_eq!(event["user_id"], world.ana.to_string());
+    }
+    // And the event is offered to webhooks.
+    let types = world.admin(Method::GET, "/webhook-event-types", None).await;
+    assert!(
+        types
+            .to_string()
+            .contains("oauth.backchannel_authentication_requested"),
+        "{types}"
+    );
+}
+
+#[tokio::test]
+async fn at_most_five_requests_of_a_client_wait_for_a_person() {
+    let world = world().await;
+    world.offer(true).await;
+    let desk = world.desk(json!({})).await;
+    for _ in 0..5 {
+        world.ask(&desk, ANA).await;
+    }
+    let (status, _, refused) = world
+        .post(
+            "bc-authorize",
+            &desk,
+            &[("scope", "openid"), ("login_hint", ANA)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["error"], "access_denied");
+    assert_eq!(
+        world.waiting_for_ana().await.len(),
+        5,
+        "the sixth is not kept"
+    );
+    // Another client may still ask, and one answered makes room.
+    let other = world.desk(json!({})).await;
+    world.ask(&other, ANA).await;
+    let waiting = world.waiting_for_ana().await;
+    world.device_answers(&waiting[1], "deny", None).await;
+    world.ask(&desk, ANA).await;
 }
