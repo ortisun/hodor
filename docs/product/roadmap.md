@@ -59,6 +59,8 @@ At the project owner's request, signing in with external identities is built bef
 
 [Decision 0044](../decisions/0044-what-0.5.0-and-0.6.0-hold.md) says why two versions, what is left out and why, and which decisions settle the design. [The conformance page](../operations/conformance.md#the-target) lists, profile by profile, what each requires and where Hodor stands; [how certification is obtained](../operations/certification.md) says what the owner does.
 
+0.5.0 was released on 2026-12-03, as a pre-release that also holds the work of 0.6.0 built by then; asking for its certification is the owner's. 0.6.0 is released when Milestone 19 is done.
+
 0.7.0, 0.8.0, 0.9.0 and 1.0.0 hold everything else that the phases and the requirements ask, as the project owner asked after 0.6.0: a complete 1.0.0 with no pending task, generally available when Phase 9's exit criteria are met. 0.7.0 is Milestones 20 to 23 in [the epics](epics.md#milestone-20-limits-origins-and-breached-passwords), what Phases 1, 2 and 5 left, built in this order:
 
 1. Limits on requests, the origins of a client, breached passwords.

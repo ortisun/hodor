@@ -111,7 +111,7 @@ The suite is the image `registry.gitlab.com/openid/conformance-suite:release-v5.
 
 **When the night's run fails**, its last job, `Report the nightly failure`, opens an issue titled "The nightly conformance run failed". The issue names each plan that failed and, for each, every test that did not end as [expected](#expected-results), with the result it ended with, or says that the plan ended before it wrote its results, as when its stack did not start; it links the run, whose jobs and artifacts hold the rest. While that issue is open, a later night that fails adds a comment to it rather than another issue; once it is fixed and closed, the next failure opens a new one. Only the night's run opens an issue: a pull request's failure is in its checks.
 
-**The night's run starts from `main`.** GitHub starts a scheduled workflow from the default branch, `main`, so the night's run begins once this workflow reaches `main` with the first release that carries it. It then checks out `develop`, so it runs the plans against what will be released next.
+**The night's run starts from `main`.** GitHub starts a scheduled workflow from the default branch, `main`, so the night's run begins once this workflow reaches `main` with the first release that carries it, 0.5.0. It then checks out `develop`, so it runs the plans against what will be released next.
 
 **What it costs.** Every job starts its own stack and its own browser, which takes a few minutes before its plan begins, so the core set spends more runner minutes in five jobs than it did in one, and ends sooner, as its plans run side by side. The jobs are sized for GitHub's standard runners, one stack each.
 
