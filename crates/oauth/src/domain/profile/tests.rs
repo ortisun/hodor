@@ -426,12 +426,17 @@ fn message_signing_answers_with_the_algorithms_of_the_security_profile() {
         assert!(profile.accepts_answer_signature(algorithm), "{algorithm:?}");
         let mut settings = signing();
         settings.authorization_algorithm = algorithm;
+        settings.introspection_algorithm = algorithm;
         settings
             .checked(ClientType::Confidential)
             .expect("an algorithm of the profile");
     }
     let mut settings = signing();
     settings.authorization_algorithm = IdTokenAlgorithm::Rs256;
+    assert!(refused(ClientType::Confidential, settings).contains("`PS256`, `ES256` or `EdDSA`"));
+    // Its signed introspection answers too (Decision 0094).
+    let mut settings = signing();
+    settings.introspection_algorithm = IdTokenAlgorithm::Rs256;
     assert!(refused(ClientType::Confidential, settings).contains("`PS256`, `ES256` or `EdDSA`"));
     assert!(!profile.accepts_client_signature(SignatureAlgorithm::Rs256));
     assert!(profile.accepts_client_signature(SignatureAlgorithm::Ps256));

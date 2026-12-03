@@ -566,4 +566,52 @@ async fn a_signed_pushed_request_is_answered_with_jarm_and_its_code_redeemed() {
     assert_eq!(status, StatusCode::OK, "{tokens}");
     assert_eq!(tokens["token_type"], "DPoP");
     assert!(tokens["id_token"].is_string(), "{tokens}");
+
+    // Asked for in `Accept`, the introspection answer is signed with the
+    // client's introspection algorithm, `ES256` unless chosen, one of the
+    // profile's (Decision 0094).
+    let mut form = form_urlencoded::Serializer::new(String::new());
+    form.append_pair("client_id", &client.id);
+    form.append_pair("token", tokens["access_token"].as_str().expect("a token"));
+    for (name, value) in client.proving() {
+        form.append_pair(name, &value);
+    }
+    let answer = Client::new()
+        .post(format!("{}/t/acme/oauth2/introspect", world.server.base))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("accept", "application/token-introspection+jwt")
+        .body(form.finish())
+        .send()
+        .await
+        .expect("response");
+    assert_eq!(answer.status(), StatusCode::OK);
+    assert_eq!(
+        answer.headers()["content-type"],
+        "application/token-introspection+jwt"
+    );
+    let signed = answer.text().await.expect("the signed answer");
+    let header = decode_header(&signed).expect("a header");
+    assert_eq!(header.alg, Algorithm::ES256);
+    let key_set: JwkSet = reqwest::get(format!("{}/t/acme/oauth2/jwks", world.server.base))
+        .await
+        .expect("key set")
+        .json()
+        .await
+        .expect("JSON");
+    let jwk = key_set
+        .find(&header.kid.expect("kid"))
+        .expect("the signing key is published");
+    let mut validation = Validation::new(Algorithm::ES256);
+    validation.set_audience(std::slice::from_ref(&client.id));
+    validation.set_issuer(&[issuer()]);
+    validation.set_required_spec_claims(&["iss", "aud"]);
+    validation.validate_exp = false;
+    let introspected = decode::<Value>(
+        &signed,
+        &DecodingKey::from_jwk(jwk).expect("key"),
+        &validation,
+    )
+    .expect("the signed introspection answer checks")
+    .claims;
+    assert_eq!(introspected["token_introspection"]["active"], true);
 }
