@@ -57,7 +57,7 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 - The readme is the project's front door again, and current: what Hodor is and does today, where 0.5.0 and 0.6.0 stand, the context of the system drawn with D2, and how to start, with the user guide and the pages of `docs/` in place of the concepts, structure and flows it drew with Mermaid, which those pages own. Why the diagrams are drawn with D2 is [Decision 0108](docs/decisions/0108-diagrams-are-drawn-with-d2.md).
 - A request of a client held to FAPI 1.0 Advanced for `code` in a mode that is not JARM is refused with `invalid_request`, where it was `unsupported_response_type`, as the FAPI 1.0 Advanced plan asks (Decision 0103).
 - A request object of a client held to FAPI 1.0 Advanced without `scope` is refused with `invalid_request_object`, where the request was refused with `invalid_scope` (Decision 0103).
-- A pushed request's reference that cannot be used, of a client held to FAPI 1.0 Advanced naming `code` outside and no mode, is answered in `query.jwt`, where it was answered in plain `query` (Decision 0103).
+- A pushed request's reference that cannot be used, or a request object refused, of a client held to FAPI 1.0 Advanced naming `code` outside and no mode, is answered in `query.jwt`, where it was answered in plain `query` (Decision 0103).
 
 ### Fixed
 
