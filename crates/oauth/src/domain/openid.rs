@@ -807,6 +807,46 @@ pub fn with_check_session_iframe(mut document: Value, issuer: &str, enabled: boo
     document
 }
 
+/// The tenant's discovery document with backchannel authentication, while
+/// the tenant offers it: the endpoint `{issuer}/oauth2/bc-authorize`, the
+/// poll mode, the algorithms of a signed request, no user code, and the
+/// grant `urn:openid:params:grant-type:ciba` among the grants. Without any
+/// of them otherwise. See `docs/architecture/contexts/oauth.md`, "Discovery".
+#[must_use]
+pub fn with_backchannel_authentication(mut document: Value, issuer: &str, enabled: bool) -> Value {
+    if !enabled {
+        return document;
+    }
+    if let Some(grants) = document
+        .get_mut("grant_types_supported")
+        .and_then(Value::as_array_mut)
+    {
+        grants.push(json!(crate::domain::client::CIBA_GRANT));
+    }
+    if let Some(members) = document.as_object_mut() {
+        members.insert(
+            "backchannel_authentication_endpoint".to_owned(),
+            json!(format!("{issuer}/oauth2/bc-authorize")),
+        );
+        members.insert(
+            "backchannel_token_delivery_modes_supported".to_owned(),
+            json!(["poll"]),
+        );
+        members.insert(
+            "backchannel_authentication_request_signing_alg_values_supported".to_owned(),
+            json!(
+                crate::domain::client::BackchannelSigningAlgorithm::ALL
+                    .map(crate::domain::client::BackchannelSigningAlgorithm::as_str)
+            ),
+        );
+        members.insert(
+            "backchannel_user_code_parameter_supported".to_owned(),
+            json!(false),
+        );
+    }
+    document
+}
+
 /// The header of a signed UserInfo answer: `alg` and `kid`, and no `typ`.
 /// The answer is not an ID token, and nothing that checks one, the
 /// end-session endpoint's hint among them, takes it for one. See
@@ -945,6 +985,51 @@ mod registration_tests {
         assert_eq!(
             on["registration_endpoint"],
             "https://hodor.example.com/t/acme/oauth2/register"
+        );
+    }
+
+    #[test]
+    fn backchannel_authentication_is_named_only_while_the_tenant_offers_it() {
+        let issuer = "https://hodor.example.com/t/acme";
+        let off =
+            with_backchannel_authentication(discovery_document(issuer, &[], false), issuer, false);
+        for member in [
+            "backchannel_authentication_endpoint",
+            "backchannel_token_delivery_modes_supported",
+            "backchannel_authentication_request_signing_alg_values_supported",
+            "backchannel_user_code_parameter_supported",
+        ] {
+            assert!(off.get(member).is_none(), "{member}");
+        }
+        assert!(
+            !off["grant_types_supported"]
+                .as_array()
+                .expect("grants")
+                .contains(&json!("urn:openid:params:grant-type:ciba"))
+        );
+        let on =
+            with_backchannel_authentication(discovery_document(issuer, &[], false), issuer, true);
+        assert_eq!(
+            on["backchannel_authentication_endpoint"],
+            "https://hodor.example.com/t/acme/oauth2/bc-authorize"
+        );
+        assert_eq!(
+            on["backchannel_token_delivery_modes_supported"],
+            json!(["poll"])
+        );
+        assert_eq!(
+            on["backchannel_authentication_request_signing_alg_values_supported"],
+            json!(["ES256", "RS256", "PS256"])
+        );
+        assert_eq!(
+            on["backchannel_user_code_parameter_supported"],
+            json!(false)
+        );
+        assert!(
+            on["grant_types_supported"]
+                .as_array()
+                .expect("grants")
+                .contains(&json!("urn:openid:params:grant-type:ciba"))
         );
     }
 

@@ -1051,6 +1051,23 @@ enum TenantCommand {
         #[arg(long, value_enum)]
         required: Option<OnOffArg>,
     },
+    /// Set whether the tenant offers client-initiated backchannel
+    /// authentication, how long a request lives and how long a client
+    /// waits between two polls; what is not given stays as it was.
+    BackchannelAuthentication {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Whether the tenant offers it.
+        #[arg(long, value_enum)]
+        enabled: Option<OnOffArg>,
+        /// The life of a request, in seconds: 10 to 600.
+        #[arg(long)]
+        seconds: Option<u16>,
+        /// How long a client waits between two polls, in seconds: 5 to 60.
+        #[arg(long)]
+        interval: Option<u16>,
+    },
     /// Set whether every DPoP proof sent to the tenant must carry a nonce
     /// Hodor gave.
     Dpop {
@@ -1261,6 +1278,39 @@ async fn run_tenant(
                 entry.slug,
                 policy.lifetime_seconds,
                 on_off(policy.required)
+            ))
+        }
+        TenantCommand::BackchannelAuthentication {
+            slug,
+            enabled,
+            seconds,
+            interval,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            let policy = &mut settings.backchannel_authentication;
+            if let Some(enabled) = enabled {
+                policy.enabled = enabled.is_on();
+            }
+            if let Some(seconds) = seconds {
+                policy.lifetime_seconds = seconds;
+            }
+            if let Some(interval) = interval {
+                policy.interval_seconds = interval;
+            }
+            let now = if enabled.is_some() || seconds.is_some() || interval.is_some() {
+                service.change_settings(&tenant, settings, caller()).await?
+            } else {
+                service.get(&tenant).await?
+            };
+            let policy = now.snapshot().settings.backchannel_authentication;
+            Ok(format!(
+                "{} backchannel-authentication enabled {} seconds {} interval {}",
+                entry.slug,
+                on_off(policy.enabled),
+                policy.lifetime_seconds,
+                policy.interval_seconds
             ))
         }
         TenantCommand::Dpop { slug, nonces } => {

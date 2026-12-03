@@ -550,11 +550,16 @@ describe("the applications", () => {
     await user.click(await screen.findByRole("button", { name: en.addClient }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(en.methodLabel)).toBeTruthy();
+    // A confidential client is offered backchannel authentication; a
+    // public one is not.
+    const backchannel = en.grants["urn:openid:params:grant-type:ciba"] ?? "";
+    expect(within(dialog).getAllByText(backchannel).length).toBeGreaterThan(0);
     await user.click(within(dialog).getByRole("radio", { name: en.clientTypes["public"] ?? "" }));
     expect(within(dialog).queryByText(en.methodLabel)).toBeNull();
     expect(within(dialog).queryByText(en.grants["client_credentials"] ?? "")).toBeNull();
     // A public client may not introspect: no algorithm to choose.
     expect(within(dialog).queryByText(en.introspectionAlgorithmLabel)).toBeNull();
+    expect(within(dialog).queryByText(backchannel)).toBeNull();
   });
 
   it("are disabled only with the name typed in full", async () => {

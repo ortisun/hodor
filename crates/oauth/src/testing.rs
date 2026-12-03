@@ -16,6 +16,7 @@ use time::Duration;
 
 mod authorization;
 mod backchannel;
+mod backchannel_authentication;
 mod claim_mapper;
 mod client_certificate_authority;
 mod consent;
@@ -35,6 +36,10 @@ pub use authorization::{
 pub use backchannel::{
     ClientAnswer, FakeDestinations, FixedIssuer, InMemoryLogoutDeliveries, InMemorySessionClients,
     LogoutDeliveryStorePorts, RecordingClients, run_logout_delivery_contract,
+};
+pub use backchannel_authentication::{
+    BackchannelRequestStorePorts, HintedPersonsOf, InMemoryBackchannelRequests,
+    run_backchannel_request_contract,
 };
 pub use claim_mapper::{
     ClaimMapperStorePorts, ClaimSourcesOf, InMemoryClaimMappers, run_claim_mapper_contract,

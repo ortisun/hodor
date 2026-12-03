@@ -163,7 +163,7 @@ fn check_signature(
     Ok(true)
 }
 
-fn moment(
+pub(crate) fn moment(
     claims: &Map<String, Value>,
     name: &str,
 ) -> Result<Option<Timestamp>, RequestObjectRefusal> {
@@ -269,7 +269,7 @@ fn check_bounds(
 /// boolean as JSON writes it, an object as its JSON, a list once for each
 /// element. The object's own claims are not parameters, and `client_id`
 /// is the client's.
-fn parameters_of(
+pub(crate) fn parameters_of(
     claims: &Map<String, Value>,
     client: &Client,
 ) -> Result<Vec<(String, String)>, RequestObjectRefusal> {

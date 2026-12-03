@@ -278,6 +278,94 @@ pub enum AuthorizationRefusal {
     Redirect(AuthorizationError),
 }
 
+/// The scopes a request asks for, each once in the order given: at least
+/// one, each a scope and allowed to `client`. Shared by the authorization
+/// endpoint and backchannel authentication.
+pub(crate) fn requested_scopes(
+    parameters: &AuthorizationParameters,
+    client: &Client,
+) -> Result<Vec<String>, (&'static str, &'static str)> {
+    let mut scopes: Vec<String> = Vec::new();
+    for scope in parameters.once("scope").unwrap_or_default().split(' ') {
+        if !scope.is_empty() && !scopes.iter().any(|known| known == scope) {
+            scopes.push(scope.to_owned());
+        }
+    }
+    let allowed = &client.snapshot().settings.allowed_scopes;
+    if scopes.is_empty()
+        || scopes
+            .iter()
+            .any(|scope| !is_scope(scope) || !allowed.contains(scope))
+    {
+        return Err((
+            "invalid_scope",
+            "a scope is missing, or one is not allowed to this client",
+        ));
+    }
+    Ok(scopes)
+}
+
+/// The resource servers a request with `scopes` is for: those its
+/// `resource` names, or, without one, those that define one of its scopes.
+/// Every scope that is not one of OpenID Connect's must be defined by one
+/// of them. Shared by the authorization endpoint and backchannel
+/// authentication.
+pub(crate) fn requested_targets<'a>(
+    parameters: &AuthorizationParameters,
+    servers: &'a [ResourceServer],
+    scopes: &[String],
+) -> Result<Vec<&'a ResourceServer>, (&'static str, &'static str)> {
+    let resources = parameters.all("resource");
+    if resources.len() > MAX_RESOURCES {
+        return Err(("invalid_target", "at most 10 resources may be named"));
+    }
+    let mut targets: Vec<&'a ResourceServer> = Vec::new();
+    for resource in &resources {
+        if !is_absolute_without_fragment(resource) {
+            return Err((
+                "invalid_target",
+                "a resource is an absolute address without a fragment",
+            ));
+        }
+        match servers
+            .iter()
+            .find(|server| server.snapshot().audience.as_str() == *resource)
+        {
+            Some(server) if !targets.iter().any(|t| t.id() == server.id()) => {
+                targets.push(server);
+            }
+            Some(_) => {}
+            None => {
+                return Err((
+                    "invalid_target",
+                    "a resource is not a resource server of this tenant",
+                ));
+            }
+        }
+    }
+    let own_scopes: Vec<&String> = scopes
+        .iter()
+        .filter(|scope| !OPENID_SCOPES.contains(&scope.as_str()))
+        .collect();
+    if resources.is_empty() {
+        for server in servers {
+            if own_scopes.iter().any(|scope| server.defines(scope)) {
+                targets.push(server);
+            }
+        }
+    }
+    if own_scopes
+        .iter()
+        .any(|scope| !targets.iter().any(|server| server.defines(scope)))
+    {
+        return Err((
+            "invalid_scope",
+            "a scope is defined by no resource server of the request",
+        ));
+    }
+    Ok(targets)
+}
+
 pub(crate) fn is_printable(value: &str) -> bool {
     value.bytes().all(|b| (0x20..=0x7e).contains(&b))
 }
@@ -775,23 +863,7 @@ fn check_parameters(
     };
 
     // Scopes and the resource servers they are for.
-    let mut scopes: Vec<String> = Vec::new();
-    for scope in parameters.once("scope").unwrap_or_default().split(' ') {
-        if !scope.is_empty() && !scopes.iter().any(|known| known == scope) {
-            scopes.push(scope.to_owned());
-        }
-    }
-    let allowed = &client.snapshot().settings.allowed_scopes;
-    if scopes.is_empty()
-        || scopes
-            .iter()
-            .any(|scope| !is_scope(scope) || !allowed.contains(scope))
-    {
-        return Err(refuse(
-            "invalid_scope",
-            "a scope is missing, or one is not allowed to this client",
-        ));
-    }
+    let scopes = requested_scopes(parameters, client).map_err(|(error, why)| refuse(error, why))?;
     if response_type.returns_id_token() && !asks_for_openid(&scopes) {
         return Err(refuse(
             "invalid_scope",
@@ -801,57 +873,8 @@ fn check_parameters(
     if let Some((error, description)) = browser_access_refusal(client, response_type, &scopes) {
         return Err(refuse(error, description));
     }
-    let resources = parameters.all("resource");
-    if resources.len() > MAX_RESOURCES {
-        return Err(refuse(
-            "invalid_target",
-            "at most 10 resources may be named",
-        ));
-    }
-    let mut targets: Vec<&ResourceServer> = Vec::new();
-    for resource in &resources {
-        if !is_absolute_without_fragment(resource) {
-            return Err(refuse(
-                "invalid_target",
-                "a resource is an absolute address without a fragment",
-            ));
-        }
-        match servers
-            .iter()
-            .find(|server| server.snapshot().audience.as_str() == *resource)
-        {
-            Some(server) if !targets.iter().any(|t| t.id() == server.id()) => {
-                targets.push(server);
-            }
-            Some(_) => {}
-            None => {
-                return Err(refuse(
-                    "invalid_target",
-                    "a resource is not a resource server of this tenant",
-                ));
-            }
-        }
-    }
-    let own_scopes: Vec<&String> = scopes
-        .iter()
-        .filter(|scope| !OPENID_SCOPES.contains(&scope.as_str()))
-        .collect();
-    if resources.is_empty() {
-        for server in servers {
-            if own_scopes.iter().any(|scope| server.defines(scope)) {
-                targets.push(server);
-            }
-        }
-    }
-    if own_scopes
-        .iter()
-        .any(|scope| !targets.iter().any(|server| server.defines(scope)))
-    {
-        return Err(refuse(
-            "invalid_scope",
-            "a scope is defined by no resource server of the request",
-        ));
-    }
+    let targets = requested_targets(parameters, servers, &scopes)
+        .map_err(|(error, why)| refuse(error, why))?;
 
     // The rules of the client's profile about each request come last.
     if let Some((error, description)) = profile.and_then(|profile| {

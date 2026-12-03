@@ -188,6 +188,9 @@ pub enum ExpiredKind {
     FrontChannelLogouts,
     /// The DPoP proofs remembered, once they can no longer be accepted.
     DpopProofs,
+    /// Backchannel authentication requests that expired, whatever their
+    /// state.
+    BackchannelAuthenticationRequests,
 }
 
 /// The query that finds tenants with rows to remove (`$1` the moment
@@ -220,7 +223,7 @@ macro_rules! expired_rows {
 
 impl ExpiredKind {
     /// Every kind, in the order the worker starts their jobs.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Sessions,
         Self::SignIns,
         Self::VerificationTokens,
@@ -239,6 +242,7 @@ impl ExpiredKind {
         Self::LogoutDeliveries,
         Self::FrontChannelLogouts,
         Self::DpopProofs,
+        Self::BackchannelAuthenticationRequests,
     ];
 
     /// The kind's name, in settings, metrics and logs.
@@ -263,6 +267,7 @@ impl ExpiredKind {
             Self::LogoutDeliveries => "logout_deliveries",
             Self::FrontChannelLogouts => "frontchannel_logouts",
             Self::DpopProofs => "dpop_proofs",
+            Self::BackchannelAuthenticationRequests => "backchannel_authentication_requests",
         }
     }
 
@@ -276,7 +281,10 @@ impl ExpiredKind {
             | Self::ClientAssertions
             | Self::FrontChannelLogouts
             | Self::DpopProofs => 0,
-            Self::SignIns | Self::EmailSignIns | Self::AuthorizationCodes => 1,
+            Self::SignIns
+            | Self::EmailSignIns
+            | Self::AuthorizationCodes
+            | Self::BackchannelAuthenticationRequests => 1,
             Self::Sessions | Self::VerificationTokens => 7,
             Self::Messages
             | Self::RevokedGrants
@@ -351,6 +359,10 @@ impl ExpiredKind {
                 expired_rows!("oauth.frontchannel_logout", "expires_at <= $1")
             }
             Self::DpopProofs => expired_rows!("oauth.dpop_proof", "expires_at <= $1"),
+            Self::BackchannelAuthenticationRequests => expired_rows!(
+                "oauth.backchannel_authentication_request",
+                "expires_at <= $1"
+            ),
         }
     }
 }

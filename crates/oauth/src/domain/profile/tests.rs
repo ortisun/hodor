@@ -127,6 +127,27 @@ fn token_exchange_is_refused() {
 }
 
 #[test]
+fn the_backchannel_authentication_grant_is_refused() {
+    // FAPI-CIBA is a profile of its own (Issue-157); the FAPI 2.0 Security
+    // Profile defines no backchannel authentication (Decision 0095).
+    let mut settings = kept();
+    settings.grant_types.push(GrantType::Ciba);
+    let rule = refused(ClientType::Confidential, settings);
+    assert!(rule.contains("`client_credentials`"), "{rule}");
+    let mut alone = ClientSettings::new(
+        "Open banking call centre",
+        ClientType::Confidential,
+        vec![GrantType::Ciba],
+        Vec::new(),
+    );
+    alone.authentication_method = AuthenticationMethod::PrivateKeyJwt;
+    alone.dpop_bound_access_tokens = true;
+    alone.security_profile = Some(SecurityProfile::Fapi2Security);
+    let rule = refused(ClientType::Confidential, alone);
+    assert!(rule.contains("`client_credentials`"), "{rule}");
+}
+
+#[test]
 fn a_response_type_other_than_code_is_refused() {
     let mut settings = kept();
     settings.response_types = vec![ResponseType::Code, ResponseType::CodeIdToken];

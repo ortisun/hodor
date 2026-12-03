@@ -6,13 +6,14 @@ use crate::uow::{connection, database_error};
 use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
 use hodor_oauth::api::{
     Application, ApplicationId, ApplicationSettings, ApplicationSnapshot, ApplicationStore,
-    ApplicationType, Audience, AuthenticationMethod, BrowserAccessTokens, CertificateSubject,
-    Client, ClientId, ClientKey, ClientSecret, ClientSecretHash, ClientSecretId, ClientSettings,
-    ClientSnapshot, ClientStore, ClientType, ExchangeRule, GrantType, IdTokenAlgorithm,
-    LinkerdIdentity, RegistrationAccessTokenHash, RequestObjectAlgorithm, ResourceServer,
-    ResourceServerId, ResourceServerSettings, ResourceServerSnapshot, ResourceServerStore,
-    ResponseType, ScopeDefinition, SecurityProfile, SelfRegistration, SpiffeId, Status,
-    SubjectKind, SubjectType, TokenPolicy, WorkloadIdentity,
+    ApplicationType, Audience, AuthenticationMethod, BackchannelDeliveryMode,
+    BackchannelSigningAlgorithm, BrowserAccessTokens, CertificateSubject, Client, ClientId,
+    ClientKey, ClientSecret, ClientSecretHash, ClientSecretId, ClientSettings, ClientSnapshot,
+    ClientStore, ClientType, ExchangeRule, GrantType, IdTokenAlgorithm, LinkerdIdentity,
+    RegistrationAccessTokenHash, RequestObjectAlgorithm, ResourceServer, ResourceServerId,
+    ResourceServerSettings, ResourceServerSnapshot, ResourceServerStore, ResponseType,
+    ScopeDefinition, SecurityProfile, SelfRegistration, SpiffeId, Status, SubjectKind, SubjectType,
+    TokenPolicy, WorkloadIdentity,
 };
 use sqlx::PgConnection;
 use sqlx::Row as _;
@@ -288,7 +289,8 @@ const CLIENT_COLUMNS: &str = "id, application_id, name, client_type, authenticat
      tos_uri, registered, registered_from, \
      frontchannel_logout_uri, frontchannel_logout_session_required, browser_access_tokens, \
      initiate_login_uri, registration_token_hash, dpop_bound_access_tokens, security_profile, certificate_subject_kind, certificate_subject, \
-     authorization_signed_response_alg, introspection_signed_response_alg";
+     authorization_signed_response_alg, introspection_signed_response_alg, \
+     backchannel_token_delivery_mode, backchannel_authentication_request_signing_alg";
 
 /// A client's subject value, from its two columns.
 fn subject_of(row: &PgRow) -> Result<Option<CertificateSubject>, DomainError> {
@@ -424,6 +426,22 @@ async fn load_client(
             require_pushed_requests: row
                 .try_get("require_pushed_authorization_requests")
                 .map_err(get)?,
+            backchannel_delivery_mode: row
+                .try_get::<Option<String>, _>("backchannel_token_delivery_mode")
+                .map_err(get)?
+                .map(|name| {
+                    BackchannelDeliveryMode::parse(&name)
+                        .map_err(|_| corrupted("backchannel token delivery mode"))
+                })
+                .transpose()?,
+            backchannel_signing_algorithm: row
+                .try_get::<Option<String>, _>("backchannel_authentication_request_signing_alg")
+                .map_err(get)?
+                .map(|name| {
+                    BackchannelSigningAlgorithm::parse(&name)
+                        .map_err(|_| corrupted("backchannel authentication request algorithm"))
+                })
+                .transpose()?,
             request_uris: row.try_get("request_uris").map_err(get)?,
             backchannel_logout_uri: row.try_get("backchannel_logout_uri").map_err(get)?,
             backchannel_logout_session_required: row
@@ -648,11 +666,13 @@ impl ClientStore for PgClientStore {
                   dpop_bound_access_tokens, security_profile,
                   certificate_subject_kind, certificate_subject,
                   authorization_signed_response_alg, introspection_signed_response_alg,
+                  backchannel_token_delivery_mode, backchannel_authentication_request_signing_alg,
                   version)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
                      $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
                      $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42,
-                     $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, 0)",
+                     $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56,
+                     $57, $58, 0)",
         )
         .bind(tenant)
         .bind(state.id.as_uuid())
@@ -734,6 +754,16 @@ impl ClientStore for PgClientStore {
         )
         .bind(settings.authorization_algorithm.as_str())
         .bind(settings.introspection_algorithm.as_str())
+        .bind(
+            settings
+                .backchannel_delivery_mode
+                .map(BackchannelDeliveryMode::as_str),
+        )
+        .bind(
+            settings
+                .backchannel_signing_algorithm
+                .map(BackchannelSigningAlgorithm::as_str),
+        )
         .execute(&mut *connection)
         .await;
         match inserted {
@@ -783,6 +813,8 @@ impl ClientStore for PgClientStore {
                  certificate_subject_kind = $49, certificate_subject = $50,
                  authorization_signed_response_alg = $51,
                  introspection_signed_response_alg = $52,
+                 backchannel_token_delivery_mode = $53,
+                 backchannel_authentication_request_signing_alg = $54,
                  version = version + 1
              WHERE tenant_id = $1 AND id = $2 AND version = $17",
         )
@@ -857,6 +889,16 @@ impl ClientStore for PgClientStore {
         )
         .bind(settings.authorization_algorithm.as_str())
         .bind(settings.introspection_algorithm.as_str())
+        .bind(
+            settings
+                .backchannel_delivery_mode
+                .map(BackchannelDeliveryMode::as_str),
+        )
+        .bind(
+            settings
+                .backchannel_signing_algorithm
+                .map(BackchannelSigningAlgorithm::as_str),
+        )
         .execute(&mut *connection)
         .await
         .map_err(get)?;

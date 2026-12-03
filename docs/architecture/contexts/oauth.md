@@ -4,7 +4,7 @@ The `oauth` context makes Hodor an OAuth 2.x authorization server and an OpenID 
 
 It does not sign anyone in. When a request needs a person, it hands the request to the `authentication` context and takes the session that comes back. The two contexts do not depend on each other: the HTTP layer joins them ([crates.md](../crates.md)).
 
-This page specifies what Issue-53 builds: applications, clients and resource servers, and the rules they keep; what Issue-55 builds: the authorization endpoint, grants and authorization codes; what Issue-56 builds: the token endpoint, client authentication and access tokens; what Issue-59 builds: the OpenID Provider; what Issue-60 builds: logout initiated by the relying party; what Issue-62 builds: [consent](#consent); what Issue-93 builds: [clients that act as a workload](#clients-that-act-as-a-workload); what Issue-106 builds: [a JWT-SVID as a client's proof](#checking-a-jwt-svid); what Issue-107 builds: [an identity forwarded by a proxy](#an-identity-forwarded-by-a-proxy) as a client's proof; what Issue-95 builds: [token exchange](#token-exchange); what Issue-100 builds: [back-channel logout](#back-channel-logout); what Issue-98 builds: [pairwise subject identifiers](#pairwise-subject-identifiers); and what Issue-99 builds: [claim mappers](#claim-mappers); what Issue-120 builds: [request objects](#request-objects); what Issue-121 builds: [pushed authorization requests](#pushed-authorization-requests); what Issue-122 builds: [request objects at a client's address](#request-objects-at-a-clients-address); and what Issue-125 builds: the parameters of a request that were still ignored, `id_token_hint`, `display` and `prompt=create`, a client's [defaults for a sign-in](#defaults-for-a-sign-in), the access token in a form body at [UserInfo](#userinfo); and what Issue-132 builds: [the settings of client registration](#client-registration) and initial access tokens; what Issue-139 builds: [front-channel logout](#front-channel-logout); what Issue-127 builds: [response types and modes](#response-types-and-modes) and [the ID token through the browser](#the-id-token-through-the-browser); and what Issue-133 builds: [the registration endpoint](#the-registration-endpoint), where a client registers itself; and what Issue-148 builds: [signed answers](#signed-answers) of the authorization endpoint; and what Issue-149 builds: [signed introspection answers](#signed-introspection-answers). The other endpoints and tokens are added by Issue-57 and Issue-58, under the headings at the end of this page.
+This page specifies what Issue-53 builds: applications, clients and resource servers, and the rules they keep; what Issue-55 builds: the authorization endpoint, grants and authorization codes; what Issue-56 builds: the token endpoint, client authentication and access tokens; what Issue-59 builds: the OpenID Provider; what Issue-60 builds: logout initiated by the relying party; what Issue-62 builds: [consent](#consent); what Issue-93 builds: [clients that act as a workload](#clients-that-act-as-a-workload); what Issue-106 builds: [a JWT-SVID as a client's proof](#checking-a-jwt-svid); what Issue-107 builds: [an identity forwarded by a proxy](#an-identity-forwarded-by-a-proxy) as a client's proof; what Issue-95 builds: [token exchange](#token-exchange); what Issue-100 builds: [back-channel logout](#back-channel-logout); what Issue-98 builds: [pairwise subject identifiers](#pairwise-subject-identifiers); and what Issue-99 builds: [claim mappers](#claim-mappers); what Issue-120 builds: [request objects](#request-objects); what Issue-121 builds: [pushed authorization requests](#pushed-authorization-requests); what Issue-122 builds: [request objects at a client's address](#request-objects-at-a-clients-address); and what Issue-125 builds: the parameters of a request that were still ignored, `id_token_hint`, `display` and `prompt=create`, a client's [defaults for a sign-in](#defaults-for-a-sign-in), the access token in a form body at [UserInfo](#userinfo); and what Issue-132 builds: [the settings of client registration](#client-registration) and initial access tokens; what Issue-139 builds: [front-channel logout](#front-channel-logout); what Issue-127 builds: [response types and modes](#response-types-and-modes) and [the ID token through the browser](#the-id-token-through-the-browser); and what Issue-133 builds: [the registration endpoint](#the-registration-endpoint), where a client registers itself; and what Issue-148 builds: [signed answers](#signed-answers) of the authorization endpoint; and what Issue-149 builds: [signed introspection answers](#signed-introspection-answers); and what Issue-154 builds: [client-initiated backchannel authentication](#client-initiated-backchannel-authentication) in poll mode. The other endpoints and tokens are added by Issue-57 and Issue-58, under the headings at the end of this page.
 
 ## Applications
 
@@ -30,7 +30,7 @@ A client is what talks to Hodor's endpoints. Its identifier is the `client_id` o
 | Name | For administrators. Same rule as an application's name |
 | Type | `confidential`: it runs where it can keep a secret, such as a server. `public`: it runs where it cannot, such as a browser or a mobile application. Chosen when the client is created and never changed |
 | Authentication method | How it proves who it is at the token endpoint: `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `spiffe_jwt`, `tls_client_auth`, `spiffe_x509`, `linkerd_identity` or `none` |
-| Grants | What it may ask for: `authorization_code`, `refresh_token`, `client_credentials`, and `urn:ietf:params:oauth:grant-type:token-exchange` for [token exchange](#token-exchange) |
+| Grants | What it may ask for: `authorization_code`, `refresh_token`, `client_credentials`, `urn:ietf:params:oauth:grant-type:token-exchange` for [token exchange](#token-exchange), and `urn:openid:params:grant-type:ciba` for [client-initiated backchannel authentication](#client-initiated-backchannel-authentication) |
 | Response types | What the authorization endpoint may answer it with, its `response_types` of OpenID Connect Registration: `code`, `id_token`, `code id_token` and `none`, and for a marked client `token`, `id_token token`, `code token` and `code id_token token`. `code` unless chosen. See [response types of a client](#response-types-of-a-client) |
 | Access tokens through the browser | Optional: the mark an administrator sets for the client to register the types that return an access token, with the scopes that token may carry beyond those of OpenID Connect, who set it and when. Unmarked unless chosen. See [the mark for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser) |
 | Exchange rules | For a client with the token exchange grant: which tokens it may exchange for which audience. At most 20 |
@@ -48,6 +48,8 @@ A client is what talks to Hodor's endpoints. Its identifier is the `client_id` o
 | Introspection algorithm | How its [signed introspection answers](#signed-introspection-answers) are signed, its `introspection_signed_response_alg` of RFC 9701: `ES256` unless changed, or `RS256`, `PS256` or `EdDSA`. Used only when the client asks the introspection endpoint for a signed answer |
 | Request object algorithm | How it signs its [request objects](#request-objects), its `request_object_signing_alg` of OpenID Connect Registration: none chosen unless changed, which accepts `ES256`, `RS256`, `PS256` and unsigned request objects ([Decision 0091](../../decisions/0091-registered-keys-without-a-kid-and-request-object-addresses-with-a-hash.md)); one of the three, which accepts only it; or `none`, which accepts only unsigned request objects |
 | Request object addresses | Where the client keeps [request objects](#request-objects) that Hodor may fetch, its `request_uris` of OpenID Connect Registration. At most 10. See [request object addresses](#request-object-addresses) |
+| Backchannel token delivery mode | For a client with the backchannel authentication grant: how it gets its tokens, its `backchannel_token_delivery_mode`, `poll`, the only mode built. See [which clients](#which-clients) |
+| Backchannel authentication request signing algorithm | Optional, for a client with the backchannel authentication grant: the algorithm every one of its [backchannel requests](#signed-requests) is signed with, its `backchannel_authentication_request_signing_alg`, `ES256`, `RS256` or `PS256`; none unless chosen |
 | Pushed requests required | Whether every request of the client must be [pushed](#pushed-authorization-requests) to Hodor first, its `require_pushed_authorization_requests` of RFC 9126: `false` unless chosen. A tenant may require it of every client ([requiring pushed requests](#requiring-pushed-requests)) |
 | Subject type | How it knows a person, its `subject_type` of OpenID Connect Registration: `public`, the person's user identifier, unless changed, or `pairwise`, an identifier of its sector alone. See [pairwise subject identifiers](#pairwise-subject-identifiers) |
 | Sector identifier address | Optional, for a pairwise client: an address that lists its redirect addresses and whose host is its sector, its `sector_identifier_uri`. See [the sector identifier address](#the-sector-identifier-address) |
@@ -80,7 +82,8 @@ Every change to a client is checked against all of these at once; a change that 
 - **A public client has no secret and cannot be given one.** Its authentication method is `none`, it has no keys, and it always uses PKCE.
 - **A confidential client proves who it is.** Its method is `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `spiffe_jwt`, `tls_client_auth`, `self_signed_tls_client_auth`, `spiffe_x509` or `linkerd_identity`, never `none`.
 - **`client_credentials` is for confidential clients only**, since that grant is the client acting as itself.
-- **`refresh_token` comes with `authorization_code`.** A refresh token is only ever issued with tokens from a code.
+- **`refresh_token` comes with `authorization_code` or the backchannel authentication grant.** A refresh token is only ever issued with tokens from a code or from an approved [backchannel authentication request](#client-initiated-backchannel-authentication), both of which name a person.
+- **The backchannel authentication grant, `urn:openid:params:grant-type:ciba`, is for confidential clients without a principal only.** Such a client has a backchannel token delivery mode, `poll`, and may have a backchannel authentication request signing algorithm, `ES256`, `RS256` or `PS256`; a client without the grant has neither. Refused with `oauth.client_backchannel_authentication_invalid` ([which clients](#which-clients)).
 - **A client with `authorization_code` has at least one redirect address, and one without it has none.**
 - **A client with `authorization_code` has at least one response type, and one without it has none.** The grant is what lets a client send people to the authorization endpoint, whatever it is answered with there ([response types of a client](#response-types-of-a-client)).
 - **Only a marked client has a type that returns an access token; only a client with `authorization_code` is marked, and never one whose access tokens are bound to its certificate** ([the mark for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser)).
@@ -91,7 +94,7 @@ Every change to a client is checked against all of these at once; a change that 
 - **Only a client with `authorization_code` may be pairwise**, since only it signs people in; a client of client credentials alone, and so one with a principal, is public. **A pairwise client has a sector**: a sector identifier address, or redirect addresses that all name one host. **Only a pairwise client has a sector identifier address.**
 - **Only a client with `authorization_code` has a default max age, default assurance levels, or requires the time of the sign-in**, since only it signs people in.
 - **A client has at least one grant.**
-- **A client with a principal has the `client_credentials` grant**, and may have the token exchange grant besides; no other. It is the workload's credential.
+- **A client with a principal has the `client_credentials` grant**, and may have the token exchange grant besides; no other, so never the backchannel authentication grant. It is the workload's credential.
 - **The token exchange grant needs a principal, which must be an agent, and at least one exchange rule; exchange rules need the grant.** Only an agent acts on a person's behalf ([Decision 0031](../../decisions/0031-workloads-are-users.md)). Each rule is a pair of audiences, the one a subject token must hold and the one the new token is for, each at most 255 printable characters, each pair once.
 - **A client using `spiffe_jwt` has a principal and a SPIFFE identifier** ([Decision 0055](../../decisions/0055-spiffe-jwt-client-authentication.md)), **and so does one using `spiffe_x509`; one using `linkerd_identity` has a principal and a Linkerd identity; one using `tls_client_auth` either a principal and exactly one of the two, or a [subject value](#the-certificate-of-a-client-of-mutual-tls) and neither** ([Decision 0056](../../decisions/0056-forwarded-client-identity.md), [Decision 0087](../../decisions/0087-certificates-of-clients-that-are-not-workloads.md)). A client of any other method has none of them; a subject value on one is refused with `oauth.client_certificate_subject_invalid`. Its principal must be a service account. Refused with `oauth.client_spiffe_id_invalid`, or `oauth.client_linkerd_identity_invalid` for a Linkerd identity that does not read or does not fit the method.
 - **A client using `linkerd_identity` does not ask for certificate-bound access tokens**: Linkerd forwards no certificate to bind them to ([Decision 0057](../../decisions/0057-certificate-bound-access-tokens.md)). Any other client may, a public one included. Refused with `oauth.client_certificate_bound_access_tokens_invalid`.
@@ -311,7 +314,7 @@ Issues 145 and 151. A client may be held to a security profile: a set of rules f
 |---|---|
 | Confidential | Not a public client |
 | How it proves who it is | `private_key_jwt`, `tls_client_auth`, with a SPIFFE identifier, a Linkerd identity or a [subject value](#the-certificate-of-a-client-of-mutual-tls), or `self_signed_tls_client_auth`. Never a secret, and never `spiffe_jwt`, `spiffe_x509` or `linkerd_identity` |
-| Grants | Only `authorization_code`, `refresh_token` and `client_credentials`: never token exchange |
+| Grants | Only `authorization_code`, `refresh_token` and `client_credentials`: never token exchange, and never the backchannel authentication grant, which belongs to FAPI-CIBA, a profile of its own ([which clients](#which-clients)) |
 | Response types | `code` only |
 | PKCE | `require_pkce`, with the `authorization_code` grant |
 | Pushed requests | `require_pushed_authorization_requests`, with the `authorization_code` grant |
@@ -320,7 +323,7 @@ Issues 145 and 151. A client may be held to a security profile: a set of rules f
 | Its request objects | `request_object_signing_alg`, when set, is `PS256` or `ES256` |
 | Access tokens through the browser | Not [marked for them](#the-mark-for-access-tokens-through-the-browser) |
 
-**At every request.** The same rules are checked again against the client as it is stored, wherever the client is used: at the authorization endpoint, once its redirect address is trusted, and wherever it proves who it is, at the token, pushed request, revocation and introspection endpoints. A client that does not keep them, because it was saved under an older rule or changed in storage, is refused with `unauthorized_client`, and Hodor's logs name the rule. Besides:
+**At every request.** The same rules are checked again against the client as it is stored, wherever the client is used: at the authorization endpoint, once its redirect address is trusted, and wherever it proves who it is, at the token, pushed request, backchannel authentication, revocation and introspection endpoints. A client that does not keep them, because it was saved under an older rule or changed in storage, is refused with `unauthorized_client`, and Hodor's logs name the rule. Besides:
 
 | What the request does | Answer |
 |---|---|
@@ -349,7 +352,7 @@ Issue-151. A client held to **`fapi1_advanced`** keeps the rules of [FAPI 1.0 Ad
 |---|---|
 | Confidential | Not a public client |
 | How it proves who it is | `private_key_jwt`, `tls_client_auth` or `self_signed_tls_client_auth`, as for `fapi2_security` |
-| Grants | Only `authorization_code`, `refresh_token` and `client_credentials` |
+| Grants | Only `authorization_code`, `refresh_token` and `client_credentials`: never token exchange, and never the backchannel authentication grant, which belongs to FAPI-CIBA ([which clients](#which-clients)) |
 | Response types | `code id_token`, `code`, or both. `code` is answered only in a mode of [JARM](#signed-answers), which each request names |
 | Bound tokens | `tls_client_certificate_bound_access_tokens`, whatever the way it proves who it is: the access tokens of a client of `private_key_jwt` are bound to the certificate its requests come with, as those of a client of mutual TLS are ([certificate-bound access tokens](#certificate-bound-access-tokens)). `dpop_bound_access_tokens` may be set beside it, and a token then needs both |
 | Hodor's signatures for it | `id_token_signed_response_alg`, `authorization_signed_response_alg`, `introspection_signed_response_alg`, and `userinfo_signed_response_alg` when set, are `PS256` or `ES256`: never `RS256`, and never `EdDSA` |
@@ -459,7 +462,7 @@ For an operator who can reach the database, as for tenants and identity provider
 | `hodor-cli application add --tenant acme --name Billing [--first-party]` | Registers an application, enabled; third party unless `--first-party` is given. Prints its identifier |
 | `hodor-cli application list --tenant acme` | One line per application: identifier, status, first or third party, name |
 | `hodor-cli application disable --tenant acme --id …`, `enable` | |
-| `hodor-cli client add --tenant acme --application … --name … --type confidential --grant authorization_code --redirect-uri https://… --scope openid` | Creates a client. `--grant`, `--redirect-uri`, `--post-logout-redirect-uri`, `--scope` and `--response-type` are given once per value, a [response type](#response-types-of-a-client) of two words in quotes, `code` alone unless given; `--method` chooses the authentication method, `--secret-days` the lifetime of the first secret, `--without-pkce` lets a confidential client redeem a code without PKCE, `--id-token-algorithm` signs its ID tokens with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--userinfo-signed-response-alg` signs its [UserInfo answers](#signed-userinfo-answers) with one of the four, `--authorization-signed-response-alg` signs its [signed answers](#signed-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--introspection-signed-response-alg` signs its [introspection answers](#signed-introspection-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--request-object-signing-alg` chooses its [request object algorithm](#request-objects), `ES256`, `RS256`, `PS256` or `none`, `--require-pushed-authorization-requests` has every request of it [pushed](#pushed-authorization-requests) first, `--request-uri`, once per value, gives it a [request object address](#request-object-addresses), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-uri` gives it a [back-channel logout address](#the-back-channel-logout-address), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-session-required` records that it needs `sid`, `--frontchannel-logout-uri` gives it a [front-channel logout address](#the-front-channel-logout-address), `--frontchannel-logout-session-required` records that it needs `iss` and `sid` in it, `--subject-type pairwise` makes it [pairwise](#pairwise-subject-identifiers), `--sector-identifier-uri` gives it a [sector identifier address](#the-sector-identifier-address), fetched through a guarded client with the same development exception, `--jwks-uri` gives a client using `private_key_jwt` its [key set address](#keys-at-the-clients-address), checked with the same development exception, `--principal` binds it to a service account or an agent, `--exchange-rule '<subject audience>=><audience>'`, once per rule, gives an agent's client its exchange rules, `--spiffe-id` and `--linkerd-identity` bind a service account's client using `spiffe_jwt`, `spiffe_x509`, `tls_client_auth` or `linkerd_identity` to [its workload's identity](#an-identity-forwarded-by-a-proxy), `--tls-client-auth-subject-dn`, `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and `--tls-client-auth-san-email`, one of them, give a client using `tls_client_auth` its [subject value](#the-certificate-of-a-client-of-mutual-tls), and `--bound-tokens` asks for [certificate-bound access tokens](#certificate-bound-access-tokens), and `--dpop-bound-tokens` has every token request of it come with a [DPoP](#dpop) proof, and `--security-profile fapi2_security` holds it to the [FAPI 2.0 Security Profile](#security-profiles), and `--security-profile fapi1_advanced` to [FAPI 1.0 Advanced](#fapi-10-advanced), and `--browser-access-tokens` [marks it for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), with `--browser-access-token-scope`, once per scope and only beside it, for the scopes of the mark; the mark is recorded as set by Hodor. Prints the `client_id` and, for a client with a secret method, the secret, once |
+| `hodor-cli client add --tenant acme --application … --name … --type confidential --grant authorization_code --redirect-uri https://… --scope openid` | Creates a client. `--grant`, `--redirect-uri`, `--post-logout-redirect-uri`, `--scope` and `--response-type` are given once per value, a [response type](#response-types-of-a-client) of two words in quotes, `code` alone unless given; `--method` chooses the authentication method, `--secret-days` the lifetime of the first secret, `--without-pkce` lets a confidential client redeem a code without PKCE, `--id-token-algorithm` signs its ID tokens with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--userinfo-signed-response-alg` signs its [UserInfo answers](#signed-userinfo-answers) with one of the four, `--authorization-signed-response-alg` signs its [signed answers](#signed-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--introspection-signed-response-alg` signs its [introspection answers](#signed-introspection-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--request-object-signing-alg` chooses its [request object algorithm](#request-objects), `ES256`, `RS256`, `PS256` or `none`, `--require-pushed-authorization-requests` has every request of it [pushed](#pushed-authorization-requests) first, `--request-uri`, once per value, gives it a [request object address](#request-object-addresses), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-uri` gives it a [back-channel logout address](#the-back-channel-logout-address), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-session-required` records that it needs `sid`, `--frontchannel-logout-uri` gives it a [front-channel logout address](#the-front-channel-logout-address), `--frontchannel-logout-session-required` records that it needs `iss` and `sid` in it, `--subject-type pairwise` makes it [pairwise](#pairwise-subject-identifiers), `--sector-identifier-uri` gives it a [sector identifier address](#the-sector-identifier-address), fetched through a guarded client with the same development exception, `--jwks-uri` gives a client using `private_key_jwt` its [key set address](#keys-at-the-clients-address), checked with the same development exception, `--principal` binds it to a service account or an agent, `--exchange-rule '<subject audience>=><audience>'`, once per rule, gives an agent's client its exchange rules, `--spiffe-id` and `--linkerd-identity` bind a service account's client using `spiffe_jwt`, `spiffe_x509`, `tls_client_auth` or `linkerd_identity` to [its workload's identity](#an-identity-forwarded-by-a-proxy), `--tls-client-auth-subject-dn`, `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and `--tls-client-auth-san-email`, one of them, give a client using `tls_client_auth` its [subject value](#the-certificate-of-a-client-of-mutual-tls), and `--bound-tokens` asks for [certificate-bound access tokens](#certificate-bound-access-tokens), and `--dpop-bound-tokens` has every token request of it come with a [DPoP](#dpop) proof, and `--security-profile fapi2_security` holds it to the [FAPI 2.0 Security Profile](#security-profiles), and `--security-profile fapi1_advanced` to [FAPI 1.0 Advanced](#fapi-10-advanced), and `--browser-access-tokens` [marks it for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), with `--browser-access-token-scope`, once per scope and only beside it, for the scopes of the mark; the mark is recorded as set by Hodor. `--grant urn:openid:params:grant-type:ciba` gives it [backchannel authentication](#which-clients) in poll mode, and `--backchannel-signing-alg` its backchannel authentication request signing algorithm, `ES256`, `RS256` or `PS256`. Prints the `client_id` and, for a client with a secret method, the secret, once |
 | `hodor-cli client list --tenant acme --application …` | One line per client: `client_id`, status, type, authentication method, name |
 | `hodor-cli client rotate-secret --tenant acme --id … [--lifetime-days 365] [--keep-previous-days 7]` | Gives a client a new secret and prints it, once |
 | `hodor-cli client disable --tenant acme --id …`, `enable` | |
@@ -539,6 +542,8 @@ Every table is a tenant table under row-level security, in the schema `oauth`. R
 | `introspection_signed_response_alg` | `text` | `ES256`, `RS256`, `PS256` or `EdDSA`, by a check constraint (`client_introspection_signed_response_alg_known`); `ES256` for a client made before it existed (migration 0134) |
 | `request_object_signing_alg` | `text` | `ES256`, `RS256`, `PS256` or `none`, by a check constraint, or null when none is chosen, as for every client made before it existed |
 | `require_pushed_authorization_requests` | `boolean` | Whether its requests must be pushed; `false` for a client made before it existed |
+| `backchannel_token_delivery_mode` | `text` | The [backchannel token delivery mode](#which-clients), `poll`, or null (migration 0135). A check constraint (`client_backchannel_delivery_mode_known`) keeps it to `poll`, and another (`client_backchannel_needs_grant`) requires it with the grant `urn:openid:params:grant-type:ciba` and allows it only with it |
+| `backchannel_authentication_request_signing_alg` | `text` | The [backchannel authentication request signing algorithm](#signed-requests), `ES256`, `RS256` or `PS256`, or null (migration 0135), by a check constraint (`client_backchannel_signing_alg_known`); allowed only with the grant (`client_backchannel_signing_alg_needs_grant`) |
 | `request_uris` | `text[]` | The [request object addresses](#request-object-addresses), compared byte for byte (`COLLATE "C"`); empty for a client made before it existed. Check constraints allow at most 10, and any only with the `authorization_code` grant |
 | `backchannel_logout_uri` | `text` | The [back-channel logout address](#the-back-channel-logout-address), or null. At most 2000 characters, `https://` or `http://`, compared byte for byte (`COLLATE "C"`); a check constraint allows it only with the `authorization_code` grant |
 | `backchannel_logout_session_required` | `boolean` | `false` for a client made before it existed; a check constraint allows `true` only with an address |
@@ -1859,7 +1864,7 @@ It names only what is built:
 | `authorization_endpoint`, `token_endpoint`, `userinfo_endpoint`, `jwks_uri`, `revocation_endpoint`, `introspection_endpoint`, `end_session_endpoint`, `pushed_authorization_request_endpoint` | The eight addresses under `{issuer}/oauth2`; the seventh is [logout](#logout-initiated-by-the-relying-party), the last the [pushed request endpoint](#pushed-authorization-requests) |
 | `response_types_supported` | `code`, `id_token`, `code id_token`, `none`, `token`, `id_token token`, `code token`, `code id_token token`: the [response types](#response-types-and-modes) a client may register, the last four only a [marked client](#the-mark-for-access-tokens-through-the-browser) |
 | `response_modes_supported` | `query`, `fragment`, `form_post`, `query.jwt`, `fragment.jwt`, `form_post.jwt`, `jwt`: the [response modes](#response-modes) the authorization endpoint answers in |
-| `grant_types_supported` | The grants the token endpoint answers: `authorization_code`, `refresh_token`, `client_credentials` and `urn:ietf:params:oauth:grant-type:token-exchange`; and `implicit`, which OpenID Connect Discovery names for an ID token through the browser, answered by the authorization endpoint alone |
+| `grant_types_supported` | The grants the token endpoint answers: `authorization_code`, `refresh_token`, `client_credentials` and `urn:ietf:params:oauth:grant-type:token-exchange`, and `urn:openid:params:grant-type:ciba` while the tenant offers [backchannel authentication](#whether-a-tenant-offers-it); and `implicit`, which OpenID Connect Discovery names for an ID token through the browser, answered by the authorization endpoint alone |
 | `code_challenge_methods_supported` | `S256` |
 | `dpop_signing_alg_values_supported` | `ES256`, `PS256` and `RS256`: the algorithms of a [DPoP](#dpop) proof Hodor checks (RFC 9449, section 5.1) |
 | `token_endpoint_auth_methods_supported` | `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `spiffe_jwt`, `none`; and, when the operator names [the header of a forwarded identity](../../api/api-spec.md#the-callers-identity-from-a-proxy), `tls_client_auth`, `self_signed_tls_client_auth` and `spiffe_x509` for `client-cert` and `x-forwarded-client-cert`, or `linkerd_identity` for `l5d-client-id` |
@@ -1888,12 +1893,16 @@ It names only what is built:
 | `backchannel_logout_supported`, `backchannel_logout_session_supported` | `true`: [back-channel logout](#back-channel-logout) is offered, and every logout token carries `sid` |
 | `frontchannel_logout_supported`, `frontchannel_logout_session_supported` | `true`: [front-channel logout](#front-channel-logout) is offered, and the address of every frame carries `iss` and `sid` |
 | `check_session_iframe` | `{issuer}/oauth2/check-session`, only while the tenant turns [session management](#session-management) on. Left out otherwise, and the address answers `404` |
+| `backchannel_authentication_endpoint` | `{issuer}/oauth2/bc-authorize`, only while the tenant offers [backchannel authentication](#client-initiated-backchannel-authentication). Left out otherwise, with the three members below, and the address answers `404` |
+| `backchannel_token_delivery_modes_supported` | `poll`: the only mode built |
+| `backchannel_authentication_request_signing_alg_values_supported` | `ES256`, `RS256`, `PS256`: the algorithms of a [signed request](#signed-requests) |
+| `backchannel_user_code_parameter_supported` | `false`: Hodor offers no user code |
 | `tls_client_certificate_bound_access_tokens` | `true` when the operator names a header that forwards certificates, `client-cert` or `x-forwarded-client-cert`: [certificate-bound access tokens](#certificate-bound-access-tokens) are offered (RFC 8705, section 3.3). Left out otherwise |
 | `mtls_endpoint_aliases` | When the operator gives [the endpoints for mutual TLS](#the-endpoints-for-mutual-tls) a second address: `token_endpoint`, `pushed_authorization_request_endpoint`, `revocation_endpoint`, `introspection_endpoint` and `userinfo_endpoint` at that address (RFC 8705, section 5). Left out otherwise |
 
 **`spiffe_jwt` follows draft-ietf-oauth-spiffe-client-auth-03**, the version of the Internet-Draft Hodor implements ([checking a JWT-SVID](#checking-a-jwt-svid)). The draft is not yet a standard and may change; a change of the version Hodor follows is a change to Hodor, written in the changelog ([Decision 0029](../../decisions/0029-hodor-in-a-service-mesh.md#consequences)). `spiffe_x509` follows the same version, section 3.3 ([an identity forwarded by a proxy](#an-identity-forwarded-by-a-proxy)); the draft's `spiffe_wit` is not offered.
 
-The document may be kept by caches for five minutes and carries `Access-Control-Allow-Origin: *`, as the key set does: it is public. It names the tenant's own assurance levels, through `create` its own registration policy, through `registration_endpoint` whether clients may register themselves, and through `check_session_iframe` whether session management is on, so a change of any of them may take five minutes to reach a client that keeps it.
+The document may be kept by caches for five minutes and carries `Access-Control-Allow-Origin: *`, as the key set does: it is public. It names the tenant's own assurance levels, through `create` its own registration policy, through `registration_endpoint` whether clients may register themselves, through `check_session_iframe` whether session management is on, and through `backchannel_authentication_endpoint` whether it offers backchannel authentication, so a change of any of them may take five minutes to reach a client that keeps it.
 
 ### Ports
 
@@ -2752,7 +2761,7 @@ A policy is a set of limits an administrator writes. Every registration and ever
 
 | Limit | What a registration may name | Unless set |
 |---|---|---|
-| Grants | Its `grant_types`, among `authorization_code` and `refresh_token`. `client_credentials` and the token exchange grant are never registered, so a registered client never acts as a workload. One or both; `refresh_token` only with `authorization_code` | `authorization_code` |
+| Grants | Its `grant_types`, among `authorization_code`, `refresh_token` and the backchannel authentication grant `urn:openid:params:grant-type:ciba`. `client_credentials` and the token exchange grant are never registered, so a registered client never acts as a workload. One or more; `refresh_token` only with `authorization_code` or the backchannel authentication grant | `authorization_code` |
 | Response types | Its `response_types`, among the [response types](#response-types-of-a-client) Hodor answers: `code`, `id_token`, `code id_token` and `none`, the words of a type in any order. One or more, each once. A type that returns an access token, `token`, `id_token token`, `code token` or `code id_token token`, is never allowed, `oauth.client_registration_policy_invalid`: it needs [the mark](#the-mark-for-access-tokens-through-the-browser) of an administrator, which a client that registers itself never has ([Decision 0083](../../decisions/0083-the-mark-for-access-tokens-through-the-browser.md)) | `code` |
 | Scopes | The scopes it may ask for: 1 to 50, each written as [a scope](#scopes-a-client-may-ask-for) is, each once. `groups`, `offline_access` and the scopes of a resource server are allowed only when listed, as every other scope is | `openid`, `profile`, `email` |
 | Authentication methods | Its `token_endpoint_auth_method`, among `client_secret_basic`, `client_secret_post`, `private_key_jwt` and `none`, each once. `none` makes a public client, which only a policy that lists it allows. The methods of workloads, `spiffe_jwt`, `tls_client_auth`, `spiffe_x509` and `linkerd_identity`, are never registered | `client_secret_basic`, `private_key_jwt` |
@@ -2852,9 +2861,9 @@ Every member Hodor supports becomes a setting of the client, checked by the rule
 
 | Member | Becomes | Unless given |
 |---|---|---|
-| `redirect_uris` | Its [redirect addresses](#redirect-addresses), by their rules; at least one, since a registered client has `authorization_code` | None |
+| `redirect_uris` | Its [redirect addresses](#redirect-addresses), by their rules; at least one for a client with `authorization_code`, and none for one without it | None |
 | `post_logout_redirect_uris` | Its post-logout redirect addresses | None |
-| `grant_types` | Its grants, among those the policy allows: `authorization_code`, with `refresh_token` besides if the policy allows it. `implicit`, which OpenID Connect Registration names for a client of `id_token`, is read as `authorization_code`, the grant that lets a client send people to the authorization endpoint ([Decision 0072](../../decisions/0072-the-state-hash-and-the-response-types-of-a-client.md)) | `authorization_code` |
+| `grant_types` | Its grants, among those the policy allows: `authorization_code`, with `refresh_token` besides if the policy allows it. `implicit`, which OpenID Connect Registration names for a client of `id_token`, is read as `authorization_code`, the grant that lets a client send people to the authorization endpoint ([Decision 0072](../../decisions/0072-the-state-hash-and-the-response-types-of-a-client.md)). `urn:openid:params:grant-type:ciba`, where the policy allows it, for a confidential client: [backchannel authentication](#which-clients) | `authorization_code` |
 | `response_types` | Its [response types](#response-types-of-a-client), by their rules: `code`, `id_token`, `code id_token` and `none`, only with `authorization_code`; each one the policy allows. A type that returns an access token is refused with `oauth.client_response_types_invalid`, answered `invalid_client_metadata`: it needs [an administrator's mark](#the-mark-for-access-tokens-through-the-browser), which a registered client never has ([Decision 0083](../../decisions/0083-the-mark-for-access-tokens-through-the-browser.md)) | `code` |
 | `application_type` | Its application type, `web` or `native`. A `web` client's redirect addresses are all HTTPS | `web` |
 | `client_name` | Its name, by the rule of names: 1 to 100 characters, without control characters | `Registered client` |
@@ -2879,6 +2888,9 @@ Every member Hodor supports becomes a setting of the client, checked by the rule
 | `tls_client_certificate_bound_access_tokens` | Whether its access tokens are [bound to its certificate](#certificate-bound-access-tokens) | `false` |
 | `initiate_login_uri` | Its [login initiation address](#the-login-initiation-address), an HTTPS address that Hodor never calls | None |
 | `dpop_bound_access_tokens` | Whether every token request of the client must come with a [DPoP](#dpop) proof | `false` |
+| `backchannel_token_delivery_mode` | Its [backchannel token delivery mode](#which-clients): `poll`, with the backchannel authentication grant only. `ping` and `push` are refused with `oauth.client_backchannel_authentication_invalid`, answered `invalid_client_metadata`, until Issue-156 | `poll` with the grant, none without it |
+| `backchannel_authentication_request_signing_alg` | Its [backchannel authentication request signing algorithm](#signed-requests), `ES256`, `RS256` or `PS256`, with the grant only | None |
+| `backchannel_user_code_parameter` | Checked, not kept: only `false` is accepted, since Hodor offers no user code; `true` is refused with `oauth.client_backchannel_authentication_invalid`. Answered as `false` to a client with the grant | `false` |
 
 A member of the wrong kind, such as a text where a list of texts is expected, is refused with `oauth.client_metadata_invalid`, whose detail names the member.
 
@@ -3118,6 +3130,224 @@ Administrators reach them through [the administration interface](../../api/admin
 
 A registered client is a row of `oauth.client`, with `registered` true and `registered_from` the hash of its address, and its application type and addresses a person is shown in columns of their own (migration 0123, [`oauth.client`](#oauthclient)); its login initiation address and the hash of its registration access token are columns of the same row (migration 0126). Removing a registration deletes the row, and the rows of every table that references it go with it, by `ON DELETE CASCADE`.
 
+## Client-initiated backchannel authentication
+
+Issue-154. A client with no browser, a call centre or a shop's terminal, asks Hodor to have a person approve a sign-in on a device of theirs, and gets the person's tokens without ever seeing the person's browser ([OpenID Connect Client-Initiated Backchannel Authentication Flow - Core 1.0](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html), "the specification" in this section). How the person is reached and how the modes work is [Decision 0054](../../decisions/0054-backchannel-authentication.md); what Issue-154 builds of it, and how, is [Decision 0095](../../decisions/0095-backchannel-authentication-as-built-first.md).
+
+Issue-154 builds the request and the **poll** mode: the client posts its request to the backchannel authentication endpoint and polls the token endpoint until the person has answered. Reaching the person and their approval on the account page, by email or through the tenant's authentication device service are Issue-155; the ping and push modes Issue-156; the FAPI-CIBA profile Issue-157. Until Issue-155, nothing in Hodor approves or denies a request: the domain has both answers, and only the tests give them ([approving and denying](#approving-and-denying)).
+
+### Whether a tenant offers it
+
+A tenant offers backchannel authentication only once it turns it on with its [backchannel authentication policy](tenant.md#backchannel-authentication-policy), off by default. While it is off:
+
+- the backchannel authentication endpoint answers `404`, as an address that does not exist does, as the registration endpoint does while registration is off;
+- the token endpoint answers the grant `urn:openid:params:grant-type:ciba` with `unsupported_grant_type`, as a grant it does not know, before the client is authenticated;
+- discovery names neither the endpoint nor the grant ([discovery](#discovery));
+- clients may still be given the grant and its settings, so that a tenant can prepare them before turning it on; a request that is waiting when the tenant turns it off can no longer be polled.
+
+The policy also says how long a request lives at most, 120 seconds unless the tenant sets 10 to 600, and how long a client waits between two polls, 5 seconds unless the tenant sets 5 to 60.
+
+### Which clients
+
+A client asks for backchannel authentication with the grant **`urn:openid:params:grant-type:ciba`**, which the specification names (section 4). Only a confidential client, without a principal, may have it ([what a client may be](#what-a-client-may-be)). Three settings of the specification (section 4) go with it:
+
+| Setting | Rule |
+|---|---|
+| Backchannel token delivery mode | Its `backchannel_token_delivery_mode`: `poll`, the only mode built. A client with the grant has one, `poll` unless chosen; a client without it has none. `ping` and `push` are refused with `oauth.client_backchannel_authentication_invalid` until Issue-156 builds them |
+| Backchannel authentication request signing algorithm | Its `backchannel_authentication_request_signing_alg`: `ES256`, `RS256` or `PS256`, or none. With one, every request of the client must be [signed](#signed-requests) with it; without one, a request may be signed with any of the three, or not signed. Only a client with the grant has one. `none` and every other name are refused with `oauth.client_backchannel_authentication_invalid`: a signed request is never unsigned (section 7.1.1) |
+| User code | Its `backchannel_user_code_parameter`: always `false`. Hodor offers no user code; a registration that asks for one is refused, and the administration interface has no field for it |
+
+A client is checked against these rules whenever it is saved, by the administration interface, the command-line tool or [a registration](#what-a-registration-may-name), and they are kept by the database too.
+
+**Security profiles.** A client held to the [FAPI 2.0 Security Profile](#security-profiles) or to [FAPI 1.0 Advanced](#fapi-10-advanced) may not have the grant: each profile's grants are `authorization_code`, `refresh_token` and `client_credentials`, and neither defines backchannel authentication. A client that would have both is refused with `oauth.client_security_profile_unkept`. Backchannel authentication under a profile is FAPI-CIBA, a profile of its own that Issue-157 builds ([Decision 0095](../../decisions/0095-backchannel-authentication-as-built-first.md#security-profiles)).
+
+### The backchannel authentication endpoint
+
+The endpoint is at `/t/{slug}/oauth2/bc-authorize` and answers `POST` with a form (`application/x-www-form-urlencoded`) only; any other method is answered `405`, and a body that is not a form is `invalid_request`. A parameter given more than once is `invalid_request`, but for `resource`.
+
+**The client proves who it is** exactly as at [the token endpoint](#how-a-client-proves-who-it-is), with the same checks and `invalid_client` with status `401`. An assertion's `aud` may also be the address of this endpoint, `{issuer}/oauth2/bc-authorize`, besides the issuer and the token endpoint, as at the [pushed request endpoint](#pushed-authorization-requests). A client held to a security profile that it no longer keeps is `unauthorized_client`, as everywhere it proves who it is. `client_secret`, `client_assertion` and `client_assertion_type` prove who the client is and are not parameters of the request; `client_id`, when the form gives it, must name the client that proved who it is.
+
+**The parameters**, read from the form, or from the [signed request](#signed-requests) when the client sends one:
+
+| Parameter | Rule |
+|---|---|
+| `scope` | Required. Holds `openid`, and only scopes the client is allowed; each scope that is not one of OpenID Connect's must be defined by a resource server of the request, as at the authorization endpoint. Otherwise `invalid_scope` |
+| `resource` | Optional, up to 10: the resource servers the tokens are for, as at the [authorization endpoint](#checking-the-request). An unknown one is `invalid_target` |
+| `login_hint` | The person, by an identifier as the sign-in form reads it: an email address or a username. At most 255 characters |
+| `id_token_hint` | The person, by an ID token this tenant issued to this client, expired or not |
+| `login_hint_token` | The person, by a signed token of an issuer the tenant trusts; see [the person the hint names](#the-person-the-hint-names) |
+| `binding_message` | Optional: a message shown to the person with the request, so that they can tell it is the one the client's operator asked for. 1 to 64 characters, none of them a control character. Otherwise `invalid_binding_message` |
+| `acr_values` | Optional: the levels the sign-in that approves the request must reach, as at the authorization endpoint; at most 255 printable characters, kept as given, for Issue-155's approval |
+| `requested_expiry` | Optional: how many seconds the client wants the request to live, a whole number from 1, as text in the form, as text or a number in a signed request. Otherwise `invalid_request`. The request lives that long, or the tenant's life of a request when it asks for more or names none |
+| `user_code` | Refused with `invalid_request`: Hodor offers no user code |
+| `client_notification_token` | Not read: it is for the ping and push modes |
+| `request` | The [signed request](#signed-requests); `request_uri` is `invalid_request`, as Hodor reads no request at an address here |
+
+**Exactly one hint.** A request that names none of `login_hint`, `id_token_hint` and `login_hint_token`, or more than one, is `invalid_request`, before any hint is read (section 7.1).
+
+**The checks**, in this order; the first that fails decides the answer:
+
+1. The tenant's policy is on; otherwise `404`.
+2. The body is a form, the parameters are given once, and the client proves who it is.
+3. The client has the grant, with the poll mode; otherwise `unauthorized_client`.
+4. The signed request, when there is one, or a client that must sign and sent none: `invalid_request` ([signed requests](#signed-requests)).
+5. `client_id`, `user_code` and `request_uri`; then exactly one hint.
+6. `scope` and `resource`; then `binding_message`, `acr_values` and `requested_expiry`.
+7. Only now is the hint read, and the person it names found ([the person the hint names](#the-person-the-hint-names)).
+8. The request is stored, and answered.
+
+Nothing of the person is looked up for a request that fails an earlier check, so a malformed request tells nothing of who exists.
+
+**Errors** are JSON with `error` and `error_description`, as at the token endpoint ([section 13](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#auth_error_response)), with `Cache-Control: no-store`. Status `400`, but `invalid_client` with `401` and `WWW-Authenticate` as at the token endpoint, and a failure of storage with `500` and `server_error`. The reason is in Hodor's logs only.
+
+### The person the hint names
+
+| Hint | How the person is found |
+|---|---|
+| `login_hint` | Read as the sign-in form reads an identifier, through the identity context: an email address in any case, or a username |
+| `id_token_hint` | Checked as the authorization endpoint checks one: an ID token signed by a key the tenant publishes, its `iss` the tenant's issuer, its `aud` this client alone, its expiry not read (OpenID Connect Core, section 3.1.2.1). Its `sub` is the person's user identifier. A hint that is not such an ID token is `invalid_request`. A pairwise client's `sub` names no user Hodor can find: such a hint is answered `unknown_user_id` ([not built yet](#not-built-yet)) |
+| `login_hint_token` | A JSON Web Token checked as a [software statement](#when-a-software-statement-is-accepted) is, against the issuers the tenant trusts for software statements and their keys: its `iss` an issuer the tenant names, signed with `RS256`, `PS256` or `ES256` by a key of that issuer. Its `aud` must hold the tenant's issuer, and it must carry `exp`. The person is named by `sub_id`, a subject identifier of [RFC 9493](https://www.rfc-editor.org/rfc/rfc9493) in the format `email`, `{"format": "email", "email": "…"}`, read as `login_hint` is; Hodor reads no other format, since a person has no other identifier it can find them by. A token whose `exp` has passed, allowing 60 seconds, is `expired_login_hint_token`; any other token that fails a check, or names the person in another format, is `invalid_request` |
+
+**One answer for nobody.** A hint that names nobody of the tenant, a person who may not sign in (pending, suspended, deactivated), a workload, or a person of another tenant, is answered `unknown_user_id` alike, with the same description: the endpoint tells a client nothing it could not tell from the hint itself ([Threat-OpenID-24](../../security/threat-model.md)). A person is looked up only in the tenant of the address, under row-level security.
+
+### Signed requests
+
+A client may send its request as a JSON Web Token in `request`, signed with its key, as section 7.1.1 of the specification writes it; a client with a backchannel authentication request signing algorithm must. It is checked in this order, and nothing it says is used before its signature has been checked; every failure is `invalid_request`:
+
+| Check | Refused when |
+|---|---|
+| Size and shape | It is larger than 16 kibibytes, is not three parts of base64url, or its header or claims are not JSON objects |
+| Algorithm | The header's `alg` is not `ES256`, `RS256` or `PS256`, or is not the client's algorithm when it has one, or is one the client's security profile refuses. `none` and the shared-secret algorithms are refused always |
+| Key and signature | As for [a request object](#request-objects): the client's keys, those kept by Hodor or at its key set address; only a client of `private_key_jwt` has any |
+| `iss` | It is not the client's identifier |
+| `aud` | It is missing, or does not hold the tenant's issuer |
+| `exp`, `iat`, `nbf` | One is missing or not a whole number of seconds; `exp` is in the past, or `iat` or `nbf` in the future, allowing 60 seconds |
+| `jti` | It is missing, is not text of 1 to 200 characters, or was seen before from this client |
+| `client_id` | It is given and is not the client's identifier |
+| Its parameters | It holds `request` or `request_uri`, or a value that is a list of anything but text |
+
+**Its claims are the request.** Once checked, its claims but `iss`, `aud`, `exp`, `iat`, `nbf` and `jti` are the parameters, read as a request object's are; of the parameters outside it, only those that prove who the client is and `client_id` are read. A signed request is remembered by its `jti`, with the client's assertions, until its `exp`, so it is accepted once ([Threat-OpenID-57](../../security/threat-model.md)). The 60-minute bound between `nbf` and `exp`, and the algorithms of FAPI-CIBA, are Issue-157's.
+
+### The answer
+
+Status `200`, with `Cache-Control: no-store` and `Pragma: no-cache`:
+
+```json
+{
+  "auth_req_id": "q4Zx0b8mR1tYvKcJw3uE7nHsLp2aDf9gTi6oMkWzNy5",
+  "expires_in": 120,
+  "interval": 5
+}
+```
+
+- **`auth_req_id`** is 32 random bytes from the operating system, written as base64url without padding, 43 characters. Hodor keeps only its SHA-256, as for a code; the identifier itself is stored nowhere, logged nowhere and carried by no event.
+- **`expires_in`** is how many seconds the request lives: `requested_expiry`, or the tenant's life of a request when it is longer or not given.
+- **`interval`** is the tenant's interval, 5 seconds unless it sets more: the client waits at least that long between two polls.
+
+### Polling the token endpoint
+
+The client polls the token endpoint with `grant_type=urn:openid:params:grant-type:ciba` and `auth_req_id` ([section 10.1](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#token_request)). It proves who it is as for any grant, and a [DPoP](#dpop) proof or a [certificate](#certificate-bound-access-tokens) binds the tokens it gets as for any grant. The checks, in order:
+
+1. **The grant.** The client must have the grant with the poll mode; otherwise `unauthorized_client`. `auth_req_id` missing is `invalid_request`.
+2. **The request** is found by the SHA-256 of `auth_req_id`, only in the tenant of the address, and **its row is locked** until the poll is answered, so that two polls of one request are answered one after the other. A value that is not Hodor's shape, an unknown request, one of another tenant and one of another client are all `invalid_grant`, alike; a request of another client is not touched.
+3. **Used before**: a request whose tokens were given is `invalid_grant`.
+4. **Expired**: a request past its life is `expired_token`, whatever its state.
+5. **Too fast**: a poll that comes before the last poll plus the request's interval is `slow_down`, and the request's interval grows by 5 seconds, to 60 at most, for every later poll ([section 11](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#token_error_response)). The poll is recorded.
+6. **Pending**: `authorization_pending`. The poll is recorded.
+7. **Denied**: `access_denied`, at every poll until the request expires.
+8. **Approved**: the person must still be allowed to sign in, otherwise `access_denied`; then the request is marked as used, and its grant made, in the same unit of work that holds the lock, and the tokens are given **once**.
+
+**The tokens** are those of a code ([redeeming a code for tokens](#redeeming-a-code-for-tokens)), for the person who approved, the scopes and audiences of the request, and the sign-in the approval reports: an access token, an ID token, since the scopes hold `openid`, and a refresh token for a client allowed the `refresh_token` grant, bound as a code's would be. The ID token carries no `nonce`, which a backchannel request has none of, and its `auth_time`, `acr`, `amr` and `sid` are those of the approving sign-in. The access token is recorded in [the register of access tokens](#the-register-of-access-tokens) with its grant, with `oauth.access_token_issued`. The grant records the session of the approving sign-in, so that [back-channel logout](#back-channel-logout) tells the client when it ends, and a refresh without `offline_access` lasts as long as it.
+
+The errors are answered as every error of the token endpoint, status `400`, with `Cache-Control: no-store`.
+
+### The states of a request
+
+```mermaid
+stateDiagram-v2
+    [*] --> Pending: the endpoint accepts the request
+    Pending --> Approved: the person approves
+    Pending --> Denied: the person denies
+    Approved --> Redeemed: a poll takes the tokens
+    Pending --> [*]: expires
+    Approved --> [*]: expires
+    Denied --> [*]: expires
+    Redeemed --> [*]: removed by the cleanup
+```
+
+| State | A poll answers | May become |
+|---|---|---|
+| Pending | `authorization_pending`, or `slow_down` | Approved or denied, by the person named, before it expires |
+| Approved | The tokens, once; `slow_down` before its interval | Redeemed |
+| Denied | `access_denied`; `slow_down` before its interval | Nothing |
+| Redeemed | `invalid_grant` | Nothing |
+| Any state but redeemed, past its life | `expired_token` | Nothing |
+
+A request is answered once: an approved or denied request cannot be answered again, and an expired one cannot be answered at all. The rules are the domain's (`BackchannelRequest`), so that the account page and the administration operation of Issue-155 use the same transitions.
+
+### Approving and denying
+
+The domain's two answers, through the use case `BackchannelAnswers`:
+
+- **Approve** a pending request that has not expired, by its identifier, for the person it names, with the sign-in that approves it: the session, when the person signed in, the methods that count and the level they reach, as a code carries them ([what the code says](#assurance-and-step-up)). The request becomes approved, with `oauth.backchannel_authentication_approved`.
+- **Deny** a pending request that has not expired, by its identifier, for the person it names. It becomes denied, with `oauth.backchannel_authentication_denied`.
+- **List** the pending requests of a person that have not expired, newest first, with the client, the scopes, the binding message and when each expires: what Issue-155's account page shows.
+
+A request that is not pending, has expired, is of another tenant or names another person is refused, with `oauth.backchannel_request_not_waiting`, and nothing changes. A request is found by its identifier, never by `auth_req_id`, which only the client holds.
+
+**In Issue-154 nothing in Hodor gives these answers**: no address of Hodor and no command approves or denies a request, and the tests call the use case directly. Issue-155 builds the account page, where the person approves after a sign-in that reaches the request's level, and the operation of the administration interface through which a tenant's authentication device service reports the answer ([Decision 0054](../../decisions/0054-backchannel-authentication.md#how-the-person-is-reached-and-approves)). An approval is also the person's consent until then: Issue-155 shows the scopes on the account page.
+
+### Limits
+
+As at the token endpoint ([limits](#limits)), no limit on the number of requests per client or per address is built. What bounds a client: every request it makes names one person and lives at most the tenant's life of a request, ten minutes at most, and the cleanup removes it a day later; a poll faster than the interval is `slow_down`, and each such poll makes the next wait longer. Limits per client and per person, which stop a client from flooding a person with requests, are Issue-155's ([Decision 0054](../../decisions/0054-backchannel-authentication.md#consequences)).
+
+### Events
+
+| Event type | When |
+|---|---|
+| `oauth.backchannel_authentication_requested` | The endpoint accepted a request. It carries the request's identifier, the client, the person it names and when it expires; never the hint, the binding message or `auth_req_id` |
+| `oauth.backchannel_authentication_approved` | The person approved; carries the request, the client and the person |
+| `oauth.backchannel_authentication_denied` | The person denied; carries the request, the client and the person |
+
+The tokens of an approved request are recorded as a code's are, with `oauth.access_token_issued` and, with a refresh token, `oauth.refresh_token_family_started`. The events are recorded in the audit log; offering `oauth.backchannel_authentication_requested` to webhooks is Issue-155's.
+
+### Ports
+
+| Port | Purpose |
+|---|---|
+| `BackchannelRequestStore` | Store a request; find one by the hash of its `auth_req_id` and lock its row for the rest of the unit of work; find one by its identifier, locked likewise; store its new state; list the pending requests of a person |
+| `HintedPersons` | Finds the person a login identifier names, if one of the tenant may sign in. The server implements it over the identity context. Whether the person of an `id_token_hint`, and the person who approved, may still sign in is asked of `PersonStanding`, as for a refresh |
+| `SoftwareStatementIssuerStore` | The issuers the tenant trusts, to check a `login_hint_token`; given with the others as `BackchannelPorts` through `with_backchannel_authentication` on the token service. Without it, every `login_hint_token` is `invalid_request` |
+| `ClientAssertionStore` | Remembers the `jti` of a signed request, as `backchannel:` followed by it, so that it is never taken for an assertion's |
+
+Without `with_backchannel_authentication`, the token service answers the grant with `unsupported_grant_type` and the endpoint with `server_error`.
+
+### Storage
+
+`oauth.backchannel_authentication_request` (migration 0136) holds one row per request, a tenant table under row-level security, its client referenced with the tenant so that its rows go when the client goes:
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `id` | `uuid` | Primary key |
+| `request_hash` | `bytea` | The SHA-256 of `auth_req_id`, 32 bytes, unique in the tenant |
+| `client_id` | `uuid` | References `oauth.client` |
+| `user_id` | `uuid` | The person the hint named. Not a reference: contexts do not reference each other's tables |
+| `scopes`, `audiences` | `text[]` | What the tokens will carry |
+| `acr_values` | `text` | As given, or null |
+| `binding_message` | `text` | 1 to 64 characters, or null |
+| `status` | `text` | `pending`, `approved`, `denied` or `redeemed`, by a check constraint |
+| `interval_seconds` | `integer` | 5 to 60; grows at each `slow_down` |
+| `last_polled_at` | `timestamptz` | When the client last polled, or null |
+| `received_at`, `expires_at` | `timestamptz` | A check constraint keeps the life at 1 to 600 seconds |
+| `answered_at` | `timestamptz` | When the person approved or denied; null and only null while pending |
+| `session_id`, `signed_in_at`, `methods`, `acr` | `uuid`, `timestamptz`, `text[]`, `text` | The approving sign-in: set for an approved or redeemed request and only then, by a check constraint; `acr` null when no level was reached |
+| `grant_id` | `uuid` | The grant made when the tokens were given; set for a redeemed request and only then |
+| `redeemed_at` | `timestamptz` | When the tokens were given |
+
+Indexes: the hash, unique in the tenant; the pending requests of a person, for the account page; `expires_at`, for the cleanup. The client's two settings are columns of `oauth.client` (migration 0135), described [with the others](#oauthclient).
+
+**The cleanup** removes a request a day after it expired, whatever its state, as `backchannel_authentication_requests` ([the cleanup](../../operations/deployment.md#cleanup)): until then a late poll is answered `expired_token`, and after it `invalid_grant`.
+
 ## Not built yet
 
 | Item | Planned in |
@@ -3199,4 +3429,11 @@ A registered client is a row of `oauth.client`, with `registered` true and `regi
 | The response types that return an access token through the browser, `token`, `id_token token`, `code token` and `code id_token token`, for a client an administrator marks | 0.5.0, [Issue-128](../../product/epics.md#slice-response-types-and-modes-epic-10) ([Decision 0046](../../decisions/0046-responses-through-the-browser.md)) |
 | The response modes of JWT Secured Authorization Response Mode | 0.6.0, [Milestone 18](../../product/epics.md#milestone-18-fapi-20-message-signing-and-fapi-10-advanced) |
 | Response types in the console's client screens: they are set through the administration interface and the command-line tool | With the console pages of clients |
-| DPoP, security profiles for FAPI, encryption, and client-initiated backchannel authentication | 0.6.0, [Milestones 17 to 19](../../product/epics.md#milestone-17-fapi-20-security-profile) ([Decision 0044](../../decisions/0044-what-0.5.0-and-0.6.0-hold.md)) |
+| Reaching the person named by a backchannel authentication request, and their approval: on the account page, by email, and through the tenant's authentication device service and the operation of the administration interface by which it reports the answer; the tenant's level for an approval; limits on requests per client and per person; `oauth.backchannel_authentication_requested` offered to webhooks | 0.6.0, Issue-155 ([Decision 0054](../../decisions/0054-backchannel-authentication.md)) |
+| The ping and push modes of backchannel authentication, and the client's notification endpoint | 0.6.0, Issue-156 |
+| FAPI-CIBA: backchannel authentication under a security profile, with signed requests required and bound tokens | 0.6.0, Issue-157 |
+| A backchannel authentication request whose `id_token_hint` was issued to a pairwise client: the `sub` names nobody Hodor can find, and the request is answered `unknown_user_id` | When a client needs it |
+| A `login_hint_token` naming the person by a telephone number, or in any format of RFC 9493 but `email`: a person has no other identifier Hodor finds them by | With telephone numbers as identifiers |
+| `user_code` in backchannel authentication | Not planned |
+| The backchannel authentication policy and a client's backchannel settings in the admin console: they are set through the administration interface and the command-line tool; the console offers the grant | With the console pages of clients and of the tenant's settings |
+| DPoP, security profiles for FAPI, encryption, and the rest of client-initiated backchannel authentication | 0.6.0, [Milestones 17 to 19](../../product/epics.md#milestone-17-fapi-20-security-profile) ([Decision 0044](../../decisions/0044-what-0.5.0-and-0.6.0-hold.md)) |

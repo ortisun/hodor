@@ -30,6 +30,10 @@ pub mod api {
         BackChannelLogoutSender, LogoutDeliverySettings, LogoutLease, LogoutOutcome,
         LogoutSenderPorts,
     };
+    pub use crate::application::backchannel_authentication::{
+        BackchannelAnswer, BackchannelAnswerPorts, BackchannelAnswers, BackchannelBounds,
+        BackchannelPorts, BackchannelRequestStore, HintedPersons,
+    };
     pub use crate::application::claim_mapper::{
         ClaimMapperPorts, ClaimMapperService, ClaimMapping, MappedClaims, MappedToken,
     };
@@ -92,6 +96,16 @@ pub mod api {
         LogoutTokenSubject, MAX_BACKCHANNEL_LOGOUT_URI_LENGTH, MAX_LOGOUT_ERROR_LENGTH,
         SESSION_REVOKED, check_backchannel_logout_uri, logout_token_claims, logout_token_header,
     };
+    pub use crate::domain::backchannel_authentication::{
+        ApprovingSignIn, AuthRequestHash, AuthRequestId, BackchannelForm, BackchannelRequest,
+        BackchannelRequestId, BackchannelRequestSnapshot, BackchannelStatus, CheckedSignedRequest,
+        Hint, HintTokenRefusal, LONGEST_INTERVAL, LONGEST_REQUEST_LIFETIME, MAX_ACR_VALUES_LENGTH,
+        MAX_BINDING_MESSAGE_LENGTH, MAX_LOGIN_HINT_LENGTH, MAX_SIGNED_REQUEST_BYTES,
+        MAX_SIGNED_REQUEST_ID_LENGTH, NewBackchannelRequest, PollAnswer, ReadBackchannelRequest,
+        SIGNED_REQUEST_MARK_PREFIX, SLOW_DOWN_STEP, SignedRequestCheck, check_signed_request,
+        hint_token_issuer, hint_token_subject, not_waiting as backchannel_request_not_waiting,
+        read_backchannel_request, request_lifetime, unknown_request as unknown_backchannel_request,
+    };
     pub use crate::domain::binding::{
         Binding, CERTIFICATE_THUMBPRINT_MEMBER, CONFIRMATION_CLAIM, CertificateThumbprint,
         Presented, check_binding, check_confirmation,
@@ -111,7 +125,8 @@ pub mod api {
         add_asked_claims, read_claims,
     };
     pub use crate::domain::client::{
-        ApplicationType, AuthenticationMethod, Client, ClientId, ClientSettings, ClientSnapshot,
+        ApplicationType, AuthenticationMethod, BackchannelDeliveryMode,
+        BackchannelSigningAlgorithm, CIBA_GRANT, Client, ClientId, ClientSettings, ClientSnapshot,
         ClientType, ExchangeRule, GrantType, IdTokenAlgorithm, MAX_CLIENTS, MAX_EXCHANGE_RULES,
         MAX_REDIRECT_URIS, MAX_SCOPES, RequestObjectAlgorithm, SelfRegistration,
         TOKEN_EXCHANGE_GRANT, TokenPolicy,
@@ -183,8 +198,8 @@ pub mod api {
         scope_of_claim, userinfo_claims, userinfo_claims_with,
     };
     pub use crate::domain::openid::{
-        prompt_values_supported, with_check_session_iframe, with_registration,
-        with_registration_endpoint,
+        prompt_values_supported, with_backchannel_authentication, with_check_session_iframe,
+        with_registration, with_registration_endpoint,
     };
     pub use crate::domain::pairwise::{
         HmacSha256, MAX_SECTOR_DOCUMENT_BYTES, MAX_SECTOR_IDENTIFIER_URI_LENGTH,

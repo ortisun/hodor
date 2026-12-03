@@ -2,6 +2,7 @@
 
 pub(crate) mod authorization;
 pub(crate) mod backchannel;
+pub(crate) mod backchannel_authentication;
 pub(crate) mod claim_mapper;
 pub(crate) mod client_certificate_authority;
 pub(crate) mod client_keys;

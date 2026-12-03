@@ -1193,6 +1193,68 @@ async fn a_client_may_require_dpop_proofs() {
 }
 
 #[tokio::test]
+async fn a_client_may_ask_for_a_sign_in_through_the_backchannel() {
+    let database = TestDatabase::start().await;
+    let created = run(
+        &database,
+        &["tenant", "create", "--slug", "acme", "--name", "Acme"],
+    );
+    assert!(created.status.success(), "{created:?}");
+    let added = run(
+        &database,
+        &[
+            "application",
+            "add",
+            "--tenant",
+            "acme",
+            "--name",
+            "Call centre",
+            "--first-party",
+        ],
+    );
+    let application = value(&added, "application");
+    let client = |extra: &[&str]| {
+        let mut args = vec![
+            "client",
+            "add",
+            "--tenant",
+            "acme",
+            "--application",
+            &application,
+            "--name",
+            "Call centre desk",
+            "--type",
+            "confidential",
+            "--grant",
+            "urn:openid:params:grant-type:ciba",
+            "--scope",
+            "openid",
+        ];
+        args.extend_from_slice(extra);
+        run(&database, &args)
+    };
+    let added = client(&["--backchannel-signing-alg", "PS256"]);
+    assert!(added.status.success(), "{added:?}");
+    let id = value(&added, "client");
+    let (mode, algorithm): (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT backchannel_token_delivery_mode, backchannel_authentication_request_signing_alg
+         FROM oauth.client WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(database.owner())
+    .await
+    .expect("client");
+    assert_eq!(mode.as_deref(), Some("poll"));
+    assert_eq!(algorithm.as_deref(), Some("PS256"));
+    let unsigned = client(&["--backchannel-signing-alg", "none"]);
+    assert!(!unsigned.status.success());
+    assert!(
+        text(&unsigned.stderr).contains("oauth.client_backchannel_authentication_invalid"),
+        "{unsigned:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_client_may_be_held_to_the_fapi_2_0_security_profile() {
     let database = TestDatabase::start().await;
     let created = run(

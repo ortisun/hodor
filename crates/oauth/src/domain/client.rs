@@ -638,10 +638,121 @@ pub enum GrantType {
     /// An agent's client exchanges a person's token for one it holds on
     /// the person's behalf (RFC 8693).
     TokenExchange,
+    /// A client asks for a person's sign-in through the backchannel and
+    /// polls for the tokens (OpenID Connect Client-Initiated Backchannel
+    /// Authentication).
+    Ciba,
 }
 
 /// The name of the token exchange grant, as RFC 8693 writes it.
 pub const TOKEN_EXCHANGE_GRANT: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
+
+/// The name of the backchannel authentication grant, as OpenID Connect
+/// Client-Initiated Backchannel Authentication writes it.
+pub const CIBA_GRANT: &str = "urn:openid:params:grant-type:ciba";
+
+/// How a client of the backchannel authentication grant gets its tokens,
+/// its `backchannel_token_delivery_mode`. Only poll is built; ping and push
+/// are Issue-156. See `docs/architecture/contexts/oauth.md`, "Which
+/// clients".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackchannelDeliveryMode {
+    /// The client polls the token endpoint.
+    Poll,
+}
+
+impl BackchannelDeliveryMode {
+    /// The name the specification gives it, which is also the stored name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Poll => "poll",
+        }
+    }
+
+    /// Reads the name the specification gives it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_backchannel_authentication_invalid` for any
+    /// other name, `ping` and `push` among them.
+    pub fn parse(value: &str) -> Result<Self, DomainError> {
+        match value {
+            "poll" => Ok(Self::Poll),
+            "ping" | "push" => Err(backchannel_authentication_invalid(
+                "only the poll mode of backchannel authentication is offered",
+            )),
+            _ => Err(backchannel_authentication_invalid(
+                "the delivery mode is not one Hodor knows",
+            )),
+        }
+    }
+}
+
+/// The algorithm every backchannel authentication request of a client is
+/// signed with, its `backchannel_authentication_request_signing_alg`.
+/// See `docs/architecture/contexts/oauth.md`, "Signed requests".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackchannelSigningAlgorithm {
+    /// ECDSA on P-256 with SHA-256.
+    Es256,
+    /// RSA with PKCS#1 version 1.5 padding and SHA-256.
+    Rs256,
+    /// RSA with PSS padding and SHA-256.
+    Ps256,
+}
+
+impl BackchannelSigningAlgorithm {
+    /// Every algorithm a client may name, as discovery lists them.
+    pub const ALL: [Self; 3] = [Self::Es256, Self::Rs256, Self::Ps256];
+
+    /// The name JSON Web Signature gives it, which is also the stored name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Es256 => "ES256",
+            Self::Rs256 => "RS256",
+            Self::Ps256 => "PS256",
+        }
+    }
+
+    /// The signature it checks.
+    #[must_use]
+    pub const fn signature(self) -> SignatureAlgorithm {
+        match self {
+            Self::Es256 => SignatureAlgorithm::Es256,
+            Self::Rs256 => SignatureAlgorithm::Rs256,
+            Self::Ps256 => SignatureAlgorithm::Ps256,
+        }
+    }
+
+    /// Reads the name JSON Web Signature gives it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_backchannel_authentication_invalid` for any
+    /// other name, `none` among them.
+    pub fn parse(value: &str) -> Result<Self, DomainError> {
+        Self::ALL
+            .into_iter()
+            .find(|algorithm| algorithm.as_str() == value)
+            .ok_or_else(|| {
+                backchannel_authentication_invalid(
+                    "a backchannel authentication request is signed with `ES256`, `RS256` or \
+                     `PS256`",
+                )
+            })
+    }
+}
+
+pub(crate) fn backchannel_authentication_invalid(reason: &'static str) -> DomainError {
+    DomainError::invalid(
+        "oauth.client_backchannel_authentication_invalid",
+        "only a confidential client with the backchannel authentication grant has a delivery \
+         mode, `poll`, and a request signing algorithm, `ES256`, `RS256` or `PS256`",
+    )
+    .with_detail(reason)
+}
 
 /// The most exchange rules a client has.
 pub const MAX_EXCHANGE_RULES: usize = 20;
@@ -686,6 +797,7 @@ impl GrantType {
             Self::RefreshToken => "refresh_token",
             Self::ClientCredentials => "client_credentials",
             Self::TokenExchange => TOKEN_EXCHANGE_GRANT,
+            Self::Ciba => CIBA_GRANT,
         }
     }
 
@@ -700,6 +812,7 @@ impl GrantType {
             "refresh_token" => Ok(Self::RefreshToken),
             "client_credentials" => Ok(Self::ClientCredentials),
             TOKEN_EXCHANGE_GRANT => Ok(Self::TokenExchange),
+            CIBA_GRANT => Ok(Self::Ciba),
             _ => Err(grants_invalid("the grant is not one Hodor knows")),
         }
     }
@@ -708,8 +821,9 @@ impl GrantType {
 fn grants_invalid(reason: &'static str) -> DomainError {
     DomainError::invalid(
         "oauth.client_grants_invalid",
-        "a client has at least one grant; `refresh_token` comes with `authorization_code`, \
-         and `client_credentials` is for confidential clients",
+        "a client has at least one grant; `refresh_token` comes with `authorization_code` or \
+         the backchannel authentication grant, and `client_credentials` is for confidential \
+         clients",
     )
     .with_detail(reason)
 }
@@ -807,6 +921,14 @@ pub struct ClientSettings {
     /// Whether every request of it must be pushed first, its
     /// `require_pushed_authorization_requests` of RFC 9126.
     pub require_pushed_requests: bool,
+    /// How it gets its tokens in backchannel authentication, its
+    /// `backchannel_token_delivery_mode`: `poll` for a client with the
+    /// grant, none without it.
+    pub backchannel_delivery_mode: Option<BackchannelDeliveryMode>,
+    /// The algorithm every backchannel authentication request of it is
+    /// signed with, its `backchannel_authentication_request_signing_alg`,
+    /// if it named one: its requests must then be signed.
+    pub backchannel_signing_algorithm: Option<BackchannelSigningAlgorithm>,
     /// Where it keeps request objects Hodor may fetch, its `request_uris`
     /// of OpenID Connect Registration: a `request_uri` is fetched only when
     /// it starts with one of them.
@@ -1095,6 +1217,9 @@ impl ClientSettings {
         grant_types: Vec<GrantType>,
         redirect_uris: Vec<String>,
     ) -> Self {
+        let backchannel_delivery_mode = grant_types
+            .contains(&GrantType::Ciba)
+            .then_some(BackchannelDeliveryMode::Poll);
         Self {
             name: name.to_owned(),
             authentication_method: match client_type {
@@ -1117,6 +1242,8 @@ impl ClientSettings {
             introspection_algorithm: IdTokenAlgorithm::default(),
             request_object_algorithm: None,
             require_pushed_requests: false,
+            backchannel_delivery_mode,
+            backchannel_signing_algorithm: None,
             request_uris: Vec::new(),
             backchannel_logout_uri: None,
             backchannel_logout_session_required: false,
@@ -1187,9 +1314,34 @@ impl ClientSettings {
             return Err(grants_invalid("the client has no grant"));
         }
         let has_code = grant_types.contains(&GrantType::AuthorizationCode);
-        if grant_types.contains(&GrantType::RefreshToken) && !has_code {
+        let backchannel = grant_types.contains(&GrantType::Ciba);
+        if grant_types.contains(&GrantType::RefreshToken) && !has_code && !backchannel {
             return Err(grants_invalid(
-                "`refresh_token` without `authorization_code`",
+                "`refresh_token` without `authorization_code` or the backchannel \
+                 authentication grant",
+            ));
+        }
+        // Only a confidential client asks for a person's sign-in through the
+        // backchannel; one with a principal is refused below, as it may
+        // have no grant but its own two.
+        if backchannel && client_type == ClientType::Public {
+            return Err(backchannel_authentication_invalid(
+                "the backchannel authentication grant is for confidential clients",
+            ));
+        }
+        let backchannel_delivery_mode = match (backchannel, self.backchannel_delivery_mode) {
+            (true, mode) => Some(mode.unwrap_or(BackchannelDeliveryMode::Poll)),
+            (false, None) => None,
+            (false, Some(_)) => {
+                return Err(backchannel_authentication_invalid(
+                    "a client without the backchannel authentication grant has no delivery mode",
+                ));
+            }
+        };
+        if !backchannel && self.backchannel_signing_algorithm.is_some() {
+            return Err(backchannel_authentication_invalid(
+                "a client without the backchannel authentication grant has no request signing \
+                 algorithm",
             ));
         }
         if grant_types.contains(&GrantType::ClientCredentials) && client_type == ClientType::Public
@@ -1453,6 +1605,8 @@ impl ClientSettings {
             introspection_algorithm: self.introspection_algorithm,
             request_object_algorithm: self.request_object_algorithm,
             require_pushed_requests: self.require_pushed_requests,
+            backchannel_delivery_mode,
+            backchannel_signing_algorithm: self.backchannel_signing_algorithm,
             request_uris,
             backchannel_logout_uri: self.backchannel_logout_uri,
             backchannel_logout_session_required: self.backchannel_logout_session_required,
@@ -2182,6 +2336,123 @@ mod tests {
             vec![GrantType::AuthorizationCode, GrantType::RefreshToken],
             vec!["https://payroll.example.com/callback".to_owned()],
         )
+    }
+
+    #[test]
+    fn only_a_confidential_client_with_the_backchannel_grant_has_its_settings() {
+        let call_centre = || {
+            ClientSettings::new(
+                "Call centre",
+                ClientType::Confidential,
+                vec![GrantType::Ciba, GrantType::RefreshToken],
+                Vec::new(),
+            )
+        };
+        // The grant alone, or with refresh tokens, and poll unless chosen.
+        let checked = call_centre()
+            .checked(ClientType::Confidential)
+            .expect("kept");
+        assert_eq!(
+            checked.backchannel_delivery_mode,
+            Some(BackchannelDeliveryMode::Poll)
+        );
+        assert_eq!(
+            checked.grant_types,
+            vec![GrantType::RefreshToken, GrantType::Ciba]
+        );
+        assert!(checked.response_types.is_empty());
+        let mut unset = call_centre();
+        unset.backchannel_delivery_mode = None;
+        unset.backchannel_signing_algorithm = Some(BackchannelSigningAlgorithm::Ps256);
+        let checked = unset.checked(ClientType::Confidential).expect("poll");
+        assert_eq!(
+            checked.backchannel_delivery_mode,
+            Some(BackchannelDeliveryMode::Poll)
+        );
+        assert_eq!(
+            GrantType::parse(CIBA_GRANT).expect("known"),
+            GrantType::Ciba
+        );
+        assert_eq!(
+            GrantType::Ciba.as_str(),
+            "urn:openid:params:grant-type:ciba"
+        );
+
+        // Never for a public client, nor for one with a principal.
+        let mut public = call_centre();
+        public.authentication_method = AuthenticationMethod::None;
+        assert_eq!(
+            public
+                .checked(ClientType::Public)
+                .expect_err("public")
+                .code(),
+            "oauth.client_backchannel_authentication_invalid"
+        );
+        let mut workload = call_centre();
+        workload.grant_types = vec![GrantType::ClientCredentials, GrantType::Ciba];
+        workload.principal = Some(UserId::generate());
+        assert_eq!(
+            workload
+                .checked(ClientType::Confidential)
+                .expect_err("principal")
+                .code(),
+            "oauth.client_grants_invalid"
+        );
+
+        // Without the grant, neither a mode nor an algorithm.
+        let mut without = web();
+        without.backchannel_delivery_mode = Some(BackchannelDeliveryMode::Poll);
+        assert_eq!(
+            without
+                .checked(ClientType::Confidential)
+                .expect_err("mode")
+                .code(),
+            "oauth.client_backchannel_authentication_invalid"
+        );
+        let mut without = web();
+        without.backchannel_signing_algorithm = Some(BackchannelSigningAlgorithm::Es256);
+        assert_eq!(
+            without
+                .checked(ClientType::Confidential)
+                .expect_err("algorithm")
+                .code(),
+            "oauth.client_backchannel_authentication_invalid"
+        );
+
+        // `refresh_token` needs a grant that names a person.
+        let refresh_alone = ClientSettings::new(
+            "Refresh alone",
+            ClientType::Confidential,
+            vec![GrantType::RefreshToken],
+            Vec::new(),
+        );
+        assert_eq!(
+            refresh_alone
+                .checked(ClientType::Confidential)
+                .expect_err("alone")
+                .code(),
+            "oauth.client_grants_invalid"
+        );
+
+        // Ping and push wait for Issue-156; `none` is never an algorithm.
+        for mode in ["ping", "push", "Poll"] {
+            assert_eq!(
+                BackchannelDeliveryMode::parse(mode)
+                    .expect_err("refused")
+                    .code(),
+                "oauth.client_backchannel_authentication_invalid",
+                "{mode}"
+            );
+        }
+        for algorithm in ["none", "HS256", "EdDSA", "es256"] {
+            assert_eq!(
+                BackchannelSigningAlgorithm::parse(algorithm)
+                    .expect_err("refused")
+                    .code(),
+                "oauth.client_backchannel_authentication_invalid",
+                "{algorithm}"
+            );
+        }
     }
 
     #[test]

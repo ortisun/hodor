@@ -1,0 +1,604 @@
+//! Backchannel authentication, case by case: the states of a request and
+//! each poll, the parameters of the endpoint, signed requests and the
+//! `login_hint_token`.
+
+use super::*;
+use crate::domain::application::ApplicationId;
+use crate::domain::client::{
+    AuthenticationMethod, BackchannelSigningAlgorithm, ClientSettings, ClientType, GrantType,
+};
+use crate::domain::secret::ClientSecret;
+use crate::testing::{DistinctRandom, FakeVerifier, fake_signature};
+use hodor_kernel::PublicKey;
+use hodor_kernel::random::testing::FakeDigest;
+use serde_json::json;
+
+const ISSUER: &str = "https://hodor.example.com/t/acme";
+
+fn now() -> Timestamp {
+    Timestamp::UNIX_EPOCH + Duration::days(20_000)
+}
+
+fn call_centre(algorithm: Option<BackchannelSigningAlgorithm>) -> Client {
+    let mut settings = ClientSettings::new(
+        "Call centre",
+        ClientType::Confidential,
+        vec![GrantType::Ciba],
+        Vec::new(),
+    );
+    settings.authentication_method = AuthenticationMethod::PrivateKeyJwt;
+    settings.allowed_scopes = vec!["openid".to_owned(), "email".to_owned()];
+    settings.backchannel_signing_algorithm = algorithm;
+    let (mut client, _) = Client::create(
+        ApplicationId::generate(),
+        ClientType::Confidential,
+        settings,
+        ClientSecret::DEFAULT_LIFETIME,
+        now(),
+        &DistinctRandom,
+        &FakeDigest,
+    )
+    .expect("client");
+    client
+        .add_key(ClientKey::parse(&p256_jwk(), now()).expect("key"), now())
+        .expect("added");
+    client
+}
+
+fn p256() -> PublicKey {
+    PublicKey::P256 {
+        x: vec![7; 32],
+        y: vec![8; 32],
+    }
+}
+
+fn p256_jwk() -> String {
+    json!({
+        "kty": "EC", "crv": "P-256", "kid": "ec",
+        "x": URL_SAFE_NO_PAD.encode([7_u8; 32]), "y": URL_SAFE_NO_PAD.encode([8_u8; 32]),
+    })
+    .to_string()
+}
+
+fn request(client: ClientId, lifetime: i64) -> (BackchannelRequest, AuthRequestId) {
+    BackchannelRequest::receive(
+        NewBackchannelRequest {
+            client_id: client,
+            user_id: UserId::generate(),
+            scopes: vec!["openid".to_owned()],
+            audiences: Vec::new(),
+            acr_values: None,
+            binding_message: Some("Order 4711".to_owned()),
+            lifetime: Duration::seconds(lifetime),
+            interval: Duration::seconds(5),
+        },
+        now(),
+        &DistinctRandom,
+        &FakeDigest,
+    )
+}
+
+fn person(user: UserId) -> SignedInPerson {
+    SignedInPerson {
+        user_id: user,
+        session_id: SessionId::generate(),
+        signed_in_at: now(),
+        methods: vec!["pwd".to_owned(), "otp".to_owned()],
+        acr: Some("multi_factor".to_owned()),
+    }
+}
+
+#[test]
+fn a_request_is_pending_and_its_identifier_is_kept_only_as_a_hash() {
+    let client = ClientId::generate();
+    let (request, id) = request(client, 120);
+    assert_eq!(request.status(), BackchannelStatus::Pending);
+    assert_eq!(id.expose().len(), 43);
+    assert_eq!(
+        AuthRequestHash::of_presented(id.expose(), &FakeDigest),
+        Some(request.snapshot().hash)
+    );
+    assert_eq!(request.expires_in(now()), 120);
+    assert_eq!(request.snapshot().interval, Duration::seconds(5));
+    // A value without the shape is never hashed.
+    assert_eq!(AuthRequestHash::of_presented("short", &FakeDigest), None);
+    // The event names the request, the client and the person, never the
+    // identifier.
+    let event = serde_json::to_string(&request.requested_event()).expect("event");
+    assert!(!event.contains(id.expose()));
+    assert!(!event.contains("Order 4711"));
+    // The life is kept to 600 seconds whatever is asked.
+    let (long, _) = request_with_life(client, 6_000);
+    assert_eq!(long.expires_in(now()), 600);
+}
+
+fn request_with_life(client: ClientId, seconds: i64) -> (BackchannelRequest, AuthRequestId) {
+    request(client, seconds)
+}
+
+#[test]
+fn polls_wait_for_the_person_and_slow_down_a_client_that_polls_too_fast() {
+    let client = ClientId::generate();
+    let (mut request, _) = request(client, 120);
+    assert_eq!(request.poll(client, now()), PollAnswer::Pending);
+    // Before the interval: slow down, and the interval grows by 5.
+    assert_eq!(
+        request.poll(client, now() + Duration::seconds(2)),
+        PollAnswer::SlowDown
+    );
+    assert_eq!(request.snapshot().interval, Duration::seconds(10));
+    // The next poll counts from the last one, with the longer interval.
+    assert_eq!(
+        request.poll(client, now() + Duration::seconds(11)),
+        PollAnswer::SlowDown
+    );
+    assert_eq!(request.snapshot().interval, Duration::seconds(15));
+    assert_eq!(
+        request.poll(client, now() + Duration::seconds(26)),
+        PollAnswer::Pending
+    );
+    // The interval never passes 60 seconds.
+    let mut moment = now() + Duration::seconds(26);
+    for _ in 0..20 {
+        moment += Duration::seconds(1);
+        assert_eq!(request.poll(client, moment), PollAnswer::SlowDown);
+    }
+    assert_eq!(request.snapshot().interval, LONGEST_INTERVAL);
+    assert_eq!(
+        PollAnswer::SlowDown.refusal().map(|error| error.error),
+        Some("slow_down")
+    );
+    assert_eq!(
+        PollAnswer::Pending.refusal().map(|error| error.error),
+        Some("authorization_pending")
+    );
+}
+
+#[test]
+fn another_clients_poll_changes_nothing_and_is_answered_as_unknown() {
+    let client = ClientId::generate();
+    let (mut request, _) = request(client, 120);
+    let before = request.clone();
+    assert_eq!(
+        request.poll(ClientId::generate(), now()),
+        PollAnswer::OtherClient
+    );
+    assert_eq!(request, before);
+    assert_eq!(PollAnswer::OtherClient.refusal(), Some(unknown_request()));
+    assert_eq!(unknown_request().error, "invalid_grant");
+}
+
+#[test]
+fn an_approved_request_gives_its_tokens_once() {
+    let client = ClientId::generate();
+    let (mut request, _) = request(client, 120);
+    let user = request.snapshot().user_id;
+    let event = request.approve(&person(user), now()).expect("approved");
+    assert!(matches!(
+        event,
+        OauthEvent::BackchannelAuthenticationApproved { .. }
+    ));
+    assert_eq!(request.status(), BackchannelStatus::Approved);
+    // Answered once: no second answer of either kind.
+    assert_eq!(
+        request
+            .approve(&person(user), now())
+            .expect_err("again")
+            .code(),
+        "oauth.backchannel_request_not_waiting"
+    );
+    assert!(request.deny(user, now()).is_err());
+
+    let at = now() + Duration::seconds(10);
+    assert_eq!(request.poll(client, at), PollAnswer::Approved);
+    let grant = request.redeem(at).expect("redeemed");
+    assert_eq!(grant.user_id, user);
+    assert_eq!(grant.client_id, client);
+    assert_eq!(request.status(), BackchannelStatus::Redeemed);
+    assert_eq!(request.snapshot().grant_id, Some(grant.id));
+    let code = request.as_code(grant.id).expect("as a code");
+    assert_eq!(code.nonce, None);
+    assert_eq!(code.acr.as_deref(), Some("multi_factor"));
+    assert_eq!(code.methods, vec!["pwd".to_owned(), "otp".to_owned()]);
+    assert_eq!(code.scopes, vec!["openid".to_owned()]);
+
+    // Never again, even after the interval.
+    assert_eq!(
+        request.poll(client, at + Duration::seconds(30)),
+        PollAnswer::Redeemed
+    );
+    assert!(request.redeem(at).is_err());
+    assert_eq!(
+        PollAnswer::Redeemed.refusal().map(|error| error.error),
+        Some("invalid_grant")
+    );
+}
+
+#[test]
+fn a_denied_request_is_access_denied_until_it_expires() {
+    let client = ClientId::generate();
+    let (mut request, _) = request(client, 120);
+    let user = request.snapshot().user_id;
+    assert!(matches!(
+        request.deny(user, now()).expect("denied"),
+        OauthEvent::BackchannelAuthenticationDenied { .. }
+    ));
+    assert_eq!(request.poll(client, now()), PollAnswer::Denied);
+    assert_eq!(
+        PollAnswer::Denied.refusal().map(|error| error.error),
+        Some("access_denied")
+    );
+    assert!(request.redeem(now()).is_err());
+    assert_eq!(
+        request.poll(client, now() + Duration::seconds(120)),
+        PollAnswer::Expired
+    );
+}
+
+#[test]
+fn only_the_person_named_answers_and_only_before_it_expires() {
+    let client = ClientId::generate();
+    let (mut request, _) = request(client, 120);
+    let user = request.snapshot().user_id;
+    assert!(request.approve(&person(UserId::generate()), now()).is_err());
+    assert!(request.deny(UserId::generate(), now()).is_err());
+    let late = now() + Duration::seconds(120);
+    assert!(request.approve(&person(user), late).is_err());
+    assert!(request.deny(user, late).is_err());
+    assert_eq!(request.status(), BackchannelStatus::Pending);
+    assert_eq!(request.poll(client, late), PollAnswer::Expired);
+    assert_eq!(
+        PollAnswer::Expired.refusal().map(|error| error.error),
+        Some("expired_token")
+    );
+}
+
+#[test]
+fn an_approved_request_that_expired_is_expired() {
+    let client = ClientId::generate();
+    let (mut request, _) = request(client, 30);
+    let user = request.snapshot().user_id;
+    request.approve(&person(user), now()).expect("approved");
+    assert_eq!(
+        request.poll(client, now() + Duration::seconds(30)),
+        PollAnswer::Expired
+    );
+}
+
+#[test]
+fn every_status_reads_back_from_its_name() {
+    for status in [
+        BackchannelStatus::Pending,
+        BackchannelStatus::Approved,
+        BackchannelStatus::Denied,
+        BackchannelStatus::Redeemed,
+    ] {
+        assert_eq!(BackchannelStatus::parse(status.as_str()), Some(status));
+    }
+    assert_eq!(BackchannelStatus::parse("waiting"), None);
+}
+
+fn parameters(pairs: &[(&str, &str)]) -> AuthorizationParameters {
+    AuthorizationParameters::from_pairs(
+        pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+    )
+}
+
+#[test]
+fn exactly_one_hint_names_the_person() {
+    let client = call_centre(None);
+    let read = |pairs: &[(&str, &str)]| read_backchannel_request(&parameters(pairs), &client);
+    let read_hint =
+        read(&[("scope", "openid"), ("login_hint", "ana@example.com")]).expect("one hint");
+    assert_eq!(read_hint.hint, Hint::Login("ana@example.com".to_owned()));
+    assert!(matches!(
+        read(&[("id_token_hint", "a.b.c")]).expect("one").hint,
+        Hint::IdToken(_)
+    ));
+    assert!(matches!(
+        read(&[("login_hint_token", "a.b.c")]).expect("one").hint,
+        Hint::Token(_)
+    ));
+    for pairs in [
+        vec![("scope", "openid")],
+        vec![
+            ("login_hint", "ana@example.com"),
+            ("id_token_hint", "a.b.c"),
+        ],
+        vec![
+            ("login_hint", "ana@example.com"),
+            ("login_hint_token", "a.b.c"),
+        ],
+        vec![("id_token_hint", "a.b.c"), ("login_hint_token", "a.b.c")],
+    ] {
+        assert_eq!(
+            read(&pairs).expect_err("refused").error,
+            "invalid_request",
+            "{pairs:?}"
+        );
+    }
+    // A hint is never written to a log.
+    assert!(!format!("{:?}", read_hint.hint).contains("ana"));
+}
+
+#[test]
+fn the_other_parameters_keep_their_rules() {
+    let client = call_centre(None);
+    let read = |extra: &[(&str, &str)]| {
+        let mut pairs = vec![("login_hint", "ana@example.com")];
+        pairs.extend_from_slice(extra);
+        read_backchannel_request(&parameters(&pairs), &client)
+    };
+    let refused = |extra: &[(&str, &str)]| read(extra).expect_err("refused").error;
+    assert_eq!(refused(&[("user_code", "1234")]), "invalid_request");
+    assert_eq!(
+        refused(&[("request_uri", "urn:example")]),
+        "invalid_request"
+    );
+    assert_eq!(refused(&[("client_id", "another")]), "invalid_request");
+    assert_eq!(
+        refused(&[("binding_message", &"x".repeat(65))]),
+        "invalid_binding_message"
+    );
+    assert_eq!(
+        refused(&[("binding_message", "line\nbreak")]),
+        "invalid_binding_message"
+    );
+    for expiry in ["0", "-5", "ten", "1.5"] {
+        assert_eq!(
+            refused(&[("requested_expiry", expiry)]),
+            "invalid_request",
+            "{expiry}"
+        );
+    }
+    assert_eq!(refused(&[("acr_values", "tab\there")]), "invalid_request");
+    let read = read(&[
+        ("binding_message", "Orçamento 4711"),
+        ("requested_expiry", "60"),
+        ("acr_values", "multi_factor"),
+        ("client_id", &client.id().to_string()),
+    ])
+    .expect("read");
+    assert_eq!(read.binding_message.as_deref(), Some("Orçamento 4711"));
+    assert_eq!(read.requested_expiry, Some(60));
+    assert_eq!(read.acr_values.as_deref(), Some("multi_factor"));
+}
+
+#[test]
+fn a_request_lives_what_the_client_asks_within_the_tenants_life() {
+    let tenant = Duration::seconds(120);
+    assert_eq!(request_lifetime(None, tenant), tenant);
+    assert_eq!(request_lifetime(Some(30), tenant), Duration::seconds(30));
+    assert_eq!(request_lifetime(Some(6_000), tenant), tenant);
+}
+
+fn encode(value: &Value) -> String {
+    URL_SAFE_NO_PAD.encode(value.to_string())
+}
+
+fn signed(name: &str, algorithm: SignatureAlgorithm, claims: &Value) -> String {
+    let input = format!(
+        "{}.{}",
+        encode(&json!({"alg": name, "kid": "ec"})),
+        encode(claims)
+    );
+    let signature = fake_signature(algorithm, &p256(), input.as_bytes());
+    format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature))
+}
+
+fn request_claims(client: &Client) -> Value {
+    json!({
+        "iss": client.id().to_string(),
+        "aud": ISSUER,
+        "exp": (now() + Duration::minutes(5)).unix_timestamp(),
+        "iat": now().unix_timestamp(),
+        "nbf": now().unix_timestamp(),
+        "jti": "request-1",
+        "scope": "openid email",
+        "login_hint": "ana@example.com",
+        "binding_message": "Order 4711",
+        "requested_expiry": 60,
+    })
+}
+
+fn check(client: &Client, object: &str) -> Result<CheckedSignedRequest, &'static str> {
+    let keys = client.snapshot().keys.clone();
+    check_signed_request(
+        object,
+        client,
+        SignedRequestCheck {
+            issuer: ISSUER,
+            now: now(),
+            keys: &keys,
+            verifier: &FakeVerifier,
+        },
+    )
+}
+
+#[test]
+fn a_signed_request_is_the_request() {
+    let client = call_centre(Some(BackchannelSigningAlgorithm::Es256));
+    let object = signed("ES256", SignatureAlgorithm::Es256, &request_claims(&client));
+    let checked = check(&client, &object).expect("accepted");
+    assert_eq!(checked.id, "request-1");
+    let read = read_backchannel_request(&checked.parameters, &client).expect("read");
+    assert_eq!(read.hint, Hint::Login("ana@example.com".to_owned()));
+    assert_eq!(read.requested_expiry, Some(60));
+    assert_eq!(checked.parameters.once("scope"), Some("openid email"));
+}
+
+#[test]
+fn a_signed_request_is_refused_for_each_rule_it_breaks() {
+    let client = call_centre(Some(BackchannelSigningAlgorithm::Es256));
+    let with = |change: &dyn Fn(&mut Value)| {
+        let mut claims = request_claims(&client);
+        change(&mut claims);
+        signed("ES256", SignatureAlgorithm::Es256, &claims)
+    };
+    let cases: Vec<(&str, String)> = vec![
+        (
+            "unsigned",
+            format!(
+                "{}.{}.",
+                encode(&json!({"alg": "none"})),
+                encode(&request_claims(&client))
+            ),
+        ),
+        (
+            "shared secret",
+            signed("HS256", SignatureAlgorithm::Es256, &request_claims(&client)),
+        ),
+        (
+            "another algorithm than the client's",
+            signed("PS256", SignatureAlgorithm::Ps256, &request_claims(&client)),
+        ),
+        ("bad signature", {
+            let object = with(&|_| {});
+            format!("{}AAAA", object)
+        }),
+        (
+            "no iss",
+            with(&|claims| {
+                claims.as_object_mut().expect("object").remove("iss");
+            }),
+        ),
+        (
+            "another iss",
+            with(&|claims| claims["iss"] = json!("someone")),
+        ),
+        (
+            "no aud",
+            with(&|claims| {
+                claims.as_object_mut().expect("object").remove("aud");
+            }),
+        ),
+        (
+            "another aud",
+            with(&|claims| claims["aud"] = json!("https://elsewhere.example.com")),
+        ),
+        (
+            "no exp",
+            with(&|claims| {
+                claims.as_object_mut().expect("object").remove("exp");
+            }),
+        ),
+        (
+            "no iat",
+            with(&|claims| {
+                claims.as_object_mut().expect("object").remove("iat");
+            }),
+        ),
+        (
+            "no nbf",
+            with(&|claims| {
+                claims.as_object_mut().expect("object").remove("nbf");
+            }),
+        ),
+        (
+            "expired",
+            with(&|claims| claims["exp"] = json!((now() - Duration::minutes(2)).unix_timestamp())),
+        ),
+        (
+            "in the future",
+            with(&|claims| claims["nbf"] = json!((now() + Duration::minutes(2)).unix_timestamp())),
+        ),
+        (
+            "no jti",
+            with(&|claims| {
+                claims.as_object_mut().expect("object").remove("jti");
+            }),
+        ),
+        (
+            "long jti",
+            with(&|claims| claims["jti"] = json!("j".repeat(201))),
+        ),
+        (
+            "another client_id",
+            with(&|claims| claims["client_id"] = json!("someone")),
+        ),
+        (
+            "a request inside",
+            with(&|claims| claims["request"] = json!("a.b.c")),
+        ),
+        (
+            "too large",
+            with(&|claims| claims["binding_message"] = json!("x".repeat(17_000))),
+        ),
+    ];
+    for (case, object) in cases {
+        assert!(check(&client, &object).is_err(), "{case}");
+    }
+    // A client that chose no algorithm may sign with any of the three.
+    let open = call_centre(None);
+    let object = signed("ES256", SignatureAlgorithm::Es256, &request_claims(&open));
+    check(&open, &object).expect("any of the three");
+}
+
+fn hint_claims() -> Map<String, Value> {
+    let Value::Object(claims) = json!({
+        "iss": "https://ecosystem.example.org",
+        "aud": [ISSUER],
+        "exp": (now() + Duration::minutes(5)).unix_timestamp(),
+        "iat": now().unix_timestamp(),
+        "sub_id": {"format": "email", "email": "ana@example.com"},
+    }) else {
+        unreachable!("an object");
+    };
+    claims
+}
+
+#[test]
+fn a_login_hint_token_names_the_person_by_email() {
+    assert_eq!(
+        hint_token_subject(&hint_claims(), ISSUER, now()),
+        Ok("ana@example.com".to_owned())
+    );
+    let refused = |change: &dyn Fn(&mut Map<String, Value>)| {
+        let mut claims = hint_claims();
+        change(&mut claims);
+        hint_token_subject(&claims, ISSUER, now()).expect_err("refused")
+    };
+    assert_eq!(
+        refused(&|claims| {
+            claims.insert(
+                "exp".to_owned(),
+                json!((now() - Duration::minutes(2)).unix_timestamp()),
+            );
+        }),
+        HintTokenRefusal::Expired
+    );
+    assert_eq!(
+        HintTokenRefusal::Expired.error().error,
+        "expired_login_hint_token"
+    );
+    for change in [
+        &(|claims: &mut Map<String, Value>| {
+            claims.remove("exp");
+        }) as &dyn Fn(&mut Map<String, Value>),
+        &|claims| {
+            claims.insert("aud".to_owned(), json!("https://elsewhere.example.com"));
+        },
+        &|claims| {
+            claims.insert(
+                "sub_id".to_owned(),
+                json!({"format": "phone_number", "phone_number": "+5511999999999"}),
+            );
+        },
+        &|claims| {
+            claims.remove("sub_id");
+        },
+    ] {
+        assert!(matches!(refused(change), HintTokenRefusal::Invalid(_)));
+    }
+    assert_eq!(
+        hint_token_issuer(&signed(
+            "ES256",
+            SignatureAlgorithm::Es256,
+            &Value::Object(hint_claims())
+        ))
+        .as_deref(),
+        Some("https://ecosystem.example.org")
+    );
+}

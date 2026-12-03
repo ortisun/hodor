@@ -418,6 +418,7 @@ export const en = {
     authorization_code: "Authorization code: a person signs in",
     refresh_token: "Refresh token: stays signed in",
     client_credentials: "Client credentials: acts as itself",
+    "urn:openid:params:grant-type:ciba": "Backchannel authentication: a person approves on their own device",
   } as Record<string, string>,
 
   // Resource servers

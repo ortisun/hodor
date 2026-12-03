@@ -179,6 +179,20 @@ fn a_policy_never_allows_the_grants_of_workloads() {
 }
 
 #[test]
+fn a_policy_may_allow_the_backchannel_authentication_grant() {
+    let policy = RegistrationPolicy {
+        grant_types: vec![GrantType::Ciba, GrantType::RefreshToken],
+        ..RegistrationPolicy::default()
+    }
+    .checked()
+    .expect("valid");
+    assert_eq!(
+        policy.grant_types,
+        [GrantType::Ciba, GrantType::RefreshToken]
+    );
+}
+
+#[test]
 fn a_policy_names_only_response_types_hodor_answers() {
     let policy = RegistrationPolicy {
         response_types: vec![ResponseType::Code, ResponseType::Code],

@@ -4,6 +4,7 @@
 use crate::domain::application::ApplicationId;
 use crate::domain::authorization::GrantId;
 use crate::domain::backchannel::LogoutDeliveryId;
+use crate::domain::backchannel_authentication::BackchannelRequestId;
 use crate::domain::claim_mapper::ClaimMapperId;
 use crate::domain::client::ClientId;
 use crate::domain::client_certificate::ClientCertificateAuthorityId;
@@ -457,6 +458,36 @@ pub enum OauthEvent {
         /// How many attempts were made.
         attempts: u32,
     },
+    /// A client asked, through the backchannel, for a person's sign-in.
+    /// Never carries the hint, the binding message or `auth_req_id`.
+    BackchannelAuthenticationRequested {
+        /// The request.
+        request_id: BackchannelRequestId,
+        /// The client that asked.
+        client_id: ClientId,
+        /// The person the hint named.
+        user_id: UserId,
+        /// When the request expires.
+        expires_at: Timestamp,
+    },
+    /// The person approved a backchannel authentication request.
+    BackchannelAuthenticationApproved {
+        /// The request.
+        request_id: BackchannelRequestId,
+        /// The client that asked.
+        client_id: ClientId,
+        /// The person.
+        user_id: UserId,
+    },
+    /// The person denied a backchannel authentication request.
+    BackchannelAuthenticationDenied {
+        /// The request.
+        request_id: BackchannelRequestId,
+        /// The client that asked.
+        client_id: ClientId,
+        /// The person.
+        user_id: UserId,
+    },
 }
 
 impl DomainEvent for OauthEvent {
@@ -516,6 +547,15 @@ impl DomainEvent for OauthEvent {
             Self::SoftwareStatementIssuerAdded { .. } => "oauth.software_statement_issuer_added",
             Self::SoftwareStatementIssuerRemoved { .. } => {
                 "oauth.software_statement_issuer_removed"
+            }
+            Self::BackchannelAuthenticationRequested { .. } => {
+                "oauth.backchannel_authentication_requested"
+            }
+            Self::BackchannelAuthenticationApproved { .. } => {
+                "oauth.backchannel_authentication_approved"
+            }
+            Self::BackchannelAuthenticationDenied { .. } => {
+                "oauth.backchannel_authentication_denied"
             }
         }
     }

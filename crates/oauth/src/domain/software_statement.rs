@@ -330,6 +330,34 @@ pub fn check_software_statement(
     now: Timestamp,
     verifier: &dyn SignatureVerifier,
 ) -> Result<Map<String, Value>, DomainError> {
+    let claims = signed_claims(statement, keys, verifier)?;
+    if moment(&claims, "exp")?.is_some_and(|expires| expires + CLOCK_ALLOWANCE <= now) {
+        return Err(statement_invalid("the statement has expired"));
+    }
+    if moment(&claims, "nbf")?.is_some_and(|from| from > now + CLOCK_ALLOWANCE) {
+        return Err(statement_invalid("the statement is not valid yet"));
+    }
+    if moment(&claims, "iat")?.is_some_and(|issued| issued > now + CLOCK_ALLOWANCE) {
+        return Err(statement_invalid("the statement was issued in the future"));
+    }
+    Ok(claims)
+}
+
+/// The claims of a JSON Web Token signed by one of `keys`, the keys of an
+/// issuer the tenant trusts, once its shape, its algorithm, `RS256`,
+/// `PS256` or `ES256`, and its signature are checked; nothing of its times.
+/// Shared by software statements and the `login_hint_token` of
+/// backchannel authentication, which are signed by the same issuers.
+///
+/// # Errors
+///
+/// `oauth.software_statement_invalid`, whose detail says which rule the
+/// token broke.
+pub(crate) fn signed_claims(
+    statement: &str,
+    keys: &[ClientKey],
+    verifier: &dyn SignatureVerifier,
+) -> Result<Map<String, Value>, DomainError> {
     let parts = parts(statement)?;
     let named = parts
         .header
@@ -355,15 +383,6 @@ pub fn check_software_statement(
     let signed = format!("{}.{}", parts.header_part, parts.claims_part);
     if !verifier.verify(algorithm, &key, signed.as_bytes(), &signature) {
         return Err(statement_invalid("the signature does not verify"));
-    }
-    if moment(&parts.claims, "exp")?.is_some_and(|expires| expires + CLOCK_ALLOWANCE <= now) {
-        return Err(statement_invalid("the statement has expired"));
-    }
-    if moment(&parts.claims, "nbf")?.is_some_and(|from| from > now + CLOCK_ALLOWANCE) {
-        return Err(statement_invalid("the statement is not valid yet"));
-    }
-    if moment(&parts.claims, "iat")?.is_some_and(|issued| issued > now + CLOCK_ALLOWANCE) {
-        return Err(statement_invalid("the statement was issued in the future"));
     }
     Ok(parts.claims)
 }

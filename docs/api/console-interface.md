@@ -133,6 +133,8 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `PUT /email-sign-in` | `users:write` |
 | `GET /pushed-authorization-requests` | `applications:read` |
 | `PUT /pushed-authorization-requests` | `applications:write` |
+| `GET /backchannel-authentication` | `applications:read` |
+| `PUT /backchannel-authentication` | `applications:write` |
 | `GET /webhook-event-types` | `webhooks:read` |
 | `GET /webhook-endpoints` | `webhooks:read` |
 | `POST /webhook-endpoints` | `webhooks:write` |

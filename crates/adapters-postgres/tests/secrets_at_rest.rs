@@ -549,6 +549,11 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "key_thumbprint",
         "the thumbprint of the public key of a DPoP proof",
     ),
+    (
+        "oauth.backchannel_authentication_request",
+        "request_hash",
+        "the SHA-256 of a backchannel authentication request's `auth_req_id`, never the value",
+    ),
 ];
 
 #[tokio::test]

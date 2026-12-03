@@ -15,20 +15,21 @@ use hodor_adapters_ldap::LdapDirectoryClient;
 use hodor_adapters_postgres::{
     Database, PgAccessListStore, PgAccessTokenRecordStore, PgAccessTokenStore, PgApiKeyStore,
     PgApplicationStore, PgAttemptStore, PgAuditLog, PgAuthorityStore, PgAuthorizationCodeStore,
-    PgAuthorizationRequestStore, PgBundleStore, PgClaimMapperStore, PgClientAssertionStore,
-    PgClientCertificateAuthorityStore, PgClientRegistrationStore, PgClientStore, PgConsentStore,
-    PgDecisionLogStore, PgDeliveryStore, PgDeprovisioningPolicy, PgDpopProofStore,
-    PgEmailSignInStore, PgEndpointStore, PgEngineBindingStore, PgFrontChannelLogoutStore,
-    PgGrantStore, PgGroupPolicy, PgGroupRepository, PgInitialAccessTokenStore,
-    PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore, PgInvitationRepository,
-    PgKeyStore, PgLinkStore, PgMessageQueue, PgNativeRoleStore, PgOrganizationRepository,
-    PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore, PgPolicyVersionStore,
-    PgProviderStore, PgProvisionedGroupRepository, PgProvisionedUserRepository, PgPublicationStore,
-    PgRecoveryCodeStore, PgRefreshTokenStore, PgResourceServerStore, PgRoleAssignmentStore,
-    PgSealingStateStore, PgSessionClients, PgSessionStore, PgSimulationStore,
-    PgSoftwareStatementIssuerStore, PgTenantDirectory, PgTenantRepository, PgTotpStore,
-    PgTransactionStore, PgTrustDomainStore, PgUploadedDecisionStore, PgUserRepository,
-    PgVerificationTokenStore, PgWebAuthnStore, PgWorkloadRepository,
+    PgAuthorizationRequestStore, PgBackchannelRequestStore, PgBundleStore, PgClaimMapperStore,
+    PgClientAssertionStore, PgClientCertificateAuthorityStore, PgClientRegistrationStore,
+    PgClientStore, PgConsentStore, PgDecisionLogStore, PgDeliveryStore, PgDeprovisioningPolicy,
+    PgDpopProofStore, PgEmailSignInStore, PgEndpointStore, PgEngineBindingStore,
+    PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy, PgGroupRepository,
+    PgInitialAccessTokenStore, PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore,
+    PgInvitationRepository, PgKeyStore, PgLinkStore, PgMessageQueue, PgNativeRoleStore,
+    PgOrganizationRepository, PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore,
+    PgPolicyVersionStore, PgProviderStore, PgProvisionedGroupRepository,
+    PgProvisionedUserRepository, PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore,
+    PgResourceServerStore, PgRoleAssignmentStore, PgSealingStateStore, PgSessionClients,
+    PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore, PgTenantDirectory,
+    PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
+    PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgWebAuthnStore,
+    PgWorkloadRepository,
 };
 use hodor_audit::api::AuditService;
 use hodor_authentication::api::{
@@ -63,7 +64,7 @@ use hodor_keys::api::{
 use hodor_notification::api::Notifier;
 use hodor_oauth::api::{
     AccessTokenRegister, ApplicationPorts, ApplicationService, AuthorizationCodePorts,
-    AuthorizationCodeService, ClaimMapperPorts, ClaimMapperService, ClaimMapping,
+    AuthorizationCodeService, BackchannelPorts, ClaimMapperPorts, ClaimMapperService, ClaimMapping,
     ClientCertificateAuthorityPorts, ClientCertificateAuthorityService, ClientKeySets,
     ClientRegistrationPorts, ClientRegistrationService, ConsentPorts, ConsentService,
     DpopNoncePolicy, DpopNonces, DpopProofPorts, DpopProofs, EndpointAliases,
@@ -1012,6 +1013,7 @@ fn token(
     let digest = Arc::new(Sha256Digest);
     let random = Arc::new(OsRandom);
     let standing = standing(database);
+    let hinted = standing.clone();
     let pairwise = pairwise_subjects(database, secrets.clone());
     let tokens = TokenService::new(TokenPorts {
         units_of_work: units,
@@ -1047,7 +1049,15 @@ fn token(
     .with_client_certificate_authorities(Arc::new(PgClientCertificateAuthorityStore))
     // Client assertions are checked against the keys at a client's
     // address too.
-    .with_client_key_sets(client_keys);
+    .with_client_key_sets(client_keys)
+    // A client may ask for a person's sign-in through the backchannel,
+    // where the tenant offers it; a `login_hint_token` is read from the
+    // issuers the tenant trusts for software statements.
+    .with_backchannel_authentication(BackchannelPorts {
+        requests: Arc::new(PgBackchannelRequestStore),
+        persons: Arc::new(hinted),
+        issuers: Some(Arc::new(PgSoftwareStatementIssuerStore)),
+    });
     let tokens = match mtls_public_url(config)? {
         Some(address) => {
             tokens.with_endpoint_aliases(EndpointAliases::new(&config.public_url, &address))

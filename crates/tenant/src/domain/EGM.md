@@ -31,10 +31,10 @@ about. The domain is pure; time is passed in. All modules are `pub(crate)` in
 
 ### `settings.rs`
 
-- `TenantSettings { password, session, lockout, registration, authentication, groups, provisioning, pushed_requests, dpop, session_management }` with
+- `TenantSettings { password, session, lockout, registration, authentication, groups, provisioning, pushed_requests, dpop, session_management, backchannel_authentication }` with
   `validate()`; `Default`, `Serialize`, `Deserialize`. `authentication`,
-  `groups`, `provisioning`, `pushed_requests`, `dpop` and
-  `session_management` are `#[serde(default)]`,
+  `groups`, `provisioning`, `pushed_requests`, `dpop`, `session_management` and
+  `backchannel_authentication` are `#[serde(default)]`,
   so settings stored before they existed still read.
 - `PushedRequestPolicy { lifetime_seconds: u16, required: bool }`, 60 and
   `false` by default, the life 10 to 600 (`SHORTEST_LIFETIME_SECONDS`,
@@ -46,6 +46,11 @@ about. The domain is pure; time is passed in. All modules are `pub(crate)` in
 - `SessionManagementPolicy { enabled: bool }`, `false` by default: whether
   the tenant answers with `session_state`, keeps a browser state and serves
   the `check_session_iframe` (Decision 0088).
+- `BackchannelAuthenticationPolicy { enabled: bool, lifetime_seconds: u16, interval_seconds: u16 }`,
+  off, 120 and 5 by default, the life 10 to 600 and the interval 5 to 60
+  (`SHORTEST_`/`LONGEST_LIFETIME_SECONDS`, `SHORTEST_`/`LONGEST_INTERVAL_SECONDS`,
+  else `tenant.settings_invalid`): whether the tenant offers client-initiated
+  backchannel authentication (Decision 0095).
 - `ProvisioningPolicy { deprovisioning: Deprovisioning }`, where
   `Deprovisioning` is `Deactivate` (the default) or `Delete`, stored as
   `deactivate` and `delete`: what SCIM deprovisioning does.

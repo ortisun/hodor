@@ -323,6 +323,26 @@ tenant's `dpop` as `{ "nonces_required" }`, required and nothing else
 as `{ "enabled" }`, required and nothing else (`422`
 `request.body_invalid`).
 
+`GET` and `PUT /backchannel-authentication`
+(`read_backchannel_authentication`, `set_backchannel_authentication` in
+`admin.rs`, `applications:read` and `applications:write`) read and replace
+the tenant's `backchannel_authentication` as `{ "enabled",
+"lifetime_seconds", "interval_seconds" }`, all required and nothing else
+(`422` `request.body_invalid`, or `tenant.settings_invalid` out of bounds).
+A client's JSON carries `backchannel_token_delivery_mode` and
+`backchannel_authentication_request_signing_alg`; a change that takes the
+grant away drops both unless it names them.
+
+`POST /oauth2/bc-authorize` (`backchannel_authenticate` in `token.rs`)
+answers `404 route.not_found` while the tenant's policy is off, then reads
+the form and `Basic` credentials as `/par` does and answers
+`TokenService::backchannel_authenticate`: `{ auth_req_id, expires_in,
+interval }` with `no-store`, or the refusal as the token endpoint writes
+it. `/oauth2/token` answers the grant `urn:openid:params:grant-type:ciba`
+with `unsupported_grant_type` while the policy is off, before the client
+is authenticated. Discovery adds the endpoint, the grant and their members
+with `with_backchannel_authentication` while it is on.
+
 `GET` and `PUT /pushed-authorization-requests` (`read_pushed_requests`,
 `set_pushed_requests` in `admin.rs`, `applications:read` and
 `applications:write`) read and replace the tenant's `pushed_requests` as

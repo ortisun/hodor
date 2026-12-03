@@ -20,11 +20,12 @@ use hodor_identity::api::{UserKind, UserStatus};
 use hodor_kernel::{DomainError, ErrorKind, TenantContext, UserId};
 use hodor_oauth::api::{
     Application, ApplicationId, ApplicationSettings, ApplicationType, AuthenticationMethod,
-    BrowserAccessTokens, CertificateSubject, Client, ClientId, ClientSecret, ClientSecretId,
-    ClientSettings, ClientType, CreateClient, CreateResourceServer, ExchangeRule, GrantType,
-    IdTokenAlgorithm, LinkerdIdentity, RequestObjectAlgorithm, ResourceServer, ResourceServerId,
-    ResourceServerSettings, ResponseType, RotateSecret, ScopeDefinition, SecurityProfile, SpiffeId,
-    Status, SubjectKind, SubjectType, TokenPolicy, response_types_kept,
+    BackchannelDeliveryMode, BackchannelSigningAlgorithm, BrowserAccessTokens, CertificateSubject,
+    Client, ClientId, ClientSecret, ClientSecretId, ClientSettings, ClientType, CreateClient,
+    CreateResourceServer, ExchangeRule, GrantType, IdTokenAlgorithm, LinkerdIdentity,
+    RequestObjectAlgorithm, ResourceServer, ResourceServerId, ResourceServerSettings, ResponseType,
+    RotateSecret, ScopeDefinition, SecurityProfile, SpiffeId, Status, SubjectKind, SubjectType,
+    TokenPolicy, response_types_kept,
 };
 use serde::{Deserialize, Serialize};
 use time::Duration;
@@ -461,6 +462,12 @@ struct ClientBody {
     /// Whether every token request must come with a DPoP proof, binding
     /// its tokens to the proof's key (RFC 9449).
     dpop_bound_access_tokens: bool,
+    /// How a client with the backchannel authentication grant gets its
+    /// tokens, `poll`, or `null` without the grant.
+    backchannel_token_delivery_mode: Option<&'static str>,
+    /// The algorithm every backchannel authentication request of the
+    /// client is signed with, or `null` when none is chosen.
+    backchannel_authentication_request_signing_alg: Option<&'static str>,
     /// The security profile it is held to, `fapi2_security` or
     /// `fapi1_advanced`, or `null`.
     security_profile: Option<&'static str>,
@@ -552,6 +559,12 @@ impl From<&Client> for ClientBody {
             tls_client_auth_san_email: subject_member(settings, SubjectKind::SanEmail),
             tls_client_certificate_bound_access_tokens: settings.certificate_bound_access_tokens,
             dpop_bound_access_tokens: settings.dpop_bound_access_tokens,
+            backchannel_token_delivery_mode: settings
+                .backchannel_delivery_mode
+                .map(BackchannelDeliveryMode::as_str),
+            backchannel_authentication_request_signing_alg: settings
+                .backchannel_signing_algorithm
+                .map(BackchannelSigningAlgorithm::as_str),
             security_profile: settings.security_profile.map(SecurityProfile::as_str),
             application_type: settings.application_type.map(ApplicationType::as_str),
             client_uri: settings.client_uri.clone(),
@@ -650,6 +663,8 @@ struct NewClientBody {
     tls_client_auth_san_email: Option<String>,
     tls_client_certificate_bound_access_tokens: Option<bool>,
     dpop_bound_access_tokens: Option<bool>,
+    backchannel_token_delivery_mode: Option<String>,
+    backchannel_authentication_request_signing_alg: Option<String>,
     security_profile: Option<String>,
     browser_access_tokens: Option<MarkBody>,
 }
@@ -762,6 +777,14 @@ struct ClientChangesBody {
     tls_client_auth_san_email: Option<Option<String>>,
     tls_client_certificate_bound_access_tokens: Option<bool>,
     dpop_bound_access_tokens: Option<bool>,
+    /// Left out: unchanged, unless the change takes the backchannel
+    /// authentication grant away; `null`: removed; a mode: replaced.
+    #[serde(default, deserialize_with = "present")]
+    backchannel_token_delivery_mode: Option<Option<String>>,
+    /// Left out: unchanged, unless the change takes the backchannel
+    /// authentication grant away; `null`: removed; a name: replaced.
+    #[serde(default, deserialize_with = "present")]
+    backchannel_authentication_request_signing_alg: Option<Option<String>>,
     /// Left out: unchanged; `null`: held to none; a name: replaced.
     #[serde(default, deserialize_with = "present")]
     security_profile: Option<Option<String>>,
@@ -1057,6 +1080,14 @@ async fn create_client(
                 .tls_client_certificate_bound_access_tokens
                 .unwrap_or_default();
             settings.dpop_bound_access_tokens = new.dpop_bound_access_tokens.unwrap_or_default();
+            if let Some(mode) = new.backchannel_token_delivery_mode {
+                settings.backchannel_delivery_mode =
+                    Some(BackchannelDeliveryMode::parse(&mode).map_err(failed)?);
+            }
+            if let Some(algorithm) = new.backchannel_authentication_request_signing_alg {
+                settings.backchannel_signing_algorithm =
+                    Some(BackchannelSigningAlgorithm::parse(&algorithm).map_err(failed)?);
+            }
             if let Some(profile) = &new.security_profile {
                 settings.security_profile = Some(SecurityProfile::parse(profile).map_err(failed)?);
             }
@@ -1181,6 +1212,25 @@ async fn change_client(
                 None if !grants.contains(&GrantType::AuthorizationCode) => None,
                 None => now.browser_access_tokens.clone(),
             };
+            // A client that loses the backchannel authentication grant
+            // loses its mode and algorithm, unless the change names them;
+            // one that gains it with no mode is given `poll` when checked.
+            let backchannel = grants.contains(&GrantType::Ciba);
+            let backchannel_delivery_mode = match changes.backchannel_token_delivery_mode {
+                Some(Some(mode)) => Some(BackchannelDeliveryMode::parse(&mode).map_err(failed)?),
+                Some(None) => None,
+                None if backchannel => now.backchannel_delivery_mode,
+                None => None,
+            };
+            let backchannel_signing_algorithm =
+                match changes.backchannel_authentication_request_signing_alg {
+                    Some(Some(algorithm)) => {
+                        Some(BackchannelSigningAlgorithm::parse(&algorithm).map_err(failed)?)
+                    }
+                    Some(None) => None,
+                    None if backchannel => now.backchannel_signing_algorithm,
+                    None => None,
+                };
             let settings = ClientSettings {
                 name: changes.name.unwrap_or(now.name),
                 authentication_method: method,
@@ -1300,6 +1350,8 @@ async fn change_client(
                 dpop_bound_access_tokens: changes
                     .dpop_bound_access_tokens
                     .unwrap_or(now.dpop_bound_access_tokens),
+                backchannel_delivery_mode,
+                backchannel_signing_algorithm,
                 security_profile: match changes.security_profile {
                     None => now.security_profile,
                     Some(None) => None,

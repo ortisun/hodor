@@ -408,6 +408,7 @@ export const ptBR: Messages = {
     authorization_code: "Código de autorização: uma pessoa entra",
     refresh_token: "Token de renovação: continua conectado",
     client_credentials: "Credenciais do cliente: age por si",
+    "urn:openid:params:grant-type:ciba": "Autenticação pelo canal de retorno: a pessoa aprova no próprio dispositivo",
   },
 
   // Resource servers

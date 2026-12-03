@@ -168,6 +168,18 @@ Whether the tenant offers [session management](oauth.md#session-management) to t
 
 The policy is set with `hodor-cli tenant session-management --slug <slug> --enabled <on|off>`, or with `PUT /session-management` of [the administration interface](../../api/admin-api.md#session-management), and applies to requests that arrive after it. Discovery may be kept by caches for five minutes, so a client may take that long to see it.
 
+### Backchannel authentication policy
+
+| Setting | Default | Allowed |
+|---|---|---|
+| On | Off | On or off |
+| Life of a request | 120 seconds | 10 to 600 seconds |
+| Interval | 5 seconds | 5 to 60 seconds |
+
+Whether the tenant offers [client-initiated backchannel authentication](oauth.md#client-initiated-backchannel-authentication), how long a request waits for the person at most, and how long a client waits between two polls. While it is off, the backchannel authentication endpoint answers `404`, the token endpoint does not know the grant `urn:openid:params:grant-type:ciba`, and discovery names neither ([whether a tenant offers it](oauth.md#whether-a-tenant-offers-it)). The life of a request is both what a request lives when the client names no `requested_expiry` and the most it may live when the client names more: it is answered as `expires_in`. The interval is answered as `interval`, and a client that polls sooner is told `slow_down`. Settings stored before this policy existed read as the default, off.
+
+The policy is set with `hodor-cli tenant backchannel-authentication --slug <slug> [--enabled <on|off>] [--seconds <10 to 600>] [--interval <5 to 60>]`, or with `PUT /backchannel-authentication` of [the administration interface](../../api/admin-api.md#backchannel-authentication), and applies to requests that arrive after it. A request keeps the life and the interval it was given; turning the policy off stops every request from being polled.
+
 ### Assurance levels
 
 An application names how strongly it wants the person to have proved who they are with an `acr` value, and every token says which level the sign-in reached ([OpenID Connect Core, section 2](https://openid.net/specs/openid-connect-core-1_0.html#IDToken)). A tenant chooses the names of its levels. Each level names one **requirement** from a closed set:
@@ -274,6 +286,7 @@ Resolving a request starts from a slug, before any tenant is known, so it cannot
 | `hodor-cli tenant pushed-requests --slug <slug> [--seconds <10 to 600>] [--required <on\|off>]` | Sets the [pushed authorization request policy](#pushed-authorization-request-policy); what is not given stays as it was | The policy now in force: `<slug> pushed-requests seconds <seconds> required <on\|off>` |
 | `hodor-cli tenant dpop --slug <slug> --nonces <on\|off>` | Sets the [DPoP policy](#dpop-policy) | The policy now in force: `<slug> dpop nonces <on\|off>` |
 | `hodor-cli tenant session-management --slug <slug> --enabled <on\|off>` | Sets the [session management policy](#session-management-policy) | The policy now in force: `<slug> session-management enabled <on\|off>` |
+| `hodor-cli tenant backchannel-authentication --slug <slug> [--enabled <on\|off>] [--seconds <10 to 600>] [--interval <5 to 60>]` | Sets the [backchannel authentication policy](#backchannel-authentication-policy); what is not given stays as it was | The policy now in force: `<slug> backchannel-authentication enabled <on\|off> seconds <seconds> interval <seconds>` |
 | `hodor-cli tenant assurance-levels --slug <slug> [--level <name>=<requirement> …]` | Replaces the [assurance levels](#assurance-levels); without `--level`, prints them | One line per level: its name and its requirement |
 
 These commands connect with `HODOR_DATABASE_URL`, as a member of `hodor_app`. They need no cross-tenant role for the same reason the server does not. A command that fails prints the error's code and message and exits with a non-zero status.
