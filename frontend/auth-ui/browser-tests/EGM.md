@@ -165,7 +165,7 @@ watched page and the steps a person repeats.
     lets it frame a server on the same machine; both are granted
     `local-network-access`, as the browser takes a page the test answers for
     one of the public Internet. The test reads the redirect from the request
-    the browser sends and opens it itself. The answer at the redirect
+    the browser sends and opens it itself, in a tab of its own. The answer at the redirect
     address carries a code and a `session_state` of 64 hexadecimal digits,
     `.` and a salt; the iframe is answered with its policy and no
     `X-Frame-Options`. Asked by the client's page, it answers `unchanged`

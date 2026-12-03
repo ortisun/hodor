@@ -116,45 +116,47 @@ test("the iframe tells the client's page whether the session it was given goes o
   await page.context().grantPermissions(["local-network-access"], { origin: SITE });
   await page.context().grantPermissions(["local-network-access"], { origin: OTHER_SITE });
   for (const site of [SITE, OTHER_SITE]) {
-    await page.route(`${site}/**`, (route) =>
+    await page.context().route(`${site}/**`, (route) =>
       route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: relyingPartyPage(tenant) }),
     );
   }
 
   // Sent back to the client with a code and a `session_state`. The browser
   // does not let the test answer a redirect, so the test reads where it
-  // was sent and opens that address itself.
+  // was sent and opens that address itself, in a tab of its own: the first
+  // is still busy with the redirect it could not follow.
   const sent = page.waitForRequest((request) => request.url().startsWith(REDIRECT));
   await page.goto(authorizeAddress(tenant, client)).catch(() => undefined);
   const back = (await sent).url();
-  await page.goto(back);
+  const site = await page.context().newPage();
+  await site.goto(back);
   const answer = new URL(back).searchParams;
   expect(answer.get("code")).toMatch(/^[A-Za-z0-9_-]{43}$/);
   const sessionState = answer.get("session_state") ?? "";
   expect(sessionState).toMatch(/^[0-9a-f]{64}\.[A-Za-z0-9_-]{22}$/);
 
   // The iframe is Hodor's, framed by the client's page, with its policy.
-  const frameAnswer = page.waitForResponse((response) => response.url().includes("/oauth2/check-session"));
-  await page.reload();
+  const frameAnswer = site.waitForResponse((response) => response.url().includes("/oauth2/check-session"));
+  await site.reload();
   const headers = (await frameAnswer).headers();
   expect(headers["content-security-policy"]).toMatch(/script-src 'sha256-[A-Za-z0-9+/]+=*';/);
   expect(headers["content-security-policy"]).toContain("frame-ancestors https:");
   expect(headers["x-frame-options"]).toBeUndefined();
 
-  expect(await ask(page, `${client} ${sessionState}`)).toBe("unchanged");
-  expect(await ask(page, `${client} ${sessionState.replace(/^./, (first) => (first === "0" ? "1" : "0"))}`)).toBe(
+  expect(await ask(site, `${client} ${sessionState}`)).toBe("unchanged");
+  expect(await ask(site, `${client} ${sessionState.replace(/^./, (first) => (first === "0" ? "1" : "0"))}`)).toBe(
     "changed",
   );
-  expect(await ask(page, "nothing a relying party would send")).toBe("error");
+  expect(await ask(site, "nothing a relying party would send")).toBe("error");
 
   // A page of another site asking for the same client is not answered.
-  await page.goto(`${OTHER_SITE}/`);
-  expect(await ask(page, `${client} ${sessionState}`)).toBe("error");
+  await site.goto(`${OTHER_SITE}/`);
+  expect(await ask(site, `${client} ${sessionState}`)).toBe("error");
 
   // The person signs out: the same `session_state` is now `changed`.
-  await page.goto(`${SERVER}${at("", tenant)}`);
-  await page.getByRole("button", { name: en.signOut }).click();
-  await expect(page.getByText(en.noticeSignedOut)).toBeVisible();
-  await page.goto(REDIRECT);
-  expect(await ask(page, `${client} ${sessionState}`)).toBe("changed");
+  await site.goto(`${SERVER}${at("", tenant)}`);
+  await site.getByRole("button", { name: en.signOut }).click();
+  await expect(site.getByText(en.noticeSignedOut)).toBeVisible();
+  await site.goto(REDIRECT);
+  expect(await ask(site, `${client} ${sessionState}`)).toBe("changed");
 });
