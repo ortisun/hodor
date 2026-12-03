@@ -26,7 +26,7 @@ All records below are **Proposed** unless marked otherwise: they become Accepted
 | [0018](0018-astryx-component-foundation.md) | Astryx is the foundation of the design system (Accepted) |
 | [0019](0019-saml-signature-verification.md) | SAML signatures are verified with `xml-sec` behind a narrow profile (Accepted) |
 | [0020](0020-console-on-the-hodor-session.md) | Until Hodor issues tokens, the admin console rides the administrator's Hodor session (Accepted) |
-| [0021](0021-documentation-site.md) | The documentation site is built from `docs/` with MkDocs and Material, and published on GitHub Pages from `develop` |
+| [0021](0021-documentation-site.md) | The documentation site is built from `docs/` with MkDocs and Material, and published on GitHub Pages from `develop` (its drawing of Mermaid diagrams is superseded by 0108) |
 | [0022](0022-installation-packages.md) | Hodor is installed from two packages kept apart from the development stack, and neither holds a secret |
 | [0023](0023-what-0.2.0-holds.md) | 0.2.0 holds the OAuth server, strong authentication and the authorization engine, each cut to what makes it whole (Accepted) |
 | [0024](0024-webauthn-checks.md) | WebAuthn is checked by Hodor's own code, over the cryptography it already has (Accepted) |
@@ -103,3 +103,4 @@ All records below are **Proposed** unless marked otherwise: they become Accepted
 | [0105](0105-limits-on-requests.md) | Limits on requests are fixed windows of one minute, counted in PostgreSQL per address, client and tenant before any work, under the installation's ceilings and the tenant's own bounds |
 | [0106](0106-the-origins-of-a-client.md) | A client registers the origins a browser calls Hodor from; the token, revocation and UserInfo endpoints answer an origin some enabled client of the tenant registered, never with credentials, and a preflight reads nothing but that |
 | [0107](0107-breached-passwords.md) | A new password is looked up in a list of breached passwords by the first five characters of its SHA-1, or in a list file the operator gives; when the list cannot be read, the tenant chooses to refuse or to allow, and the audit log says which |
+| [0108](0108-diagrams-are-drawn-with-d2.md) | Diagrams are drawn with D2 into committed pictures, in one style, and not with Mermaid (Accepted) |

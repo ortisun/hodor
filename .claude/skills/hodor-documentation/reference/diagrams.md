@@ -119,13 +119,14 @@ Open the PNG and check:
 
 ## Mermaid is gone
 
-No page of `docs/` has a Mermaid diagram, and the site no longer loads Mermaid: `site/mkdocs.yml`
-has neither its script nor a `mermaid` fence, so a fence marked `mermaid` shows as its source.
-Mermaid must not come back, on a page or in the site's configuration. Every diagram is a D2
-source drawn into a picture, as above.
+No page of the repository has a Mermaid diagram, `docs/` and the root `README.md` included,
+and the site no longer loads Mermaid: `site/mkdocs.yml` has neither its script nor a `mermaid`
+fence, so a fence marked `mermaid` shows as its source. Mermaid must not come back, on a page or
+in the site's configuration ([Decision 0108](../../../../docs/decisions/0108-diagrams-are-drawn-with-d2.md)).
+Every diagram is a D2 source drawn into a picture, as above. The root `README.md` shows a
+picture by its path from the root, `docs/images/diagrams/<name>.svg`.
 
-The repository's root `README.md`, which the site does not publish, still has Mermaid diagrams
-that GitHub draws. To replace one, or a Mermaid diagram brought from elsewhere:
+To replace a Mermaid diagram brought from elsewhere:
 
 1. Read the diagram and the text around it: find the one idea it shows. If it shows two, make
    two diagrams.
