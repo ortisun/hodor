@@ -169,6 +169,34 @@ fn polls_wait_for_the_person_and_slow_down_a_client_that_polls_too_fast() {
 }
 
 #[test]
+fn an_answered_request_is_never_slow_down() {
+    // A ping client asks as soon as it is told, whenever it last asked:
+    // `slow_down` says a request is still pending (Decision 0103).
+    let client = ClientId::generate();
+    let (mut approved, _) = request(client, 120);
+    let user = approved.snapshot().user_id;
+    assert_eq!(approved.poll(client, now()), PollAnswer::Pending);
+    approved
+        .approve(on_the_page(&person(user)), now())
+        .expect("approved");
+    assert_eq!(
+        approved.poll(client, now() + Duration::seconds(1)),
+        PollAnswer::Approved
+    );
+    assert_eq!(approved.snapshot().interval, Duration::seconds(5));
+    let (mut denied, _) = request(client, 120);
+    let user = denied.snapshot().user_id;
+    assert_eq!(denied.poll(client, now()), PollAnswer::Pending);
+    denied
+        .deny(user, AnswerChannel::AccountPage, now())
+        .expect("denied");
+    assert_eq!(
+        denied.poll(client, now() + Duration::seconds(1)),
+        PollAnswer::Denied
+    );
+}
+
+#[test]
 fn another_clients_poll_changes_nothing_and_is_answered_as_unknown() {
     let client = ClientId::generate();
     let (mut request, _) = request(client, 120);
