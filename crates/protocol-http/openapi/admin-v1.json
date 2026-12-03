@@ -13308,6 +13308,262 @@
           }
         }
       }
+    },
+    "/client-certificate-authorities": {
+      "get": {
+        "operationId": "listClientCertificateAuthorities",
+        "summary": "List the tenant's authorities for client certificates, oldest first",
+        "x-hodor-permission": "applications:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The authorities, at most 20.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ClientCertificateAuthority"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "addClientCertificateAuthority",
+        "summary": "Add an authority for client certificates",
+        "x-hodor-permission": "applications:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewClientCertificateAuthority"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The authority added.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCertificateAuthority"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant has this certificate already (`oauth.client_certificate_authority_taken`), or has 20 (`oauth.client_certificate_authority_too_many`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The certificate is not one authority's certificate within its validity, or the name breaks its rule (`oauth.client_certificate_authority_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/client-certificate-authorities/{authority_id}": {
+      "get": {
+        "operationId": "getClientCertificateAuthority",
+        "summary": "Read one authority for client certificates",
+        "x-hodor-permission": "applications:read",
+        "parameters": [
+          {
+            "name": "authority_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The authority.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCertificateAuthority"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such authority in this tenant (`oauth.client_certificate_authority_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeClientCertificateAuthority",
+        "summary": "Remove an authority for client certificates; from the next request, no certificate it issued authenticates a client",
+        "x-hodor-permission": "applications:write",
+        "parameters": [
+          {
+            "name": "authority_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Removed."
+          },
+          "404": {
+            "description": "No such authority in this tenant (`oauth.client_certificate_authority_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -14367,7 +14623,12 @@
           "tos_uri",
           "initiate_login_uri",
           "registered",
-          "browser_access_tokens"
+          "browser_access_tokens",
+          "tls_client_auth_subject_dn",
+          "tls_client_auth_san_dns",
+          "tls_client_auth_san_uri",
+          "tls_client_auth_san_ip",
+          "tls_client_auth_san_email"
         ],
         "properties": {
           "id": {
@@ -14397,6 +14658,7 @@
               "private_key_jwt",
               "spiffe_jwt",
               "tls_client_auth",
+              "self_signed_tls_client_auth",
               "spiffe_x509",
               "linkerd_identity",
               "none"
@@ -14764,6 +15026,41 @@
               }
             ],
             "description": "The mark for access tokens through the browser, or `null`. A marked client is a finding of the security posture; a client that registered itself is marked only by an administrator, afterwards."
+          },
+          "tls_client_auth_subject_dn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_dns": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
           }
         }
       },
@@ -14812,6 +15109,7 @@
               "private_key_jwt",
               "spiffe_jwt",
               "tls_client_auth",
+              "self_signed_tls_client_auth",
               "spiffe_x509",
               "linkerd_identity",
               "none"
@@ -15030,6 +15328,26 @@
           },
           "browser_access_tokens": {
             "$ref": "#/components/schemas/BrowserAccessTokensInput"
+          },
+          "tls_client_auth_subject_dn": {
+            "type": "string",
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_dns": {
+            "type": "string",
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_uri": {
+            "type": "string",
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_ip": {
+            "type": "string",
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_email": {
+            "type": "string",
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
           }
         }
       },
@@ -15050,6 +15368,7 @@
               "private_key_jwt",
               "spiffe_jwt",
               "tls_client_auth",
+              "self_signed_tls_client_auth",
               "spiffe_x509",
               "linkerd_identity",
               "none"
@@ -15291,6 +15610,41 @@
               }
             ],
             "description": "`null` removes the mark, and with it the response types that return an access token unless the change names the types. Left out, it stays, unless the change takes `authorization_code` away."
+          },
+          "tls_client_auth_subject_dn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_dns": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
           }
         }
       },
@@ -18822,6 +19176,76 @@
           "since": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "ClientCertificateAuthority": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "subject",
+          "issuer",
+          "not_before",
+          "not_after",
+          "fingerprint",
+          "certificate",
+          "added_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string",
+            "description": "As RFC 4514 writes it."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "As RFC 4514 writes it."
+          },
+          "not_before": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "not_after": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "The SHA-256 of the certificate's DER encoding, in lowercase hexadecimal."
+          },
+          "certificate": {
+            "type": "string",
+            "description": "The certificate, in PEM."
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "NewClientCertificateAuthority": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "certificate"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "certificate": {
+            "type": "string",
+            "description": "One authority's certificate, in PEM or as its DER encoding in base64, at most 16 kibibytes."
           }
         }
       }

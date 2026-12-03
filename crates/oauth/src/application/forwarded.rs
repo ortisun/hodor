@@ -4,6 +4,7 @@
 //! Specified in `docs/architecture/contexts/oauth.md`, "An identity
 //! forwarded by a proxy", and Decision 0056.
 
+use crate::application::client_keys::keys_of;
 use crate::application::token::TokenService;
 use crate::domain::client::{AuthenticationMethod, Client};
 use crate::domain::forwarded::{
@@ -30,6 +31,13 @@ impl TokenService {
     ) -> Result<Result<(), &'static str>, DomainError> {
         let settings = &client.snapshot().settings;
         let method = settings.authentication_method;
+        if method == AuthenticationMethod::SelfSignedTlsClientAuth
+            || settings.certificate_subject.is_some()
+        {
+            return self
+                .check_own_certificate(tenant, client, forwarded, now)
+                .await;
+        }
         let (Some(trust_domains), Some(certificates)) = (&self.trust_domains, &self.certificates)
         else {
             return Ok(Err("this server checks no forwarded identity"));
@@ -139,5 +147,75 @@ impl TokenService {
             }
         };
         Ok(verdict)
+    }
+
+    /// Checks the certificate a trusted proxy forwarded for `client`, a
+    /// client that is not a workload: against the tenant's authorities
+    /// for client certificates and the client's subject value, for
+    /// `tls_client_auth`, or against the client's keys, for
+    /// `self_signed_tls_client_auth`. See
+    /// `docs/architecture/contexts/oauth.md`, "A certificate of the
+    /// tenant's authorities, or of the client's keys".
+    async fn check_own_certificate(
+        &self,
+        tenant: &TenantContext,
+        client: &Client,
+        forwarded: Option<&ForwardedIdentity>,
+        now: Timestamp,
+    ) -> Result<Result<(), &'static str>, DomainError> {
+        let settings = &client.snapshot().settings;
+        let Some(certificates) = &self.certificates else {
+            return Ok(Err("this server checks no forwarded certificate"));
+        };
+        let Some(forwarded) = forwarded else {
+            return Ok(Err("no identity was forwarded by a trusted proxy"));
+        };
+        let ForwardedIdentity::Certificate { certificate, chain } = forwarded else {
+            return Ok(Err(
+                "a client that is not a workload is authenticated by a forwarded certificate, \
+                 never by names alone",
+            ));
+        };
+        if let Some(subject) = &settings.certificate_subject {
+            let Some(store) = &self.client_certificate_authorities else {
+                return Ok(Err(
+                    "this server keeps no authorities for client certificates",
+                ));
+            };
+            let authorities: Vec<Vec<u8>> = {
+                let mut uow = self.ports.units_of_work.begin(tenant).await?;
+                store
+                    .list(uow.as_mut())
+                    .await?
+                    .into_iter()
+                    .map(|authority| authority.certificate.der)
+                    .collect()
+            };
+            if authorities.is_empty() {
+                return Ok(Err("the tenant has no authority for client certificates"));
+            }
+            if !certificates.issued_by(certificate, chain, &authorities, now) {
+                return Ok(Err(
+                    "the certificate has no path to an authority of the tenant for client \
+                     certificates",
+                ));
+            }
+            return Ok(match certificates.details(certificate) {
+                None => Err("the forwarded certificate does not read"),
+                Some(details) if subject.matches(&details) => Ok(()),
+                Some(_) => Err("the certificate does not hold the client's subject value"),
+            });
+        }
+        let keys = keys_of(self.client_keys.as_ref(), tenant, client, None).await;
+        Ok(
+            if keys
+                .iter()
+                .any(|key| certificates.holds_key(certificate, &key.jwk, now))
+            {
+                Ok(())
+            } else {
+                Err("the certificate is outside its validity or holds none of the client's keys")
+            },
+        )
     }
 }

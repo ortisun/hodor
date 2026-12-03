@@ -65,6 +65,7 @@ fn at_token_endpoint() -> ProofExpectation<'static> {
     ProofExpectation {
         method: "POST",
         address: TOKEN_ENDPOINT,
+        alias: None,
         access_token: None,
         now: NOW,
     }
@@ -226,6 +227,7 @@ fn at_a_resource_ath_must_be_the_hash_of_the_token() {
     let at_userinfo = ProofExpectation {
         method: "GET",
         address: "https://id.example.com/t/acme/oauth2/userinfo",
+        alias: None,
         access_token: Some("the.access.token"),
         now: NOW,
     };
@@ -363,4 +365,36 @@ fn the_nonce_window_is_five_minutes_since_the_epoch() {
     assert_eq!(at(300), 1);
     assert_eq!(at(-1), -1);
     assert_eq!(nonce_window(NOW), 1_796_205_600 / 300);
+}
+
+#[test]
+fn htu_may_name_the_endpoint_at_the_second_public_address_and_no_other() {
+    let key = p256_key(7);
+    let alias = "https://mtls.id.example.com/t/acme/oauth2/token";
+    let at_both = ProofExpectation {
+        alias: Some(alias),
+        ..at_token_endpoint()
+    };
+    for named in [TOKEN_ENDPOINT, alias] {
+        let mut good = claims();
+        good["htu"] = json!(named);
+        assert!(
+            check(&signed(&header(&key), &good), &at_both).is_ok(),
+            "{named}"
+        );
+    }
+    // Without a second address, the alias is another address.
+    let mut at_alias = claims();
+    at_alias["htu"] = json!(alias);
+    assert_eq!(
+        check(&signed(&header(&key), &at_alias), &at_token_endpoint()).err(),
+        Some("the proof is for another address")
+    );
+    // Another endpoint at the second address is still another address.
+    let mut elsewhere = claims();
+    elsewhere["htu"] = json!("https://mtls.id.example.com/t/acme/oauth2/revoke");
+    assert_eq!(
+        check(&signed(&header(&key), &elsewhere), &at_both).err(),
+        Some("the proof is for another address")
+    );
 }

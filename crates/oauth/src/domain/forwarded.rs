@@ -313,6 +313,40 @@ pub fn advertise_forwarded_methods(document: &mut Value, methods: &[Authenticati
     }
 }
 
+/// The endpoints a discovery document names again in
+/// `mtls_endpoint_aliases` (RFC 8705, section 5).
+const ALIASED_ENDPOINTS: [&str; 5] = [
+    "token_endpoint",
+    "pushed_authorization_request_endpoint",
+    "revocation_endpoint",
+    "introspection_endpoint",
+    "userinfo_endpoint",
+];
+
+/// Names, in a discovery document's `mtls_endpoint_aliases`, the
+/// endpoints of mutual TLS it names under `issuer` at the same path under
+/// `alias_issuer`, the tenant's issuer at the second public address. See
+/// `docs/architecture/contexts/oauth.md`, "The endpoints for mutual TLS".
+pub fn advertise_mtls_endpoint_aliases(document: &mut Value, issuer: &str, alias_issuer: &str) {
+    let Value::Object(members) = document else {
+        return;
+    };
+    let aliases: serde_json::Map<String, Value> = ALIASED_ENDPOINTS
+        .iter()
+        .filter_map(|name| {
+            let address = members.get(*name)?.as_str()?;
+            let rest = address.strip_prefix(issuer)?;
+            Some((
+                (*name).to_owned(),
+                Value::from(format!("{alias_issuer}{rest}")),
+            ))
+        })
+        .collect();
+    if !aliases.is_empty() {
+        members.insert("mtls_endpoint_aliases".to_owned(), Value::Object(aliases));
+    }
+}
+
 /// Says in a discovery document that tokens are bound to certificates
 /// when the client asks (RFC 8705, section 3.3): for an operator who named
 /// a header that forwards them.
@@ -373,6 +407,28 @@ mod tests {
             document["tls_client_certificate_bound_access_tokens"],
             serde_json::json!(true)
         );
+    }
+
+    #[test]
+    fn the_endpoints_of_mutual_tls_are_named_again_at_the_second_address() {
+        let issuer = "https://hodor.example/t/acme";
+        let mut document = serde_json::json!({
+            "issuer": issuer,
+            "authorization_endpoint": "https://hodor.example/t/acme/oauth2/authorize",
+            "token_endpoint": "https://hodor.example/t/acme/oauth2/token",
+            "revocation_endpoint": "https://hodor.example/t/acme/oauth2/revoke",
+            "userinfo_endpoint": "https://hodor.example/t/acme/oauth2/userinfo",
+        });
+        advertise_mtls_endpoint_aliases(&mut document, issuer, "https://mtls.hodor.example/t/acme");
+        assert_eq!(
+            document["mtls_endpoint_aliases"],
+            serde_json::json!({
+                "token_endpoint": "https://mtls.hodor.example/t/acme/oauth2/token",
+                "revocation_endpoint": "https://mtls.hodor.example/t/acme/oauth2/revoke",
+                "userinfo_endpoint": "https://mtls.hodor.example/t/acme/oauth2/userinfo",
+            })
+        );
+        assert_eq!(document["issuer"], issuer, "the issuer stays");
     }
 
     #[test]

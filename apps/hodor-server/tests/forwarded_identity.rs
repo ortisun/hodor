@@ -845,6 +845,7 @@ async fn the_administration_interface_binds_a_client_to_one_identity() {
             "spiffe_jwt",
             "none",
             "tls_client_auth",
+            "self_signed_tls_client_auth",
             "spiffe_x509"
         ])
     );
@@ -1149,4 +1150,374 @@ async fn a_workload_under_a_signed_intermediate_is_accepted_and_refused_from_the
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(again["code"], "keys.intermediate_key_withdrawn");
+}
+
+/// The claims of a signed token, unchecked.
+fn claims_of(token: &str) -> Value {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let payload = token.split('.').nth(1).expect("claims");
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).expect("base64")).expect("JSON")
+}
+
+/// What a company's server presents: `CN=billing, O=Example Corp, C=GB`,
+/// with the DNS name `billing.example.com`.
+fn company_leaf(common_name: &str) -> Leaf {
+    Leaf {
+        subject: vec![
+            ("C".to_owned(), "GB".to_owned()),
+            ("O".to_owned(), "Example Corp".to_owned()),
+            ("CN".to_owned(), common_name.to_owned()),
+        ],
+        dns_names: vec![format!("{common_name}.example.com")],
+        ..Leaf::default()
+    }
+}
+
+#[tokio::test]
+async fn a_company_s_certificate_proves_a_client_of_its_subject_value_and_only_under_its_authority()
+{
+    let world = behind_proxy("client-cert").await;
+    let company = TestAuthority::root("Example Corp");
+    let issuing = company.intermediate("Example Corp issuing");
+    let stranger = TestAuthority::root("Example Corp");
+    let added = world
+        .admin(
+            Method::POST,
+            "/client-certificate-authorities",
+            Some(json!({ "name": "Example Corp", "certificate": company.pem() })),
+        )
+        .await;
+    assert_eq!(added["subject"], "CN=Example Corp", "{added}");
+    let billing = world
+        .client(
+            "tls_client_auth",
+            json!({ "tls_client_auth_subject_dn": "cn=Billing, o=example corp, c=GB" }),
+        )
+        .await;
+    let read = world
+        .admin(Method::GET, &format!("/clients/{billing}"), None)
+        .await;
+    assert_eq!(
+        read["tls_client_auth_subject_dn"],
+        "cn=Billing, o=example corp, c=GB"
+    );
+    assert_eq!(read["tls_client_auth_san_dns"], Value::Null);
+    let good = issuing.issue(&company_leaf("billing"));
+    let chain = byte_sequence(&issuing.der());
+
+    issued(
+        &world
+            .token(
+                &billing,
+                &[
+                    ("client-cert", byte_sequence(&good)),
+                    ("client-cert-chain", chain.clone()),
+                ],
+            )
+            .await,
+    );
+    // Without the chain, there is no path to the company's root.
+    refused(
+        &world
+            .token(&billing, &[("client-cert", byte_sequence(&good))])
+            .await,
+    );
+    // The same subject, from an authority the tenant does not trust.
+    refused(
+        &world
+            .token(
+                &billing,
+                &[(
+                    "client-cert",
+                    byte_sequence(&stranger.issue(&company_leaf("billing"))),
+                )],
+            )
+            .await,
+    );
+    // The tenant's authority, another subject.
+    refused(
+        &world
+            .token(
+                &billing,
+                &[
+                    (
+                        "client-cert",
+                        byte_sequence(&issuing.issue(&company_leaf("payroll"))),
+                    ),
+                    ("client-cert-chain", chain.clone()),
+                ],
+            )
+            .await,
+    );
+    // An expired certificate, and nothing at all.
+    let expired = issuing.issue(&Leaf {
+        expired: true,
+        ..company_leaf("billing")
+    });
+    refused(
+        &world
+            .token(
+                &billing,
+                &[
+                    ("client-cert", byte_sequence(&expired)),
+                    ("client-cert-chain", chain.clone()),
+                ],
+            )
+            .await,
+    );
+    refused(&world.token(&billing, &[]).await);
+
+    // A client named by its DNS name is held to it alone.
+    let by_name = world
+        .client(
+            "tls_client_auth",
+            json!({ "tls_client_auth_san_dns": "billing.example.com" }),
+        )
+        .await;
+    issued(
+        &world
+            .token(
+                &by_name,
+                &[
+                    ("client-cert", byte_sequence(&good)),
+                    ("client-cert-chain", chain.clone()),
+                ],
+            )
+            .await,
+    );
+
+    // Removed, the authority authenticates no one from the next request.
+    let authority = added["id"].as_str().expect("id");
+    world
+        .admin_answer(
+            Method::DELETE,
+            &format!("/client-certificate-authorities/{authority}"),
+            None,
+        )
+        .await;
+    refused(
+        &world
+            .token(
+                &billing,
+                &[
+                    ("client-cert", byte_sequence(&good)),
+                    ("client-cert-chain", chain),
+                ],
+            )
+            .await,
+    );
+}
+
+#[tokio::test]
+async fn names_without_a_certificate_authenticate_no_client_of_a_subject_value() {
+    let world = behind_proxy("x-forwarded-client-cert").await;
+    let company = TestAuthority::root("Example Corp");
+    world
+        .admin(
+            Method::POST,
+            "/client-certificate-authorities",
+            Some(json!({ "name": "Example Corp", "certificate": company.pem() })),
+        )
+        .await;
+    let uri = "https://example.com/clients/billing";
+    let billing = world
+        .client("tls_client_auth", json!({ "tls_client_auth_san_uri": uri }))
+        .await;
+    // Envoy's names alone, without `Cert`.
+    refused(
+        &world
+            .token(
+                &billing,
+                &[(
+                    "x-forwarded-client-cert",
+                    format!("By=spiffe://cluster.local/ns/hodor/sa/hodor;Hash=0a1b;URI={uri}"),
+                )],
+            )
+            .await,
+    );
+    let leaf = company.issue_pem(&Leaf::uri(uri));
+    issued(
+        &world
+            .token(
+                &billing,
+                &[("x-forwarded-client-cert", envoy_element(&leaf, None, uri))],
+            )
+            .await,
+    );
+}
+
+#[tokio::test]
+async fn a_self_signed_certificate_proves_the_client_whose_key_it_holds_and_binds_its_tokens() {
+    use hodor_adapters_crypto::testing::certificates::self_signed;
+    let world = behind_proxy("client-cert").await;
+    let (own, jwk) = self_signed(&company_leaf("billing"), "billing");
+    let (stranger, _) = self_signed(&company_leaf("billing"), "billing");
+    let billing = world
+        .client(
+            "self_signed_tls_client_auth",
+            json!({ "tls_client_certificate_bound_access_tokens": true }),
+        )
+        .await;
+    // No key yet: no certificate proves it.
+    refused(
+        &world
+            .token(&billing, &[("client-cert", byte_sequence(&own))])
+            .await,
+    );
+    world
+        .admin(
+            Method::POST,
+            &format!("/clients/{billing}/keys"),
+            Some(json!({ "jwk": jwk })),
+        )
+        .await;
+    let token = issued(
+        &world
+            .token(&billing, &[("client-cert", byte_sequence(&own))])
+            .await,
+    );
+    use hodor_kernel::Digest as _;
+    let thumbprint =
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256Digest.sha256(&own));
+    assert_eq!(claims_of(&token)["cnf"]["x5t#S256"], thumbprint);
+    // A certificate of another key, even with the same subject.
+    refused(
+        &world
+            .token(&billing, &[("client-cert", byte_sequence(&stranger))])
+            .await,
+    );
+    let (expired, expired_key) = self_signed(
+        &Leaf {
+            expired: true,
+            ..company_leaf("billing")
+        },
+        "expired",
+    );
+    world
+        .admin(
+            Method::POST,
+            &format!("/clients/{billing}/keys"),
+            Some(json!({ "jwk": expired_key })),
+        )
+        .await;
+    refused(
+        &world
+            .token(&billing, &[("client-cert", byte_sequence(&expired))])
+            .await,
+    );
+    // A subject value is refused on this method.
+    let (status, answer) = world
+        .admin_answer(
+            Method::PATCH,
+            &format!("/clients/{billing}"),
+            Some(json!({ "tls_client_auth_san_dns": "billing.example.com" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert_eq!(answer["code"], "oauth.client_certificate_subject_invalid");
+}
+
+#[tokio::test]
+async fn a_bound_request_without_a_certificate_is_refused_wherever_it_arrives() {
+    let world = world(&[
+        ("HODOR_TRUSTED_PROXIES", "127.0.0.1"),
+        ("HODOR_FORWARDED_HEADER", "none"),
+        ("HODOR_CLIENT_IDENTITY_HEADER", "client-cert"),
+        ("HODOR_MTLS_PUBLIC_URL", "https://mtls.hodor.example"),
+    ])
+    .await;
+    let discovery = world.discovery().await;
+    let issuer = discovery["issuer"].as_str().expect("issuer").to_owned();
+    assert!(!issuer.contains("mtls.hodor.example"), "the issuer stays");
+    assert_eq!(
+        discovery["mtls_endpoint_aliases"]["token_endpoint"],
+        "https://mtls.hodor.example/t/acme/oauth2/token"
+    );
+    for endpoint in [
+        "pushed_authorization_request_endpoint",
+        "revocation_endpoint",
+        "introspection_endpoint",
+        "userinfo_endpoint",
+    ] {
+        let alias = discovery["mtls_endpoint_aliases"][endpoint]
+            .as_str()
+            .unwrap_or_else(|| panic!("{endpoint}: {discovery}"));
+        assert!(
+            alias.starts_with("https://mtls.hodor.example/t/acme/oauth2/"),
+            "{alias}"
+        );
+    }
+    let methods = &discovery["token_endpoint_auth_methods_supported"];
+    for method in ["tls_client_auth", "self_signed_tls_client_auth"] {
+        assert!(
+            methods
+                .as_array()
+                .expect("methods")
+                .contains(&json!(method)),
+            "{methods}"
+        );
+    }
+    // A client of a secret that asked for bound tokens: the request with no
+    // certificate, as one reaching the usual address, is refused.
+    let created = world
+        .admin(
+            Method::POST,
+            &format!("/applications/{}/clients", world.application),
+            Some(json!({
+                "name": "Billing",
+                "type": "confidential",
+                "authentication_method": "client_secret_post",
+                "grant_types": ["client_credentials"],
+                "allowed_scopes": ["read"],
+                "tls_client_certificate_bound_access_tokens": true,
+            })),
+        )
+        .await;
+    let client = created["id"].as_str().expect("id");
+    let secret = created["client_secret"].as_str().expect("secret");
+    let (status, answer) = world
+        .oauth(
+            "token",
+            client,
+            &[
+                ("grant_type", "client_credentials"),
+                ("scope", "read"),
+                ("client_secret", secret),
+            ],
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["error"], "invalid_request", "{answer}");
+    // With the certificate the web server at the second address forwards,
+    // it is answered.
+    let (own, _) = hodor_adapters_crypto::testing::certificates::self_signed(
+        &company_leaf("billing"),
+        "billing",
+    );
+    let (status, answer) = world
+        .oauth(
+            "token",
+            client,
+            &[
+                ("grant_type", "client_credentials"),
+                ("scope", "read"),
+                ("client_secret", secret),
+            ],
+            &[("client-cert", byte_sequence(&own))],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
+async fn without_a_second_address_discovery_names_no_aliases() {
+    let world = behind_proxy("client-cert").await;
+    assert!(
+        world
+            .discovery()
+            .await
+            .get("mtls_endpoint_aliases")
+            .is_none()
+    );
 }

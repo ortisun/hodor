@@ -4,6 +4,7 @@
 
 mod applications;
 mod authority;
+mod client_certificate_authorities;
 mod decisions;
 mod memberships;
 mod mesh;
@@ -326,6 +327,21 @@ enum Command {
         development_hosts: Vec<String>,
         #[command(subcommand)]
         command: registration::RegistrationCommand,
+    },
+
+    /// Manage the authorities whose certificates may authenticate a
+    /// tenant's clients of `tls_client_auth` with a subject value.
+    ClientCertificateAuthority {
+        /// Connection URL of the application role.
+        #[arg(
+            long,
+            env = "HODOR_DATABASE_URL",
+            hide_env_values = true,
+            global = true
+        )]
+        database_url: Option<String>,
+        #[command(subcommand)]
+        command: client_certificate_authorities::AuthorityCommand,
     },
 
     /// Manage a tenant's resource servers.
@@ -2405,6 +2421,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
         } => {
             let database = connect(database_url).await?;
             print(registration::run(&database, command, &development_hosts).await)?;
+        }
+        Command::ClientCertificateAuthority {
+            database_url,
+            command,
+        } => {
+            let database = connect(database_url).await?;
+            print(client_certificate_authorities::run(&database, command).await)?;
         }
         Command::ResourceServer {
             database_url,

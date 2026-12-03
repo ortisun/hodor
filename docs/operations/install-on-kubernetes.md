@@ -176,6 +176,7 @@ kubectl exec --namespace hodor deployment/hodor-server -- /usr/local/bin/hodor-c
 | `networkPolicy.enabled` | `false` | See [network policy](#network-policy) |
 | `trustedProxies`, `forwardedHeader` | Empty; `x-forwarded-for` | The address ranges of the ingress controller and of any load balancer in front of it, and the header they write, or `none`. See [the address of each client](#the-address-of-each-client) |
 | `clientIdentityHeader` | Empty | The header a trusted proxy writes the caller's identity into: `client-cert`, `x-forwarded-client-cert` or `l5d-client-id`. See [the identity of a workload](#the-identity-of-a-workload) |
+| `mtlsPublicUrl` | Empty | The second address, where the web server in front asks for client certificates, as `HODOR_MTLS_PUBLIC_URL`. See [clients of mutual TLS](#clients-of-mutual-tls) |
 | `keyProvider.signingKeys` | `local` | Where new signing keys are made: `local`, or `openbao`, which needs `keyProvider.openbao.enabled`. See [keys in OpenBao](keys-in-openbao.md) |
 | `keyProvider.openbao.enabled`, `address`, `transitMount` | `false`; none; `hodor-transit` | Whether the servers and workers use OpenBao, its address, and Hodor's Transit mount. Keep it enabled while a key made there may sign |
 | `keyProvider.openbao.authMethod` | `kubernetes` | `kubernetes`: the pods present a token of the release's service account made for the audience `keyProvider.openbao.tokenAudience` alone, mounted for that purpose, under the role `kubernetesRole`. `approle`: the identifiers in the Secret |
@@ -356,6 +357,10 @@ clientIdentityHeader: x-forwarded-client-cert
 - **Give the tenant the workload's trust domain**: by its bundle, so that the forwarded certificate is checked against it, or as checked by the mesh, which is needed when the proxy forwards only the names of the certificate, as Istio does by default, or the Linkerd identity.
 
 [The demonstration of Milestone 10](quick-start.md#the-demonstration-of-milestone-10) installs the chart this way on a kind cluster with Istio and SPIRE, and checks it: Istio's sidecar does connect to Hodor from `127.0.0.6`, takes away an `X-Forwarded-Client-Cert` sent by a caller outside the mesh, and forwards the names and the `Hash` of the certificate of a caller inside it. Its settings are in `deploy/demo/workload-identity/hodor-values.yaml`.
+
+### Clients of mutual TLS
+
+Clients that prove who they are with a certificate of their own, `tls_client_auth` with a subject value or `self_signed_tls_client_auth`, need the ingress controller to ask for client certificates at a second name and forward them, as [the installation with Docker](install-with-docker.md#clients-of-mutual-tls) says of any web server: a second host in `mtlsPublicUrl`, client certificates asked for and not checked there, the certificate forwarded in `Client-Cert`, the header removed at the first name, `clientIdentityHeader: client-cert`, and the controller's range in `trustedProxies`. The chart's Ingress serves the first name only; the second needs an Ingress of its own, with the annotations of its controller.
 
 ### Envoy's external authorization
 

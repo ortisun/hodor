@@ -699,6 +699,9 @@ pub struct AssertionAudience<'a> {
     /// The address of the endpoint the assertion was sent to: the token
     /// endpoint itself, or the revocation or introspection endpoint.
     pub endpoint: &'a str,
+    /// The same endpoints at the second public address, where the web
+    /// server asks for client certificates, when there is one.
+    pub aliases: &'a [String],
 }
 
 /// Why none of a client's keys was chosen to check a signature.
@@ -819,6 +822,10 @@ pub fn check_assertion(
         *given == audience.issuer
             || *given == audience.token_endpoint
             || *given == audience.endpoint
+            || audience
+                .aliases
+                .iter()
+                .any(|alias| *given == alias.as_str())
     }) {
         return Err("the assertion is not for this server");
     }

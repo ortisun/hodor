@@ -6,6 +6,7 @@ use crate::domain::authorization::GrantId;
 use crate::domain::backchannel::LogoutDeliveryId;
 use crate::domain::claim_mapper::ClaimMapperId;
 use crate::domain::client::ClientId;
+use crate::domain::client_certificate::ClientCertificateAuthorityId;
 use crate::domain::initial_access_token::InitialAccessTokenId;
 use crate::domain::refresh::RefreshFamilyId;
 use crate::domain::resource_server::ResourceServerId;
@@ -122,6 +123,24 @@ pub enum OauthEvent {
         client_id: ClientId,
         /// The `kid` of the key.
         key_id: String,
+    },
+    /// An authority for client certificates was added to the tenant.
+    ClientCertificateAuthorityAdded {
+        /// The authority.
+        authority_id: ClientCertificateAuthorityId,
+        /// Its name.
+        name: String,
+        /// The SHA-256 of its certificate, in lowercase hexadecimal.
+        fingerprint: String,
+    },
+    /// An authority for client certificates was removed from the tenant.
+    ClientCertificateAuthorityRemoved {
+        /// The authority.
+        authority_id: ClientCertificateAuthorityId,
+        /// Its name.
+        name: String,
+        /// The SHA-256 of its certificate, in lowercase hexadecimal.
+        fingerprint: String,
     },
     /// A resource server was registered.
     ResourceServerCreated {
@@ -461,6 +480,12 @@ impl DomainEvent for OauthEvent {
             Self::ClientSecretRevoked { .. } => "oauth.client_secret_revoked",
             Self::ClientKeyAdded { .. } => "oauth.client_key_added",
             Self::ClientKeyRemoved { .. } => "oauth.client_key_removed",
+            Self::ClientCertificateAuthorityAdded { .. } => {
+                "oauth.client_certificate_authority_added"
+            }
+            Self::ClientCertificateAuthorityRemoved { .. } => {
+                "oauth.client_certificate_authority_removed"
+            }
             Self::ResourceServerCreated { .. } => "oauth.resource_server_created",
             Self::ResourceServerChanged { .. } => "oauth.resource_server_changed",
             Self::AuthorizationCodeIssued { .. } => "oauth.authorization_code_issued",

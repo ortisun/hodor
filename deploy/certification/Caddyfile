@@ -28,12 +28,14 @@
 	reverse_proxy server:8080
 }
 
-# From 0.6.0: the second name the FAPI profiles present client certificates
-# to, once Hodor names it in discovery as `mtls_endpoint_aliases` (Issue-146).
-# Set HODOR_CERTIFICATION_MTLS_URL in .env, point the name at this host,
-# uncomment, and set HODOR_CLIENT_IDENTITY_HEADER=client-cert for the server.
+# For the FAPI profiles: the second name their clients present certificates
+# to, which Hodor names in discovery as `mtls_endpoint_aliases`. Point the
+# name at this host, set HODOR_MTLS_PUBLIC_URL and
+# HODOR_CLIENT_IDENTITY_HEADER=client-cert in .env, and uncomment. Caddy asks
+# for a certificate without checking it: Hodor checks it against the tenant's
+# authorities or the client's keys.
 #
-# {$HODOR_CERTIFICATION_MTLS_URL} {
+# {$HODOR_MTLS_PUBLIC_URL} {
 # 	tls {
 # 		protocols tls1.2 tls1.3
 # 		ciphers TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384

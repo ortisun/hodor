@@ -419,6 +419,16 @@ async fn world_with_keys(with_keys: bool) -> World {
         applications: oauth.0,
         claim_mappers: oauth.2.clone(),
         client_registration: oauth.3.clone(),
+        client_certificate_authorities: hodor_oauth::api::ClientCertificateAuthorityService::new(
+            hodor_oauth::api::ClientCertificateAuthorityPorts {
+                units_of_work: units(),
+                authorities: Arc::new(
+                    hodor_oauth::testing::InMemoryClientCertificateAuthorities::default(),
+                ),
+                certificates: Arc::new(hodor_adapters_crypto::X509CertificateCheck),
+                clock: clock.clone(),
+            },
+        ),
         consents: oauth.1.clone(),
         tenants: tenants.clone(),
         factors: factor_service,
@@ -724,7 +734,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 170);
+    assert_eq!(served.len(), 174);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -7605,7 +7615,7 @@ async fn an_administrator_holds_a_client_to_the_fapi_2_0_security_profile_and_it
                 "authentication_method",
                 serde_json::json!("client_secret_basic"),
             ),
-            "`private_key_jwt` or `tls_client_auth`",
+            "`private_key_jwt`, `tls_client_auth` or `self_signed_tls_client_auth`",
         ),
         (
             breaking(

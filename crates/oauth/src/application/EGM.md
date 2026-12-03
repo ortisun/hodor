@@ -23,6 +23,7 @@ tenant and records its events in it.
 | `AuthorizationCodeStore` | `insert` (`oauth.grant_not_found`), `find` (by hash), `redeem` (only if not redeemed; answers whether this call redeemed it) |
 | `ClientAssertionStore` | `remember(client, jti, expires_at)` (`oauth.client_not_found`; answers whether this call was the first) |
 | `ClaimMapperStore` | `lock_client` (locks the client's row in the unit of work; answers whether there is one), `insert` (`oauth.client_not_found`, `oauth.claim_mapper_name_taken`), `update` (version checked, `oauth.claim_mapper_modified_concurrently`), `delete` (answers whether there was one), `get(client, id)`, `list_for_client` (by claim name) |
+| `ClientCertificateAuthorityStore` | `lock` (a transaction-scoped advisory lock on the tenant's authorities), `insert` (`oauth.client_certificate_authority_taken` for a certificate the tenant has), `list` (oldest first), `get`, `delete` (answers whether there was one) |
 | `ClientRegistrationStore` | `get`, `lock` (the tenant's row locked in the unit of work), `insert` (`oauth.client_registration_modified_concurrently` for a second row, `oauth.client_registration_application_invalid` for an application not of the tenant), `update` (version checked) |
 | `InitialAccessTokenStore` | `insert`, `get(id)`, `lock_by_hash` (the token's row locked in the unit of work), `list` (newest first), `count_active(now)`, `record_use` (registrations and last use only), `revoke(id, at)` (answers whether this call revoked it) |
 | `SoftwareStatementIssuerStore` (`registration/statements.rs`) | `insert` (`oauth.software_statement_issuer_taken` for an `iss` the tenant names already), `get(id)`, `find(iss)` (compared exactly), `list` (newest first), `remove(id)` (answers whether there was one) |
@@ -304,6 +305,19 @@ principal, exchange rules, identities) kept from the client;
 `remove_registration` admits under `lock`, `ClientStore::delete`s, and
 records `oauth.registered_client_removed`.
 
+### Authorities for client certificates (`client_certificate_authority.rs`)
+
+`ClientCertificateAuthorityService::new(ClientCertificateAuthorityPorts {
+units_of_work, authorities, certificates, clock })`: `add(tenant, name,
+certificate, caller)` reads the PEM or base64 with `certificate_der`, the
+certificate with `CertificateCheck::authority`, builds
+`ClientCertificateAuthority::new`, then, under `lock`, refuses a
+certificate the tenant has (`oauth.client_certificate_authority_taken`) or
+a twenty-first (`oauth.client_certificate_authority_too_many`), stores it
+and records `oauth.client_certificate_authority_added`; `list`, `get`
+(`oauth.client_certificate_authority_not_found`) and `remove`, which
+records `oauth.client_certificate_authority_removed` (Decision 0087).
+
 ### Claim mappers (`claim_mapper.rs`)
 
 `ClaimMapperService::new(ClaimMapperPorts { units_of_work, clients,
@@ -338,6 +352,18 @@ lets it check JWT-SVIDs and forwarded identities, and
 `with_certificate_check(Arc<dyn CertificateCheck>)` forwarded
 certificates; without them every JWT-SVID, and every client of
 `tls_client_auth`, `spiffe_x509` and `linkerd_identity`, is refused.
+`with_client_certificate_authorities(Arc<dyn
+ClientCertificateAuthorityStore>)` lets it check the certificates of
+clients of `tls_client_auth` with a subject value against their tenant's
+authorities, and `with_endpoint_aliases(EndpointAliases::new(public,
+mutual_tls))` accepts a client assertion's `aud` at the second public
+address too (Decision 0087). `check_forwarded` in `forwarded.rs` sends a
+client of a subject value, or of `self_signed_tls_client_auth`, to
+`check_own_certificate`: a forwarded certificate, never names alone; for a
+subject value, a path by `CertificateCheck::issued_by` to the tenant's
+authorities and `CertificateSubject::matches` of `details`; for a
+self-signed certificate, `holds_key` with one of the client's keys, kept or
+at its address.
 
 - `token(tenant, Issuer { issuer, token_endpoint }, request,
   correlation_id)`: the outer `Result` is storage, sealing or signing; the
@@ -562,7 +588,10 @@ whom a request waited for and their answer.
 
 `DpopProofs::new(DpopProofPorts { units_of_work, proofs, verifier, digest,
 clock })`; `check(tenant, proof, ProofRequest { method, address,
-access_token })` runs `check_proof`, then, with `with_nonces(DpopNonces {
+access_token })` runs `check_proof` (with
+`with_endpoint_aliases(EndpointAliases)`, `htu` may also be `address` at
+the second public address, `ProofExpectation::alias`, Decision 0087),
+then, with `with_nonces(DpopNonces {
 policy, secrets })` and a tenant whose `DpopNoncePolicy::nonces_required`
 says so, asks the proof's `nonce` to be one of
 `PairwiseSubjects::dpop_nonces` (the current window's and the previous

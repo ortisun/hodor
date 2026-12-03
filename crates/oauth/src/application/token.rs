@@ -8,8 +8,9 @@ use crate::application::client_keys::{ClientKeySets, keys_of};
 use crate::application::dpop::{DpopProofs, PROOFS_NOT_CHECKED, ProofRequest};
 use crate::application::pairwise::{PairwiseSubjects, session_for, subject_for};
 use crate::application::ports::{
-    AccessTokenRecordStore, ApplicationStore, CertificateCheck, ClientAssertionStore, ClientStore,
-    GrantStore, PersonMemberships, PersonStanding, RefreshTokenStore, ResourceServerStore,
+    AccessTokenRecordStore, ApplicationStore, CertificateCheck, ClientAssertionStore,
+    ClientCertificateAuthorityStore, ClientStore, GrantStore, PersonMemberships, PersonStanding,
+    RefreshTokenStore, ResourceServerStore,
 };
 use crate::domain::authorization::{AuthorizationRequest, Grant, SignedInPerson, still_answerable};
 use crate::domain::authorization::{CodePresentation, GrantStatus};
@@ -203,8 +204,41 @@ pub struct TokenService {
     pub(crate) pairwise: Option<PairwiseSubjects>,
     pub(crate) trust_domains: Option<TrustDomainService>,
     pub(crate) certificates: Option<Arc<dyn CertificateCheck>>,
-    client_keys: Option<ClientKeySets>,
+    pub(crate) client_keys: Option<ClientKeySets>,
     pub(crate) dpop: Option<DpopProofs>,
+    pub(crate) client_certificate_authorities: Option<Arc<dyn ClientCertificateAuthorityStore>>,
+    endpoint_aliases: Option<EndpointAliases>,
+}
+
+/// The second public address the web server in front asks for client
+/// certificates at, and the first, whose endpoints it names again: see
+/// `docs/architecture/contexts/oauth.md`, "The endpoints for mutual TLS".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndpointAliases {
+    public: String,
+    mutual_tls: String,
+}
+
+impl EndpointAliases {
+    /// The aliases of addresses under `public` at `mutual_tls`, each a
+    /// scheme, a host and a port without a path.
+    #[must_use]
+    pub fn new(public: &str, mutual_tls: &str) -> Self {
+        Self {
+            public: public.trim_end_matches('/').to_owned(),
+            mutual_tls: mutual_tls.trim_end_matches('/').to_owned(),
+        }
+    }
+
+    /// The address at the second public address of `address`, one under
+    /// the first; `None` for any other.
+    #[must_use]
+    pub fn alias_of(&self, address: &str) -> Option<String> {
+        address
+            .strip_prefix(&self.public)
+            .filter(|rest| rest.starts_with('/'))
+            .map(|rest| format!("{}{rest}", self.mutual_tls))
+    }
 }
 
 impl fmt::Debug for TokenService {
@@ -248,6 +282,8 @@ impl TokenService {
             client_keys: None,
             certificates: None,
             dpop: None,
+            client_certificate_authorities: None,
+            endpoint_aliases: None,
         }
     }
 
@@ -269,6 +305,27 @@ impl TokenService {
     #[must_use]
     pub fn with_trust_domains(mut self, trust_domains: TrustDomainService) -> Self {
         self.trust_domains = Some(trust_domains);
+        self
+    }
+
+    /// Checks the certificates of clients of `tls_client_auth` with a
+    /// subject value against the tenant's authorities in `authorities`.
+    /// Without it, every such client is refused.
+    #[must_use]
+    pub fn with_client_certificate_authorities(
+        mut self,
+        authorities: Arc<dyn ClientCertificateAuthorityStore>,
+    ) -> Self {
+        self.client_certificate_authorities = Some(authorities);
+        self
+    }
+
+    /// Accepts, as the audience of a client assertion, the token endpoint
+    /// and the endpoint the assertion was sent to at the second public
+    /// address of `aliases` too.
+    #[must_use]
+    pub fn with_endpoint_aliases(mut self, aliases: EndpointAliases) -> Self {
+        self.endpoint_aliases = Some(aliases);
         self
     }
 
@@ -554,10 +611,22 @@ impl TokenService {
                 debug_assert_eq!(registered, AuthenticationMethod::None);
             }
             PresentedClient::Assertion { assertion, .. } => {
+                let aliases: Vec<String> = self
+                    .endpoint_aliases
+                    .iter()
+                    .flat_map(|aliases| {
+                        [
+                            aliases.alias_of(issuer.token_endpoint),
+                            aliases.alias_of(endpoint),
+                        ]
+                    })
+                    .flatten()
+                    .collect();
                 let audience = AssertionAudience {
                     issuer: issuer.issuer,
                     token_endpoint: issuer.token_endpoint,
                     endpoint,
+                    aliases: &aliases,
                 };
                 // Nothing is held in the database while a key set address
                 // is fetched.

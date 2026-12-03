@@ -58,6 +58,7 @@ mod applications;
 mod authorization;
 mod certificate_authority;
 mod claim_mappers;
+mod client_certificate_authorities;
 mod client_registration;
 mod decisions;
 mod factors;
@@ -349,6 +350,26 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     (
         "DELETE",
         "/client-registration/software-statement-issuers/{issuer_id}",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "GET",
+        "/client-certificate-authorities",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "POST",
+        "/client-certificate-authorities",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "GET",
+        "/client-certificate-authorities/{authority_id}",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "DELETE",
+        "/client-certificate-authorities/{authority_id}",
         Permission::ApplicationsWrite,
     ),
     ("GET", "/resource-servers", Permission::ApplicationsRead),
@@ -733,6 +754,8 @@ pub struct AdminState {
     /// Client registration: the tenant's settings and initial access
     /// tokens.
     pub client_registration: hodor_oauth::api::ClientRegistrationService,
+    /// The tenant's authorities for client certificates.
+    pub client_certificate_authorities: hodor_oauth::api::ClientCertificateAuthorityService,
     /// The tenant, for its assurance levels.
     pub tenants: TenantService,
     /// The users' second factors, which an administrator sees and removes.
@@ -878,6 +901,7 @@ fn shared_routes() -> Router<Shared> {
         .merge(applications::routes())
         .merge(claim_mappers::routes())
         .merge(client_registration::routes())
+        .merge(client_certificate_authorities::routes())
         .merge(factors::routes())
         .merge(decisions::routes())
         .merge(authorization::routes())

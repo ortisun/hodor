@@ -21,7 +21,8 @@ use hodor_kernel::TenantContext;
 use hodor_oauth::api::{
     BearerRefusal, ClientRegistrationService, DpopPresentation, ForwardedIdentity, OPENID_SCOPE,
     UserInfoAnswer, UserInfoService, advertise_certificate_bound_tokens,
-    advertise_forwarded_methods, discovery_document, with_registration, with_registration_endpoint,
+    advertise_forwarded_methods, advertise_mtls_endpoint_aliases, discovery_document,
+    with_registration, with_registration_endpoint,
 };
 use hodor_tenant::api::{RegistrationPolicy, TenantService};
 
@@ -62,6 +63,10 @@ pub struct DiscoveryState {
     /// operator named one: the document then names the methods it makes
     /// usable.
     pub identity_header: Option<IdentityHeader>,
+    /// The second public address, where the web server in front asks for
+    /// client certificates, if the operator gave one: the document then
+    /// names the endpoints of mutual TLS there.
+    pub mtls_public_url: Option<String>,
     /// The tenant's client registration settings, which say whether the
     /// document names the registration endpoint. Without them it never
     /// does.
@@ -124,6 +129,13 @@ async fn discovery(
         if header.forwards_certificates() {
             advertise_certificate_bound_tokens(&mut document);
         }
+    }
+    if let Some(mtls_public_url) = &state.mtls_public_url {
+        advertise_mtls_endpoint_aliases(
+            &mut document,
+            &issuer,
+            &self::issuer(mtls_public_url, &slug),
+        );
     }
     let mut response = Json(document).into_response();
     let headers = response.headers_mut();

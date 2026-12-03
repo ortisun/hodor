@@ -8,6 +8,7 @@
 
 use crate::application::pairwise::PairwiseSubjects;
 use crate::application::ports::{DpopNoncePolicy, DpopProofStore};
+use crate::application::token::EndpointAliases;
 use crate::domain::dpop::{KeyThumbprint, ProofExpectation, ProofRefusal, check_proof};
 use hodor_kernel::{
     Clock, Digest, DomainError, SignatureVerifier, TenantContext, UnitOfWorkFactory,
@@ -69,6 +70,7 @@ impl fmt::Debug for DpopNonces {
 pub struct DpopProofs {
     ports: DpopProofPorts,
     nonces: Option<DpopNonces>,
+    aliases: Option<EndpointAliases>,
 }
 
 impl fmt::Debug for DpopProofs {
@@ -91,7 +93,16 @@ impl DpopProofs {
         Self {
             ports,
             nonces: None,
+            aliases: None,
         }
+    }
+
+    /// The same, accepting a proof whose `htu` names the endpoint at the
+    /// second public address, of the endpoints for mutual TLS.
+    #[must_use]
+    pub fn with_endpoint_aliases(mut self, aliases: EndpointAliases) -> Self {
+        self.aliases = Some(aliases);
+        self
     }
 
     /// The same, asking for nonces in a tenant whose policy says so.
@@ -155,11 +166,16 @@ impl DpopProofs {
         proof: &str,
         request: ProofRequest<'_>,
     ) -> Result<Result<KeyThumbprint, ProofRefusal>, DomainError> {
+        let alias = self
+            .aliases
+            .as_ref()
+            .and_then(|aliases| aliases.alias_of(request.address));
         let checked = match check_proof(
             proof,
             &ProofExpectation {
                 method: request.method,
                 address: request.address,
+                alias: alias.as_deref(),
                 access_token: request.access_token,
                 now: self.ports.clock.now(),
             },

@@ -17,10 +17,10 @@ use hodor_identity::api::UserKind;
 use hodor_kernel::{DomainError, ErrorKind, SystemClock, TenantContext, UserId};
 use hodor_oauth::api::{
     Application, ApplicationId, ApplicationPorts, ApplicationService, ApplicationSettings,
-    AuthenticationMethod, BrowserAccessTokens, ClaimMapper, ClaimMapperId, ClaimMapperPorts,
-    ClaimMapperService, ClaimMapperSettings, ClaimSource, ClaimTarget, Client, ClientId,
-    ClientSettings, ClientType, CreateClient, CreateResourceServer, ExchangeRule, GrantType,
-    IdTokenAlgorithm, LinkerdIdentity, RequestObjectAlgorithm, ResourceServerSettings,
+    AuthenticationMethod, BrowserAccessTokens, CertificateSubject, ClaimMapper, ClaimMapperId,
+    ClaimMapperPorts, ClaimMapperService, ClaimMapperSettings, ClaimSource, ClaimTarget, Client,
+    ClientId, ClientSettings, ClientType, CreateClient, CreateResourceServer, ExchangeRule,
+    GrantType, IdTokenAlgorithm, LinkerdIdentity, RequestObjectAlgorithm, ResourceServerSettings,
     ResponseType, RotateSecret, ScopeDefinition, SecurityProfile, SpiffeId, Status, SubjectType,
 };
 use hodor_tenant::api::TenantService;
@@ -200,6 +200,23 @@ pub(crate) enum ClientCommand {
         /// `tls_client_auth`.
         #[arg(long)]
         linkerd_identity: Option<String>,
+        /// The distinguished name the certificate of a client using
+        /// `tls_client_auth` that is not a workload's must have, as RFC 4514
+        /// writes it; one of the five `--tls-client-auth-…` at most.
+        #[arg(long)]
+        tls_client_auth_subject_dn: Option<String>,
+        /// A DNS name its certificate must hold.
+        #[arg(long)]
+        tls_client_auth_san_dns: Option<String>,
+        /// A URI its certificate must hold.
+        #[arg(long)]
+        tls_client_auth_san_uri: Option<String>,
+        /// An IP address its certificate must hold.
+        #[arg(long)]
+        tls_client_auth_san_ip: Option<String>,
+        /// An email address its certificate must hold.
+        #[arg(long)]
+        tls_client_auth_san_email: Option<String>,
         /// Bind every access token of the client to the certificate its
         /// request comes with, and a public client's refresh tokens too:
         /// `tls_client_certificate_bound_access_tokens` of RFC 8705.
@@ -562,6 +579,11 @@ pub(crate) async fn run_client(
             exchange_rules,
             spiffe_id,
             linkerd_identity,
+            tls_client_auth_subject_dn,
+            tls_client_auth_san_dns,
+            tls_client_auth_san_uri,
+            tls_client_auth_san_ip,
+            tls_client_auth_san_email,
             bound_tokens,
             dpop_bound_tokens,
             security_profile,
@@ -634,6 +656,13 @@ pub(crate) async fn run_client(
                 .as_deref()
                 .map(LinkerdIdentity::parse)
                 .transpose()?;
+            settings.certificate_subject = CertificateSubject::from_members([
+                tls_client_auth_subject_dn.as_deref(),
+                tls_client_auth_san_dns.as_deref(),
+                tls_client_auth_san_uri.as_deref(),
+                tls_client_auth_san_ip.as_deref(),
+                tls_client_auth_san_email.as_deref(),
+            ])?;
             settings.certificate_bound_access_tokens = bound_tokens;
             settings.dpop_bound_access_tokens = dpop_bound_tokens;
             settings.security_profile = security_profile

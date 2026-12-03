@@ -109,11 +109,13 @@ fn fapi2_security_breach(
     }
     if !matches!(
         settings.authentication_method,
-        AuthenticationMethod::PrivateKeyJwt | AuthenticationMethod::TlsClientAuth
+        AuthenticationMethod::PrivateKeyJwt
+            | AuthenticationMethod::TlsClientAuth
+            | AuthenticationMethod::SelfSignedTlsClientAuth
     ) {
         return Some(
             "a client held to the FAPI 2.0 Security Profile proves who it is with \
-             `private_key_jwt` or `tls_client_auth`",
+             `private_key_jwt`, `tls_client_auth` or `self_signed_tls_client_auth`",
         );
     }
     if settings.grant_types.iter().any(|grant| {

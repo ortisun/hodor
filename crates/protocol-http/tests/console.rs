@@ -312,6 +312,16 @@ fn world() -> World {
         applications: oauth.0,
         claim_mappers: oauth.2.clone(),
         client_registration: oauth.3.clone(),
+        client_certificate_authorities: hodor_oauth::api::ClientCertificateAuthorityService::new(
+            hodor_oauth::api::ClientCertificateAuthorityPorts {
+                units_of_work: units(),
+                authorities: Arc::new(
+                    hodor_oauth::testing::InMemoryClientCertificateAuthorities::default(),
+                ),
+                certificates: Arc::new(hodor_adapters_crypto::X509CertificateCheck),
+                clock: clock.clone(),
+            },
+        ),
         consents: oauth.1,
         tenants: TenantService::new(
             Arc::new(units_of_work.clone()),

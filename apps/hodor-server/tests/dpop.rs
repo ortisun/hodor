@@ -1401,3 +1401,211 @@ async fn a_client_held_to_the_fapi_2_0_security_profile_keeps_its_refresh_token(
         "invalid_grant",
     );
 }
+
+/// A form to an OAuth endpoint of `acme` from `client`, its identifier in
+/// the form, with `certificate` in `Client-Cert` as the web server at the
+/// second address forwards it, and `proof` in `DPoP`.
+async fn with_certificate(
+    world: &World,
+    endpoint: &str,
+    client: &str,
+    pairs: &[(&str, &str)],
+    certificate: Option<&[u8]>,
+    proof: Option<String>,
+) -> (StatusCode, Value) {
+    let mut form = form_urlencoded::Serializer::new(String::new());
+    form.extend_pairs(pairs);
+    form.append_pair("client_id", client);
+    let mut request = Client::new()
+        .post(format!("{}/t/acme/oauth2/{endpoint}", world.server.base))
+        .header("content-type", "application/x-www-form-urlencoded");
+    if let Some(certificate) = certificate {
+        request = request.header("client-cert", format!(":{}:", STANDARD.encode(certificate)));
+    }
+    if let Some(proof) = proof {
+        request = request.header("dpop", proof);
+    }
+    let response = request.body(form.finish()).send().await.expect("response");
+    let status = response.status();
+    (status, response.json().await.unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn a_profile_client_of_mutual_tls_is_bound_by_its_certificate_and_a_key_proved_at_either_address()
+ {
+    use hodor_adapters_crypto::testing::certificates::{Leaf, TestAuthority, self_signed};
+    use hodor_kernel::Digest as _;
+    const SECOND: &str = "https://mtls.hodor.example";
+    let world = world(&[
+        ("HODOR_TRUSTED_PROXIES", "127.0.0.1"),
+        ("HODOR_FORWARDED_HEADER", "none"),
+        ("HODOR_CLIENT_IDENTITY_HEADER", "client-cert"),
+        ("HODOR_MTLS_PUBLIC_URL", SECOND),
+    ])
+    .await;
+    let company = TestAuthority::root("Example Bank");
+    world
+        .admin(
+            Method::POST,
+            "/client-certificate-authorities",
+            Some(json!({ "name": "Example Bank", "certificate": company.pem() })),
+        )
+        .await;
+    let (client, _) = world
+        .client(json!({
+            "name": "Open banking",
+            "type": "confidential",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "redirect_uris": [REDIRECT],
+            "allowed_scopes": ["openid", "offline_access", "read"],
+            "authentication_method": "tls_client_auth",
+            "tls_client_auth_san_dns": "bank.example.com",
+            "require_pushed_authorization_requests": true,
+            "tls_client_certificate_bound_access_tokens": true,
+            "security_profile": "fapi2_security",
+        }))
+        .await;
+    let certificate = company.issue(&Leaf::dns("bank.example.com"));
+    let thumbprint = URL_SAFE_NO_PAD.encode(Sha256Digest.sha256(&certificate));
+    let holder = DpopKey::generate();
+    let at_second = |endpoint: &str| format!("{SECOND}/t/acme/oauth2/{endpoint}");
+    let mut browser = Browser::not_following(&world.server);
+    let (status, answer) = browser.sign_in("acme", "root@example.com", PASSWORD).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let challenge = s256_challenge(VERIFIER, &Sha256Digest);
+    let request = [
+        ("response_type", "code"),
+        ("redirect_uri", REDIRECT),
+        ("scope", "openid offline_access read"),
+        ("resource", SHOP),
+        ("code_challenge", challenge.as_str()),
+        ("code_challenge_method", "S256"),
+    ];
+
+    // Pushed at the second address, with the certificate and a proof that
+    // names it there.
+    let (status, pushed) = with_certificate(
+        &world,
+        "par",
+        &client,
+        &request,
+        Some(&certificate),
+        Some(holder.proof("POST", &at_second("par"), None)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{pushed}");
+    let query = form_urlencoded::Serializer::new(String::new())
+        .append_pair("client_id", &client)
+        .append_pair(
+            "request_uri",
+            pushed["request_uri"].as_str().expect("a reference"),
+        )
+        .finish();
+    let code = world.authorized(&mut browser, &query).await;
+
+    // Redeemed with both: the access token is bound to the certificate and
+    // to the key.
+    let (status, tokens) = with_certificate(
+        &world,
+        "token",
+        &client,
+        &redeeming(&code),
+        Some(&certificate),
+        Some(holder.proof("POST", &at_second("token"), None)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    assert_eq!(tokens["token_type"], "DPoP");
+    let confirmation = &claims_of(tokens["access_token"].as_str().expect("a token"))["cnf"];
+    assert_eq!(confirmation["x5t#S256"], thumbprint, "{confirmation}");
+    assert_eq!(confirmation["jkt"], holder.thumbprint(), "{confirmation}");
+
+    // Refreshed at either address, the same refresh token comes back,
+    // still bound to both.
+    let refresh = tokens["refresh_token"].as_str().expect("a refresh token");
+    let refreshing = [("grant_type", "refresh_token"), ("refresh_token", refresh)];
+    for address in [world.address("token"), at_second("token")] {
+        let (status, refreshed) = with_certificate(
+            &world,
+            "token",
+            &client,
+            &refreshing,
+            Some(&certificate),
+            Some(holder.proof("POST", &address, None)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{refreshed}");
+        assert_eq!(refreshed["refresh_token"], refresh);
+        let confirmation = &claims_of(refreshed["access_token"].as_str().expect("a token"))["cnf"];
+        assert_eq!(confirmation["x5t#S256"], thumbprint, "{confirmation}");
+        assert_eq!(confirmation["jkt"], holder.thumbprint(), "{confirmation}");
+    }
+
+    // A proof for another endpoint at the second address, or for the
+    // token endpoint at a third, is refused.
+    for address in [
+        at_second("revoke"),
+        "https://elsewhere.example/t/acme/oauth2/token".to_owned(),
+    ] {
+        let (status, answer) = with_certificate(
+            &world,
+            "token",
+            &client,
+            &refreshing,
+            Some(&certificate),
+            Some(holder.proof("POST", &address, None)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        assert_eq!(answer["error"], "invalid_dpop_proof", "{answer}");
+    }
+    // Without the certificate, the client is not authenticated.
+    let (status, answer) = with_certificate(
+        &world,
+        "token",
+        &client,
+        &refreshing,
+        None,
+        Some(holder.proof("POST", &world.address("token"), None)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{answer}");
+    assert_eq!(answer["error"], "invalid_client", "{answer}");
+
+    // A client of `self_signed_tls_client_auth` keeps the profile too, and
+    // is answered at request time.
+    let (own, jwk) = self_signed(&Leaf::dns("batch.bank.example.com"), "batch");
+    let (batch, _) = world
+        .client(json!({
+            "name": "Open banking batch",
+            "type": "confidential",
+            "grant_types": ["client_credentials"],
+            "allowed_scopes": ["read"],
+            "authentication_method": "self_signed_tls_client_auth",
+            "tls_client_certificate_bound_access_tokens": true,
+            "security_profile": "fapi2_security",
+        }))
+        .await;
+    world
+        .admin(
+            Method::POST,
+            &format!("/clients/{batch}/keys"),
+            Some(json!({ "jwk": jwk })),
+        )
+        .await;
+    let (status, answer) = with_certificate(
+        &world,
+        "token",
+        &batch,
+        &[("grant_type", "client_credentials"), ("scope", "read")],
+        Some(&own),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let confirmation = &claims_of(answer["access_token"].as_str().expect("a token"))["cnf"];
+    assert_eq!(
+        confirmation["x5t#S256"],
+        URL_SAFE_NO_PAD.encode(Sha256Digest.sha256(&own))
+    );
+}

@@ -16,14 +16,14 @@ use hodor_adapters_postgres::{
     Database, PgAccessListStore, PgAccessTokenRecordStore, PgAccessTokenStore, PgApiKeyStore,
     PgApplicationStore, PgAttemptStore, PgAuditLog, PgAuthorityStore, PgAuthorizationCodeStore,
     PgAuthorizationRequestStore, PgBundleStore, PgClaimMapperStore, PgClientAssertionStore,
-    PgClientRegistrationStore, PgClientStore, PgConsentStore, PgDecisionLogStore, PgDeliveryStore,
-    PgDeprovisioningPolicy, PgDpopProofStore, PgEmailSignInStore, PgEndpointStore,
-    PgEngineBindingStore, PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy,
-    PgGroupRepository, PgInitialAccessTokenStore, PgInstanceStatusStore, PgInstanceStore,
-    PgIntermediateStore, PgInvitationRepository, PgKeyStore, PgLinkStore, PgMessageQueue,
-    PgNativeRoleStore, PgOrganizationRepository, PgPairwiseSecretStore, PgPasswordStore,
-    PgPendingAuthorizationStore, PgPolicyVersionStore, PgProviderStore,
-    PgProvisionedGroupRepository, PgProvisionedUserRepository, PgPublicationStore,
+    PgClientCertificateAuthorityStore, PgClientRegistrationStore, PgClientStore, PgConsentStore,
+    PgDecisionLogStore, PgDeliveryStore, PgDeprovisioningPolicy, PgDpopProofStore,
+    PgEmailSignInStore, PgEndpointStore, PgEngineBindingStore, PgFrontChannelLogoutStore,
+    PgGrantStore, PgGroupPolicy, PgGroupRepository, PgInitialAccessTokenStore,
+    PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore, PgInvitationRepository,
+    PgKeyStore, PgLinkStore, PgMessageQueue, PgNativeRoleStore, PgOrganizationRepository,
+    PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore, PgPolicyVersionStore,
+    PgProviderStore, PgProvisionedGroupRepository, PgProvisionedUserRepository, PgPublicationStore,
     PgRecoveryCodeStore, PgRefreshTokenStore, PgResourceServerStore, PgRoleAssignmentStore,
     PgSealingStateStore, PgSessionClients, PgSessionStore, PgSimulationStore,
     PgSoftwareStatementIssuerStore, PgTenantDirectory, PgTenantRepository, PgTotpStore,
@@ -63,12 +63,13 @@ use hodor_keys::api::{
 use hodor_notification::api::Notifier;
 use hodor_oauth::api::{
     AccessTokenRegister, ApplicationPorts, ApplicationService, AuthorizationCodePorts,
-    AuthorizationCodeService, ClaimMapperPorts, ClaimMapperService, ClaimMapping, ClientKeySets,
+    AuthorizationCodeService, ClaimMapperPorts, ClaimMapperService, ClaimMapping,
+    ClientCertificateAuthorityPorts, ClientCertificateAuthorityService, ClientKeySets,
     ClientRegistrationPorts, ClientRegistrationService, ConsentPorts, ConsentService,
-    DpopNoncePolicy, DpopNonces, DpopProofPorts, DpopProofs, FrontChannelLogoutPorts,
-    FrontChannelLogoutService, LogoutPorts, LogoutService, PairwisePorts, PairwiseSubjects,
-    ResourceAccessPorts, ResourceAccessService, SoftwareStatementPorts, TokenPorts, TokenService,
-    UserInfoPorts, UserInfoService, WorkloadIdentity, WorkloadTokens,
+    DpopNoncePolicy, DpopNonces, DpopProofPorts, DpopProofs, EndpointAliases,
+    FrontChannelLogoutPorts, FrontChannelLogoutService, LogoutPorts, LogoutService, PairwisePorts,
+    PairwiseSubjects, ResourceAccessPorts, ResourceAccessService, SoftwareStatementPorts,
+    TokenPorts, TokenService, UserInfoPorts, UserInfoService, WorkloadIdentity, WorkloadTokens,
 };
 use hodor_observability::{LogFormat, Telemetry};
 use hodor_protocol_http::{
@@ -156,6 +157,12 @@ struct Config {
         default_value = "http://localhost:8080"
     )]
     public_url: String,
+
+    /// The second public address, where the web server in front asks for
+    /// client certificates: `https://`, a host and a port, no path.
+    /// Discovery names the endpoints of mutual TLS there. Empty: none.
+    #[arg(long, env = "HODOR_MTLS_PUBLIC_URL", default_value = "")]
+    mtls_public_url: String,
 
     /// Directory holding the built hosted pages (`index.html` and
     /// `assets`). Unset: no pages are served.
@@ -355,6 +362,13 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     // Checked first, so that a wrong range stops the server before anything
     // else is started.
     let proxies = trusted_proxies(&config)?;
+    let mtls_public_url = mtls_public_url(&config)?;
+    if let Some(address) = &mtls_public_url {
+        tracing::info!(
+            address = address.as_str(),
+            "the endpoints for mutual TLS are named at a second address"
+        );
+    }
     let database = Database::connect(
         &Secret::from(config.database_url.clone()),
         config.database_max_connections,
@@ -496,6 +510,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
                     public_url: config.public_url.clone(),
                     tenants: tenant_service(&database),
                     identity_header: proxies.identity_header(),
+                    mtls_public_url: mtls_public_url.clone(),
                     client_registration: Some(client_registration(&database)),
                 }));
         }
@@ -953,6 +968,34 @@ fn authorization(
     })
 }
 
+/// The second public address of `HODOR_MTLS_PUBLIC_URL`, if it is set:
+/// `https://`, a host and a port, no path, and not `HODOR_PUBLIC_URL`.
+///
+/// # Errors
+///
+/// Returns `configuration.mtls_public_url_invalid` for any other value.
+fn mtls_public_url(config: &Config) -> Result<Option<String>, DomainError> {
+    let given = config.mtls_public_url.trim().trim_end_matches('/');
+    if given.is_empty() {
+        return Ok(None);
+    }
+    let authority = given.strip_prefix("https://").unwrap_or_default();
+    let fits = !authority.is_empty()
+        && authority.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':' | b'[' | b']')
+        })
+        && given != config.public_url.trim_end_matches('/');
+    if fits {
+        Ok(Some(given.to_owned()))
+    } else {
+        Err(DomainError::invalid(
+            "configuration.mtls_public_url_invalid",
+            "HODOR_MTLS_PUBLIC_URL is `https://`, a host and a port, without a path, and not \
+             the address of HODOR_PUBLIC_URL",
+        ))
+    }
+}
+
 /// Builds everything the token endpoint needs. Tokens are signed with the
 /// tenants' keys, so there is no token endpoint without them; the secrets
 /// of refresh token families are sealed with the same keys.
@@ -999,9 +1042,18 @@ fn token(
     // forward, are checked against the tenants' trust domains.
     .with_trust_domains(trust_domains(config, database)?)
     .with_certificate_check(Arc::new(X509CertificateCheck))
+    // The certificates of clients that are not workloads are checked
+    // against their tenant's own authorities.
+    .with_client_certificate_authorities(Arc::new(PgClientCertificateAuthorityStore))
     // Client assertions are checked against the keys at a client's
     // address too.
     .with_client_key_sets(client_keys);
+    let tokens = match mtls_public_url(config)? {
+        Some(address) => {
+            tokens.with_endpoint_aliases(EndpointAliases::new(&config.public_url, &address))
+        }
+        None => tokens,
+    };
     Ok(TokenState {
         tokens,
         tenants: tenant_service(database),
@@ -1039,14 +1091,15 @@ fn pairwise_subjects(database: &Database, secrets: Arc<dyn SecretBox>) -> Pairwi
 /// each is used once. A tenant that asks for nonces has them derived from
 /// its pairwise secret, kept with `HODOR_SECRET_KEYS`; the setting was read
 /// at startup, so it reads here. Without it, such a tenant's proofs are
-/// answered with an error, never accepted without a nonce.
+/// answered with an error, never accepted without a nonce. A proof may name
+/// an endpoint at `HODOR_MTLS_PUBLIC_URL` too, when it is set.
 fn dpop_proofs(config: &Config, database: &Database) -> DpopProofs {
     let secrets = config
         .secret_keys
         .as_ref()
         .and_then(|setting| secret_box(setting, database).ok())
         .map(|secrets| pairwise_subjects(database, secrets));
-    DpopProofs::new(DpopProofPorts {
+    let proofs = DpopProofs::new(DpopProofPorts {
         units_of_work: Arc::new(database.clone()),
         proofs: Arc::new(PgDpopProofStore),
         verifier: Arc::new(AwsLcVerifier),
@@ -1056,7 +1109,14 @@ fn dpop_proofs(config: &Config, database: &Database) -> DpopProofs {
     .with_nonces(DpopNonces {
         policy: Arc::new(TenantDpopNonces(tenant_service(database))),
         secrets,
-    })
+    });
+    // The second public address was checked at startup.
+    match mtls_public_url(config).ok().flatten() {
+        Some(address) => {
+            proofs.with_endpoint_aliases(EndpointAliases::new(&config.public_url, &address))
+        }
+        None => proofs,
+    }
 }
 
 /// Whether a tenant asks for DPoP nonces, read from its settings in the
@@ -1851,6 +1911,14 @@ fn administration(
         }),
         client_registration: client_registration(database)
             .with_software_statements(software_statements(config, None)?),
+        client_certificate_authorities: ClientCertificateAuthorityService::new(
+            ClientCertificateAuthorityPorts {
+                units_of_work: units(),
+                authorities: Arc::new(PgClientCertificateAuthorityStore),
+                certificates: Arc::new(X509CertificateCheck),
+                clock: clock.clone(),
+            },
+        ),
         tokens: AccessTokenService::new(
             units(),
             Arc::new(PgAccessTokenStore),

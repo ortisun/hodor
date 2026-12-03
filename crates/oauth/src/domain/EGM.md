@@ -513,7 +513,7 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `LONGEST_CONSENT_LIFETIME` (1 and 730 days). `TokenPolicy::consent` is
   the client's lifetime, checked against those bounds. Its cases are in
   `consent/tests.rs`.
-- `event.rs`: `OauthEvent`, thirty-five variants, each named `oauth.*`;
+- `event.rs`: `OauthEvent`, thirty-seven variants, each named `oauth.*`;
   `ClientRegistered` carries the client, its application, the way and the
   initial access token, never the secret or the address.
 - `claim_mapper.rs`: claim mappers (Decision 0041). `ClaimMapperSettings`
@@ -540,6 +540,23 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   the one hook the token endpoint and UserInfo call after Hodor's own
   claims, which never replaces one. Its cases, including one that every
   claim Hodor writes is reserved, are in `claim_mapper/tests.rs`.
+- `client_certificate.rs`: the certificate of a client of mutual TLS that
+  is not a workload (Decision 0087). `SubjectKind`, the five members of
+  RFC 8705 (`as_str` stored, `member` as the metadata names it);
+  `CertificateSubject` (`parse` by member: a distinguished name read as
+  RFC 4514 writes it into its relative distinguished names in the order of
+  the encoding, a DNS name, an absolute URI, an IP address kept as Hodor
+  writes it, an email address; `from_members`, at most one; `members`;
+  `matches` against `CertificateDetails`, a name by its parts with
+  `caseIgnoreMatch`, a DNS name ignoring case and `*` as a character, a URI
+  byte for byte, an IP address as an address, an email's domain ignoring
+  case), refused with `oauth.client_certificate_subject_invalid`;
+  `AuthorityCertificate`, what the cryptography adapter reads of an
+  authority; `certificate_der` and `pem_of`; `ClientCertificateAuthority`
+  (`new`: a name of 1 to 200 characters and a certificate within its
+  validity, `oauth.client_certificate_authority_invalid`, with the events
+  `oauth.client_certificate_authority_added` and `_removed`). Its cases,
+  near misses of each member among them, are in `client_certificate/tests.rs`.
 - `client_metadata.rs`: a registration's members (Decision 0080).
   `read_client_metadata(body, policy)` reads every member a client keeps
   into `ClientMetadata { client_type, settings, keys }`,

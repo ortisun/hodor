@@ -186,7 +186,13 @@ async fn with_the_authority_off_no_route_document_or_bundle_mentions_it() {
     ] {
         let (status, body) = call(&server, Method::GET, document, None, None).await;
         assert_eq!(status, StatusCode::OK, "{document}");
-        let written = body.to_string();
+        // The authorities for client certificates are another thing, there
+        // whether the authority is on or off.
+        let written = body
+            .to_string()
+            .replace("ClientCertificateAuthorit", "")
+            .replace("client-certificate-authorit", "")
+            .replace("client_certificate_authorit", "");
         assert!(!written.contains("certificate-authority"), "{document}");
         assert!(!written.contains("CertificateAuthority"), "{document}");
     }
