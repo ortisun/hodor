@@ -106,6 +106,7 @@ Tables created, by file:
 | `0132_oauth_client_security_profile.sql` | `oauth.client.security_profile`, the [security profile](../docs/architecture/contexts/oauth.md#security-profiles) a client is held to, `fapi2_security` or null (`client_security_profile_known`); the rules of the profile are the domain's |
 | `0133_oauth_client_authorization_signed_response_alg.sql` | `oauth.client.authorization_signed_response_alg`, how the authorization endpoint's [signed answers](../docs/architecture/contexts/oauth.md#signed-answers) to a client are signed: `ES256`, `RS256`, `PS256` or `EdDSA` (`client_authorization_signed_response_alg_known`), `ES256` for every client made before it |
 | `0134_oauth_client_introspection_algorithm.sql` | `oauth.client.introspection_signed_response_alg`, how a client's [signed introspection answers](../docs/architecture/contexts/oauth.md#signed-introspection-answers) are signed, `ES256`, `RS256`, `PS256` or `EdDSA` (`client_introspection_signed_response_alg_known`); `ES256` for every client made before it |
+| `0140_oauth_client_security_profile_fapi1_advanced.sql` | `client_security_profile_known` takes `fapi1_advanced`, [FAPI 1.0 Advanced](../docs/architecture/contexts/oauth.md#fapi-10-advanced), beside `fapi2_security`; the rules of each profile are the domain's |
 
 No migration creates a type, an extension or seed rows; enumerations are text
 columns with `CHECK ... IN (...)` constraints.

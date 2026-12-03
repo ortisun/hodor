@@ -289,6 +289,7 @@ nav:
       - decisions/0093-signed-authorization-responses.md
       - decisions/0094-signed-introspection-answers.md
       - decisions/0097-what-0.7.0-to-1.0.0-hold.md
+      - decisions/0099-fapi-1-0-advanced-as-a-profile-of-a-client.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

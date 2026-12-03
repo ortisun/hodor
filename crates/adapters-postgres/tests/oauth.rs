@@ -2461,7 +2461,8 @@ async fn the_database_holds_a_client_to_a_profile_it_knows() {
     .await
     .expect("constraint");
     assert!(known.contains("fapi2_security"), "{known}");
-    assert!(!known.contains("fapi1_advanced"), "{known}");
+    assert!(known.contains("fapi1_advanced"), "{known}");
+    assert!(!known.contains("fapi2_message_signing"), "{known}");
 }
 
 #[tokio::test]

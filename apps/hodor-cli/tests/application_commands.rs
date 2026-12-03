@@ -1250,7 +1250,7 @@ async fn a_client_may_be_held_to_the_fapi_2_0_security_profile() {
     let unknown = client(&[
         "--dpop-bound-tokens",
         "--security-profile",
-        "fapi1_advanced",
+        "fapi2_message_signing",
     ]);
     assert!(!unknown.status.success());
     assert!(
@@ -1272,4 +1272,33 @@ async fn a_client_may_be_held_to_the_fapi_2_0_security_profile() {
             .await
             .expect("client");
     assert_eq!(profile.as_deref(), Some("fapi2_security"));
+
+    // FAPI 1.0 Advanced: its tokens bound to its certificate, whatever the
+    // way it proves who it is, and answered with `code id_token`.
+    let unbound = client(&[
+        "--response-type",
+        "code id_token",
+        "--security-profile",
+        "fapi1_advanced",
+    ]);
+    assert!(!unbound.status.success());
+    assert!(
+        text(&unbound.stderr).contains("binds its tokens to its certificate"),
+        "{unbound:?}"
+    );
+    let advanced = client(&[
+        "--bound-tokens",
+        "--response-type",
+        "code id_token",
+        "--security-profile",
+        "fapi1_advanced",
+    ]);
+    assert!(advanced.status.success(), "{advanced:?}");
+    let profile: Option<String> =
+        sqlx::query_scalar("SELECT security_profile FROM oauth.client WHERE id = $1::uuid")
+            .bind(value(&advanced, "client"))
+            .fetch_one(database.owner())
+            .await
+            .expect("client");
+    assert_eq!(profile.as_deref(), Some("fapi1_advanced"));
 }

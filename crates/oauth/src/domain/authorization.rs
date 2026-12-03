@@ -13,6 +13,7 @@ use crate::domain::dpop::KeyThumbprint;
 use crate::domain::event::OauthEvent;
 use crate::domain::logout::IdTokenHint;
 use crate::domain::openid::asks_for_openid;
+use crate::domain::profile::RequestShape;
 use crate::domain::request_object::{
     RequestObjectCheck, RequestObjectRefusal, check_request_object, unchecked_claims,
 };
@@ -405,9 +406,45 @@ pub fn check_request(
     objects: RequestObjectCheck<'_>,
     pushed_only: bool,
 ) -> Result<AuthorizationRequest, AuthorizationRefusal> {
+    check_arrived(
+        parameters,
+        client,
+        application,
+        servers,
+        objects,
+        Arrival {
+            pushed_only,
+            pushed: false,
+            object: false,
+        },
+    )
+}
+
+/// How a request arrived, as the checks that depend on it read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Arrival {
+    /// The client or its tenant requires pushed requests, and this one
+    /// was not pushed.
+    pub(crate) pushed_only: bool,
+    /// It was pushed, at the pushed request endpoint.
+    pub(crate) pushed: bool,
+    /// Its parameters are those of a checked request object.
+    pub(crate) object: bool,
+}
+
+/// [`check_request`] for a request that arrived as `arrival` says: at the
+/// authorization endpoint, or pushed.
+pub(crate) fn check_arrived(
+    parameters: &AuthorizationParameters,
+    client: Option<&Client>,
+    application: Option<&Application>,
+    servers: &[ResourceServer],
+    objects: RequestObjectCheck<'_>,
+    arrival: Arrival,
+) -> Result<AuthorizationRequest, AuthorizationRefusal> {
     let object = match parameters.given("request") {
         Given::Absent => {
-            return check_parameters(parameters, client, application, servers, pushed_only);
+            return check_parameters(parameters, client, application, servers, arrival);
         }
         Given::Once(object) => Some(object),
         Given::Repeated => None,
@@ -425,7 +462,10 @@ pub fn check_request(
             Some(client),
             Some(application),
             servers,
-            pushed_only,
+            Arrival {
+                object: true,
+                ..arrival
+            },
         ),
         Err(refusal) => Err(refused_object(parameters, object, client, refusal)),
     }
@@ -495,13 +535,13 @@ pub fn still_answerable(
 }
 
 /// Checks the parameters of a request, without a request object: those
-/// given, or those a checked request object gave.
+/// given, or those a checked request object gave, as `arrival` says.
 fn check_parameters(
     parameters: &AuthorizationParameters,
     client: Option<&Client>,
     application: Option<&Application>,
     servers: &[ResourceServer],
-    pushed_only: bool,
+    arrival: Arrival,
 ) -> Result<AuthorizationRequest, AuthorizationRefusal> {
     let (client, application) = trusted_client(parameters, client, application)?;
     let redirect_uri = match parameters.given("redirect_uri") {
@@ -546,8 +586,14 @@ fn check_parameters(
     if let Some(rule) = client.profile_breach() {
         return Err(refuse("unauthorized_client", rule));
     }
-    if pushed_only {
+    if arrival.pushed_only {
         return Err(invalid("this client must push its authorization requests"));
+    }
+    let profile = client.security_profile();
+    if !arrival.object && profile.is_some_and(|profile| profile.requires_request_objects()) {
+        return Err(invalid(
+            "this client's security profile asks for a signed request object",
+        ));
     }
     if parameters.any_repeated() {
         return Err(invalid("a parameter is given more than once"));
@@ -805,6 +851,21 @@ fn check_parameters(
             "invalid_scope",
             "a scope is defined by no resource server of the request",
         ));
+    }
+
+    // The rules of the client's profile about each request come last.
+    if let Some((error, description)) = profile.and_then(|profile| {
+        profile.request_breach(&RequestShape {
+            pushed: arrival.pushed,
+            response_type,
+            response_mode,
+            code_challenge: code_challenge.is_some(),
+            openid: asks_for_openid(&scopes),
+            nonce: nonce.is_some(),
+            state: state.is_some(),
+        })
+    }) {
+        return Err(refuse(error, description));
     }
 
     Ok(AuthorizationRequest {

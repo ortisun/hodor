@@ -15083,9 +15083,10 @@
             ],
             "enum": [
               "fapi2_security",
+              "fapi1_advanced",
               null
             ],
-            "description": "The security profile the client is held to, `fapi2_security` for the FAPI 2.0 Security Profile, or `null`. Its rules are checked when the client is saved and at every request."
+            "description": "The security profile the client is held to, `fapi2_security` for the FAPI 2.0 Security Profile, `fapi1_advanced` for FAPI 1.0 Advanced, or `null`. Its rules are checked when the client is saved and at every request."
           },
           "application_type": {
             "type": [
@@ -15474,9 +15475,10 @@
             ],
             "enum": [
               "fapi2_security",
+              "fapi1_advanced",
               null
             ],
-            "description": "Holds the client to a security profile: `fapi2_security`, the FAPI 2.0 Security Profile. `null` unless given. Another value is refused with `oauth.client_security_profile_invalid`, and a client that would break a rule of the profile with `oauth.client_security_profile_unkept`, whose detail names the rule."
+            "description": "Holds the client to a security profile: `fapi2_security`, the FAPI 2.0 Security Profile, or `fapi1_advanced`, FAPI 1.0 Advanced. `null` unless given. Another value is refused with `oauth.client_security_profile_invalid`, and a client that would break a rule of the profile with `oauth.client_security_profile_unkept`, whose detail names the rule."
           },
           "browser_access_tokens": {
             "$ref": "#/components/schemas/BrowserAccessTokensInput"
@@ -15768,9 +15770,10 @@
             ],
             "enum": [
               "fapi2_security",
+              "fapi1_advanced",
               null
             ],
-            "description": "Left out: unchanged; `null`: held to none; `fapi2_security`: held to the FAPI 2.0 Security Profile. The client as changed must keep every rule of the profile, otherwise `oauth.client_security_profile_unkept`, whose detail names the rule."
+            "description": "Left out: unchanged; `null`: held to none; `fapi2_security`: held to the FAPI 2.0 Security Profile; `fapi1_advanced`: held to FAPI 1.0 Advanced. The client as changed must keep every rule of the profile, otherwise `oauth.client_security_profile_unkept`, whose detail names the rule."
           },
           "browser_access_tokens": {
             "oneOf": [

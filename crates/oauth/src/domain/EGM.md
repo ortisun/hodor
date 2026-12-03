@@ -183,7 +183,11 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   request with `request` is checked by `check_request_object` first, its
   refusal sent to the redirect address outside or inside it when that is
   one of the client's, in the mode named beside that address, otherwise
-  `oauth.authorization_request_object_invalid`;
+  `oauth.authorization_request_object_invalid`; inside the crate,
+  `check_arrived(…, Arrival { pushed_only, pushed, object })`, which
+  `check_request` and `check_pushed_request` call, so that a profile that
+  `requires_request_objects` refuses a request without one and its
+  `request_breach` knows whether the request was pushed;
   `AuthorizationRequest` (serializable, stored while the person signs in;
   `response_mode` reads as `Query` when a stored request lacks it)
   with `counting(proofs, now, received_at)`, `decide(signed_in, counting, enough) -> SessionDecision`
@@ -239,8 +243,9 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `forwarded()`; `TokenError` with `error`,
   `description` and a `reason` for logs only; `check_assertion`, the checks
   of RFC 7523 in the specification's order, and for a client held to a
-  security profile an algorithm the profile accepts and `aud` the issuer
-  alone, as a string; `assertion_issuer`, the `iss`
+  security profile an algorithm the profile accepts and, when the profile
+  says `issuer_audience_only`, `aud` the issuer alone, as a string;
+  `assertion_issuer`, the `iss`
   read before the signature only to find the client; inside the crate,
   `client_key_for(keys, header, algorithm)`, the one of the client's keys
   (kept by Hodor or at its address; one without a `kid` is never the one a
@@ -255,8 +260,9 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `SUPPORTED_GRANT_TYPES`, the grants the discovery document names; and,
   inside the crate, `access_token_header`, `decode_json`, `signing_input`
   and `compact`. Its cases are in `token/tests.rs`.
-- `profile.rs`: security profiles (Decision 0092). `SecurityProfile`, only
-  `Fapi2Security` (`fapi2_security`), with `parse`
+- `profile.rs`: security profiles (Decisions 0092 and 0099).
+  `SecurityProfile`, `Fapi2Security` (`fapi2_security`) and
+  `Fapi1Advanced` (`fapi1_advanced`), with `parse`
   (`oauth.client_security_profile_invalid`), `breach(client_type,
   settings)`, the first rule of the profile the settings break as a
   sentence naming it, which `ClientSettings::checked` turns into
@@ -267,7 +273,17 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `EdDSA` for `fapi2_security`, the one place each profile names the
   algorithms of its signed answers, also part of its `breach`), and
   `pushed_lifetime`, at most `LONGEST_PROFILE_PUSHED_LIFETIME` (599
-  seconds). Its cases are in `profile/tests.rs`.
+  seconds) for `fapi2_security`. Each profile answers for itself
+  `requires_pushed_requests`, `issuer_audience_only` and
+  `keeps_refresh_tokens` (all three for `fapi2_security`, none for
+  `fapi1_advanced`), `requires_request_objects` (a signed request object at
+  every request, with `exp`, `nbf` and `aud` within
+  `LONGEST_REQUEST_OBJECT_SPAN`, 60 minutes: `fapi1_advanced`), and
+  `request_breach(RequestShape)`, the rules about each request read by
+  `check_request` once every other check passed, as an `error` and its
+  description. The rules of FAPI 1.0 Advanced are in `profile/fapi1.rs`,
+  `breach` and `request_breach`. Its cases are in `profile/tests.rs` and
+  `profile/fapi1_tests.rs`.
 - `signed_response.rs`: the signed answers of JWT Secured Authorization
   Response Mode (Issue-148, Decision 0093). `signed_answer_algorithm(client)`,
   the client's `authorization_algorithm` unless its security profile does
@@ -279,7 +295,8 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
 - `pushed.rs`: pushed authorization requests (RFC 9126).
   `PushedRequestPolicy { lifetime, required }` (the tenant's, read by the
   HTTP layer; `requires(client)` adds the client's
-  `require_pushed_requests` and its security profile); `pushed_lifetime`
+  `require_pushed_requests` and its security profile when it
+  `requires_pushed_requests`); `pushed_lifetime`
   keeps it within
   `SHORTEST_PUSHED_LIFETIME` and `LONGEST_PUSHED_LIFETIME` (10 and 600
   seconds, `DEFAULT_PUSHED_LIFETIME` 60), and `client_pushed_lifetime`
@@ -314,7 +331,9 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `keys` of `RequestObjectCheck` and the
   signature, then `iss` (required when signed), `client_id`, `aud` (the
   issuer of `RequestObjectCheck`), `exp` and `nbf` with the clock
-  allowance; it answers the object's claims as `AuthorizationParameters`
+  allowance, and for a client whose profile `requires_request_objects` no
+  `none`, and `exp`, `nbf` and `aud` required within
+  `LONGEST_REQUEST_OBJECT_SPAN`, without the allowance; it answers the object's claims as `AuthorizationParameters`
   (text as it is, numbers, booleans and objects as JSON, lists once per
   element, without `iss`, `aud`, `exp`, `nbf`, `iat` and `jti`, with the
   client's own `client_id`), after checking that `response_type` and

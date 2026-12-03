@@ -7671,6 +7671,116 @@ async fn an_administrator_marks_a_client_for_access_tokens_through_the_browser_a
 }
 
 #[tokio::test]
+async fn an_administrator_holds_a_client_to_fapi_1_0_advanced_and_it_must_keep_it() {
+    let world = world().await;
+    let application = new_application(&world, "Bank", true).await;
+    let path = format!("/applications/{application}/clients");
+    let held = || {
+        let mut body = web_client();
+        body["authentication_method"] = serde_json::json!("private_key_jwt");
+        body["response_types"] = serde_json::json!(["code", "code id_token"]);
+        body["require_pkce"] = serde_json::json!(false);
+        body["tls_client_certificate_bound_access_tokens"] = serde_json::json!(true);
+        body["id_token_signed_response_alg"] = serde_json::json!("PS256");
+        body["security_profile"] = serde_json::json!("fapi1_advanced");
+        body
+    };
+
+    // Each rule refuses the client that breaks it, and the detail names it.
+    let breaking = |field: &str, value: serde_json::Value| {
+        let mut body = held();
+        body[field] = value;
+        body
+    };
+    for (body, rule) in [
+        (
+            breaking(
+                "authentication_method",
+                serde_json::json!("client_secret_post"),
+            ),
+            "`private_key_jwt`, `tls_client_auth` or `self_signed_tls_client_auth`",
+        ),
+        (
+            breaking("response_types", serde_json::json!(["code", "id_token"])),
+            "`code id_token` or `code` only",
+        ),
+        (
+            breaking(
+                "tls_client_certificate_bound_access_tokens",
+                serde_json::json!(false),
+            ),
+            "binds its tokens to its certificate",
+        ),
+        (
+            breaking("id_token_signed_response_alg", serde_json::json!("EdDSA")),
+            "`PS256` or `ES256`",
+        ),
+        (
+            breaking(
+                "authorization_signed_response_alg",
+                serde_json::json!("RS256"),
+            ),
+            "`PS256` or `ES256`",
+        ),
+        (
+            breaking("request_object_signing_alg", serde_json::json!("none")),
+            "request objects",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::POST, &path, Some(body))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{rule}");
+        assert_eq!(
+            refused.code(),
+            "oauth.client_security_profile_unkept",
+            "{rule}"
+        );
+        let detail = refused.body["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains(rule), "{rule}: {detail}");
+    }
+
+    // Neither PKCE nor pushed requests are required of it.
+    let created = world
+        .as_administrator(Method::POST, &path, Some(held()))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(created.body["security_profile"], "fapi1_advanced");
+    assert_eq!(created.body["require_pushed_authorization_requests"], false);
+    let client = created.body["id"].as_str().expect("id").to_owned();
+
+    // A change that would break a rule is refused, and nothing changes.
+    let unbound = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({ "tls_client_certificate_bound_access_tokens": false })),
+        )
+        .await;
+    assert_eq!(unbound.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(unbound.code(), "oauth.client_security_profile_unkept");
+    let read = world
+        .as_administrator(Method::GET, &format!("/clients/{client}"), None)
+        .await;
+    assert_eq!(
+        read.body["tls_client_certificate_bound_access_tokens"],
+        true
+    );
+    assert_eq!(read.body["security_profile"], "fapi1_advanced");
+
+    // Held to the FAPI 2.0 Security Profile instead, it would have to push.
+    let moved = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({ "security_profile": "fapi2_security" })),
+        )
+        .await;
+    assert_eq!(moved.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(moved.code(), "oauth.client_security_profile_unkept");
+}
+
+#[tokio::test]
 async fn an_administrator_holds_a_client_to_the_fapi_2_0_security_profile_and_it_must_keep_it() {
     let world = world().await;
     let application = new_application(&world, "Bank", true).await;
@@ -7759,7 +7869,7 @@ async fn an_administrator_holds_a_client_to_the_fapi_2_0_security_profile_and_it
             &path,
             Some(breaking(
                 "security_profile",
-                serde_json::json!("fapi1_advanced"),
+                serde_json::json!("fapi2_message_signing"),
             )),
         )
         .await;
