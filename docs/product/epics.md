@@ -18,7 +18,7 @@ Epics map to roadmap phases. Issues are written in full only for Milestone 1; la
 | Epic 9 | OAuth 2.x core | 2 | Requirement-OAuth-01 to 07, 17 |
 | Epic 10 | OpenID Connect | 2 | Requirement-OAuth-08, 10, 11, 20, 25, 26, 33, Requirement-Authentication-10 |
 | Epic 11 | Consent | 2 | Requirement-OAuth-09 |
-| Epic 12 | Admin console v1 | 2 | — |
+| Epic 12 | Admin console v1 | 2 | Requirement-Console-01 to 11 |
 | Epic 13 | Federation core | 3 | Requirement-Federation-01, 02, 04, 05, 08 |
 | Epic 14 | Social connectors | 3 | Requirement-Federation-03 |
 | Epic 15 | Identity linking and routing | 3 | Requirement-Federation-06, 07, 09, Requirement-Identity-07 |
@@ -33,7 +33,7 @@ Epics map to roadmap phases. Issues are written in full only for Milestone 1; la
 | Epic 24 | SAML | 6 | Requirement-SAML-01 |
 | Epic 25 | LDAP and Active Directory | 6 | Requirement-LDAP-01 |
 | Epic 26 | SCIM | 6 | Requirement-SCIM-01 |
-| Epic 27 | Governance | 7 | Requirement-Tenancy-06 |
+| Epic 27 | Governance | 7 | Requirement-Tenancy-06, Requirement-Console-12 |
 | Epic 28 | Plugin runtime | 8 | Requirement-Plugin-01 |
 | Epic 29 | Software development kits, Terraform, developer portal | 8 | Requirement-Workload-03 |
 | Epic 30 | Production readiness | 9 | Requirement-Key-03, 06, Requirement-Operations, Requirement-Performance |
@@ -694,52 +694,429 @@ A mobile application of Hodor's own, `user_code`, backchannel authentication for
 
 0.6.0 is released when Milestone 19 is done, following [the release rules](../development/conventions.md#releases). If Issue-152, encryption, slips, 0.6.0 is released without it ([Decision 0044](../decisions/0044-what-0.5.0-and-0.6.0-hold.md#what-is-in-and-what-is-out)). The owner then asks for certification of FAPI 1.0 Advanced, FAPI 2.0 and FAPI-CIBA in one batch ([how certification is obtained](../operations/certification.md)).
 
+## Milestone 20: Limits, origins and breached passwords
+
+**Goal**: every endpoint a stranger can reach is limited per tenant, client, address and account, as Requirement-Security-09 asks, across every server of an installation; an application running in a browser calls the token endpoint and UserInfo from the origins its client registered; a password found in a breach is refused. These are what [Milestone 3](#milestone-3-applications-ask-hodor-who-someone-is) left [before it is used anywhere real](progress.md#before-milestone-3-is-used-anywhere-real). The first part of 0.7.0 ([Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md)).
+
+**Demo script**: call the token endpoint with a wrong secret in a loop and see `429` with `Retry-After` and the `RateLimit` headers after the tenant's bound, while another tenant's client is still answered; run the same loop against two servers of one installation and see one count. Push requests past the bound of a client. Ask a code by email past the bound of an address. Register a single-page application's client with its origin, sign in from that origin and call the token endpoint and UserInfo from the browser; call them from another origin and see no cross-origin header. Register with a password from a breach list and see it refused, then check in the log of the outbound client that only the first five characters of its hash left.
+
+### Slice Limits (Epic 9)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-159 | Limits on requests (Requirement-Security-09): one limiter port with a fixed window counted in PostgreSQL, shared by every server; bounds per tenant, client, address and account, with the installation's ceilings and the tenant's settings within them, on the token, revocation, introspection, pushed request, authorization, registration and device endpoints, registration changes and refused registrations, the Authorization API, the interaction interface beyond the attempts of the password step, and the start of a sign-in through an identity provider; `429` with `Retry-After` and the `RateLimit` and `RateLimit-Policy` headers; a metric per limit with bounded labels | A request past a bound is answered `429` and does nothing; the bound of one tenant, client or address never counts another's; two servers of one installation count together; a refused request costs no hash of a password or a secret | — |
+| Issue-160 | Origins of a client: `allowed_origins` on a client, each a scheme, host and port, through the administration interface, the command-line tool, the console and registration; cross-origin headers on the token, revocation and UserInfo endpoints for a registered origin only, without credentials; discovery and the key set readable from any origin; a preflight answered without touching the client's secrets | A browser on a registered origin reads the answers; one on another origin gets no cross-origin header; a wildcard or an origin with a path is refused when saved | — |
+
+### Slice Breached passwords (Epic 3)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-161 | Breached passwords (Requirement-Credential-02): the tenant's `reject_breached` read at registration, change, recovery and by an administrator setting a password; a range query by the first five hexadecimal characters of the password's SHA-1 through the guarded outbound client, with padding, or a list file the operator gives for installations without outbound access; what happens when the service cannot be reached is the tenant's choice, refuse or allow, recorded | A password of the list is refused at each place; no request carries more than five characters of the hash; with the service unreachable the tenant's choice holds and the audit log says so; nothing of the password reaches a log | — |
+| Issue-162 | Acceptance: the demonstration of the milestone; the cross-tenant suite extended to limits and origins; the counters of two servers against one database | They pass in continuous integration against the image | all |
+
+### Explicitly not in Milestone 20
+
+Limits per tenant on what its webhooks and identity providers cause Hodor to send (the bounds of [webhooks](../architecture/contexts/webhooks.md#bounds) stay), Redis as the store of counters (Milestone 35), bot detection, quotas (Milestone 31).
+
+## Milestone 21: The administration interface completed
+
+**Goal**: two administrators changing the same thing never overwrite each other, a repeated creation never makes two, every list can be searched, and a tenant's people, settings, audit log and whole existence can be managed through the interface: a user changed, reactivated or removed, custom attributes under a schema, an audit log searched, kept for the tenant's time and exported, and a tenant deleted with a report that proves its data is gone. The second part of 0.7.0.
+
+**Demo script**: read a client, change it, then send the first read's `ETag` with another change and see `412`. Create a user twice with one `Idempotency-Key` and see one user. Search users by the start of an address. Reactivate a suspended user, change their address and see the verification message, remove them. Give the tenant a schema with a `department` attribute, set it on a person and read it in an ID token through a claim mapper. Search the audit log by actor and event type, export it and verify the export offline with `hodor-cli audit verify`. Set the tenant's retention of audit records, let the cleanup remove the oldest and verify the chain from its anchor. Delete a tenant and read the purge report.
+
+### Slice The interface (Epics 6 and 2)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-163 | The conventions of the interface (Requirement-Console-09): `ETag` on every resource that changes and `If-Match` on every change, `412` on a stale one and `428` on a missing one where the resource says so; `Idempotency-Key` on every creation, kept for a day per tenant and caller; filtering, sorting and searching of users, groups, organizations, clients, applications, workloads and providers; the OpenAPI document and the command-line tool follow | A change with a stale tag changes nothing; a creation repeated with one key answers the first result without making a second; a search never returns another tenant's row; every operation of the document is tried with and without the headers | — |
+| Issue-164 | Managing people completed: reactivate, change and remove a user; a person's email address changed by the person on the account page and by an administrator, with verification of the new address before it is used; the mark of a temporary password acted on at sign-in; the tenant's settings (password, session, second factor and registration policies) through the interface and the command-line tool | A removed user's sessions and tokens stop working; an address is never a login identifier before it is verified; a temporary password leads to choosing a new one before any session; every change is in the audit log with its actor | Issue-163 |
+| Issue-165 | Custom attributes (the rest of Requirement-Identity-04): a schema per tenant of typed, bounded attributes, each optional or required, editable by the person or by administrators only; set through the interface, the command-line tool, SCIM's enterprise extension and identity providers; read by claim mappers and by the conditions of the native engine | A value that breaks the schema is refused with the attribute named; an attribute the person may not edit is refused on the account page; the export of a person's data holds them; no event or log carries a value | Issue-163 |
+
+### Slice Audit and the life of a tenant (Epics 5 and 1)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-166 | The audit log searched, kept and exported (Requirement-Audit-03, Requirement-Privacy-02): filters by actor, event type, target, client, address and time; the client and the address on every record whose event carries them; retention per tenant for audit records, sessions and the record of decisions, the chain kept verifiable from an anchor recorded where it is cut; an export in NDJSON with the hashes that verify it offline; the latest hash of each chain written regularly outside the database, to an address the operator names | An export verifies with `hodor-cli audit verify` without the database; a chain cut by retention verifies from its anchor; a chain rewritten whole is found from the hash kept outside; a search never returns another tenant's record | Issue-163 |
+| Issue-167 | Deleting a tenant (Requirement-Tenancy-01): deletion asynchronous, a purge job that removes every row of the tenant from every tenant table, its key versions and sealed secrets, and the last row of its deleted users; resumable after a crash; a report of what was removed, signed by the installation's key, readable by the platform's administrators; the system tenant cannot be deleted | After the purge the catalog check finds no row of the tenant in any tenant table; a purge killed halfway finishes on the next run; another tenant is untouched; the report verifies | — |
+| Issue-168 | Acceptance: the demonstration of the milestone; the cross-tenant suite extended to tags, idempotency keys, searches, custom attributes, exports and deletion | They pass in continuous integration against the image | all |
+
+### Explicitly not in Milestone 21
+
+Opaque access tokens, a picture kept by Hodor, non-ASCII email addresses, partitioning audit records by month.
+
+## Milestone 22: The console protects itself
+
+**Goal**: the console is held to what [the control plane](../design/control-plane.md#5-how-the-console-protects-itself) promises: administrators' sessions of their own, recent authentication before sensitive actions, phishing-resistant sign-in a tenant can enforce, break-glass accounts, support grants for the platform's administrators, the security posture with its score and every check of its phase, and alerts on administrative activity, delivered by webhook, email and to a security event management system. The third part of 0.7.0.
+
+**Demo script**: open the console, wait sixteen minutes and see it ask for a sign-in while the person's account pages still answer. Revoke a signing key and see the console ask for a passkey first. Turn on the tenant's rule that administrators sign in with a passkey and see an administrator with a password sent to enroll one. Mark two break-glass accounts, sign in with one and see the high-severity finding and the alert by email and in the syslog receiver. As a platform administrator, ask for a support grant, see the tenant's administrator approve it, read a user, and see the grant end and every read in the tenant's audit log. Open the posture screen, read the score, accept a finding with a reason for a week.
+
+### Slice Administrators (Epic 12)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-169 | Administrators' sessions (Requirement-Console-01, 03 and 05): the console's own idle limit, 15 minutes unless the tenant sets less, and its 12 hours, apart from the tenant's sessions; recent authentication before every action of level 2 and above of [the dangerous action ladder](../architecture/admin-console.md#the-dangerous-action-ladder), `step_up_required` with a `max_age` of 5 minutes, completed inside the console; a tenant's rule that administrators sign in with a passkey, and the finding until each has one | An idle console session is refused while the person's own session still works; a sensitive action without a recent sign-in is refused by the server, not only by the console; with the rule on, an administrator without a passkey reaches only enrollment | Issue-163 |
+| Issue-170 | Break-glass accounts and support grants (Requirement-Console-06 and 08): accounts marked break-glass, any use of which raises a finding of high severity and an alert; support grants through which a platform administrator of the system tenant reaches a tenant's data only for a time, a reason and a scope the tenant approves, visible to the tenant, ended by it at any moment, every read audited in the tenant's log | A platform administrator without a grant reads nothing of a tenant; a grant past its time or ended reads nothing; a grant of one tenant reads nothing of another; the use of a break-glass account is never silent | Issue-169 |
+| Issue-171 | The security posture completed (Requirement-Console-07): `GET /posture` with the score from 0 to 100 and its trend over 30 days; every check of [the posture](../design/control-plane.md#security-posture) whose phase is built, and confidential clients registered without PKCE; accepting a finding as a known risk with a reason and an expiry; the posture screen with live signals and recent administrative changes | Each check finds the case it names and nothing else; an accepted finding returns when its acceptance expires; the score and findings are the same through the interface and the console | Issue-170 |
+
+### Slice Alerts (Epic 23)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-172 | Alerts and delivery to a security event management system (Requirement-Console-11, the rest of Requirement-Audit-04): alerts on an administrator role given, a key revoked, a policy published, a break-glass account used and the posture getting worse, sent to webhooks and by email to the tenant's security contacts; the audit stream delivered as syslog (RFC 5424) over TLS and as JSON lines over HTTPS, with retries, a dead letter and the posture's check of a failing delivery | Every alert arrives once per event; a receiver that fails gets the records again in order after it recovers; no record carries a secret; a tenant's stream holds nothing of another | Issue-166, Issue-171 |
+| Issue-173 | Acceptance: the demonstration of the milestone; the cross-tenant suite extended to administrators' sessions, support grants, acceptances and streams | They pass in continuous integration against the image | all |
+
+### Explicitly not in Milestone 22
+
+Signing in to the console with OpenID Connect ([Decision 0020](../decisions/0020-console-on-the-hodor-session.md) holds), just-in-time elevation (Milestone 30), a second approver (Milestone 31), detections over the audit stream (Milestone 31).
+
+## Milestone 23: The consoles completed
+
+**Goal**: everything the administration interface does, the console does, with the screens of [the control plane](../design/control-plane.md#4-key-screens) for Phases 2 to 5; and a person manages their own account: their sessions and the applications signed in within each, their consents, their linked identities, their language, and their data, exported or erased. The last part of 0.7.0.
+
+**Demo script**: from the console only, make a client of every kind with each setting the interface has, from response types to its security profile; give a role, bind a resource server, draft a policy version in the Rego editor, simulate and publish it; read the record of decisions. Rotate a signing key and see its versions; edit a person's standard claims and custom attributes; choose a group member by name. On the account page, see two sessions and the applications of each, sign one application out, end the other session, revoke a consent, link a second identity provider after proving both, and download the person's data. Ask for the account's deletion and see it done after the tenant's grace period.
+
+### Slice The admin console (Epic 12)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-174 | Clients, applications and authorization in the console: every setting of a client the interface has (response types, the mark, algorithms, request objects, keys and their address, logout addresses, security profile, DPoP, pushed requests, origins, claim mappers, token lifetimes, defaults of a sign-in, a workload's binding and exchange rules); client registration, initial access tokens and the issuers of software statements; giving roles, binding resource servers, access control lists, drafting, simulating and publishing policy versions with a Rego editor, and the record of decisions | Every operation of the interface on these resources has a form, checked by a test that compares the OpenAPI document with the console's catalog of actions; each action has its level of the ladder | Issue-169 |
+| Issue-175 | Security, directory and tenant in the console: signing keys with their versions, rotation and provider; the certificate authority and its intermediates; authorities for client certificates; the tenant's settings; GitHub providers, directories and SAML providers; a person's standard claims and custom attributes; choosing a member, an owner or an assignee by name through search | Every operation of the interface on these resources has a form, by the same test; no screen shows a secret after it was given once | Issue-165, Issue-169 |
+
+### Slice The account pages (Epics 18 and 2)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-176 | The account pages completed (Requirement-Session-03, 04 and 06 for the person): sessions with their device and last activity, the applications signed in within each and signing one out (its grant ended and back-channel and front-channel logout sent), ending a session; the history of consents and revoking one; linked identities, linking another after proving both and unlinking one that is not the last way in; a choice of language and a remembered theme; an email when a second factor is added; signed in at the end of registration and recovery | A person never sees or ends another's session, consent or link; signing one application out leaves the others; linking never happens on an email address alone | Issue-164 |
+| Issue-177 | A person's data (Requirement-Identity-10): an export, by the person and by an administrator on the person's request, of their profile, claims, attributes, identifiers, factors without their secrets, sessions, consents, links and the audit records about them; deletion by the person after a grace period the tenant sets, cancelled by signing in, and by an administrator | The export holds nothing of another person and no secret; after deletion the person's personal data is gone from every context and their audit records keep only the identifier; a deletion is cancelled by the person's sign-in within the grace period | Issue-165, Issue-176 |
+| Issue-178 | Acceptance: browser tests of the console against a running stack, the keyboard alone included; the demonstration of the milestone; the cross-tenant suite extended to the account pages and exports | They pass in continuous integration against the image | all |
+
+### Explicitly not in Milestone 23
+
+The visual flow editor (Milestone 31), the screens of governance (Milestones 30 and 31), live activity on the posture screen beyond its tiles (Milestone 31).
+
+### After Milestone 23
+
+0.7.0 is released when Milestone 23 is done, following [the release rules](../development/conventions.md#releases), as a pre-release. If Issue-152, encryption, slipped from 0.6.0, it is done in 0.7.0 ([Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md#the-release-rules)).
+
+## Milestone 24: Every provider, and the way to the right one
+
+**Goal**: a person signs in with every connector Requirement-Federation-03 names, and is sent to their own organization's provider by the domain of their address; an external identity is linked to an existing account only after the person proves both; a tenant decides what happens to the people of a provider it disables, and keeps their profile, groups and attributes up to date from what the provider says. The first part of 0.8.0 ([Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md)).
+
+**Demo script**: verify `example.com` for a tenant with a DNS TXT record. Type an address of `example.com` on the sign-in page and land at the company's provider; type another and see the password step. Sign in with Apple, Facebook, GitLab and LinkedIn against the development stack's shapes of them. Sign in through a provider with an address that a local account has, prove the local password, and see the identity linked. Turn on automatic linking for a provider trusted for its domain and see it link a verified address only. Map a provider's `groups` claim to the tenant's groups and sign in again to see the membership follow. Disable the provider with the rule that ends its people's sessions.
+
+### Slice Domains and connectors (Epics 1 and 14)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-179 | Verified domains (Requirement-Tenancy-03): a tenant claims a domain, proves it with a DNS TXT record it is given, and the worker checks it again every day; a domain verified by one tenant can be verified by another only after the first lets it go; used for routing and as a host of the tenant (Milestone 25) | A record that does not match, or that disappears, leaves the domain unverified and says so; a domain of another tenant is refused; lookups go through a resolver the operator names, never the request | — |
+| Issue-180 | Apple, and Microsoft accounts of any organization (the Blocker part of Requirement-Federation-03): Apple's client secret signed with a key the key provider holds, its answer posted by a form, the name given only at the first sign-in kept; Microsoft's `common` and `organizations` with the issuer checked against the tenants the provider allows | An Apple answer whose `state`, `nonce` or signature fails is refused; a Microsoft issuer of a tenant not allowed is refused; the secret is never written out | — |
+| Issue-181 | Facebook, GitLab and LinkedIn (the Optional part of Requirement-Federation-03): Facebook's Graph interface asked who the person is, by its application-scoped identifier; GitLab, including a self-managed host, and LinkedIn as OpenID Connect providers with their quirks written down | Each is tried against answers shaped like its documentation in the development stack; an address a provider does not say is verified is never trusted | — |
+
+### Slice Linking and routing (Epics 15 and 13)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-182 | Routing and home realm discovery (Requirement-Federation-07): rules per tenant and per application, by verified domain, by application and by a condition of the flow, choosing a provider or a list to offer; the sign-in page asks the address first when the tenant routes; `login_hint` and `domain_hint` read; managed through the interface, the command-line tool and the console | An address of a routed domain never reaches the password step unless the rule allows it; a rule of one application never applies to another; a domain not verified routes nothing | Issue-179 |
+| Issue-183 | Linking with proof of control (Requirement-Federation-06, Threat-Federation-02): at a collision the person proves the existing account, then the link is made; automatic linking only under the provider's explicit policy, for an address the provider verified and a provider trusted for that domain; protection against an account made in advance with someone else's address; unlinking never removes the last way in | No path links on an email address alone; an account made in advance cannot capture the provider's person; every link and unlink is audited with how it was proved | Issue-182 |
+| Issue-184 | Providers' lifecycle and what they say (Requirement-Federation-04, 09 and 10): a policy for the people of a disabled provider, keep, end their sessions or unlink; the profile, standard claims and custom attributes brought up to date at each sign-in with a precedence per attribute; groups and attributes mapped from what a provider says, declaratively | A disabled provider's people lose their sessions when the policy says so; an attribute the precedence gives to the person is never overwritten; a mapped group is given and taken away with the claim | Issue-165, Issue-183 |
+| Issue-185 | Acceptance: the demonstration of the milestone; the linking threat tests (Phase 3's exit criterion); the cross-tenant suite extended to domains, routing rules and links | They pass in continuous integration against the image | all |
+
+### Explicitly not in Milestone 24
+
+Trying the connectors against the real providers (Issue-246, with the owner's registrations), a provider's sessions ended by the provider (the Shared Signals Framework), merging accounts (Milestone 29).
+
+## Milestone 25: Tenants of their own
+
+**Goal**: a tenant answers on its own host, with its issuer, cookies and passkeys bound to it, shows its own name, logo, colors and words on every page, and sends its messages from its own address in its own templates. The second part of 0.8.0.
+
+**Demo script**: point `login.example.com` at the development stack, make it the tenant's host, and read discovery there with the issuer on that host. Sign in there, and see the `__Host-` cookie and a passkey registered for `example.com`. Give the tenant a logo, colors and a sentence on the sign-in page; try a color pair below the contrast of Web Content Accessibility Guidelines 2.2 level AA and see it refused. Turn registration off and see the link to register gone. Change the template of the verification message in Brazilian Portuguese and receive it in HTML from the tenant's own address.
+
+### Slice A tenant's host and appearance (Epics 1 and 5)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-186 | A tenant's own host (the rest of Requirement-Tenancy-02): a verified domain made the tenant's host, its issuer there, every address of the tenant answered there and the path prefix kept for the installation's host; the `__Host-` cookies on the tenant's host; WebAuthn's relying party the tenant's domain, so a browser offers only that tenant's passkeys; the installation and Helm pages say how certificates are given | A request on a tenant's host never resolves another tenant; a token issued on one issuer is refused on the other; a passkey of one tenant is never offered on another's host | Issue-179 |
+| Issue-187 | Branding and themes (Requirement-Tenancy-05, the custom themes of the hosted pages): name, logo, colors, copy and default language of a tenant; a public description that hides registration when the tenant is closed; the organization's name and logo on the consent page; a theme as design tokens checked for contrast, never style sheets or scripts, under the pages' Content Security Policy | A theme below level AA is refused with the pair named; nothing a tenant gives runs as script or style; a logo is served from Hodor, not fetched by the browser from elsewhere | — |
+| Issue-188 | A tenant's messages: templates per tenant and language, HTML with a text alternative, previewed before they are saved; a sender address per tenant on a verified domain, with what the installation's mail relay needs written down | A template that refers to a value it may not see is refused; a link in a message is always Hodor's; a sender on a domain not verified is refused | Issue-179 |
+| Issue-189 | Acceptance: the demonstration of the milestone; the cross-tenant suite extended to hosts, themes and templates; every OpenID conformance plan run again on a tenant's own host | They pass in continuous integration against the image | all |
+
+### Explicitly not in Milestone 25
+
+Hodor ending TLS itself, certificates obtained by Hodor for a tenant's host, a style sheet of a tenant's own.
+
+## Milestone 26: Adaptive authentication
+
+**Goal**: a tenant edits its sign-in flows through the interface and the console, with versions, validation, simulation and a report-only mode; flows react to risk signals and trusted devices; a person can use counter-based codes and codes by text message, chooses among their second factors, and a tenant limits concurrent sessions. The rest of Phase 4. The third part of 0.8.0.
+
+**Demo script**: draft a flow that asks a second factor only from a new device or a new country, validate it, simulate it for a person, run it in report-only mode for a day and read what it would have decided, then publish it. Sign in from a new browser and be asked the second factor; mark the device trusted and sign in again without it. Sign in from an address of another continent within an hour and see the impossible travel signal in the audit log. Register a phone number, verify it by text message through the development stack's provider, and sign in with a code by text message: the `acr` reached is the low one. Choose the authenticator application instead of the security key at the second step. Open a third session under a limit of two that ends the oldest.
+
+### Slice Factors (Epic 16)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-190 | HOTP, text messages and phone numbers (Requirement-Credential-03, Requirement-Authentication-05, Requirement-Notification-02, Requirement-Identity-02): HOTP with a look-ahead window and resynchronization; a port for text messages with the adapter its decision chooses, and a development receiver in the stack; one-time codes by text message, of low assurance and never enough for a high `acr`; a phone number as a login identifier, verified by a code | A counter never goes back; a code by text message never reaches a level the tenant marks high; a phone number is not a login identifier before it is verified; limits per number and per address apply | Issue-159 |
+
+### Slice Flows, risk and sessions (Epics 17 and 18)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-191 | Editing flows (Requirement-Authentication-06 and 11): the flows interface with versions, validation, simulation against a person and a context, a report-only mode that records what a draft would have decided on live sign-ins, publication and rollback; a choice among several second factors at one step; form-based editing in the console | A flow that cannot end, or that could sign someone in without a first factor, cannot be published; report-only never changes a sign-in; a rollback restores the version before | Issue-163 |
+| Issue-192 | Risk signals and trusted devices (Requirement-Authentication-08 and 09): new address, new device and impossible travel from a geolocation database the operator gives; signals as conditions of flows and in the audit log; trusted devices with a cookie bound to the session's person and an expiry, listed and removed on the account page; an extension point for other signal sources | A signal never blocks by itself unless the flow says so; a trusted device cookie of one person or tenant is worth nothing to another; removing a device ends its trust at once | Issue-191 |
+| Issue-193 | Session limits and devices (Requirement-Session-05 and 06): a limit on concurrent sessions per person, refusing the new one or ending the oldest; the device, address and approximate place of each session, and the history of sign-ins on the account page; the session a browser held ended when it signs in again | Under a limit the policy holds at the same moment from two browsers; the history shows nothing of another person | Issue-176 |
+| Issue-194 | Acceptance: the demonstration of the milestone; a passkey-only sign-in and step-up by `acr_values` (Phase 4's exit criteria) run again with flows edited; the cross-tenant suite extended to flows, devices and numbers | They pass in continuous integration against the image | all |
+
+### Explicitly not in Milestone 26
+
+The visual flow editor (Milestone 31), a bot detection service of Hodor's own (a risk signal source can be a plugin, Milestone 33), recognizing a person by behaviour.
+
+## Milestone 27: Devices, assertions and detailed requests
+
+**Goal**: a device without a keyboard signs a person in through a code typed on their phone; a client trades an assertion of an issuer the tenant trusts for an access token; a client asks for exactly what it needs with rich authorization requests, shown at consent and carried in its tokens. The last part of 0.8.0.
+
+**Demo script**: from a television's client, ask for a device code, open the address on a phone, type the code, sign in and consent, and see the polling client get its tokens; poll too fast and see `slow_down`. Trade an assertion signed by a trusted issuer for an access token, then one of an issuer the tenant does not trust. Ask for a payment of 45 euros as `authorization_details`, see it on the consent page, and read it in the token and at introspection.
+
+### Slice Grants (Epics 19 and 22)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-195 | The device authorization grant (Requirement-OAuth-15, RFC 8628): the device endpoint, user codes of 8 letters without look-alikes, the page where a person types it on the hosted pages, polling with `authorization_pending`, `slow_down`, `access_denied` and `expired_token`; discovery; the grant per client | A user code is used once, bound to its tenant, and limited per address; a device code of one client is refused to another; tokens are given once | Issue-159 |
+| Issue-196 | The JWT bearer grant (Requirement-OAuth-16, RFC 7523, section 2.1): assertions of issuers the tenant trusts, by keys or a key set address, mapped to a user or a workload of the tenant by a rule; the actor recorded | An assertion of an issuer not trusted, expired, replayed or for another audience is refused; a subject the rule maps to nobody is refused | — |
+| Issue-197 | Rich authorization requests (Requirement-OAuth-18, RFC 9396): types of `authorization_details` registered per resource server with a JSON Schema; at the authorization, pushed request, token and token exchange endpoints; on the consent page; in access tokens and introspection; narrowed, never widened, at a refresh | A detail of a type the resource server did not register is refused; a refresh cannot widen; the consent page shows each detail | — |
+| Issue-198 | Acceptance: the demonstration of the milestone; the cross-tenant suite extended to device codes, assertions and details | They pass in continuous integration against the image | all |
+
+### Explicitly not in Milestone 27
+
+Grant management under FAPI 2.0, the client ID metadata document for clients that are not of the Model Context Protocol (Milestone 34).
+
+### After Milestone 27
+
+0.8.0 is released when Milestone 27 is done, following [the release rules](../development/conventions.md#releases), as a pre-release.
+
+## Milestone 28: The SAML identity provider
+
+**Goal**: Hodor is a SAML 2.0 identity provider as well as a service provider, as Requirement-SAML-01 asks: it signs people in to a tenant's SAML applications, signs and encrypts its assertions, logs out across both protocols, and everything the external review of SAML needs is ready. The first part of 0.9.0 ([Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md)).
+
+**Demo script**: register a SAML application in a tenant from its metadata, sign in to it from the application and from Hodor's list of applications, and read the signed assertion with the person's attributes. Encrypt the assertion to the application's key and see SimpleSAMLphp decrypt it. Sign out at the application and see Hodor end the session and tell the other SAML and OpenID Connect applications. Send an assertion with a wrapped signature and one replayed and see both refused. Run the attack corpus and the interoperability runs.
+
+### Slice Identity provider (Epic 24)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-199 | The SAML identity provider: metadata per tenant; SAML applications registered as clients of an application, from their metadata or by hand; single sign-on started by the application (HTTP-Redirect and HTTP-POST) or by Hodor; responses and assertions signed with the tenant's key; persistent, transient and email name identifiers, persistent ones pairwise per application; attributes from claim mappers; consent as for OpenID Connect | An authentication request for an assertion consumer service the application did not register is refused; an assertion is bound to its application, audience and time; the attack corpus run against Hodor's own answers finds nothing | Issue-174 |
+| Issue-200 | Single logout and what an application sends: single logout as identity provider and as service provider, front-channel through the browser, told to the other applications of the session in both protocols; signed authentication requests checked; several certificates of one application or provider during a change of keys | A logout request not signed by the application is refused; a session ended in SAML ends in OpenID Connect and the other way; during a change both certificates are accepted and then only the new | Issue-199 |
+| Issue-201 | Encryption in SAML: assertions encrypted to an application's key with `AES-256-GCM` and `RSA-OAEP`; encrypted assertions, attributes and identifiers received as a service provider, decrypted before the checks of [Decision 0019](../decisions/0019-saml-signature-verification.md) | Every encrypted case of the corpus is refused or accepted as it says, with one error; `RSA1_5` and `AES-CBC` are refused; what Hodor encrypts opens in an independent library | Issue-199 |
+| Issue-202 | The external review of SAML made ready: the scope, the attack corpus, fuzzing of `hodor-saml` and of `xml-sec` as Hodor uses it running every night, the threat model of SAML current, a reviewer's guide and a deployment to review. Commissioning and paying the review is the owner's ([Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md#what-only-the-owner-can-do)) | The fuzzing runs every night without a finding left open; the guide names every file, check and test the reviewer needs | Issue-201 |
+| Issue-203 | Acceptance: interoperability with SimpleSAMLphp and Keycloak as service provider and identity provider; the attack corpus in both roles (Phase 6's exit criterion, the external review aside); the demonstration of the milestone; the cross-tenant suite extended to SAML applications, assertions and logouts | They pass in continuous integration against the image | all |
+
+### Explicitly not in Milestone 28
+
+The external review itself, which the owner commissions; SAML artifact binding and the SOAP back-channel of single logout; WS-Federation.
+
+## Milestone 29: Directories, and accounts that move
+
+**Goal**: people and groups are kept in step with an LDAP directory or Active Directory, SCIM is complete, people come into a tenant in bulk with the hashes of their passwords, two accounts of one person become one, a tenant trusts another tenant as its identity provider with a fallback between equivalent providers, and a person or a program proves who they are with a certificate. The rest of Phase 6. The second part of 0.9.0.
+
+**Demo script**: connect a Samba Active Directory over `ldaps://` with its own authority, synchronize its users and nested groups, disable a user there and see the account suspended at the next run. Import ten thousand users from NDJSON with bcrypt and PBKDF2 hashes, and sign one in: their hash becomes Argon2id. Merge two accounts of one person after they prove both. Make tenant `acme` sign in through tenant `group` without any outbound call. Sign a person in with a certificate of the tenant's authority forwarded by the proxy.
+
+### Slice Directories and provisioning (Epics 25 and 26)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-204 | Directory synchronization and Active Directory (Requirement-LDAP-01): users and groups synchronized from a directory by the worker, in pages, with changes found by `modifyTimestamp` or `uSNChanged`; nested groups; attribute mapping; a policy for people removed or disabled in the directory; Active Directory's `objectGUID`, user principal names, `userAccountControl` and nested groups by `LDAP_MATCHING_RULE_IN_CHAIN`; a directory's own certificate authority; connections kept between sign-ins; tested against Samba Active Directory and OpenLDAP over `ldaps://` | A run killed halfway leaves nothing half-applied; a directory of one tenant never writes another's; a user disabled in the directory cannot sign in after the next run | Issue-184 |
+| Issue-205 | SCIM completed: `attributes` and `excludedAttributes`, `POST /.search`, the core schema's photos, languages, title, roles and entitlements, several telephone numbers and addresses with their `type`, the enterprise extension written to custom attributes, one lock per group for its members | The SCIM tests of the provisioning context pass for each; two changes of one group's members at the same moment cannot both pass | Issue-165 |
+
+### Slice Accounts that move (Epics 2 and 13)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-206 | Import and export of users (Requirement-Identity-09): NDJSON in and out through the command-line tool and an asynchronous job of the interface; password hashes in bcrypt, PBKDF2, scrypt and Argon2 and the export formats of Keycloak and Auth0, renewed to Argon2id at the next sign-in; identifiers, claims, attributes, groups and links | An imported hash signs its person in and is renewed; a malformed line is reported and the rest imported; an export imported into another tenant gives the same people; no hash reaches a log | Issue-165 |
+| Issue-207 | Merging users (Requirement-Identity-08): with proof of control of both accounts, by the person or by an administrator with a reason; identifiers, links, factors, roles, groups, consents and grants moved; the merged account kept as a pointer for its identifiers' old tokens to fail | A merge without both proofs is refused; every object moved is in the audit log; the old account's sessions and tokens stop working | Issue-183 |
+| Issue-208 | Tenant to tenant federation and failover (Requirement-Tenancy-08 and Requirement-Federation-11): a provider of the kind `tenant` that names another tenant of the installation, trusted only when both tenants' administrators agree, with no outbound call; an ordered list of equivalent providers, the next tried when one does not answer in time | A tenant never signs in through another without both agreements; a provider that is down sends the person to the next without a second consent; nothing of one tenant is read by the other but the claims released | Issue-182 |
+| Issue-209 | Certificates for people and programs (Requirement-Authentication-12 and Requirement-Credential-07): a sign-in step that reads the certificate a trusted proxy forwards; certificates bound to a user or a service account by the tenant's authorities for client certificates and a subject rule; a binding removed at once | A certificate of another tenant's authority, or bound to nobody, is refused; the step reaches the level the tenant gives it; removing a binding refuses the certificate at the next request | — |
+| Issue-210 | Acceptance: the demonstration of the milestone; the cross-tenant suite extended to synchronizations, imports, merges, tenant providers and certificates | They pass in continuous integration against the image | all |
+
+### Explicitly not in Milestone 29
+
+Hodor as an LDAP server, SCIM as a client provisioning other systems, Kerberos, revocation lists and OCSP for people's certificates.
+
+## Milestone 30: Delegated administration
+
+**Goal**: a tenant builds administrative roles of its own from permissions, scoped to the tenant, an organization or an application; an organization's own administrators run their organization, its members and its single sign-on; roles that must not meet in one person never do; and a standing privilege becomes one activated for a time. The administration interface asks through the engine contract. The first half of Phase 7. The third part of 0.9.0.
+
+**Demo script**: make a role "helpdesk" that may read users and end sessions in one organization, give it to a person, and see them do both there and nothing elsewhere. Make an organization's administrator set up its SAML connection and SCIM token on the self-service pages. Declare that "payments approver" and "payments operator" conflict, try to give both and see it refused; find an older conflict as a finding. Make a person eligible for "key administrator", activate it for an hour with a reason, rotate a key, and see the role gone after the hour.
+
+### Slice Governance of administrators (Epic 27)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-211 | Fine-grained administrative permissions: administrative roles of a tenant's own from the catalog of permissions, scoped to the tenant, an organization or an application; the administration interface and the console asking through the engine contract of [Decision 0009](../decisions/0009-authorization-engine-contract.md), always on the native engine (Requirement-Authorization-11) | Every operation of the OpenAPI document is tried with a role that has its permission in another scope and refused; the fixed roles keep working as before | Issue-163 |
+| Issue-212 | Delegated administration per organization, and its self-service pages: an organization's administrators manage its members, units, invitations, single sign-on connections (OpenID Connect and SAML) and SCIM tokens, through the interface and pages of their own; a tenant chooses what it delegates | An organization's administrator never reads or changes another organization or the tenant's settings; every change is in the tenant's audit log with the organization | Issue-199, Issue-211 |
+| Issue-213 | Segregation of duty (Phase 7's exit criterion): pairs and sets of roles declared in conflict, refused when given and when activated, existing conflicts shown as findings of the posture, every refusal audited | A conflict is refused through every way a role is given, groups and organizations included; the finding names both roles and the person | Issue-211 |
+| Issue-214 | Just-in-time elevation: eligibility for a role, activated by the person for a time within the eligibility's bound and with a reason, ended when the time is up; the posture's check of standing privilege counts eligible roles apart | An activation outlives its time by no request; an activation never breaks a segregation rule; every activation and end is audited | Issue-213 |
+| Issue-215 | Acceptance: the demonstration of the milestone; the cross-tenant suite extended to custom roles, delegations, conflicts and eligibilities | They pass in continuous integration against the image | all |
+
+### Explicitly not in Milestone 30
+
+A second approver (Milestone 31), administrators across tenants other than through support grants.
+
+## Milestone 31: Reviews, approvals, quotas and monitoring
+
+**Goal**: changes marked so wait for a second administrator, access is reviewed in campaigns and removed when nobody vouches for it, a tenant's use is bounded by quotas, Hodor watches its audit stream for attacks and shows them live, and flows are edited on a canvas. The rest of Phase 7. The fourth part of 0.9.0.
+
+**Demo script**: mark key revocation as needing a second approver, revoke a key and see it pending until another administrator approves; try to approve it oneself. Start a campaign over the roles of an application, answer "keep" for one person and nothing for another, and see the second's role removed at the end. Set a quota of 100 clients and see the 101st refused. Run a password spray across fifty accounts from one address and see the detection, the alert and the live activity screen. Edit a flow on the canvas, see the difference with the published version and simulate it.
+
+### Slice Approvals and reviews (Epic 27)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-216 | Approval workflows (Requirement-Console-12): actions a tenant marks for a second approver take effect only after a different administrator approves, within an expiry; activations of eligible roles that need approval; pending changes listed, approved, refused and withdrawn in the interface and the console, conflicts by `ETag` | A change is never applied without its approval; the person who asked can never approve; a pending change whose resource changed meanwhile is refused at approval | Issue-214 |
+| Issue-217 | Access reviews and certification campaigns: campaigns over role assignments, group and organization memberships and the clients and consents of an application; reviewers named by rule (owners, managers, an administrator); decisions keep or remove, applied at the end; what happens to an unanswered item chosen by the campaign; reports exported; screens in the console | A removal of a campaign is applied through the same rules as any change, segregation included; a reviewer never reviews their own access unless the campaign allows it; a report verifies against the audit log | Issue-211 |
+| Issue-218 | Quotas (Requirement-Tenancy-06): bounds per tenant on users, clients, applications, policies and requests a minute, set by the installation's administrators with defaults; usage shown to the tenant; refusals with their own code | A creation past a quota is refused and changes nothing; counting is right under creations at the same moment; one tenant's quota never limits another | Issue-159 |
+
+### Slice Monitoring and the canvas (Epics 27 and 17)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-219 | Security monitoring: detections over the audit stream (password spraying, credential stuffing, refresh token reuse, mass changes by one administrator, impossible travel at scale), each a finding and an alert through the channels of Issue-172; live activity in the console with the tiles of the posture screen | Each detection fires on its case in a replayed stream and not on a recorded day of ordinary traffic; a detection of one tenant never names another's people | Issue-172, Issue-192 |
+| Issue-220 | The visual flow editor: a canvas over the flows interface of Issue-191, with the difference from the published version, validation and simulation before publishing, usable with the keyboard alone | A flow edited on the canvas and through the interface are the same document; the editor publishes nothing the interface would refuse | Issue-191 |
+| Issue-221 | Acceptance: the demonstration of the milestone; segregation of duty enforced and audited through approvals and campaigns (Phase 7's exit criterion); the cross-tenant suite extended to pending changes, campaigns, quotas and detections | They pass in continuous integration against the image | all |
+
+### Explicitly not in Milestone 31
+
+Detections that learn a tenant's habits, approvals from outside Hodor (a ticketing system), reviews of access to systems that are not Hodor's.
+
+## Milestone 32: Relationships
+
+**Goal**: applications ask about relationships between their resources, "may Ana edit this document because she is in the team that owns its folder", through the same Authorization API, and decisions that cannot change within a request's life are kept. The Optional stretch of Phase 5. The last part of 0.9.0.
+
+**Demo script**: write a model where a folder's editors may edit its documents, write the tuples for a team and a folder, and evaluate Ana's access to a document through the Authorization API; remove her from the team and see the next decision deny. Ask a check that would go deeper than the bound and see `INDETERMINATE`, never `ALLOW`. Change a role and see the Linkerd policies applied by the controller within a minute.
+
+### Slice Relationships (Epic 20)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-222 | Relationship-based access control (Requirement-Authorization-06): a model of types and relations per tenant, relation tuples written through the interface and in batches, checks of bounded depth through the engine contract, listing the objects a subject reaches and the subjects of an object; the latency of Requirement-Performance-04 measured | A check past the bound is `INDETERMINATE`; a tuple of one tenant is never read by another; a removed tuple denies at the next check | — |
+| Issue-223 | Decisions kept and policies applied: a cache of decisions for bindings that declare their policy deterministic, in Hodor and in `hodor-ext-authz`, ended by any change it depends on; a controller that applies the Linkerd policies as roles change | A change of role, tuple or policy is seen at the next request after its end; the controller never applies a policy wider than the roles in force | Issue-222 |
+| Issue-224 | Acceptance: the demonstration of the milestone; the latency targets of Phase 5 measured with relationships and the cache; the cross-tenant suite extended to models and tuples | They pass in continuous integration against the image | all |
+
+### Explicitly not in Milestone 32
+
+Compatibility with OpenFGA's or SpiceDB's interfaces, relationships between tenants.
+
+### After Milestone 32
+
+0.9.0 is released when Milestone 32 is done, following [the release rules](../development/conventions.md#releases), as a pre-release.
+
+## Milestone 33: Plugins
+
+**Goal**: a tenant runs code of its own at Hodor's extension points as WebAssembly, under limits of fuel, memory and time, with only the capabilities its manifest asks and an administrator approved; a plugin written outside the project runs (Phase 8's first exit criterion). The first part of 1.0.0 ([Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md)); the design is [the plugins page](../architecture/plugins.md) and [Decision 0012](../decisions/0012-extension-strategy.md).
+
+**Demo script**: build the example claim mapper plugin from its own repository directory, sign it, upload it, approve it as the platform's administrator and turn it on in a tenant; sign in and read the claim it added. Upload one whose manifest asks for an outbound host that is not approved and see it refused. Run a plugin that loops forever and one that allocates without bound and see both stopped and the sign-in go on as the binding says. Turn a plugin on in one tenant and see it never run in another.
+
+### Slice The runtime (Epic 28)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-225 | The plugin runtime: WIT worlds for each extension point; a Wasmtime host with fuel, memory and time bounds per call and an instance pool; no ambient capability; host functions for logging, a key-value store of the tenant's and outbound HTTP through the guarded client to the hosts the manifest names | A plugin past any bound is stopped and the call ends as its binding says, fail closed unless set otherwise; a plugin reaches nothing it was not given; the host survives a malicious module of the corpus | — |
+| Issue-226 | The life of a plugin: a manifest with its capabilities, a signature checked against keys the installation trusts, approval by the platform's administrators and enabling per tenant, versions and rollback; through the interface, the command-line tool and the console; every step audited | An unsigned plugin, or one whose capabilities changed since approval, never runs; disabling stops it at the next call | Issue-225 |
+| Issue-227 | Extension points and examples (Requirement-Plugin-01): bindings for the authenticator step, the claim mapper, the risk signal source, the password rule and the event hook; three example plugins with a guest crate for Rust, in a directory that builds apart from the workspace | Each example builds outside the workspace and runs under limits; each binding is tried with a plugin that fails, hangs and lies | Issue-226, Issue-192 |
+| Issue-228 | Acceptance: a plugin written outside the project runs under limits (Phase 8's exit criterion); the demonstration of the milestone; the cross-tenant suite extended to plugins and their stores | They pass in continuous integration against the image | all |
+
+### Explicitly not in Milestone 33
+
+Plugins in languages without a WebAssembly component toolchain, a marketplace of plugins, plugins that replace a protocol endpoint.
+
+## Milestone 34: Building on Hodor
+
+**Goal**: developers integrate with software development kits for four languages, operators manage a whole tenant with Terraform and every operation with the command-line tool, Model Context Protocol servers use Hodor as their authorization server with a scope per tool, and the developer portal holds what each of them reads. The rest of Phase 8. The second part of 1.0.0.
+
+**Demo script**: create a tenant's applications, clients, roles, policies, providers, flows, webhooks and governance rules with one Terraform configuration, change one and see the plan touch only it, then import an existing tenant. Run the example applications of each software development kit: sign in, check a token with DPoP, ask the Authorization API. Connect a Model Context Protocol client to a server protected by Hodor: it finds Hodor by the server's metadata, registers by its client metadata document, and gets a token for one tool. Read the developer portal's quick start and follow it in under thirty minutes.
+
+### Slice What developers and operators use (Epic 29)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-229 | Software development kits for Rust, TypeScript (Node.js and browsers), Go and Python: checking tokens with a kept key set, DPoP proofs, the Authorization API, checking webhook signatures, the client side of the device grant; each with its example application and tests against the image; ready to publish to its registry, publishing being the owner's | Each passes the same suite of cases against the image; none accepts a token the server would refuse | Issue-195 |
+| Issue-230 | The Terraform provider over the administration interface: every resource of a tenant, with import, `ETag` and idempotency; acceptance tests against the image; ready to publish to the Terraform Registry, publishing being the owner's | Terraform manages a full tenant (Phase 8's exit criterion): created, changed, imported and destroyed with no difference left in the plan | Issue-163, Issue-221 |
+| Issue-231 | The command-line tool completed: a command for every operation of the administration interface, checked by a test against the OpenAPI document; output in JSON; profiles of configuration; shell completions | The test finds no operation without a command | Issue-221 |
+| Issue-232 | The Model Context Protocol authorization profile (Requirement-Workload-03): Hodor as the authorization server of Model Context Protocol servers as the protocol's authorization specification writes it, with protected resource metadata (RFC 9728), client ID metadata documents, registration, resource indicators, and a scope or `authorization_details` per tool; agents as clients | A token for one tool is refused by another; a client ID metadata document is fetched through the guarded outbound client and bounded; the cross-tenant suite covers it | Issue-197 |
+| Issue-233 | The developer portal: quick starts per kit, the references of the administration interface and the protocol endpoints, examples per language, the guide to writing a plugin, and the provider's documentation; the site moved to Zensical if Material for MkDocs reached its end of life ([Decision 0021](../decisions/0021-documentation-site.md#consequences)) | The site builds in strict mode; every command and example of the portal is run in continuous integration | Issue-229, Issue-230 |
+| Issue-234 | Acceptance: the demonstration of the milestone; time to the first OpenID Connect sign-in from a clean install measured under thirty minutes | They pass in continuous integration against the image | all |
+
+### Explicitly not in Milestone 34
+
+Software development kits for Java, .NET and mobile platforms; promoting configuration between tenants with a difference (Terraform does it by hand); a hosted portal apart from the documentation site.
+
+## Milestone 35: Keys held elsewhere, and high availability
+
+**Goal**: a tenant's keys live in a cloud's key management service or in HashiCorp Vault; Redis, when given, makes Hodor faster and its absence only slower; three nodes and a highly available PostgreSQL survive the loss of any one, upgrade without downtime and come back from a disaster within the targets; the Helm chart is generally available. The first half of Phase 9. The third part of 1.0.0.
+
+**Demo script**: move a tenant's signing keys to Vault's Transit engine and to the emulated Amazon Web Services key management service, and sign tokens with each. Stop Redis under load and see the error rate stay at zero. Upgrade a three-node installation from the previous version while a load runs and count the failed requests. Destroy the database, restore it to five minutes before, and time the whole recovery. Install the published chart from the registry, check its signature and the image's, and run the chart's tests.
+
+### Slice Keys (Epic 30)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-235 | Cloud key management services and Vault (Requirement-Key-03): providers for Amazon Web Services, Google Cloud, Azure Key Vault and HashiCorp Vault on the key provider port, passing its contract suite; the data keys and root keys of secrets at rest in a provider; showing which provider holds a version. Tested against Vault and an emulator in continuous integration, and against the real services every night with the owner's accounts | A key never leaves its provider; a provider that does not answer fails the request closed and is retried; the contract suite passes for each | — |
+| Issue-236 | Redis (Requirement-Operations-06): an optional adapter for the counters of limits, the registers of DPoP proofs and client assertions, and the cache of providers' descriptions and keys; PostgreSQL used whenever Redis is missing or fails | With Redis stopped under load no request fails; with Redis no rule is weaker than without it | Issue-159 |
+
+### Slice Running on (Epic 30)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-237 | High availability and upgrades (Requirement-Operations-01 and 03, Requirement-Performance-07): a reference installation of three nodes with a highly available PostgreSQL by an operator, written down and run on kind; a rolling upgrade from the previous version under load with migrations that keep the previous version working; no session affinity | Killing any node or the database's primary under load loses no session and fails fewer requests than the page states; the upgrade test passes between each pair of versions | — |
+| Issue-238 | Disaster recovery (Requirement-Operations-02): backups with point-in-time recovery, a restore rehearsed by a script every week in continuous integration, the runbook, and what an operator must keep apart from the database (the secret keys, the key provider's access) | The rehearsal restores to within five minutes of the loss and serves again within thirty; the audit chains verify after the restore | Issue-237 |
+| Issue-239 | The Helm chart generally available: a values schema, the chart's tests, upgrade guarantees and the Kubernetes versions supported, `hodor-ext-authz` and `hodor-cert-manager-issuer` as parts of it; the published image, signatures and chart pulled from the registry and installed on kind at each tag (what Issue-85 could not do before a release) | The chart installs and upgrades from the registry; an invalid value is refused before anything is applied; the signatures verify | Issue-237 |
+| Issue-240 | Acceptance: the demonstration of the milestone | It passes in continuous integration against the image | all |
+
+### Explicitly not in Milestone 35
+
+Hodor running across regions with one database each, managed offerings of PostgreSQL tested one by one, hardware security modules reached directly rather than through a key management service.
+
+## Milestone 36: Proven, and general availability
+
+**Goal**: Hodor meets its non-functional targets and says so in public, survives what chaos does to it, has been reviewed against the OWASP Application Security Verification Standard and by an outside penetration test, every gap recorded in the project is closed or decided, and 1.0.0 is released as generally available. The rest of Phase 9. The last part of 1.0.0.
+
+**Demo script**: read the published results of the load campaign beside each target of [the requirements](requirements.md#performance-and-scale). Read the report of the chaos campaign. Read the verification of the standard, control by control, with its evidence. Read the summary of the penetration test and the fix of each finding. Read the published conformance results of the release. Read [progress](progress.md) and find no "Not yet" without a decision.
+
+### Slice Measured (Epic 30)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-241 | Load campaigns (Requirement-Performance-01 to 08): scenarios for each target, 10,000 tenants and 10 million users seeded, the memory of a server at rest, `hodor-ext-authz` on a real server with a sidecar on each side; run on the reference installation; the results published on the site for each release | Each target is met, or the release waits; the results can be run again from the repository | Issue-237 |
+| Issue-242 | Chaos campaigns: nodes, the database's primary, Redis, Open Policy Agent, the mail relay and identity providers taken away, the network split, clocks skewed; what each should do written first, then checked | Nothing ever answers `ALLOW` or signs someone in because a part was missing; every case ends as written | Issue-237 |
+
+### Slice Hardened (Epics 30 and 0)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-243 | The hardening review (Requirement-Security-02): the OWASP Application Security Verification Standard 5.0 at level 2 for the core and level 3 for authentication, sessions and cryptography, each control with its evidence or its fix; fuzzing of the parsers of JOSE, SCIM filters, conditions and request objects every night | Every control is met or has a decision; the fuzzing runs every night without a finding left open | — |
+| Issue-244 | The known gaps closed: the guarded outbound client tested over TLS against a real certificate; RSA keys under 2048 bits presented and refused; registration and recovery answering in the same time; the browser tests in Firefox and WebKit over TLS; database calls in traces; the mail adapter tested with TLS and a password; SQL checked at compile time | Each gap of [progress](progress.md#known-gaps-in-what-is-done) is closed by a test or reworded as a decision | — |
+| Issue-245 | Accessibility and languages (Requirement-Usability-01 and 02): the hosted pages and the console audited against Web Content Accessibility Guidelines 2.2 level AA with automated checks and by hand with screen readers; every text in English and Brazilian Portuguese; the design system's contrast checks, the dark mode looked at on real screens, and the smaller style sheet of the hosted pages | No violation of level AA is left; no text is missing in either language | — |
+
+### Slice Shown to others (Epics 30, 37 and 14)
+
+| Identifier | Issue | Acceptance | Depends on |
+|---|---|---|---|
+| Issue-246 | Interoperability with the real providers (Phase 3's exit criterion): a suite that signs in through Google, Microsoft Entra ID, GitHub, Apple, Facebook, GitLab, LinkedIn, a SAML identity provider of a cloud, and Active Directory, run on demand and before each release with registrations the owner holds as secrets of the repository | Each provider signs a person in, or the release notes name the one that did not | Issue-181, Issue-204 |
+| Issue-247 | The external penetration test made ready, and its findings fixed: the scope, the rules of engagement, a deployment of the release candidate seeded with tenants, the threat model current, the credentials for the testers; each finding triaged, fixed and tested; a summary published. Commissioning and paying the test is the owner's | No finding of critical or high severity is left open; each fix has a test | Issue-243 |
+| Issue-248 | Conformance published (Phase 9's "full conformance"): every certified profile's results of the release on the site, the nightly runs linked, the listings of the OpenID Foundation linked when they exist; the certification of 1.0.0 prepared with the script of Issue-142, asking for it being the owner's choice | Every plan of every profile Hodor claims passes against the release's image | — |
+| Issue-249 | Acceptance: the sweep of what is not built (every "Not yet" of [progress](progress.md) and every "Not built yet" of the architecture pages that names a phase is done or reworded as a decision); the external review of SAML and the penetration test received and their findings closed; the targets met and published; 1.0.0 released as generally available | Phase 9's exit criteria are met, and [the release rules](../decisions/0097-what-0.7.0-to-1.0.0-hold.md#the-release-rules) are kept | all |
+
+### Explicitly not in Milestone 36
+
+Commissioning the external review of SAML and the penetration test, submitting certifications, making packages public and publishing to registries, which are the owner's ([Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md#what-only-the-owner-can-do)); audits of an operator's own deployment against a security standard, which are the operator's.
+
+### After Milestone 36
+
+Release candidates of 1.0.0 are cut when Milestone 35 is done, for the penetration test and the review to have a fixed target. 1.0.0 is released when Milestone 36 is done, following [the release rules](../development/conventions.md#releases) and [Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md#the-release-rules), and is not a pre-release.
+
 ## Later epics at story level
 
-**Epic 7 Keys** — key set and version model with states; local provider with envelope encryption; scheduled rotation job with advisory lock; JWKS publication with overlap; revoke; admin API.
+Every epic of the index is now built or planned in full: Milestones 1 to 19 hold what they say of Epics 0 to 26 and 31 to 37, and Milestones 20 to 36 plan the rest, as [Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md) says. What stays here is not planned for 1.0.0, for the reason that decision gives:
 
-**Epic 8 Applications and clients** — application and client aggregates; exact redirect URI registry; secrets (create once, hash, rotate, expire); `private_key_jwt` keys; resource servers and scopes; token policy.
-
-**Epic 9 OAuth 2.x core** — authorization request validation; interaction handoff and resume; authorization code issue and redeem; PKCE; client authentication methods; token issuer and JWT access tokens; refresh rotation and reuse detection with retry window; client credentials; revocation; introspection; authorization server metadata; resource indicators; rate limits.
-
-**Epic 10 OpenID Connect** — ID Token; claims by scope; UserInfo; `nonce`, `prompt`, `max_age`, `acr_values`, `login_hint`, `ui_locales`; pairwise subjects; Discovery; logout initiated by the relying party; back-channel logout job; conformance suite in continuous integration.
-
-**Epic 11 Consent** — consent aggregate and history; consent interaction step; first-party skip; revocation cascades to grants.
-
-**Epic 12 Admin console v1** — backend-for-frontend; shell, navigation, role-aware user interface; users; applications and clients; keys; audit.
-
-**Epic 13 Federation core** — `adapters-http` with SSRF guard; provider aggregate and encrypted secrets; OpenID Connect relying party (discovery, JWKS cache, validation); OAuth2 connector; federation state; claim mapping; just-in-time; `ExternalIdpAuthenticator`.
-
-**Epic 14 Social connectors** — Google; Microsoft (issuer templating); GitHub (email API); Apple (form post, client secret JWT); then Facebook, GitLab, LinkedIn.
-
-**Epic 15 Linking and routing** — external identity links; link from account; collision flow; automatic linking policy; unlink rules; routing rules and home realm discovery; provider deactivation; pre-hijacking protection.
-
-**Epic 16 multi-factor authentication and passkeys** — TOTP; WebAuthn registration and assertion; passkey-first login; recovery codes; email and SMS one-time password; magic link; enrollment flows.
-
-**Epic 17 Flow authoring, step-up, risk** — flow API with versions; conditions; validation and simulation; step-up by `acr`; risk signals; trusted devices; adaptive multi-factor authentication policy.
-
-**Epic 18 Sessions and account console** — concurrent limits; device metadata; login history; account console pages; data export; account deletion.
-
-**Epic 19 OAuth extensions** — pushed authorization requests; DPoP with nonce; device authorization grant; dynamic client registration with initial access tokens, software statements and its management. Pushed requests, DPoP and registration are planned in full in Milestones 13, 15 and 17.
-
-**Epic 20 Authorization core and native engine** — request and decision model; engine registry and bindings; subject attribute source; roles, hierarchy, assignments with scopes; access control list; attribute-based access control conditions; decision log; Authorization API; explanation filtering; relationship-based access control tuples and bounded check (stretch).
-
-**Epic 21 Open Policy Agent integration** — adapter with timeout, retry, breaker; bundle builder and signing; bundle, logs and status endpoints; policy and version model; validate and test job; simulation and replay; publish, activation tracking, rollback; capabilities file; dedicated-instance provisioning contract; console pages.
-
-**Epic 22 Workload and agent identity** — service account and agent principals; API keys; token exchange with `act` chain and policy; JWT bearer grant; rich authorization requests; agent audit view.
-
-**Epic 23 Webhooks and security event management system** — endpoints and subscriptions; signed delivery with retry and dead letter; security event management system export formats; security alerts.
-
-**Epic 24 SAML** — spike (Decision 0014); attack corpus; identity provider: metadata, single sign-on, single logout; service provider: metadata, assertion consumer service, single logout; attribute mapping; certificate management; external review.
-
-**Epic 25 LDAP and Active Directory** — connection and bind over LDAPS; authentication; user and group sync jobs; attribute mapping; Active Directory specifics.
-
-**Epic 26 SCIM** — create, read, update and delete for Users and Groups; PATCH; filter parser; pagination; bulk; schema discovery; enterprise extension; deprovisioning policy.
-
-**Epic 27 Governance** — fine-grained admin permissions; delegated administration per organization; access reviews and certification campaigns; approval workflows; quotas; security monitoring.
-
-**Epic 28 Plugin runtime** — WIT worlds; Wasmtime host with limits; manifest, signature and approval; host functions; extension-point bindings; plugin admin API; example plugins.
-
-**Epic 29 software development kits, Terraform, portal** — client software development kits (verification and authorization helpers); Terraform provider over the Admin API; developer portal and docs; Model Context Protocol authorization profile.
-
-**Epic 30 Production readiness** — cloud key management service and Vault providers; Helm chart general availability; high availability and disaster recovery drills; load and chaos campaigns; hardening review; external pentest; conformance publication.
+- **Epic 33** — short-lived certificates for workloads in exchange for an access token (Requirement-Key-05): Hodor is not a public key infrastructure.
+- **Epic 9** — opaque access tokens chosen per client.
+- **Epics 10 and 35** — what [Decision 0044](../decisions/0044-what-0.5.0-and-0.6.0-hold.md#what-is-in-and-what-is-out) left out: OpenID Connect for Identity Assurance, OpenID Federation, credentials for wallets, the Shared Signals Framework, AuthZEN, the ecosystems' profiles of FAPI, grant management, `client_secret_jwt`, HTTP message signatures.
+- **Epics 17 and 18** — a bot detection service of Hodor's own and continuous evaluation of sessions across applications, which [the competitive analysis](competitive-analysis.md#gaps-to-decide-on) names as gaps to decide on.
+- **Epic 29** — promoting configuration between tenants with a difference, beyond what Terraform does.

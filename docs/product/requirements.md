@@ -184,7 +184,7 @@ The reasoning behind these requirements, and how the console shows them, is in [
 | Requirement-Key-02 | `KeyProvider` with a local implementation (envelope encryption) | 2 | Blocker |
 | Requirement-Key-03 | Amazon Web Services key management service, Google Cloud key management service, Azure Key Vault, HashiCorp Vault | 9 | Expected |
 | Requirement-Key-04 | A certificate authority per tenant, off unless the installation and the tenant turn it on, that signs the intermediate certificates of the tenant's service meshes and only within the tenant's trust domains | 6 | Optional |
-| Requirement-Key-05 | Short-lived workload certificates issued in exchange for an access token of the tenant | 6 | Optional |
+| Requirement-Key-05 | Short-lived workload certificates issued in exchange for an access token of the tenant; not in 1.0.0, as it goes against a non-goal ([Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md#what-is-out-of-100)) | 6 | Optional |
 | Requirement-Key-06 | OpenBao key provider: keys made and used in its Transit secrets engine, never exported; the port it implements fits the providers of Requirement-Key-03 | 9 | Expected |
 | Requirement-SAML-01 | SAML 2.0 identity provider and service provider: metadata, single sign-on, single logout, signing, encryption | 6 | Blocker |
 | Requirement-LDAP-01 | LDAP and Active Directory federation: authentication and user/group synchronization over LDAPS | 6 | Blocker |
