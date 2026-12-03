@@ -110,8 +110,18 @@ if (group === "--version") {
   output = `registration ${command}`;
 } else if (group === "admin" && command === "bootstrap") {
   const token = randomBytes(16).toString("hex");
-  tenant(one("tenant")).admins[token] = one("email");
-  output = `user ${randomUUID()}\ntoken ${token}`;
+  const user = randomUUID();
+  tenant(one("tenant")).admins[token] = { email: one("email"), user, role: true, minutes: one("token-minutes") };
+  output = `user ${user} ${one("email")}\nrole tenant_administrator\ntoken ${token}\nexpires 2026-11-27T00:10:00Z`;
+} else if (group === "admin" && command === "revoke") {
+  const admins = Object.values(tenant(one("tenant")).admins).filter((admin) => admin.user === one("user"));
+  if (admins.length === 0 || one("role") !== "tenant_administrator") {
+    fail("identity.user_not_found");
+  }
+  for (const admin of admins) {
+    admin.role = false;
+  }
+  output = `revoked tenant_administrator ${one("user")}`;
 } else if (group === "user" && command === "claims") {
   const made = tenant(one("tenant"));
   const user = made.users[one("user")];

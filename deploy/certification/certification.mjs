@@ -8,15 +8,18 @@
 //   node deploy/certification/certification.mjs retire
 //
 // `make` prints one JSON document on the standard output and nothing else:
-// the configuration of every plan whose features are built, and the plans
-// that wait, with what they wait for. What it is doing goes to the standard
-// error. It writes a file per plan, and what it made, secrets included, to
-// the output folder, which `retire` reads.
+// the configuration of every plan whose features are built, the plans that
+// wait, with what they wait for, and the checks that what it made works:
+// each tenant's discovery names what its plans need, and each client is
+// accepted at the token endpoint. When a check does not hold it prints
+// nothing and ends in failure. What it is doing goes to the standard error.
+// It writes a file per plan, and what it made, secrets included, to the
+// output folder, which `retire` reads.
 //
 // `retire` disables every client and application it made, runs each
-// tenant's retire commands, revokes every signing key, suspends the
-// tenants, and checks that nothing it made still works. It ends in failure
-// when a check does not hold.
+// tenant's retire commands, takes the administrator's role away, revokes
+// every signing key, suspends the tenants, and checks that nothing it made
+// still works. It ends in failure when a check does not hold.
 //
 // Which plans are ready is read from plans.json alone: a plan, a client or
 // a tenant that needs a feature not built is left out and listed as
@@ -150,8 +153,10 @@ export function readPlans(document) {
         tenant: plan.tenant,
         variant: run.variant,
         clients: plan.clients,
+        configuration: plan.configuration ?? {},
+        needs: [...new Set(run.needs)],
       };
-      const missing = [...new Set(run.needs)].filter((name) => !built(name));
+      const missing = entry.needs.filter((name) => !built(name));
       if (missing.length === 0) {
         ready.push(entry);
       } else {
@@ -169,7 +174,13 @@ export function readPlans(document) {
     ...(document.tenants[slug].commands ?? []),
     ...tenantNeeds(slug).flatMap((name) => features[name].tenantCommands ?? []),
   ];
-  return { ready, waiting, tenants, clients, responseTypes, typeArguments, tenantCommands };
+  // What a tenant's discovery document must name, for the features its
+  // ready plans need.
+  const discovery = (slug) => [...new Set(ready
+    .filter((entry) => entry.tenant === slug)
+    .flatMap((entry) => entry.needs)
+    .flatMap((name) => features[name].discovery ?? []))].sort();
+  return { ready, waiting, tenants, clients, responseTypes, typeArguments, tenantCommands, discovery };
 }
 
 /** Replaces `{name}` in each argument with its value. */
@@ -239,10 +250,17 @@ async function messageLink(settings, address, slug) {
   throw new Error(`no message with a link into ${slug} reached ${address}`);
 }
 
-/** The person the owner signs in as, made by an administrator, with every standard claim and a password. */
+/**
+ * The person the owner signs in as, made by an administrator, with every
+ * standard claim and a password. Gives back the administrator, whose role
+ * `retire` takes away.
+ */
 async function makePerson(settings, cli, slug, issuer, person) {
   log(`The person ${person.email} in ${slug}`);
-  const token = printed(cli("admin", "bootstrap", "--tenant", slug, "--email", OPERATOR), "token");
+  // The token is used here alone: ten minutes are enough.
+  const bootstrap = cli("admin", "bootstrap", "--tenant", slug, "--email", OPERATOR, "--token-minutes", "10");
+  const operator = { user: printed(bootstrap, "user"), token: printed(bootstrap, "token") };
+  const token = operator.token;
   const made = await postJson(
     `${issuer}/api/v1/admin/users`,
     { email: person.email, username: "ada", display_name: "Ada Certification", locale: "en" },
@@ -273,6 +291,7 @@ async function makePerson(settings, cli, slug, issuer, person) {
   if (!set.ok) {
     throw new Error(`the password of ${person.email} was not set: ${set.status} ${await set.text()}`);
   }
+  return operator;
 }
 
 // ---------------------------------------------------------------------------
@@ -369,11 +388,37 @@ async function make(settings) {
       saveState(settings, state);
     }
 
-    await makePerson(settings, cli, slug, issuer, state.person);
+    made.operator = await makePerson(settings, cli, slug, issuer, state.person);
+    saveState(settings, state);
     const discovery = await getJson(`${issuer}/.well-known/openid-configuration`);
     made.tokenEndpoint = discovery.token_endpoint;
     made.jwksUri = discovery.jwks_uri;
     saveState(settings, state);
+  }
+
+  // What was made works: each tenant's discovery names what its plans need,
+  // and each client is accepted, told only that the refresh token it sent
+  // does not exist.
+  const checks = [];
+  const record = (what, held, detail) => {
+    checks.push({ what, held, detail });
+    log(`  ${held ? "holds" : "DOES NOT HOLD"}: ${what} (${detail})`);
+  };
+  for (const [slug, made] of Object.entries(state.tenants)) {
+    const discovery = await getJson(`${made.issuer}/.well-known/openid-configuration`);
+    for (const member of plans.discovery(slug)) {
+      const value = discovery[member];
+      record(`discovery of ${slug} names ${member}`, value !== undefined && value !== false && value !== null,
+        `${JSON.stringify(value)}`);
+    }
+    for (const [key, client] of Object.entries(made.clients)) {
+      const answer = await tokenAnswer(made.tokenEndpoint, client);
+      record(`the client ${key} of ${slug} is accepted`, answer.error === "invalid_grant",
+        `${answer.status} ${answer.error}`);
+    }
+  }
+  if (checks.some((check) => !check.held)) {
+    throw new Error("What was made does not work as the plans need: retire it, reset the deployment and start again");
   }
 
   const printedPlans = plans.ready.map((entry, index) => {
@@ -386,6 +431,7 @@ async function make(settings) {
       alias,
       description: `Hodor ${version}, ${entry.profile}${type === undefined ? "" : `, ${type}`}`,
       server: { discoveryUrl: `${made.issuer}/.well-known/openid-configuration` },
+      ...entry.configuration,
       ...clients,
     };
     const file = `${String(index + 1).padStart(2, "0")}-${entry.name}.json`;
@@ -401,6 +447,7 @@ async function make(settings) {
     waiting: plans.waiting.map((entry) => ({
       profile: entry.profile, plan: entry.plan, variant: entry.variant, waitingFor: entry.waitingFor,
     })),
+    checks,
   };
   writeFileSync(join(settings.output, "configuration.json"), `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600 });
   log(`${printedPlans.length} plan runs ready, ${result.waiting.length} waiting; the files are in ${settings.output}`);
@@ -470,6 +517,9 @@ async function retire(settings) {
     for (const command of made.retireCommands ?? []) {
       attempt(...command);
     }
+    if (made.operator !== undefined) {
+      attempt("admin", "revoke", "--tenant", slug, "--user", made.operator.user, "--role", "tenant_administrator");
+    }
     const before = made.jwksUri === undefined ? [] : await publishedKeys(made.jwksUri);
     for (const line of attempt("keys", "list", "--tenant", slug).split("\n")) {
       const [version, , status] = line.split(" ");
@@ -484,6 +534,12 @@ async function retire(settings) {
         record(`the client ${key} of ${slug} is refused`, answer.error === "invalid_client",
           `${answer.status} ${answer.error}`);
       }
+    }
+    if (made.operator !== undefined) {
+      const asked = await fetch(`${made.issuer}/api/v1/admin/users`, {
+        headers: { authorization: `Bearer ${made.operator.token}` },
+      });
+      record(`the administrator's token of ${slug} is refused`, asked.status !== 200, `${asked.status}`);
     }
     if (made.jwksUri !== undefined) {
       const after = await publishedKeys(made.jwksUri);
