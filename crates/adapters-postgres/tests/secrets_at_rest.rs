@@ -554,6 +554,11 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "request_hash",
         "the SHA-256 of a backchannel authentication request's `auth_req_id`, never the value",
     ),
+    (
+        "tenant.request_counter",
+        "key",
+        "the SHA-256 of the client's identifier or of the address a limit on requests counts",
+    ),
 ];
 
 #[tokio::test]
