@@ -268,7 +268,37 @@ The two last are the fields of [the draft of the HTTP working group on rate limi
 
 No tenant, client or address is a label.
 
-## Events
+## Guards of the administration interface
+
+The [administration interface](../../api/admin-api.md) answers [its conventions](../../api/admin-conventions.md) through two things kept per tenant: the **idempotency keys** of its `POST` requests, and the **locks** of the resources it is changing ([Decision 0109](../../decisions/0109-the-conventions-of-the-administration-interface.md)). Both belong to this context because they are kept per tenant, under its row-level security, and belong to no resource of another context.
+
+### Idempotency keys
+
+An idempotency key is the value of an `Idempotency-Key` header, kept with what its first request asked and what it was answered.
+
+| Rule | Value |
+|---|---|
+| A key | 1 to 255 visible ASCII characters, from `!` to `~` |
+| Whose | One tenant and one caller, the user the token, key or session belongs to. The same key of another caller or tenant is another key |
+| Kept for | 24 hours from its first request |
+| What it is compared with | The fingerprint of the request: the SHA-256 of its method, a line feed, its path, a line feed and its body |
+| A claim | Made by the first request, for 60 seconds. A claim past its 60 seconds, whose request never finished, may be claimed again |
+| The answer kept | Only a successful one, `2xx`: its status, `Location` and body, sealed under the tenant's data key with the purpose `tenant.idempotency_answer` |
+
+Claiming a key answers one of:
+
+| Claim | When | What the interface does |
+|---|---|---|
+| `Claimed` | No live key of this caller has the value, or its claim passed without an answer | Runs the request, then keeps its answer or gives the key back |
+| `Answered` | The key has an answer, for the same fingerprint | Answers the kept answer |
+| `InProgress` | The key is claimed for the same fingerprint and not answered yet | `409`, `request.idempotency_key_in_progress` |
+| `AnsweredWithoutAnswer` | The key was answered, the same fingerprint, and no answer could be sealed | `409`, `request.idempotency_answer_not_kept` |
+| `Reused` | The key was used for another fingerprint | `422`, `request.idempotency_key_reused` |
+
+### Locks of a resource
+
+A lock names one resource of the interface by the path of its read, such as `/clients/0193f1c2-…`, inside the tenant. It is held by one request, named by a random identifier, for at most 30 seconds, and given back when the change is done. Taking a lock that another request holds and has not given back, before its 30 seconds pass, fails; the interface tries again every 50 milliseconds for 5 seconds. A lock whose 30 seconds passed is taken over, so a server that stopped while holding one blocks nobody for long.
+
 
 | Event type | When |
 |---|---|
@@ -293,6 +323,7 @@ No tenant, client or address is a label.
 | Change settings | Validates and replaces the settings |
 | Find by slug | Returns the identifier and status for a slug; used to resolve requests |
 | List tenants | Returns slug, identifier and status of every tenant; used by the command-line tool |
+| Guard a request of the administration interface (`InterfaceGuards`) | Claims an [idempotency key](#idempotency-keys), keeps its answer sealed or gives it back; takes and gives back the [lock of a resource](#locks-of-a-resource); computes the tag of a read |
 | Admit a request (`RequestLimits`) | Counts a request of a [limited endpoint](#limits-on-requests) against the bounds in force, narrowest first, and records `tenant.request_limit_reached` when it is the first refused in its window. Answers whether it is admitted, each bound counted with what is left, and when the window ends |
 
 ### Ports
@@ -302,6 +333,8 @@ No tenant, client or address is a label.
 | `TenantRepository` | Store and load the tenant aggregate, with optimistic locking on its version | One tenant: takes a unit of work |
 | `TenantDirectory` | Find a tenant by slug; list tenants | Across tenants |
 | `RequestLimiter` | Add one to a counter of a window and answer its count: the one limiter port, in PostgreSQL for the server and in memory for tests | One tenant: takes a unit of work |
+| `IdempotencyStore` | Claim a key for a fingerprint, keep its sealed answer, give it back | One tenant: takes a unit of work |
+| `ResourceLocks` | Take a lock of a resource for a holder until a moment, and give it back | One tenant: takes a unit of work |
 
 ## Storage
 
@@ -337,6 +370,38 @@ The counters of [limits on requests](#limits-on-requests): one row per tenant, l
 | `count` | `integer` | The requests counted, at least 1 |
 
 The primary key is the tenant, the endpoint, the bound, the key and the start of the window. A count is made or incremented by one `INSERT … ON CONFLICT DO UPDATE … RETURNING`, so two servers counting the same request at the same moment never lose one. The worker removes a row once its window has ended, the cleanup kind `request_counters` ([cleanup](../../operations/deployment.md#cleanup)).
+
+### `tenant.idempotency_key`
+
+The [idempotency keys](#idempotency-keys) of the administration interface, under row-level security (migration 0150).
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id` | `uuid` | |
+| `id` | `uuid` | Primary key together with `tenant_id` |
+| `caller_id` | `uuid` | The user who sent the first request |
+| `key` | `text` | The key, 1 to 255 visible ASCII characters. Unique with the tenant and the caller |
+| `fingerprint` | `bytea` | The SHA-256 of the method, the path and the body, 32 bytes |
+| `status` | `integer` | The kept answer's status, from 200 to 299; empty until answered |
+| `sealed_answer` | `bytea` | The kept answer, `Location` and body, sealed; empty until answered, or when it could not be sealed |
+| `claimed_until` | `timestamptz` | Until when the first request holds the key, 60 seconds after it claimed it |
+| `answered_at` | `timestamptz` | When the answer was kept; empty until then |
+| `expires_at` | `timestamptz` | 24 hours after the first request |
+
+A key is claimed by one `INSERT … ON CONFLICT DO UPDATE … WHERE` that takes it over only when its day or its claim without an answer has passed, so that of two servers claiming one key at the same moment, one gets it. The worker removes a key past its day, the cleanup kind `idempotency_keys`.
+
+### `tenant.resource_lock`
+
+The [locks of resources](#locks-of-a-resource), under row-level security (migration 0150).
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id` | `uuid` | |
+| `resource` | `text` | The path of the resource's read. Primary key together with `tenant_id` |
+| `holder` | `uuid` | The request holding it |
+| `expires_at` | `timestamptz` | 30 seconds after it was taken |
+
+A lock is taken by one `INSERT … ON CONFLICT DO UPDATE … WHERE expires_at <= now`, and given back by deleting the row of its holder. The worker removes a lock past its 30 seconds, the cleanup kind `resource_locks`.
 
 ### `platform.tenant_directory`
 

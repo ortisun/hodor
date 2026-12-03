@@ -73,10 +73,15 @@
                   "$ref": "#/components/schemas/User"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "409": {
-            "description": "A problem document",
+            "description": "A problem document Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -86,7 +91,7 @@
             }
           },
           "422": {
-            "description": "A problem document",
+            "description": "A problem document Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -95,7 +100,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       },
       "get": {
         "operationId": "listUsers",
@@ -201,6 +211,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -239,6 +252,11 @@
                   "$ref": "#/components/schemas/User"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -250,6 +268,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       }
@@ -268,6 +289,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -316,6 +343,14 @@
                   "$ref": "#/components/schemas/User"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -329,7 +364,7 @@
             }
           },
           "409": {
-            "description": "A problem document",
+            "description": "A problem document Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -339,7 +374,7 @@
             }
           },
           "422": {
-            "description": "A problem document",
+            "description": "A problem document Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -347,6 +382,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       }
@@ -365,6 +403,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "requestBody": {
@@ -413,6 +454,11 @@
                   "$ref": "#/components/schemas/User"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -426,7 +472,7 @@
             }
           },
           "409": {
-            "description": "The user is marked Deleted, or someone else changed it at the same moment.",
+            "description": "The user is marked Deleted, or someone else changed it at the same moment. Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -444,6 +490,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       }
@@ -1257,10 +1306,15 @@
                   "$ref": "#/components/schemas/IdentityProvider"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "409": {
-            "description": "The alias is taken, or the tenant already has as many providers as it may.",
+            "description": "The alias is taken, or the tenant already has as many providers as it may. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1270,7 +1324,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1289,7 +1343,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       }
     },
     "/identity-providers/{provider_id}": {
@@ -1306,6 +1365,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -1344,6 +1406,11 @@
                   "$ref": "#/components/schemas/IdentityProvider"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -1365,6 +1432,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       },
@@ -1381,6 +1451,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "requestBody": {
@@ -1429,6 +1502,11 @@
                   "$ref": "#/components/schemas/IdentityProvider"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -1442,7 +1520,7 @@
             }
           },
           "409": {
-            "description": "Someone else changed the provider at the same moment.",
+            "description": "Someone else changed the provider at the same moment. Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1470,6 +1548,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       }
@@ -1488,6 +1569,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "requestBody": {
@@ -1560,6 +1644,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -1578,6 +1668,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -1616,6 +1712,14 @@
                   "$ref": "#/components/schemas/IdentityProvider"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -1637,6 +1741,15 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
           }
         }
       }
@@ -1655,6 +1768,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -1693,6 +1812,14 @@
                   "$ref": "#/components/schemas/IdentityProvider"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -1714,6 +1841,15 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
           }
         }
       }
@@ -1737,6 +1873,9 @@
                 "data"
               ]
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -1786,6 +1925,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -1807,6 +1951,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       }
@@ -1831,6 +1978,12 @@
                 "data"
               ]
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -1879,6 +2032,14 @@
                   "$ref": "#/components/schemas/KeyVersion"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -1892,7 +2053,7 @@
             }
           },
           "409": {
-            "description": "Another activation happened at the same moment: `keys.activation_conflict`.",
+            "description": "Another activation happened at the same moment: `keys.activation_conflict`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1902,7 +2063,7 @@
             }
           },
           "422": {
-            "description": "The key set does not rotate by hand (`keys.rotation_not_offered`), the algorithm is not one of the key set (`keys.algorithm_unsuitable`), or the body is not of the expected shape.",
+            "description": "The key set does not rotate by hand (`keys.rotation_not_offered`), the algorithm is not one of the key set (`keys.algorithm_unsuitable`), or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1920,6 +2081,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       }
@@ -1953,6 +2117,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -2001,6 +2171,14 @@
                   "$ref": "#/components/schemas/KeyVersion"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -2014,7 +2192,7 @@
             }
           },
           "422": {
-            "description": "The reason is empty or longer than 200 characters (`keys.reason_invalid`), or the body is not of the expected shape.",
+            "description": "The reason is empty or longer than 200 characters (`keys.reason_invalid`), or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2032,6 +2210,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -2177,10 +2361,15 @@
                   "$ref": "#/components/schemas/TrustDomain"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "409": {
-            "description": "The tenant has a trust domain of that name, `keys.trust_domain_name_taken`, or 50 already, `keys.too_many_trust_domains`.",
+            "description": "The tenant has a trust domain of that name, `keys.trust_domain_name_taken`, or 50 already, `keys.too_many_trust_domains`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2190,7 +2379,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape: `keys.trust_domain_name_invalid`, `keys.trust_domain_source_invalid`, `keys.trust_bundle_invalid`, `keys.bundle_endpoint_invalid`, `keys.bundle_endpoint_forbidden`, `keys.bundle_endpoint_unresolvable` or `keys.bundle_endpoint_unreachable`. Nothing is stored.",
+            "description": "A value breaks its rule, or the body is not of the expected shape: `keys.trust_domain_name_invalid`, `keys.trust_domain_source_invalid`, `keys.trust_bundle_invalid`, `keys.bundle_endpoint_invalid`, `keys.bundle_endpoint_forbidden`, `keys.bundle_endpoint_unresolvable` or `keys.bundle_endpoint_unreachable`. Nothing is stored. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2199,7 +2388,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       }
     },
     "/trust-domains/{trust_domain_id}": {
@@ -2216,6 +2410,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -2254,6 +2451,11 @@
                   "$ref": "#/components/schemas/TrustDomain"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -2265,6 +2467,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       },
@@ -2281,6 +2486,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "description": "Checked as when it is added. A refusal leaves the trust domain as it was, with the bundle it had.",
@@ -2330,6 +2538,11 @@
                   "$ref": "#/components/schemas/TrustDomain"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -2343,7 +2556,7 @@
             }
           },
           "409": {
-            "description": "It changed while it was being replaced: `keys.trust_domain_changed`, or `keys.trust_domain_of_authority` for a trust domain the certificate authority added.",
+            "description": "It changed while it was being replaced: `keys.trust_domain_changed`, or `keys.trust_domain_of_authority` for a trust domain the certificate authority added. Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2361,6 +2574,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       },
@@ -2377,6 +2593,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "responses": {
@@ -2419,6 +2638,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -2529,10 +2754,15 @@
                   "$ref": "#/components/schemas/Application"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "409": {
-            "description": "The tenant already has 100 applications.",
+            "description": "The tenant already has 100 applications. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2542,7 +2772,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2551,7 +2781,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       }
     },
     "/applications/{application_id}": {
@@ -2568,6 +2803,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -2606,6 +2844,11 @@
                   "$ref": "#/components/schemas/Application"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -2617,6 +2860,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       },
@@ -2633,6 +2879,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "requestBody": {
@@ -2681,6 +2930,11 @@
                   "$ref": "#/components/schemas/Application"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -2694,7 +2948,7 @@
             }
           },
           "409": {
-            "description": "Someone else changed the application at the same moment.",
+            "description": "Someone else changed the application at the same moment. Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2712,6 +2966,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       }
@@ -2730,6 +2987,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -2768,6 +3031,14 @@
                   "$ref": "#/components/schemas/Application"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -2781,7 +3052,7 @@
             }
           },
           "409": {
-            "description": "Someone else changed the application at the same moment.",
+            "description": "Someone else changed the application at the same moment. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2789,6 +3060,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
           }
         }
       }
@@ -2807,6 +3084,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -2845,6 +3128,14 @@
                   "$ref": "#/components/schemas/Application"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -2858,7 +3149,7 @@
             }
           },
           "409": {
-            "description": "Someone else changed the application at the same moment.",
+            "description": "Someone else changed the application at the same moment. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2866,6 +3157,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
           }
         }
       }
@@ -2960,6 +3257,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -3008,6 +3308,11 @@
                   "$ref": "#/components/schemas/CreatedClient"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -3021,7 +3326,7 @@
             }
           },
           "409": {
-            "description": "The application already has 20 clients, or the SPIFFE identifier is bound to another client of the tenant.",
+            "description": "The application already has 20 clients, or the SPIFFE identifier is bound to another client of the tenant. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3031,7 +3336,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3057,6 +3362,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -3095,6 +3403,11 @@
                   "$ref": "#/components/schemas/Client"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -3106,6 +3419,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       },
@@ -3122,6 +3438,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "requestBody": {
@@ -3170,6 +3489,11 @@
                   "$ref": "#/components/schemas/Client"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -3183,7 +3507,7 @@
             }
           },
           "409": {
-            "description": "Someone else changed the client at the same moment, or the SPIFFE identifier is bound to another client of the tenant.",
+            "description": "Someone else changed the client at the same moment, or the SPIFFE identifier is bound to another client of the tenant. Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3201,6 +3525,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       }
@@ -3219,6 +3546,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -3257,6 +3590,14 @@
                   "$ref": "#/components/schemas/Client"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -3270,7 +3611,7 @@
             }
           },
           "409": {
-            "description": "Someone else changed the client at the same moment.",
+            "description": "Someone else changed the client at the same moment. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3278,6 +3619,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
           }
         }
       }
@@ -3296,6 +3643,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -3334,6 +3687,14 @@
                   "$ref": "#/components/schemas/Client"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -3347,7 +3708,7 @@
             }
           },
           "409": {
-            "description": "Someone else changed the client at the same moment.",
+            "description": "Someone else changed the client at the same moment. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3355,6 +3716,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
           }
         }
       }
@@ -3373,6 +3740,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -3421,6 +3794,14 @@
                   "$ref": "#/components/schemas/NewClientSecret"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -3434,7 +3815,7 @@
             }
           },
           "409": {
-            "description": "Someone else changed the client at the same moment.",
+            "description": "Someone else changed the client at the same moment. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3444,7 +3825,7 @@
             }
           },
           "422": {
-            "description": "The client has no secret method, or a lifetime or an overlap is not acceptable.",
+            "description": "The client has no secret method, or a lifetime or an overlap is not acceptable. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3452,6 +3833,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       }
@@ -3479,6 +3863,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "responses": {
@@ -3523,7 +3910,7 @@
             }
           },
           "409": {
-            "description": "Someone else changed the client at the same moment.",
+            "description": "Someone else changed the client at the same moment. Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3531,6 +3918,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       }
@@ -3549,6 +3939,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -3597,6 +3993,14 @@
                   "$ref": "#/components/schemas/Client"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -3610,7 +4014,7 @@
             }
           },
           "409": {
-            "description": "The client already has a key with this `kid`, or has 5 keys.",
+            "description": "The client already has a key with this `kid`, or has 5 keys. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3620,7 +4024,7 @@
             }
           },
           "422": {
-            "description": "The key is not acceptable, has a private part, is not of `use` `enc` on a client that does not use `private_key_jwt`, or is given to a public client.",
+            "description": "The key is not acceptable, has a private part, is not of `use` `enc` on a client that does not use `private_key_jwt`, or is given to a public client. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3628,6 +4032,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       }
@@ -3655,6 +4062,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "responses": {
@@ -3709,7 +4119,7 @@
             }
           },
           "409": {
-            "description": "Someone else changed the client at the same moment.",
+            "description": "Someone else changed the client at the same moment. Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3717,6 +4127,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       }
@@ -3827,6 +4240,11 @@
                   "$ref": "#/components/schemas/ResourceServer"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -3840,7 +4258,7 @@
             }
           },
           "409": {
-            "description": "The audience is taken, or the application already has a resource server.",
+            "description": "The audience is taken, or the application already has a resource server. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3850,7 +4268,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3859,7 +4277,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       }
     },
     "/resource-servers/{resource_server_id}": {
@@ -3876,6 +4299,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -3914,6 +4340,11 @@
                   "$ref": "#/components/schemas/ResourceServer"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -3925,6 +4356,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       },
@@ -3941,6 +4375,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "requestBody": {
@@ -3989,6 +4426,11 @@
                   "$ref": "#/components/schemas/ResourceServer"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -4002,7 +4444,7 @@
             }
           },
           "409": {
-            "description": "Someone else changed the resource server at the same moment.",
+            "description": "Someone else changed the resource server at the same moment. Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4020,6 +4462,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       }
@@ -4065,9 +4510,22 @@
                   "$ref": "#/components/schemas/ScimDeprovisioning"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ]
       },
       "put": {
         "operationId": "setScimDeprovisioning",
@@ -4119,6 +4577,11 @@
                   "$ref": "#/components/schemas/ScimDeprovisioning"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "422": {
@@ -4130,8 +4593,19 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
       }
     },
     "/breached-passwords": {
@@ -4285,9 +4759,22 @@
                   "$ref": "#/components/schemas/EmailSignIn"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ]
       },
       "put": {
         "operationId": "setEmailSignIn",
@@ -4339,6 +4826,11 @@
                   "$ref": "#/components/schemas/EmailSignIn"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "422": {
@@ -4350,8 +4842,19 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
       }
     },
     "/pushed-authorization-requests": {
@@ -4395,9 +4898,22 @@
                   "$ref": "#/components/schemas/PushedAuthorizationRequests"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ]
       },
       "put": {
         "operationId": "setPushedAuthorizationRequests",
@@ -4449,6 +4965,11 @@
                   "$ref": "#/components/schemas/PushedAuthorizationRequests"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "422": {
@@ -4460,8 +4981,19 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
       }
     },
     "/dpop": {
@@ -4505,9 +5037,22 @@
                   "$ref": "#/components/schemas/Dpop"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ]
       },
       "put": {
         "operationId": "setDpop",
@@ -4559,6 +5104,11 @@
                   "$ref": "#/components/schemas/Dpop"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "422": {
@@ -4570,8 +5120,19 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
       }
     },
     "/session-management": {
@@ -4615,9 +5176,22 @@
                   "$ref": "#/components/schemas/SessionManagement"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ]
       },
       "put": {
         "operationId": "setSessionManagement",
@@ -4669,6 +5243,11 @@
                   "$ref": "#/components/schemas/SessionManagement"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "422": {
@@ -4680,8 +5259,19 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
       }
     },
     "/backchannel-authentication": {
@@ -4725,9 +5315,22 @@
                   "$ref": "#/components/schemas/BackchannelAuthentication"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ]
       },
       "put": {
         "operationId": "setBackchannelAuthentication",
@@ -4779,6 +5382,11 @@
                   "$ref": "#/components/schemas/BackchannelAuthentication"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "422": {
@@ -4790,8 +5398,19 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
       }
     },
     "/request-limits": {
@@ -4835,9 +5454,22 @@
                   "$ref": "#/components/schemas/RequestLimits"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ]
       },
       "put": {
         "operationId": "replaceRequestLimits",
@@ -4889,6 +5521,11 @@
                   "$ref": "#/components/schemas/RequestLimits"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "422": {
@@ -4900,8 +5537,22 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "428": {
+            "$ref": "#/components/responses/PreconditionRequired"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatchRequired"
+          }
+        ]
       }
     },
     "/users/{user_id}/backchannel-authentication-requests": {
@@ -4986,6 +5637,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -5055,10 +5709,15 @@
                   "$ref": "#/components/schemas/BackchannelAuthenticationRequest"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "409": {
-            "description": "A request that is not pending, has expired, names another person, is of another tenant or does not exist, alike (`oauth.backchannel_request_not_waiting`).",
+            "description": "A request that is not pending, has expired, names another person, is of another tenant or does not exist, alike (`oauth.backchannel_request_not_waiting`). Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5068,7 +5727,7 @@
             }
           },
           "422": {
-            "description": "The tenant lets no service vouch, or the claim is more than it lets (`oauth.backchannel_assurance_not_allowed`); the claim is less than the level of the approval (`oauth.backchannel_assurance_unmet`); or the body is not this document (`request.body_invalid`).",
+            "description": "The tenant lets no service vouch, or the claim is more than it lets (`oauth.backchannel_assurance_not_allowed`); the claim is less than the level of the approval (`oauth.backchannel_assurance_unmet`); or the body is not this document (`request.body_invalid`). Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5094,6 +5753,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -5153,10 +5815,15 @@
                   "$ref": "#/components/schemas/BackchannelAuthenticationRequest"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "409": {
-            "description": "A request that is not pending, has expired, names another person, is of another tenant or does not exist, alike (`oauth.backchannel_request_not_waiting`).",
+            "description": "A request that is not pending, has expired, names another person, is of another tenant or does not exist, alike (`oauth.backchannel_request_not_waiting`). Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5166,7 +5833,7 @@
             }
           },
           "422": {
-            "description": "The body is not this document (`request.body_invalid`).",
+            "description": "The body is not this document (`request.body_invalid`). Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5219,9 +5886,22 @@
                   "$ref": "#/components/schemas/AssuranceLevels"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ]
       },
       "put": {
         "operationId": "replaceAssuranceLevels",
@@ -5273,6 +5953,11 @@
                   "$ref": "#/components/schemas/AssuranceLevels"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "422": {
@@ -5284,8 +5969,22 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "428": {
+            "$ref": "#/components/responses/PreconditionRequired"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatchRequired"
+          }
+        ]
       }
     },
     "/decision-log": {
@@ -5329,9 +6028,22 @@
                   "$ref": "#/components/schemas/DecisionLogSettings"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ]
       },
       "put": {
         "operationId": "replaceDecisionLogSettings",
@@ -5383,6 +6095,11 @@
                   "$ref": "#/components/schemas/DecisionLogSettings"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "422": {
@@ -5394,8 +6111,19 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
       }
     },
     "/decisions": {
@@ -5879,6 +6607,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -5917,6 +6648,11 @@
                   "$ref": "#/components/schemas/Role"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -5938,6 +6674,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       },
@@ -5962,6 +6701,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "requestBody": {
@@ -6010,6 +6752,11 @@
                   "$ref": "#/components/schemas/Role"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -6031,6 +6778,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       },
@@ -6055,6 +6808,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "responses": {
@@ -6099,7 +6855,7 @@
             }
           },
           "409": {
-            "description": "Another role includes it (`authorization.role_in_use`).",
+            "description": "Another role includes it (`authorization.role_in_use`). Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6117,6 +6873,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       }
@@ -6328,6 +7087,11 @@
                   "$ref": "#/components/schemas/RoleAssignment"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -6341,7 +7105,7 @@
             }
           },
           "422": {
-            "description": "A body or a name that cannot be read, or one the rules of the authorization context refuse; the code says which.",
+            "description": "A body or a name that cannot be read, or one the rules of the authorization context refuse; the code says which. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6349,8 +7113,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       }
     },
     "/role-assignments:revoke": {
@@ -6397,7 +7169,12 @@
             }
           },
           "204": {
-            "description": "Taken away."
+            "description": "Taken away.",
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
           },
           "404": {
             "description": "No such principal or application, or the role was not held there (`authorization.assignment_not_found`).",
@@ -6410,7 +7187,7 @@
             }
           },
           "422": {
-            "description": "A body or a name that cannot be read, or one the rules of the authorization context refuse; the code says which.",
+            "description": "A body or a name that cannot be read, or one the rules of the authorization context refuse; the code says which. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6418,8 +7195,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       }
     },
     "/resource-servers/{resource_server_id}/access-entries": {
@@ -6580,6 +7365,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -6628,6 +7416,11 @@
                   "$ref": "#/components/schemas/AccessEntry"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "200": {
@@ -6637,6 +7430,11 @@
                 "schema": {
                   "$ref": "#/components/schemas/AccessEntry"
                 }
+              }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
               }
             }
           },
@@ -6651,7 +7449,7 @@
             }
           },
           "422": {
-            "description": "A body or a value the rules of the authorization context refuse, such as a permission the resource server does not declare; the code says which.",
+            "description": "A body or a value the rules of the authorization context refuse, such as a permission the resource server does not declare; the code says which. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6659,6 +7457,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -6677,6 +7478,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -6715,6 +7519,11 @@
                   "$ref": "#/components/schemas/AccessEntry"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -6726,6 +7535,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       },
@@ -6742,6 +7554,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "responses": {
@@ -6784,6 +7599,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -6859,6 +7680,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -6897,6 +7721,11 @@
                   "$ref": "#/components/schemas/Binding"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -6908,6 +7737,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       },
@@ -6924,6 +7756,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "requestBody": {
@@ -6972,6 +7807,11 @@
                   "$ref": "#/components/schemas/Binding"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -6993,6 +7833,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       },
@@ -7009,6 +7855,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "responses": {
@@ -7051,6 +7900,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -7171,6 +8026,11 @@
                   "$ref": "#/components/schemas/PolicyVersion"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -7184,7 +8044,7 @@
             }
           },
           "422": {
-            "description": "A body or a name that cannot be read, or one the rules of the authorization context refuse; the code says which.",
+            "description": "A body or a name that cannot be read, or one the rules of the authorization context refuse; the code says which. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7192,8 +8052,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       }
     },
     "/policy-versions/{number}": {
@@ -7210,6 +8078,9 @@
               "type": "integer",
               "minimum": 1
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -7248,6 +8119,11 @@
                   "$ref": "#/components/schemas/PolicyVersion"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -7259,6 +8135,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       }
@@ -7277,6 +8156,12 @@
               "type": "integer",
               "minimum": 1
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -7315,6 +8200,11 @@
                   "$ref": "#/components/schemas/PolicyVersion"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -7328,7 +8218,7 @@
             }
           },
           "409": {
-            "description": "The version is not a draft (`authorization.policy_version_state`).",
+            "description": "The version is not a draft (`authorization.policy_version_state`). Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7336,6 +8226,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
           }
         }
       }
@@ -7354,6 +8250,12 @@
               "type": "integer",
               "minimum": 1
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -7392,6 +8294,11 @@
                   "$ref": "#/components/schemas/PolicyVersion"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -7405,7 +8312,7 @@
             }
           },
           "409": {
-            "description": "The version is not validated (`authorization.policy_version_state`).",
+            "description": "The version is not validated (`authorization.policy_version_state`). Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7413,6 +8320,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
           }
         }
       }
@@ -7431,6 +8344,9 @@
               "type": "integer",
               "minimum": 1
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -7479,6 +8395,11 @@
                   "$ref": "#/components/schemas/PolicySimulation"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -7492,7 +8413,7 @@
             }
           },
           "409": {
-            "description": "The version is neither validated nor tested.",
+            "description": "The version is neither validated nor tested. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7502,7 +8423,7 @@
             }
           },
           "422": {
-            "description": "A body or a name that cannot be read, or one the rules of the authorization context refuse; the code says which.",
+            "description": "A body or a name that cannot be read, or one the rules of the authorization context refuse; the code says which. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7777,10 +8698,15 @@
                   "$ref": "#/components/schemas/Group"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "409": {
-            "description": "Another group has the name.",
+            "description": "Another group has the name. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7790,7 +8716,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7799,7 +8725,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       }
     },
     "/groups/{group_id}": {
@@ -7816,6 +8747,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -7854,6 +8788,11 @@
                   "$ref": "#/components/schemas/Group"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -7865,6 +8804,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       },
@@ -7881,6 +8823,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "requestBody": {
@@ -7929,6 +8874,11 @@
                   "$ref": "#/components/schemas/Group"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -7942,7 +8892,7 @@
             }
           },
           "409": {
-            "description": "Another group has the name.",
+            "description": "Another group has the name. Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7960,6 +8910,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       },
@@ -7976,6 +8929,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "responses": {
@@ -8018,6 +8974,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -8144,6 +9106,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -8185,7 +9150,12 @@
             }
           },
           "204": {
-            "description": "The member is in the group."
+            "description": "The member is in the group.",
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
           },
           "404": {
             "description": "A problem document",
@@ -8198,7 +9168,7 @@
             }
           },
           "409": {
-            "description": "The group would be inside itself, or deeper than the tenant allows.",
+            "description": "The group would be inside itself, or deeper than the tenant allows. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8208,7 +9178,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8234,6 +9204,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -8275,7 +9248,12 @@
             }
           },
           "204": {
-            "description": "The member is not in the group."
+            "description": "The member is not in the group.",
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
           },
           "404": {
             "description": "A problem document",
@@ -8288,7 +9266,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8296,6 +9274,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -8518,10 +9499,15 @@
                   "$ref": "#/components/schemas/Organization"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "409": {
-            "description": "Another organization has the name.",
+            "description": "Another organization has the name. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8531,7 +9517,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8540,7 +9526,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       }
     },
     "/organizations/{organization_id}": {
@@ -8557,6 +9548,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -8595,6 +9589,11 @@
                   "$ref": "#/components/schemas/Organization"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -8606,6 +9605,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       },
@@ -8622,6 +9624,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "requestBody": {
@@ -8670,6 +9675,11 @@
                   "$ref": "#/components/schemas/Organization"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -8683,7 +9693,7 @@
             }
           },
           "409": {
-            "description": "Another organization has the name.",
+            "description": "Another organization has the name. Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8701,6 +9711,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       },
@@ -8717,6 +9730,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "responses": {
@@ -8759,6 +9775,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -8853,6 +9875,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -8901,6 +9926,11 @@
                   "$ref": "#/components/schemas/Unit"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -8914,7 +9944,7 @@
             }
           },
           "409": {
-            "description": "A unit with the same parent has the name, or the unit would be past ten levels.",
+            "description": "A unit with the same parent has the name, or the unit would be past ten levels. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8924,7 +9954,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9482,6 +10512,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -9523,7 +10556,12 @@
             }
           },
           "202": {
-            "description": "The message is queued."
+            "description": "The message is queued.",
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
           },
           "404": {
             "description": "A problem document",
@@ -9536,7 +10574,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9544,6 +10582,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -9913,6 +10954,11 @@
                   "$ref": "#/components/schemas/Workload"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -9926,7 +10972,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9934,8 +10980,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       }
     },
     "/service-accounts/{service_account_id}": {
@@ -9952,6 +11006,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -9990,6 +11047,11 @@
                   "$ref": "#/components/schemas/Workload"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -10001,6 +11063,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       },
@@ -10017,6 +11082,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "requestBody": {
@@ -10065,6 +11133,11 @@
                   "$ref": "#/components/schemas/Workload"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -10078,7 +11151,7 @@
             }
           },
           "409": {
-            "description": "Someone else changed the service account at the same moment.",
+            "description": "Someone else changed the service account at the same moment. Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10096,6 +11169,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       },
@@ -10112,6 +11188,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "responses": {
@@ -10154,6 +11233,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -10172,6 +11257,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -10210,6 +11301,14 @@
                   "$ref": "#/components/schemas/Workload"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -10223,7 +11322,7 @@
             }
           },
           "409": {
-            "description": "Someone else changed the service account at the same moment.",
+            "description": "Someone else changed the service account at the same moment. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10231,6 +11330,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
           }
         }
       }
@@ -10249,6 +11354,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -10287,6 +11398,14 @@
                   "$ref": "#/components/schemas/Workload"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -10300,7 +11419,7 @@
             }
           },
           "409": {
-            "description": "Someone else changed the service account at the same moment.",
+            "description": "Someone else changed the service account at the same moment. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10308,6 +11427,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
           }
         }
       }
@@ -10452,6 +11577,11 @@
                   "$ref": "#/components/schemas/Workload"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -10465,7 +11595,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10473,8 +11603,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       }
     },
     "/agents/{agent_id}": {
@@ -10491,6 +11629,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -10529,6 +11670,11 @@
                   "$ref": "#/components/schemas/Workload"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -10540,6 +11686,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       },
@@ -10556,6 +11705,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "requestBody": {
@@ -10604,6 +11756,11 @@
                   "$ref": "#/components/schemas/Workload"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -10617,7 +11774,7 @@
             }
           },
           "409": {
-            "description": "Someone else changed the agent at the same moment.",
+            "description": "Someone else changed the agent at the same moment. Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10635,6 +11792,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       },
@@ -10651,6 +11811,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "responses": {
@@ -10693,6 +11856,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -10711,6 +11880,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -10749,6 +11924,14 @@
                   "$ref": "#/components/schemas/Workload"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -10762,7 +11945,7 @@
             }
           },
           "409": {
-            "description": "Someone else changed the agent at the same moment.",
+            "description": "Someone else changed the agent at the same moment. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10770,6 +11953,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
           }
         }
       }
@@ -10788,6 +11977,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -10826,6 +12021,14 @@
                   "$ref": "#/components/schemas/Workload"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -10839,7 +12042,7 @@
             }
           },
           "409": {
-            "description": "Someone else changed the agent at the same moment.",
+            "description": "Someone else changed the agent at the same moment. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10847,6 +12050,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
           }
         }
       }
@@ -11058,6 +12267,9 @@
                   "type": "string",
                   "const": "no-store"
                 }
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
               }
             },
             "content": {
@@ -11069,7 +12281,7 @@
             }
           },
           "409": {
-            "description": "The tenant has 20 endpoints already: `webhooks.too_many_endpoints`.",
+            "description": "The tenant has 20 endpoints already: `webhooks.too_many_endpoints`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11079,7 +12291,7 @@
             }
           },
           "422": {
-            "description": "An address that is not HTTPS, leads somewhere that may not be called or resolves to nothing; an unknown event type; a description that breaks its rule; or a body that is not of the expected shape.",
+            "description": "An address that is not HTTPS, leads somewhere that may not be called or resolves to nothing; an unknown event type; a description that breaks its rule; or a body that is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11098,7 +12310,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       }
     },
     "/webhook-endpoints/{endpoint_id}": {
@@ -11115,6 +12332,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -11153,6 +12373,11 @@
                   "$ref": "#/components/schemas/WebhookEndpoint"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -11174,6 +12399,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       },
@@ -11190,6 +12418,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "responses": {
@@ -11242,6 +12473,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -11260,6 +12497,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "requestBody": {
@@ -11308,6 +12548,11 @@
                   "$ref": "#/components/schemas/WebhookEndpoint"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -11321,7 +12566,7 @@
             }
           },
           "409": {
-            "description": "The endpoint changed meanwhile: `webhooks.endpoint_changed`.",
+            "description": "The endpoint changed meanwhile: `webhooks.endpoint_changed`. Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11349,6 +12594,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       }
@@ -11367,6 +12615,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -11415,6 +12669,12 @@
                   "type": "string",
                   "const": "no-store"
                 }
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
               }
             },
             "content": {
@@ -11436,7 +12696,7 @@
             }
           },
           "422": {
-            "description": "An overlap that is not 0 to 168 hours, or a body that is not of the expected shape.",
+            "description": "An overlap that is not 0 to 168 hours, or a body that is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11454,6 +12714,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -11595,6 +12861,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -11633,6 +12902,11 @@
                   "$ref": "#/components/schemas/WebhookDelivery"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -11646,7 +12920,7 @@
             }
           },
           "409": {
-            "description": "The delivery is not set aside: `webhooks.delivery_not_set_aside`.",
+            "description": "The delivery is not set aside: `webhooks.delivery_not_set_aside`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11664,6 +12938,9 @@
                 }
               }
             }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
           }
         }
       }
@@ -11758,6 +13035,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -11806,6 +13086,11 @@
                   "$ref": "#/components/schemas/MadeApiKey"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -11819,7 +13104,7 @@
             }
           },
           "409": {
-            "description": "It already holds 10 keys that work.",
+            "description": "It already holds 10 keys that work. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11829,7 +13114,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11933,6 +13218,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -11981,6 +13269,11 @@
                   "$ref": "#/components/schemas/MadeApiKey"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -11994,7 +13287,7 @@
             }
           },
           "409": {
-            "description": "The key was replaced, revoked or expired.",
+            "description": "The key was replaced, revoked or expired. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12004,7 +13297,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12106,6 +13399,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -12154,6 +13450,11 @@
                   "$ref": "#/components/schemas/MadeApiKey"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -12167,7 +13468,7 @@
             }
           },
           "409": {
-            "description": "It already holds 10 keys that work.",
+            "description": "It already holds 10 keys that work. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12177,7 +13478,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12281,6 +13582,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -12329,6 +13633,11 @@
                   "$ref": "#/components/schemas/MadeApiKey"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -12342,7 +13651,7 @@
             }
           },
           "409": {
-            "description": "The key was replaced, revoked or expired.",
+            "description": "The key was replaced, revoked or expired. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12352,7 +13661,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12454,6 +13763,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -12502,6 +13814,11 @@
                   "$ref": "#/components/schemas/ClaimMapper"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -12515,7 +13832,7 @@
             }
           },
           "409": {
-            "description": "Another mapper of the client has the claim (`oauth.claim_mapper_name_taken`), or the client has 20 (`oauth.claim_mappers_too_many`).",
+            "description": "Another mapper of the client has the claim (`oauth.claim_mapper_name_taken`), or the client has 20 (`oauth.claim_mappers_too_many`). Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12525,7 +13842,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule (`oauth.claim_mapper_name_invalid`, `oauth.claim_mapper_name_reserved`, `oauth.claim_mapper_targets_invalid`, `oauth.claim_mapper_source_invalid`, `oauth.claim_mapper_scope_not_allowed`, `oauth.claim_mapper_group_unknown`), or the client's mappers would add more than 4096 bytes to one target in the worst case (`oauth.claim_mapper_token_too_large`).",
+            "description": "A value breaks its rule (`oauth.claim_mapper_name_invalid`, `oauth.claim_mapper_name_reserved`, `oauth.claim_mapper_targets_invalid`, `oauth.claim_mapper_source_invalid`, `oauth.claim_mapper_scope_not_allowed`, `oauth.claim_mapper_group_unknown`), or the client's mappers would add more than 4096 bytes to one target in the worst case (`oauth.claim_mapper_token_too_large`). Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12560,6 +13877,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -12598,6 +13918,11 @@
                   "$ref": "#/components/schemas/ClaimMapper"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -12609,6 +13934,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       },
@@ -12634,6 +13962,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "requestBody": {
@@ -12682,6 +14013,11 @@
                   "$ref": "#/components/schemas/ClaimMapper"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -12695,7 +14031,7 @@
             }
           },
           "409": {
-            "description": "Another mapper of the client has the claim, or someone else changed the mapper at the same moment.",
+            "description": "Another mapper of the client has the claim, or someone else changed the mapper at the same moment. Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12713,6 +14049,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       },
@@ -12738,6 +14077,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "responses": {
@@ -12780,6 +14122,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -12826,6 +14174,11 @@
                   "$ref": "#/components/schemas/CertificateAuthority"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -12837,8 +14190,16 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ]
       },
       "post": {
         "operationId": "createCertificateAuthority",
@@ -12891,10 +14252,15 @@
                   "$ref": "#/components/schemas/CertificateAuthority"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "409": {
-            "description": "`keys.authority_exists`, `keys.authority_provider_unsuitable`, `keys.authority_trust_domain_taken` or `keys.too_many_trust_domains`. Nothing is stored.",
+            "description": "`keys.authority_exists`, `keys.authority_provider_unsuitable`, `keys.authority_trust_domain_taken` or `keys.too_many_trust_domains`. Nothing is stored. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12904,7 +14270,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape: `keys.authority_request_invalid` or `keys.authority_trust_domain_invalid`. Nothing is stored.",
+            "description": "A value breaks its rule, or the body is not of the expected shape: `keys.authority_request_invalid` or `keys.authority_trust_domain_invalid`. Nothing is stored. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12913,7 +14279,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       },
       "delete": {
         "operationId": "removeCertificateAuthority",
@@ -12960,8 +14331,19 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
       }
     },
     "/certificate-authority:install": {
@@ -13016,6 +14398,14 @@
                   "$ref": "#/components/schemas/CertificateAuthority"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -13029,7 +14419,7 @@
             }
           },
           "409": {
-            "description": "`keys.authority_not_awaiting_certificate`, `keys.authority_trust_domain_taken`, `keys.too_many_trust_domains` or `keys.authority_changed`.",
+            "description": "`keys.authority_not_awaiting_certificate`, `keys.authority_trust_domain_taken`, `keys.too_many_trust_domains` or `keys.authority_changed`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13039,7 +14429,7 @@
             }
           },
           "422": {
-            "description": "`keys.authority_certificate_unsuitable`, with the reason as its detail, or a body that is not of the expected shape.",
+            "description": "`keys.authority_certificate_unsuitable`, with the reason as its detail, or a body that is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13047,8 +14437,19 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       }
     },
     "/certificate-authority/intermediates": {
@@ -13203,6 +14604,11 @@
                   "$ref": "#/components/schemas/Intermediate"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -13216,7 +14622,7 @@
             }
           },
           "409": {
-            "description": "The authority awaits its certificate (`keys.authority_not_active`), the request's key was withdrawn (`keys.intermediate_key_withdrawn`), or the authority changed meanwhile (`keys.authority_changed`).",
+            "description": "The authority awaits its certificate (`keys.authority_not_active`), the request's key was withdrawn (`keys.intermediate_key_withdrawn`), or the authority changed meanwhile (`keys.authority_changed`). Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13226,7 +14632,7 @@
             }
           },
           "422": {
-            "description": "The request breaks a rule: `keys.intermediate_request_invalid`, `keys.intermediate_not_an_authority`, `keys.intermediate_path_length_invalid`, `keys.intermediate_name_outside_trust_domains`, `keys.intermediate_constraints_widened`, `keys.intermediate_constraints_unsupported`, `keys.intermediate_key_unsuitable` or `keys.intermediate_lifetime_invalid`, with the reason in `detail`; or the body is not of the expected shape.",
+            "description": "The request breaks a rule: `keys.intermediate_request_invalid`, `keys.intermediate_not_an_authority`, `keys.intermediate_path_length_invalid`, `keys.intermediate_name_outside_trust_domains`, `keys.intermediate_constraints_widened`, `keys.intermediate_constraints_unsupported`, `keys.intermediate_key_unsuitable` or `keys.intermediate_lifetime_invalid`, with the reason in `detail`; or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13235,7 +14641,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       }
     },
     "/certificate-authority/intermediates/{intermediate_id}": {
@@ -13253,6 +14664,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -13291,6 +14705,11 @@
                   "$ref": "#/components/schemas/Intermediate"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -13302,6 +14721,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       }
@@ -13321,6 +14743,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -13369,6 +14797,14 @@
                   "$ref": "#/components/schemas/Intermediate"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "404": {
@@ -13382,7 +14818,7 @@
             }
           },
           "409": {
-            "description": "It is withdrawn already (`keys.intermediate_withdrawn`), or it changed meanwhile (`keys.intermediate_changed`).",
+            "description": "It is withdrawn already (`keys.intermediate_withdrawn`), or it changed meanwhile (`keys.intermediate_changed`). Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13392,7 +14828,7 @@
             }
           },
           "422": {
-            "description": "A reason of no characters or more than 200: `keys.intermediate_reason_invalid`; or the body is not of the expected shape.",
+            "description": "A reason of no characters or more than 200: `keys.intermediate_reason_invalid`; or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13400,6 +14836,9 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           }
         }
       }
@@ -13445,9 +14884,22 @@
                   "$ref": "#/components/schemas/ClientRegistration"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ]
       },
       "put": {
         "operationId": "setClientRegistration",
@@ -13499,10 +14951,15 @@
                   "$ref": "#/components/schemas/ClientRegistration"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "409": {
-            "description": "Someone else changed the settings at the same moment (`oauth.client_registration_modified_concurrently`).",
+            "description": "Someone else changed the settings at the same moment (`oauth.client_registration_modified_concurrently`). Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13520,8 +14977,19 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "428": {
+            "$ref": "#/components/responses/PreconditionRequired"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatchRequired"
+          }
+        ]
       }
     },
     "/client-registration/initial-access-tokens": {
@@ -13630,10 +15098,15 @@
                   "$ref": "#/components/schemas/MadeInitialAccessToken"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "409": {
-            "description": "Registration is off (`oauth.client_registration_off`), does not allow initial access tokens (`oauth.initial_access_tokens_not_allowed`), or the tenant already holds 100 active ones (`oauth.too_many_initial_access_tokens`).",
+            "description": "Registration is off (`oauth.client_registration_off`), does not allow initial access tokens (`oauth.initial_access_tokens_not_allowed`), or the tenant already holds 100 active ones (`oauth.too_many_initial_access_tokens`). Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13643,7 +15116,7 @@
             }
           },
           "422": {
-            "description": "A name, a lifetime or a number of registrations that breaks its rule (`oauth.initial_access_token_name_invalid`, `oauth.initial_access_token_lifetime_invalid`, `oauth.initial_access_token_registrations_invalid`), or a body that is not this document (`request.body_invalid`).",
+            "description": "A name, a lifetime or a number of registrations that breaks its rule (`oauth.initial_access_token_name_invalid`, `oauth.initial_access_token_lifetime_invalid`, `oauth.initial_access_token_registrations_invalid`), or a body that is not this document (`request.body_invalid`). Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13652,7 +15125,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       }
     },
     "/client-registration/initial-access-tokens/{token_id}": {
@@ -13669,6 +15147,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -13707,6 +15188,11 @@
                   "$ref": "#/components/schemas/InitialAccessToken"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -13718,6 +15204,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       },
@@ -13734,6 +15223,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "responses": {
@@ -13776,6 +15268,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -13886,10 +15384,15 @@
                   "$ref": "#/components/schemas/SoftwareStatementIssuer"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "409": {
-            "description": "The tenant already names an issuer with this `iss` (`oauth.software_statement_issuer_taken`), or names 20 (`oauth.too_many_software_statement_issuers`).",
+            "description": "The tenant already names an issuer with this `iss` (`oauth.software_statement_issuer_taken`), or names 20 (`oauth.too_many_software_statement_issuers`). Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13899,7 +15402,7 @@
             }
           },
           "422": {
-            "description": "An issuer, a name, or keys and a key set address that break their rule (`oauth.software_statement_issuer_invalid`, `oauth.client_key_invalid`, `oauth.client_jwks_uri_invalid`, `oauth.client_jwks_uri_forbidden`, `oauth.client_jwks_uri_unresolvable`), or a body that is not this document (`request.body_invalid`).",
+            "description": "An issuer, a name, or keys and a key set address that break their rule (`oauth.software_statement_issuer_invalid`, `oauth.client_key_invalid`, `oauth.client_jwks_uri_invalid`, `oauth.client_jwks_uri_forbidden`, `oauth.client_jwks_uri_unresolvable`), or a body that is not this document (`request.body_invalid`). Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13908,7 +15411,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       }
     },
     "/client-registration/software-statement-issuers/{issuer_id}": {
@@ -13925,6 +15433,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -13963,6 +15474,11 @@
                   "$ref": "#/components/schemas/SoftwareStatementIssuer"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -13974,6 +15490,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       },
@@ -13990,6 +15509,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "responses": {
@@ -14032,6 +15554,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -14142,10 +15670,15 @@
                   "$ref": "#/components/schemas/ClientCertificateAuthority"
                 }
               }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
             }
           },
           "409": {
-            "description": "The tenant has this certificate already (`oauth.client_certificate_authority_taken`), or has 20 (`oauth.client_certificate_authority_too_many`).",
+            "description": "The tenant has this certificate already (`oauth.client_certificate_authority_taken`), or has 20 (`oauth.client_certificate_authority_too_many`). Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14155,7 +15688,7 @@
             }
           },
           "422": {
-            "description": "The certificate is not one authority's certificate within its validity, or the name breaks its rule (`oauth.client_certificate_authority_invalid`).",
+            "description": "The certificate is not one authority's certificate within its validity, or the name breaks its rule (`oauth.client_certificate_authority_invalid`). Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14164,7 +15697,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
       }
     },
     "/client-certificate-authorities/{authority_id}": {
@@ -14181,6 +15719,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -14219,6 +15760,11 @@
                   "$ref": "#/components/schemas/ClientCertificateAuthority"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "404": {
@@ -14230,6 +15776,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         }
       },
@@ -14246,6 +15795,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
         ],
         "responses": {
@@ -14288,6 +15840,12 @@
                 }
               }
             }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -20861,6 +22419,118 @@
           },
           "in_force": {
             "description": "Not read."
+          }
+        }
+      }
+    },
+    "parameters": {
+      "IfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": false,
+        "description": "The tags of the versions the change is meant for, as the resource's `ETag` gave them, or `*`. The change is made only if the resource is still at one of them; `412` otherwise. See the conventions of the interface.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IfMatchRequired": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "description": "The tags of the versions the change is meant for, as the resource's `ETag` gave them, or `*`. Required: this document is replaced whole. The change is made only if the resource is still at one of them; `412` otherwise, `428` without it.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IfNoneMatch": {
+        "name": "If-None-Match",
+        "in": "header",
+        "required": false,
+        "description": "Tags of versions the caller holds, or `*`. Answered `304` without a body when the resource is at one of them.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": false,
+        "description": "1 to 255 visible ASCII characters, kept 24 hours per tenant and caller. A repeat of the same request with the same key is answered the first successful answer, with `Idempotent-Replayed: true`, and nothing is done twice.",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "The tag of the version of the resource: the SHA-256 of what its read answers, in base64url, quoted.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IdempotentReplayed": {
+        "description": "`true` when this is the kept answer of an earlier request with the same `Idempotency-Key`.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "true"
+          ]
+        }
+      }
+    },
+    "responses": {
+      "NotModified": {
+        "description": "The resource is still at a version `If-None-Match` named. No body.",
+        "headers": {
+          "ETag": {
+            "$ref": "#/components/headers/ETag"
+          }
+        }
+      },
+      "PreconditionFailed": {
+        "description": "`request.precondition_failed`: the resource changed since the tag `If-Match` names was read. Nothing was changed; the answer carries the current `ETag`.",
+        "headers": {
+          "ETag": {
+            "$ref": "#/components/headers/ETag"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "PreconditionRequired": {
+        "description": "`request.precondition_required`: this change requires `If-Match`.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "`request.idempotency_key_in_progress`: a request with this `Idempotency-Key` is still being answered; `request.idempotency_answer_not_kept`: it was answered and the installation keeps no answers; `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Unprocessable": {
+        "description": "`request.idempotency_key_invalid`: the `Idempotency-Key` is not 1 to 255 visible ASCII characters; `request.idempotency_key_reused`: it was used for another request.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
           }
         }
       }

@@ -87,6 +87,7 @@ The tables are listed in one place in `hodor-adapters-postgres`, each with its p
 | `webhooks.signing_secret` | `sealed_secret` | `webhooks.signing_secret` |
 | `oauth.backchannel_authentication_request` | `sealed_notification_token` | `oauth.backchannel_notification_token` |
 | `oauth.backchannel_authentication_request` | `sealed_auth_req_id` | `oauth.backchannel_auth_req_id` |
+| `tenant.idempotency_key` | `sealed_answer` | `tenant.idempotency_answer` |
 
 ### Moving the secrets of an earlier version
 

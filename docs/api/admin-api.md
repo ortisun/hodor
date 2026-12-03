@@ -4,6 +4,8 @@ The administration interface is how the people who run a tenant, and the program
 
 All paths are relative to the tenant: `https://{host}/t/{slug}/api/v1/admin`. Requests and responses are JSON and follow the [conventions for the JSON APIs](api-spec.md#conventions-for-the-json-apis). Errors are problem documents.
 
+Every operation follows [the conventions of the interface](admin-conventions.md): the read of a resource answers its version in `ETag`, a change sent with `If-Match` is made only on that version and refused with `412` otherwise, and every `POST` takes an `Idempotency-Key` that makes a repeat answer the first answer. `PUT /assurance-levels`, `PUT /request-limits` and `PUT /client-registration` require `If-Match`.
+
 The same interface is described for programs in an OpenAPI document, served at `GET /api/v1/admin/openapi.json` without authentication. The document and this page must say the same thing; a test checks that every route the server answers is in the document and that every route in the document is answered.
 
 ## Who may call it
@@ -1529,5 +1531,6 @@ Specified in [API keys](../architecture/contexts/credential.md#api-keys). A key,
 |---|---|
 | Everything else in the [outline of the Admin API](api-spec.md#admin-api) | The phase of each area |
 | OAuth access tokens with scopes, in place of the access token of this version | Phase 2 |
-| `ETag` and `If-Match`, `Idempotency-Key`, filtering and sorting, rate-limit headers | Phase 2, with the rest of the conventions |
+| Filtering, sorting and searching lists ([lists](admin-conventions.md#lists)) | Issue-163, its second part |
+| Limits on requests to this interface | With the limits of the endpoints that remain |
 | Reactivating a user, changing a user, removing a user | Phase 2 |

@@ -32,9 +32,9 @@ All paths are relative to the tenant base: `https://{host}/t/{tenant}` or the te
 | Timestamps | RFC 3339, UTC |
 | Errors | RFC 9457 `application/problem+json` with `type`, `title`, `status`, `detail`, `instance`, plus `code` (stable machine code), `request_id` and `errors[]` for field validation |
 | Pagination | Cursor based: `?limit=` (default 50, max 200) and `?cursor=`; response has `items` and `next_cursor`. No offset pagination |
-| Filtering and sorting | `?filter[field]=value`, `?sort=field,-other`; only documented fields |
-| Concurrency | `ETag` on resources; `If-Match` required on `PUT`, `PATCH` and `DELETE` of mutable aggregates; `412` on mismatch |
-| Idempotency | `Idempotency-Key` header accepted on every `POST` that creates; same key and body returns the stored response for 24 h |
+| Filtering and sorting | `?filter[field]=value`, `?sort=field,-other`; only documented fields. Not built yet in the administration interface: [lists](admin-conventions.md#lists) |
+| Concurrency | `ETag` on the read of every resource that changes, the SHA-256 of what the read answers; `If-Match` taken by every change of it, and required where the resource says so; `412` on a stale tag, `428` on a missing one. The administration interface's are in [its conventions](admin-conventions.md#versions-of-a-resource) |
+| Idempotency | `Idempotency-Key` taken by every `POST`; a repeat with the same key and request is answered the kept answer for 24 hours, per tenant and caller. The administration interface's are in [its conventions](admin-conventions.md#repeating-a-request-safely) |
 | Partial update | `PATCH` with JSON Merge Patch (RFC 7396) |
 | Secrets | Write-only. Generated secrets are returned once, at creation; never readable afterwards |
 | Limits on requests | `429` with `Retry-After`, and `RateLimit-Policy` and `RateLimit` on every answer of a limited endpoint, as [limits on requests](../architecture/contexts/tenant.md#limits-on-requests) says. The administration interface and SCIM are not limited yet |
