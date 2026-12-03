@@ -928,6 +928,9 @@ async function runPlan(name, config, variant, browser, label = name, responseTyp
     if (responseType !== undefined && entry.variant?.response_type !== responseType) {
       continue;
     }
+    if (name === "fapi-ciba-id1-test-plan" && cibaWaiting !== null) {
+      await denyWaitingCiba();
+    }
     const result = await runModule(plan.id, entry, browser);
     console.log(`${result.result ?? result.status}\t${result.name}\t${SUITE}log-detail.html?log=${result.module}`);
     results.push({ plan: label, ...result });
@@ -1001,6 +1004,38 @@ const CIBA_NOTIFICATION = `http://${RELAY}/test/a/${ALIAS}/ciba-notification-end
 // made what the approver needs.
 const CIBA_APPROVAL = "http://ciba-approver:8090/ciba?auth_req_id={auth_req_id}&action={action}";
 
+// The device service's key and the person, once the FAPI-CIBA tenant is
+// made, so that the requests still waiting can be denied before each test.
+let cibaWaiting = null;
+
+/**
+ * Denies, as the device service, every request still waiting for the
+ * person: the plan's tests leave requests unanswered, and Hodor refuses a
+ * sixth of one client waiting for the person.
+ */
+async function denyWaitingCiba() {
+  const call = async (method, path, body) => {
+    const response = await fetch(`${CIBA_ADMIN}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${cibaWaiting.key}`,
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await response.text();
+    // A request that ended meanwhile is no longer waiting: nothing to do.
+    if (!response.ok && response.status !== 404 && response.status !== 409) {
+      throw new Error(`${method} ${path}: ${response.status} ${text}`);
+    }
+    return text === "" ? null : JSON.parse(text);
+  };
+  const waiting = await call("GET", `/users/${cibaWaiting.user}/backchannel-authentication-requests`);
+  for (const request of waiting?.items ?? []) {
+    await call("POST", `/backchannel-authentication-requests/${encodeURIComponent(request.id)}:deny`, { user_id: cibaWaiting.user });
+  }
+}
+
 /** A request to the administration interface of the FAPI-CIBA tenant, which must succeed. */
 async function cibaAdmin(token, method, path, body) {
   const response = await fetch(`${CIBA_ADMIN}${path}`, {
@@ -1049,9 +1084,6 @@ async function seedCiba(browser, mode, auth) {
   const bootstrapped = cli("admin", "bootstrap", "--tenant", CIBA_TENANT, "--email", OPERATOR);
   const token = printed(bootstrapped, "token");
   const operator = printed(bootstrapped, "user");
-  // Requests of a minute: those the tests leave unanswered expire before
-  // five of one client wait for the person, beyond which a sixth is
-  // refused.
   await cibaAdmin(token, "PUT", "/backchannel-authentication", {
     enabled: true, lifetime_seconds: 60, interval_seconds: 5,
     device_service_assurance: "multi_factor",
@@ -1101,6 +1133,7 @@ async function seedCiba(browser, mode, auth) {
     { name: `Hodor conformance client authority, ${tag}, ${randomUUID()}`, certificate: authority });
   const [first, second] = [await client("first", issued[`${tag}-first`]),
     await client("second", issued[`${tag}-second`])];
+  cibaWaiting = { key: deviceKey, user: person.id };
   step("The authentication device service the suite calls: ciba-approver");
   execFileSync("docker", ["compose", "-f", COMPOSE_FILE, "--profile", "ciba", "up", "-d", "--wait", "ciba-approver"], {
     stdio: "inherit",
