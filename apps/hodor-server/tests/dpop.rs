@@ -1366,24 +1366,26 @@ async fn a_client_held_to_the_fapi_2_0_security_profile_keeps_its_refresh_token(
         assert_ne!(refreshed["access_token"], tokens["access_token"]);
     }
 
-    // Without a proof, or with a proof of another key: refused, and the
-    // token still works.
+    // Without a proof: refused. With a proof of another key, as RFC 9449
+    // lets a confidential client: the same refresh token, and an access
+    // token bound to the new key (Decision 0098).
     refused_with(
         &world
             .profile_request("token", &client, &refreshing, None)
             .await,
         "invalid_request",
     );
-    refused_with(
-        &world
-            .profile_request("token", &client, &refreshing, Some(&DpopKey::generate()))
-            .await,
-        "invalid_grant",
-    );
+    let (status, moved) = world
+        .profile_request("token", &client, &refreshing, Some(&DpopKey::generate()))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_eq!(moved["refresh_token"], token);
+    assert_eq!(moved["token_type"], "DPoP");
     let (status, refreshed) = world
         .profile_request("token", &client, &refreshing, Some(&holder))
         .await;
     assert_eq!(status, StatusCode::OK, "{refreshed}");
+    assert_eq!(refreshed["refresh_token"], token);
 
     // Another client of the tenant held to the profile, with the same key:
     // the token has leaked, and its family ends.

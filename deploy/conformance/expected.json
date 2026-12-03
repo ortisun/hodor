@@ -123,5 +123,41 @@
       "plans": ["rp-initiated", "rp-initiated-id-token", "rp-initiated-code-id-token", "rp-initiated-id-token-token",
         "rp-initiated-code-token", "rp-initiated-code-id-token-token"]
     }
+  },
+  "fapi2-security-profile-final-test-claims-parameter-identity-claims": {
+    "WARNING": {
+      "why": "Every claim asked for is returned; the suite warns that the ID token carries `sid`, which it does not know. Hodor puts `sid` in every ID token for back-channel and front-channel logout, as OpenID Connect's logout specifications define it.",
+      "plans": ["fapi2-message-signing", "fapi2-message-signing-jarm"]
+    }
+  },
+  "fapi2-security-profile-final-ensure-holder-of-key-required-at-non-alias-token-endpoint": {
+    "SKIPPED": {
+      "why": "The test is of the token endpoint's second address for mutual TLS, and is skipped with DPoP, which these plans use; the variants of mutual TLS wait for the stack's second address.",
+      "plans": ["fapi2-message-signing", "fapi2-message-signing-jarm"]
+    }
+  },
+  "fapi2-security-profile-final-dpop-negative-tests": {
+    "WARNING": {
+      "why": "Every proof the test expects to be refused is refused. The suite warns that UserInfo refuses a proof whose `htu` writes the scheme and the host in capitals: Hodor compares `htu` with the address as it is written, without the normalization RFC 9449 says a server should apply.",
+      "plans": ["fapi2-message-signing", "fapi2-message-signing-jarm"]
+    }
+  },
+  "fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds": {
+    "REVIEW": {
+      "why": "The same pushed request is accepted at the second visit and answered with a code; the suite keeps a screenshot of the sign-in page of the first visit for a person to look at.",
+      "plans": ["fapi2-message-signing", "fapi2-message-signing-jarm"]
+    }
+  },
+  "fapi2-security-profile-final-par-attempt-reuse-request_uri": {
+    "REVIEW": {
+      "why": "A reference already used is refused with Hodor's own error page; the suite keeps a screenshot of that page for a person to look at.",
+      "plans": ["fapi2-message-signing", "fapi2-message-signing-jarm"]
+    }
+  },
+  "fapi2-security-profile-final-par-attempt-to-use-request_uri-for-different-client": {
+    "REVIEW": {
+      "why": "A reference brought by another client is refused with Hodor's own error page; the suite keeps a screenshot of that page for a person to look at.",
+      "plans": ["fapi2-message-signing", "fapi2-message-signing-jarm"]
+    }
   }
 }

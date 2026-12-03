@@ -321,7 +321,7 @@ fn the_profile_is_read_by_its_name() {
         SecurityProfile::Fapi1Advanced
     );
     assert_eq!(SecurityProfile::Fapi1Advanced.as_str(), "fapi1_advanced");
-    let error = SecurityProfile::parse("fapi2_message_signing").expect_err("not built");
+    let error = SecurityProfile::parse("fapi1").expect_err("not a profile");
     assert_eq!(error.code(), "oauth.client_security_profile_invalid");
 }
 

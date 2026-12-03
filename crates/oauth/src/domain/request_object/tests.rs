@@ -985,3 +985,156 @@ fn how_an_object_arrived_is_checked_against_what_the_client_chose() {
         "the request object is not encrypted with the client's algorithms"
     );
 }
+
+/// The setting of a client held to FAPI 2.0 Message Signing, with the keys
+/// of `client`, keeping every rule of its profile.
+fn signing_setting() -> Setting {
+    use crate::domain::client::IdTokenAlgorithm;
+    use crate::domain::profile::SecurityProfile;
+    let application = application();
+    let (plain, keys) = client(&application, None, 3);
+    let mut settings = plain.snapshot().settings.clone();
+    settings.require_pushed_requests = true;
+    settings.dpop_bound_access_tokens = true;
+    settings.id_token_algorithm = IdTokenAlgorithm::Ps256;
+    settings.security_profile = Some(SecurityProfile::Fapi2MessageSigning);
+    let mut client = plain;
+    client.change(settings, now()).expect("keeps the profile");
+    let servers = vec![server(&application)];
+    Setting {
+        application,
+        client,
+        keys,
+        servers,
+    }
+}
+
+fn signing_object(setting: &Setting, change: impl FnOnce(&mut Map<String, Value>)) -> String {
+    let mut claims = claims(&setting.client);
+    change(claims.as_object_mut().expect("an object"));
+    signed(SignatureAlgorithm::Es256, "ec", &setting.keys.ec, &claims)
+}
+
+#[test]
+fn a_client_of_message_signing_has_its_signed_object_read_as_any_client_s() {
+    let setting = signing_setting();
+    let object = signing_object(&setting, |_| {});
+    let request = check(
+        &setting,
+        &outside(&setting.client, &object, &[("redirect_uri", REDIRECT)]),
+    )
+    .expect("accepted");
+    assert_eq!(request.state.as_deref(), Some("inside"));
+    // A list holding the issuer is accepted as its audience.
+    let listed = signing_object(&setting, |claims| {
+        claims.insert(
+            "aud".to_owned(),
+            json!([ISSUER, "https://other.example.com"]),
+        );
+    });
+    check(
+        &setting,
+        &outside(&setting.client, &listed, &[("redirect_uri", REDIRECT)]),
+    )
+    .expect("a list holding the issuer");
+}
+
+#[test]
+fn a_client_of_message_signing_never_sends_an_unsigned_object() {
+    let setting = signing_setting();
+    let (error, description) = refused_with(&setting, &unsigned(&claims(&setting.client)));
+    assert_eq!(error, "invalid_request_object");
+    assert!(
+        description.contains("signed request object"),
+        "{description}"
+    );
+}
+
+#[test]
+fn a_client_of_message_signing_names_the_issuer_as_aud() {
+    let setting = signing_setting();
+    let without = signing_object(&setting, |claims| {
+        claims.remove("aud");
+    });
+    let (error, description) = refused_with(&setting, &without);
+    assert_eq!(error, "invalid_request_object");
+    assert!(description.contains("aud"), "{description}");
+    let other = signing_object(&setting, |claims| {
+        claims.insert("aud".to_owned(), json!("https://other.example.com"));
+    });
+    assert_eq!(refused_with(&setting, &other).0, "invalid_request_object");
+}
+
+#[test]
+fn a_client_of_message_signing_gives_exp_and_nbf() {
+    let setting = signing_setting();
+    for claim in ["exp", "nbf"] {
+        let without = signing_object(&setting, |claims| {
+            claims.remove(claim);
+        });
+        let (error, description) = refused_with(&setting, &without);
+        assert_eq!(error, "invalid_request_object", "{claim}");
+        assert!(description.contains("exp and nbf"), "{description}");
+    }
+}
+
+#[test]
+fn a_client_of_message_signing_sends_objects_of_at_most_60_minutes() {
+    let setting = signing_setting();
+    let at = |exp: Timestamp, nbf: Timestamp| {
+        signing_object(&setting, |claims| {
+            claims.insert("exp".to_owned(), json!(exp.unix_timestamp()));
+            claims.insert("nbf".to_owned(), json!(nbf.unix_timestamp()));
+        })
+    };
+    let hour = Duration::minutes(60);
+    // Exactly an hour from its nbf, and an nbf exactly an hour past.
+    for (exp, nbf) in [(now() + hour, now()), (now(), now() - hour)] {
+        check(
+            &setting,
+            &outside(
+                &setting.client,
+                &at(exp, nbf),
+                &[("redirect_uri", REDIRECT)],
+            ),
+        )
+        .expect("within the bounds");
+    }
+    // Seventy minutes from its nbf, as the conformance suite sends it.
+    let (error, description) = refused_with(&setting, &at(now() + Duration::minutes(70), now()));
+    assert_eq!(error, "invalid_request_object");
+    assert!(description.contains("after its nbf"), "{description}");
+    // One second beyond the hour: the allowance for clocks does not apply.
+    let (_, description) = refused_with(&setting, &at(now() + hour + Duration::seconds(1), now()));
+    assert!(description.contains("after its nbf"), "{description}");
+    // An nbf seventy minutes past, still within its hour of life thanks to
+    // the allowance for clocks on exp.
+    let from = now() - Duration::minutes(60) - Duration::seconds(10);
+    let (error, description) = refused_with(&setting, &at(from + hour, from));
+    assert_eq!(error, "invalid_request_object");
+    assert!(
+        description.contains("60 minutes in the past"),
+        "{description}"
+    );
+}
+
+#[test]
+fn a_client_of_the_security_profile_alone_may_leave_out_aud_exp_and_nbf() {
+    let mut setting = signing_setting();
+    let mut settings = setting.client.snapshot().settings.clone();
+    settings.security_profile = Some(crate::domain::profile::SecurityProfile::Fapi2Security);
+    setting
+        .client
+        .change(settings, now())
+        .expect("keeps the profile");
+    let bare = signing_object(&setting, |claims| {
+        claims.remove("aud");
+        claims.remove("exp");
+        claims.remove("nbf");
+    });
+    check(
+        &setting,
+        &outside(&setting.client, &bare, &[("redirect_uri", REDIRECT)]),
+    )
+    .expect("the Security Profile asks none of them");
+}

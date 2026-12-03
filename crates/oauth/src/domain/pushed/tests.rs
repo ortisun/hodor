@@ -705,3 +705,40 @@ fn a_pushed_request_keeps_its_response_type_and_the_fragment() {
     assert_eq!(error.error, "invalid_request");
     assert_eq!(error.mode, ResponseMode::Fragment);
 }
+
+#[test]
+fn a_client_of_message_signing_pushes_a_signed_request_object() {
+    use crate::domain::client::{AuthenticationMethod, IdTokenAlgorithm};
+    use crate::domain::profile::SecurityProfile;
+    let setting = setting();
+    let held = |profile: SecurityProfile| {
+        let mut client = setting.client.clone();
+        let mut settings = client.snapshot().settings.clone();
+        settings.authentication_method = AuthenticationMethod::PrivateKeyJwt;
+        settings.require_pushed_requests = true;
+        settings.dpop_bound_access_tokens = true;
+        settings.id_token_algorithm = IdTokenAlgorithm::Ps256;
+        settings.security_profile = Some(profile);
+        client.change(settings, MOMENT).expect("keeps the profile");
+        client
+    };
+    let push = |client: &Client| {
+        check_pushed_request(
+            parameters(&pushed_form()),
+            client,
+            &setting.application,
+            &setting.servers,
+            objects(),
+        )
+    };
+    // The bare parameters, without a request object, are refused.
+    let refused = push(&held(SecurityProfile::Fapi2MessageSigning)).expect_err("refused");
+    assert_eq!(refused.error, "invalid_request");
+    assert!(
+        refused.reason.contains("signed request object"),
+        "{}",
+        refused.reason
+    );
+    // The Security Profile alone lets them be pushed as they are.
+    push(&held(SecurityProfile::Fapi2Security)).expect("accepted");
+}

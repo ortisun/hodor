@@ -250,7 +250,8 @@ fn check_claims(
 /// The bounds a client's security profile sets on its request objects:
 /// `exp`, `nbf` and `aud` given, `exp` at most 60 minutes after `nbf`, and
 /// `nbf` at most 60 minutes before `now`, without the allowance for
-/// clocks (FAPI 1.0 Advanced, section 5.2.2, clauses 13, 15 and 17).
+/// clocks (FAPI 1.0 Advanced, section 5.2.2, clauses 13, 15 and 17, and
+/// FAPI 2.0 Message Signing; Decisions 0098 and 0099).
 fn check_bounds(
     claims: &Map<String, Value>,
     expires: Option<Timestamp>,

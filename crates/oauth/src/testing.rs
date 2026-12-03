@@ -843,6 +843,27 @@ async fn a_client_is_stored_with_its_security_profile(ports: Ports<'_>) {
         "the profile reads back"
     );
 
+    // Moved to FAPI 2.0 Message Signing, which keeps the same rules.
+    let mut signing = held.clone();
+    let mut settings = signing.snapshot().settings.clone();
+    settings.security_profile = Some(SecurityProfile::Fapi2MessageSigning);
+    signing
+        .change(settings, MOMENT + Duration::seconds(30))
+        .expect("held to Message Signing");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    ports
+        .clients
+        .update(uow.as_mut(), &signing)
+        .await
+        .expect("update");
+    uow.commit().await.expect("commit");
+    let held = load_client(ports, &tenant, held.id()).await.expect("there");
+    assert_eq!(
+        held.security_profile(),
+        Some(SecurityProfile::Fapi2MessageSigning),
+        "Message Signing reads back"
+    );
+
     // Held to FAPI 1.0 Advanced instead, which the store takes too.
     let mut advanced = held.clone();
     let mut settings = advanced.snapshot().settings.clone();

@@ -1454,14 +1454,19 @@ impl TokenService {
             // A public client's refresh tokens are bound to its certificate
             // and its key too (RFC 8705, section 4, and RFC 9449, section
             // 5); a confidential client's are bound to its authentication
-            // already, but for one held to a security profile whose refresh
-            // tokens are not rotated (Decision 0092).
-            let family = if client.client_type() == ClientType::Public
-                || client
-                    .security_profile()
-                    .is_some_and(SecurityProfile::keeps_refresh_tokens)
-            {
+            // already. One held to a security profile that keeps its
+            // refresh tokens, not rotated, has them bound to its certificate
+            // as well, never to its DPoP key (Decisions 0092 and 0098).
+            let family = if client.client_type() == ClientType::Public {
                 family.bound_to(bound)
+            } else if client
+                .security_profile()
+                .is_some_and(SecurityProfile::keeps_refresh_tokens)
+            {
+                family.bound_to(Binding {
+                    certificate: bound.certificate,
+                    key: None,
+                })
             } else {
                 family
             };
@@ -1776,13 +1781,13 @@ impl TokenService {
                 correlation_id,
             };
             let mut uow = self.ports.units_of_work.begin(tenant).await?;
-            // A bound family of a client held to a security profile that
-            // keeps refresh tokens is kept: the refresh answers the
-            // presented token again (Decision 0092).
+            // A family of a client held to a security profile that keeps
+            // refresh tokens is kept, bound or not, since the client
+            // authenticates at every refresh: the refresh answers the
+            // presented token again (Decisions 0092 and 0098).
             let kept = client
                 .security_profile()
-                .is_some_and(SecurityProfile::keeps_refresh_tokens)
-                && family.is_bound();
+                .is_some_and(SecurityProfile::keeps_refresh_tokens);
             let asked = match decision {
                 RefreshDecision::Move(asked) if kept => {
                     let touched = self
