@@ -10202,3 +10202,217 @@ async fn a_backchannel_authentication_request_means_nothing_in_another_tenant() 
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(again["error"], "invalid_grant");
 }
+
+/// The identifier of the one session `tenant`'s person has, as its
+/// administrator lists them.
+async fn the_session_of_ana(world: &World, tenant: &Tenant) -> String {
+    let (status, body) = world
+        .admin(
+            tenant,
+            &tenant.administrator_token,
+            Method::GET,
+            &format!("/users/{}/sessions", tenant.ana),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sessions = body["items"].as_array().expect("sessions");
+    assert_eq!(sessions.len(), 1, "{body}");
+    sessions[0]["session_id"]
+        .as_str()
+        .expect("an identifier")
+        .to_owned()
+}
+
+#[tokio::test]
+async fn an_administrators_end_of_a_session_frames_nothing_and_reaches_no_other_tenant() {
+    let pages = std::env::temp_dir().join(format!(
+        "hodor-cross-tenant-pages-{}",
+        hodor_kernel::TenantId::generate()
+    ));
+    std::fs::create_dir_all(pages.join("assets")).expect("directory");
+    std::fs::write(pages.join("index.html"), "<!doctype html>").expect("index");
+    let world = world_with(&[
+        ("HODOR_SECRET_KEYS", ROOT_KEY),
+        (
+            "HODOR_PAGES_DIRECTORY",
+            pages.to_str().expect("a UTF-8 path"),
+        ),
+    ])
+    .await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    // The person is signed in to a client of each tenant, both with the
+    // same front-channel logout address.
+    let (acme_client, _, mut acme_browser) = pairwise_tokens(&world, acme).await;
+    let (globex_client, _, mut globex_browser) = pairwise_tokens(&world, globex).await;
+    with_frontchannel_address(&world, acme, &acme_client.0).await;
+    with_frontchannel_address(&world, globex, &globex_client.0).await;
+    let in_acme = the_session_of_ana(&world, acme).await;
+    let in_globex = the_session_of_ana(&world, globex).await;
+
+    // Acme's administrator, given Globex's session: no such session in
+    // Acme, and Globex's goes on.
+    let (status, body) = world
+        .admin(
+            acme,
+            &acme.administrator_token,
+            Method::DELETE,
+            &format!("/sessions/{in_globex}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, _) = globex_browser
+        .send(Method::GET, "/t/globex/interaction/session", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "Globex's session goes on");
+
+    // Acme's own session, ended by its administrator: the browser was not
+    // there, so no frame is kept for it in either tenant, and neither
+    // tenant's signed-out page gives the browser one.
+    let (status, body) = world
+        .admin(
+            acme,
+            &acme.administrator_token,
+            Method::DELETE,
+            &format!("/sessions/{in_acme}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, _) = acme_browser
+        .send(Method::GET, "/t/acme/interaction/session", None)
+        .await;
+    assert_ne!(status, StatusCode::OK, "Acme's session ended");
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM oauth.frontchannel_logout")
+        .fetch_one(world.database.owner())
+        .await
+        .expect("count");
+    assert_eq!(kept, 0, "no frame kept in any tenant");
+    for slug in [acme.slug, globex.slug] {
+        let (frames, frame_src) = signed_out_frames(&world, slug, &mut acme_browser).await;
+        assert!(frames.is_empty(), "{slug}: {frames:?}");
+        assert_eq!(frame_src, None, "{slug}");
+    }
+    let (status, _) = globex_browser
+        .send(Method::GET, "/t/globex/interaction/session", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "Globex's session still goes on");
+    let _ = std::fs::remove_dir_all(&pages);
+}
+
+/// What `tenant` answers its client at the redirect address to a request
+/// of `prompt=none` from `browser`.
+async fn without_prompt(
+    browser: &mut Browser,
+    tenant: &Tenant,
+    client: &str,
+) -> std::collections::BTreeMap<String, String> {
+    let challenge = hodor_oauth::api::s256_challenge(VERIFIER, &Sha256Digest);
+    let path = format!(
+        "/t/{}/oauth2/authorize?{}",
+        tenant.slug,
+        form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("response_type", "code"),
+                ("client_id", client),
+                ("redirect_uri", REDIRECT),
+                ("scope", "openid"),
+                ("prompt", "none"),
+                ("code_challenge", challenge.as_str()),
+                ("code_challenge_method", "S256"),
+            ])
+            .finish()
+    );
+    let (status, location, _) = browser.navigate(Method::GET, &path, None).await;
+    assert_eq!(status, StatusCode::FOUND);
+    let location = location.expect("a redirect");
+    assert!(location.starts_with(REDIRECT), "{location}");
+    form_urlencoded::parse(location.split_once('?').expect("a query").1.as_bytes())
+        .into_owned()
+        .collect()
+}
+
+#[tokio::test]
+async fn a_sign_out_at_one_tenant_forgets_that_tenants_browser_state_alone() {
+    use hodor_oauth::api::session_state_with;
+    use hodor_protocol_http::BROWSER_STATE_COOKIE;
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    with_session_management(&world, acme).await;
+    with_session_management(&world, globex).await;
+    let origin = "https://billing.example.com";
+
+    // The person signed in at both tenants: a browser state of each,
+    // which the browser keeps at each tenant's path.
+    let (acme_client, in_acme, acme_browser) = pairwise_tokens(&world, acme).await;
+    let (globex_client, _, mut globex_browser) = pairwise_tokens(&world, globex).await;
+    let acme_state = acme_browser.cookies[BROWSER_STATE_COOKIE].clone();
+    let globex_state = globex_browser.cookies[BROWSER_STATE_COOKIE].clone();
+    assert_ne!(acme_state, globex_state);
+
+    // Signing out at Acme, with Acme's cookies as a browser sends them at
+    // Acme's path: the browser state is forgotten there, and nowhere else.
+    let hint = in_acme["id_token"].as_str().expect("an ID token");
+    let cookies = acme_browser
+        .cookies
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let ended = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("client")
+        .get(format!(
+            "{}{}",
+            world.server.base,
+            end_session_path(acme.slug, hint)
+        ))
+        .header(COOKIE, cookies)
+        .send()
+        .await
+        .expect("answer");
+    assert!(ended.status().is_redirection(), "{}", ended.status());
+    let set: Vec<String> = ended
+        .headers()
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .map(|cookie| cookie.to_str().expect("ascii").to_owned())
+        .collect();
+    let forgotten = set
+        .iter()
+        .find(|cookie| cookie.starts_with(&format!("{BROWSER_STATE_COOKIE}=")))
+        .expect("the browser state forgotten");
+    assert!(forgotten.contains("Max-Age=0"), "{forgotten}");
+    assert!(forgotten.contains("Path=/t/acme"), "{forgotten}");
+    assert!(
+        set.iter().all(|cookie| !cookie.contains("/t/globex")),
+        "{set:?}"
+    );
+
+    // Globex's session and browser state are as they were: its answer's
+    // `session_state` is made with the same browser state, which its
+    // iframe reads, so Globex's client is told nothing changed.
+    let answer = without_prompt(&mut globex_browser, globex, &globex_client.0).await;
+    assert!(answer.contains_key("code"), "{answer:?}");
+    assert_eq!(globex_browser.cookies[BROWSER_STATE_COOKIE], globex_state);
+    let session_state = &answer["session_state"];
+    let salt = session_state.rsplit_once('.').expect("a salt").1;
+    assert_eq!(
+        &session_state_with(&Sha256Digest, &globex_client.0, origin, &globex_state, salt),
+        session_state
+    );
+
+    // Acme, asked again by a browser without Acme's state: signed out,
+    // with a `session_state` of no browser state.
+    let mut signed_out = Browser::not_following(&world.server);
+    let answer = without_prompt(&mut signed_out, acme, &acme_client.0).await;
+    assert_eq!(answer["error"], "login_required");
+    let session_state = &answer["session_state"];
+    let salt = session_state.rsplit_once('.').expect("a salt").1;
+    assert_eq!(
+        &session_state_with(&Sha256Digest, &acme_client.0, origin, "", salt),
+        session_state
+    );
+}
