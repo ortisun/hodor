@@ -18,6 +18,7 @@ use crate::domain::consent::ConsentWait;
 use crate::domain::dpop::KeyThumbprint;
 use crate::domain::event::OauthEvent;
 use crate::domain::logout::check_id_token_hint;
+use crate::domain::openid::asks_for_openid;
 use crate::domain::pushed::{
     MAX_PUSHED_PER_CLIENT, PushedAnswer, PushedAuthorization, PushedRequestPolicy, Reference,
     ReferenceHash, check_pushed_request, check_reference, client_pushed_lifetime,
@@ -28,6 +29,9 @@ use crate::domain::request_uri::{
     fetched_object, refused_fetch, with_fetched_object,
 };
 use crate::domain::resource_server::ResourceServer;
+use crate::domain::session_management::{
+    BrowserState, BrowserStateAnswer, browser_state_for, is_client_origin, session_state,
+};
 use crate::domain::token::TokenError;
 use hodor_kernel::{
     Caller, Clock, DestinationCheck, Digest, DomainError, EventEnvelope, EventMetadata, HttpClient,
@@ -220,6 +224,71 @@ impl AuthorizationCodeService {
     #[must_use]
     pub fn now(&self) -> Timestamp {
         self.ports.clock.now()
+    }
+
+    /// What an answer of the authorization endpoint does with the browser
+    /// state, in a tenant that turns session management on, given whether
+    /// the browser has a session of the tenant now and what its cookie
+    /// holds. See `docs/architecture/contexts/oauth.md`, "The browser
+    /// state".
+    #[must_use]
+    pub fn browser_state(&self, signed_in: bool, presented: Option<&str>) -> BrowserStateAnswer {
+        browser_state_for(signed_in, presented, self.ports.random.as_ref())
+    }
+
+    /// The `session_state` of an answer to `request` made from `browser`,
+    /// with a new salt: only for a request of OpenID Connect answered at a
+    /// web address. See `docs/architecture/contexts/oauth.md`,
+    /// "`session_state`".
+    #[must_use]
+    pub fn session_state(
+        &self,
+        request: &AuthorizationRequest,
+        browser: Option<&BrowserState>,
+    ) -> Option<String> {
+        if !asks_for_openid(&request.scopes) {
+            return None;
+        }
+        session_state(
+            self.ports.digest.as_ref(),
+            self.ports.random.as_ref(),
+            &request.client_id.to_string(),
+            &request.redirect_uri,
+            browser,
+        )
+    }
+
+    /// Whether `origin` is the origin of one of the redirect addresses of
+    /// the client `client_id` of this tenant, the client enabled and its
+    /// application too: what the `check_session_iframe` asks before it
+    /// answers a caller. A client that is not the tenant's is answered
+    /// `false`, as one that is not known.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn is_client_origin(
+        &self,
+        tenant: &TenantContext,
+        client_id: &str,
+        origin: &str,
+    ) -> Result<bool, DomainError> {
+        let Ok(id) = client_id.parse::<crate::domain::client::ClientId>() else {
+            return Ok(false);
+        };
+        let mut uow = self.ports.units_of_work.begin(tenant).await?;
+        let Some(client) = self.ports.clients.get(uow.as_mut(), id).await? else {
+            return Ok(false);
+        };
+        let application = self
+            .ports
+            .applications
+            .get(uow.as_mut(), client.application_id())
+            .await?;
+        drop(uow);
+        Ok(client.is_enabled()
+            && application.is_some_and(|application| application.is_enabled())
+            && is_client_origin(&client, origin))
     }
 
     fn record(

@@ -222,6 +222,7 @@ describe("the certification script, as plans.json stands", () => {
       "oidcc-hybrid-certification-test-plan",
       "oidcc-implicit-certification-test-plan",
       ...eachType("oidcc-rp-initiated-logout-certification-test-plan"),
+      ...eachType("oidcc-session-management-certification-test-plan"),
     ].sort());
   });
 
@@ -232,9 +233,9 @@ describe("the certification script, as plans.json stands", () => {
         assert.match(reason, /^Issue-\d+(, pull request \d+)?: .+/);
       }
     }
-    const session = printed.waiting.find((entry) => entry.plan
-      === "oidcc-session-management-certification-test-plan");
-    assert.deepEqual(session.waitingFor, ["Issue-140: session management"]);
+    const dynamic = printed.waiting.find((entry) => entry.plan
+      === "oidcc-dynamic-certification-test-plan");
+    assert.ok(dynamic.waitingFor.some((reason) => reason.startsWith("Issue-137")), JSON.stringify(dynamic));
   });
 
   it("gives every ready plan a complete configuration, written to its file", async () => {
@@ -279,7 +280,16 @@ describe("the certification script, as plans.json stands", () => {
     const hodor = stand.hodor();
     // The tenant of registration, for the 3rd Party-Init plan, which needs
     // only the registration endpoint and managing a registration.
-    assert.deepEqual(Object.keys(hodor.tenants).sort(), ["certification", "certification-dynamic"]);
+    // and the tenant of session management, for the Session plan.
+    assert.deepEqual(Object.keys(hodor.tenants).sort(), [
+      "certification", "certification-dynamic", "certification-session",
+    ]);
+    assert.equal(hodor.tenants["certification-session"].sessionManagement, "on");
+    assert.equal(hodor.tenants.certification.sessionManagement, "off");
+    assert.deepEqual(
+      Object.values(hodor.tenants["certification-session"].clients).map((client) => client.name),
+      ["Client that watches the session"],
+    );
     assert.deepEqual(Object.keys(hodor.tenants["certification-dynamic"].clients), []);
     const names = Object.values(hodor.tenants.certification.clients).map((client) => client.name).sort();
     assert.deepEqual(names, [
@@ -310,7 +320,7 @@ describe("the certification script, as plans.json stands", () => {
     const retired = await run("retire", stand.environment);
     assert.equal(retired.status, 0, retired.stderr);
     const report = JSON.parse(retired.stdout);
-    assert.deepEqual(report.retired.sort(), ["certification", "certification-dynamic"]);
+    assert.deepEqual(report.retired.sort(), ["certification", "certification-dynamic", "certification-session"]);
     assert.ok(report.checks.length > 0);
     assert.ok(report.checks.every((check) => check.held), JSON.stringify(report.checks));
 

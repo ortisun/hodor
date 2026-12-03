@@ -46,7 +46,7 @@ use hodor_oauth::api::{ApplicationService, ClientId, ConsentActor, ConsentServic
 use hodor_session::api::{Session, SessionId, SessionService};
 use hodor_tenant::api::{
     AssuranceLevel, AssuranceLevels, AssuranceRequirement, Deprovisioning, DpopPolicy,
-    EmailSignInPolicy, PushedRequestPolicy, TenantService,
+    EmailSignInPolicy, PushedRequestPolicy, SessionManagementPolicy, TenantService,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -400,6 +400,8 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     ),
     ("GET", "/dpop", Permission::ApplicationsRead),
     ("PUT", "/dpop", Permission::ApplicationsWrite),
+    ("GET", "/session-management", Permission::ApplicationsRead),
+    ("PUT", "/session-management", Permission::ApplicationsWrite),
     ("GET", "/assurance-levels", Permission::AssuranceLevelsRead),
     ("PUT", "/assurance-levels", Permission::AssuranceLevelsWrite),
     ("GET", "/decision-log", Permission::DecisionsRead),
@@ -898,6 +900,10 @@ fn shared_routes() -> Router<Shared> {
             get(read_pushed_requests).put(set_pushed_requests),
         )
         .route("/dpop", get(read_dpop).put(set_dpop))
+        .route(
+            "/session-management",
+            get(read_session_management).put(set_session_management),
+        )
         .merge(applications::routes())
         .merge(claim_mappers::routes())
         .merge(client_registration::routes())
@@ -1242,6 +1248,61 @@ async fn set_dpop(
                 .map_err(failed)?;
             Ok(Json(DpopBody {
                 nonces_required: changed.snapshot().settings.dpop.nonces_required,
+            })
+            .into_response())
+        }
+        .await,
+    )
+}
+
+/// The tenant's session management policy, as the interface writes it: the
+/// field, always.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionManagementBody {
+    enabled: bool,
+}
+
+async fn read_session_management(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        async {
+            authorize(&state, &tenant, &headers, "GET", "/session-management").await?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            Ok(Json(SessionManagementBody {
+                enabled: found.snapshot().settings.session_management.enabled,
+            })
+            .into_response())
+        }
+        .await,
+    )
+}
+
+async fn set_session_management(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(&state, &tenant, &headers, "PUT", "/session-management").await?;
+            let asked: SessionManagementBody = body(&bytes)?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            let mut settings = found.snapshot().settings.clone();
+            settings.session_management = SessionManagementPolicy {
+                enabled: asked.enabled,
+            };
+            let changed = state
+                .tenants
+                .change_settings(&tenant, settings, caller)
+                .await
+                .map_err(failed)?;
+            Ok(Json(SessionManagementBody {
+                enabled: changed.snapshot().settings.session_management.enabled,
             })
             .into_response())
         }

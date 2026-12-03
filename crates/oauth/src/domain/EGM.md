@@ -387,6 +387,9 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   discovery, as are `backchannel_logout_supported`,
   `backchannel_logout_session_supported`, `frontchannel_logout_supported`
   and `frontchannel_logout_session_supported`.
+  `with_check_session_iframe(document, issuer, enabled)` adds
+  `check_session_iframe`, `{issuer}/oauth2/check-session`, only when the
+  tenant turns session management on.
 - `claims_parameter.rs`: the `claims` parameter (Decisions 0047 and 0068).
   `read_claims(text)` (at most `MAX_CLAIMS_BYTES`, 4096, and
   `MAX_CLAIMS_NAMED`, 64 claims across `id_token` and `userinfo`; a member
@@ -506,7 +509,9 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   of `redirect_uris`, a host compared in lowercase and a port left out
   being the scheme's own; `oauth.client_frontchannel_logout_uri_invalid`,
   whose detail names the rule broken); `Site` (crate-visible: `of`,
-  `same_as`, `source`, the site as a source of a content security policy);
+  `same_as`, `source`, the site as a source of a content security policy,
+  `origin`, the site as a browser writes an origin, the port left out when
+  it is the scheme's own);
   `frame_address(uri, issuer, sid)` (`iss` and `sid` added to the query,
   form encoded, after `&` or `?`); `frame_sources(frames)` (the site of
   each frame once, in order, a frame without one left out);
@@ -519,6 +524,23 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `FrontChannelLogoutId`, and `FRAMES_LIFETIME` (120 seconds),
   `FRAMES_WAIT` (5 seconds), `MAX_FRONTCHANNEL_LOGOUT_URI_LENGTH` (that of
   a redirect address). Its cases are in `frontchannel/tests.rs`.
+- `session_management.rs`: session management through the browser
+  (Decision 0088). `BrowserState` (`generate`, 32 random bytes in
+  base64url; `read`, `None` for anything but 43 characters that decode to
+  32 bytes; `as_str`; its `Debug` is redacted), `BROWSER_STATE_BYTES`;
+  `browser_state_for(signed_in, presented, random)`, the
+  `BrowserStateAnswer { state, cookie }` of an answer of the authorization
+  endpoint, `cookie` a `BrowserStateCookie` (`Keep`, `Set`, `Forget`,
+  `Nothing`) as the table of the decision says; `origin_of(address)`, the
+  origin of an `https://` or `http://` address, else `None`;
+  `is_client_origin(client, origin)`, whether `origin` is that of one of the
+  client's redirect addresses; `session_state(digest, random, client_id,
+  redirect_uri, browser)`, `None` for a redirect address without an origin,
+  with a salt of `SESSION_STATE_SALT_BYTES` (16) made for it; and
+  `session_state_with(digest, client_id, origin, browser_state, salt)`, the
+  lowercase hexadecimal SHA-256 of the four joined by spaces, then `.` and
+  the salt, as the iframe computes it. Its cases are in
+  `session_management/tests.rs`.
 - `consent.rs`: consent. `Consent` (`stands_at`, `covers`: every scope and
   audience of a request, never `offline_access`; `give`, which adds to a
   consent that stands and starts over one that does not; `withdraw`,

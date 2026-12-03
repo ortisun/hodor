@@ -5,6 +5,7 @@
 //! between HTTP and the authentication context; they decide nothing about
 //! a sign-in themselves.
 
+use crate::check_session::forget_browser_state;
 use crate::problem::Problem;
 use crate::request::ClientAddress;
 use crate::signed_out::{FrontChannel, keep_frames, signed_out_frames};
@@ -485,6 +486,9 @@ fn respond(
                 .into_response();
             set_cookie(&mut response, &sign_in_cookie(slug, "", 0));
             set_cookie(&mut response, &session_cookie(slug, &token, lifetime));
+            // A new session, or a step-up of this one: the next answer of the
+            // authorization endpoint makes a new browser state.
+            forget_browser_state(&mut response, headers, slug);
             response
         }
     }
@@ -1480,12 +1484,15 @@ async fn signed_in_to_change(
     }
 }
 
-/// Tells the browser to forget the session cookie.
-fn forget_session(response: &mut Response, slug: &str) {
+/// Tells the browser to forget the session cookie, and its browser state
+/// when it has one, so that the applications that watch the session see it
+/// change.
+fn forget_session(response: &mut Response, headers: &HeaderMap, slug: &str) {
     set_cookie(
         response,
         &format!("{SESSION_COOKIE}=; Path=/t/{slug}; Max-Age=0; HttpOnly; Secure; SameSite=Lax"),
     );
+    forget_browser_state(response, headers, slug);
 }
 
 async fn current_session(
@@ -1520,7 +1527,7 @@ async fn sign_out(
     match ended {
         Ok(()) => {
             let mut response = StatusCode::NO_CONTENT.into_response();
-            forget_session(&mut response, &slug);
+            forget_session(&mut response, &headers, &slug);
             keep_frames(
                 state.front_channel.as_ref(),
                 &tenant,
@@ -1623,7 +1630,7 @@ async fn end_session(
             if id == person.session.id() {
                 // The same as signing out: this browser's session ended
                 // here, so its clients are told through it.
-                forget_session(&mut response, &slug);
+                forget_session(&mut response, &headers, &slug);
                 keep_frames(
                     state.front_channel.as_ref(),
                     &tenant,

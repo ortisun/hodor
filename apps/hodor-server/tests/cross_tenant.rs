@@ -492,7 +492,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 174, "every documented operation was tried");
+    assert_eq!(tried, 176, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -9696,4 +9696,156 @@ async fn a_tenant_that_lets_registered_clients_go_without_pkce_speaks_for_no_oth
         page.contains("oauth.authorization_client_unknown"),
         "{page}"
     );
+}
+
+/// Turns session management on in `tenant`, through its own administrator.
+async fn with_session_management(world: &World, tenant: &Tenant) {
+    let (status, body) = world
+        .admin(
+            tenant,
+            &tenant.administrator_token,
+            Method::PUT,
+            "/session-management",
+            Some(serde_json::json!({ "enabled": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// Whether `origin` is the origin of `client`, as `tenant`'s iframe asks.
+async fn origin_registered(world: &World, tenant: &Tenant, client: &str, origin: &str) -> bool {
+    let answer: serde_json::Value = Client::new()
+        .get(format!(
+            "{}/t/{}/oauth2/check-session/origin?{}",
+            world.server.base,
+            tenant.slug,
+            form_urlencoded::Serializer::new(String::new())
+                .extend_pairs([("client_id", client), ("origin", origin)])
+                .finish()
+        ))
+        .send()
+        .await
+        .expect("answer")
+        .json()
+        .await
+        .expect("JSON");
+    answer["registered"].as_bool().expect("a yes or a no")
+}
+
+#[tokio::test]
+async fn one_tenants_browser_state_and_clients_say_nothing_to_another_tenants_iframe() {
+    use hodor_oauth::api::session_state_with;
+    use hodor_protocol_http::BROWSER_STATE_COOKIE;
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    with_session_management(&world, acme).await;
+
+    // Acme's person signs in to Acme's client: the browser keeps Acme's
+    // browser state.
+    let (acme_client, _, mut acme_browser) = pairwise_tokens(&world, acme).await;
+    let acme_state = acme_browser.cookies[BROWSER_STATE_COOKIE].clone();
+    assert!(origin_registered(&world, acme, &acme_client.0, "https://billing.example.com").await);
+
+    // Globex, which does not turn it on, says nothing of it, though Acme
+    // does.
+    let discovery: serde_json::Value = Client::new()
+        .get(format!(
+            "{}/t/globex/.well-known/openid-configuration",
+            world.server.base
+        ))
+        .send()
+        .await
+        .expect("discovery")
+        .json()
+        .await
+        .expect("JSON");
+    assert!(discovery.get("check_session_iframe").is_none());
+    for path in [
+        "/t/globex/oauth2/check-session".to_owned(),
+        format!(
+            "/t/globex/oauth2/check-session/origin?client_id={}&origin=https%3A%2F%2Fbilling.example.com",
+            acme_client.0
+        ),
+    ] {
+        let status = Client::new()
+            .get(format!("{}{path}", world.server.base))
+            .send()
+            .await
+            .expect("answer")
+            .status();
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+
+    // Once Globex turns it on too, Acme's client is not Globex's, though
+    // its origin is the origin of Globex's own client.
+    with_session_management(&world, globex).await;
+    let (globex_client, _, _) = pairwise_tokens(&world, globex).await;
+    assert!(
+        !origin_registered(
+            &world,
+            globex,
+            &acme_client.0,
+            "https://billing.example.com"
+        )
+        .await
+    );
+    assert!(
+        origin_registered(
+            &world,
+            globex,
+            &globex_client.0,
+            "https://billing.example.com"
+        )
+        .await
+    );
+
+    // Acme's browser state, carried to Globex by a browser with no session
+    // there, is forgotten, and Globex's `session_state` is made with no
+    // browser state.
+    let challenge = hodor_oauth::api::s256_challenge(VERIFIER, &Sha256Digest);
+    let path = format!(
+        "/t/globex/oauth2/authorize?{}",
+        form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("response_type", "code"),
+                ("client_id", globex_client.0.as_str()),
+                ("redirect_uri", REDIRECT),
+                ("scope", "openid"),
+                ("prompt", "none"),
+                ("code_challenge", challenge.as_str()),
+                ("code_challenge_method", "S256"),
+            ])
+            .finish()
+    );
+    let (status, location, _) = acme_browser.navigate(Method::GET, &path, None).await;
+    assert_eq!(status, StatusCode::FOUND);
+    let location = location.expect("a redirect");
+    let answer: std::collections::BTreeMap<String, String> =
+        form_urlencoded::parse(location.split_once('?').expect("a query").1.as_bytes())
+            .into_owned()
+            .collect();
+    assert_eq!(answer["error"], "login_required");
+    let session_state = &answer["session_state"];
+    let salt = session_state.rsplit_once('.').expect("a salt").1;
+    assert_eq!(
+        &session_state_with(
+            &Sha256Digest,
+            &globex_client.0,
+            "https://billing.example.com",
+            "",
+            salt
+        ),
+        session_state
+    );
+    assert_ne!(
+        &session_state_with(
+            &Sha256Digest,
+            &globex_client.0,
+            "https://billing.example.com",
+            &acme_state,
+            salt
+        ),
+        session_state
+    );
+    assert!(!acme_browser.cookies.contains_key(BROWSER_STATE_COOKIE));
 }

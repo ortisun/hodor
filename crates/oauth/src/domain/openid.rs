@@ -791,6 +791,22 @@ pub fn with_registration_endpoint(mut document: Value, issuer: &str, enabled: bo
     document
 }
 
+/// The tenant's discovery document with its `check_session_iframe`,
+/// `{issuer}/oauth2/check-session`, while the tenant turns session
+/// management on; without it otherwise. See
+/// `docs/architecture/contexts/oauth.md`, "Discovery" and "Session
+/// management".
+#[must_use]
+pub fn with_check_session_iframe(mut document: Value, issuer: &str, enabled: bool) -> Value {
+    if enabled && let Some(members) = document.as_object_mut() {
+        members.insert(
+            "check_session_iframe".to_owned(),
+            json!(format!("{issuer}/oauth2/check-session")),
+        );
+    }
+    document
+}
+
 /// The header of a signed UserInfo answer: `alg` and `kid`, and no `typ`.
 /// The answer is not an ID token, and nothing that checks one, the
 /// end-session endpoint's hint among them, takes it for one. See
