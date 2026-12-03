@@ -174,26 +174,7 @@ A person asked for their security key or for the code of their application can g
 
 Two alternatives prove who the person is through their mailbox, as registration and password recovery do: `email_code`, a code the person types, and `email_link`, a link they open. Each is offered only when the tenant [turns it on](tenant.md#email-sign-in-policy); both are off for a new tenant.
 
-```mermaid
-sequenceDiagram
-    actor Person
-    participant Browser as The browser that asked
-    participant Hodor
-    participant Mailbox as The person's mailbox
-
-    Person->>Browser: types an address, asks for a code or a link
-    Browser->>Hodor: ask, within its sign-in, giving the address
-    Hodor-->>Browser: accepted, whoever the address belongs to
-    Hodor->>Mailbox: the code, or the link, if the address is someone's
-    alt a code
-        Person->>Browser: types the code
-        Browser->>Hodor: the code, within its sign-in
-    else a link
-        Person->>Mailbox: opens the link, in the same browser
-        Browser->>Hodor: the token from the link, within its sign-in
-    end
-    Hodor-->>Browser: completed, or the next step
-```
+![Signing in with a code or a link by email, between the person, the browser that asked, Hodor and the person's mailbox: the person types an address and asks for a code or a link; the browser asks Hodor within its sign-in; Hodor accepts whoever the address belongs to and sends the code or the link to the mailbox if the address is someone's; with a code, the person types it and the browser sends it within its sign-in; with a link, the person opens it in the same browser and the browser sends the token from the link within its sign-in; Hodor answers completed, or the next step](../../images/diagrams/authentication-email-sign-in.svg)
 
 **Asking.** While the sign-in waits for its first step, the person gives an email address and asks for a code or for a link. Asking is [asking for the challenge](#steps-that-need-a-challenge) of the alternative, with the address among its values.
 
@@ -251,22 +232,7 @@ The recovery code substitute follows the same rules: it is checked only once the
 
 Under a tenant that [requires a second factor](tenant.md#authentication-policy), a person who has none sets one up during the sign-in, after the first factor, and the sign-in completes with it ([Decision 0039](../../decisions/0039-enrolling-during-a-sign-in.md)). It is the last step of the built-in flow, `enrollment`.
 
-```mermaid
-sequenceDiagram
-    actor Person
-    participant Browser
-    participant Hodor
-
-    Person->>Browser: proves the first factor
-    Browser->>Hodor: the password, within the sign-in
-    Hodor-->>Browser: pending, the enrollment step
-    Person->>Browser: chooses an authenticator application, a security key or a passkey
-    Browser->>Hodor: begin, with the kind chosen
-    Hodor-->>Browser: the secret and its address for a QR code, or the options for the key
-    Person->>Browser: types the code the application shows, or uses the key
-    Browser->>Hodor: finish, within the sign-in
-    Hodor-->>Browser: completed, with the recovery codes, once
-```
+![Enrolling a second factor during a sign-in, between the person, the browser and Hodor: the person proves the first factor and the browser sends the password; Hodor answers pending, with the enrollment step; the person chooses an authenticator application, a security key or a passkey and the browser begins with that kind; Hodor answers with the secret and its address for a QR code, or the options for the key; the person types the code the application shows or uses the key, and the browser finishes; Hodor answers completed, with the recovery codes, once](../../images/diagrams/authentication-enrollment-during-sign-in.svg)
 
 **When it is offered.** The step is performed when all of these hold as the sign-in reaches it, and passed over otherwise:
 
@@ -336,18 +302,7 @@ Each execution of a flow is a **transaction**: the server-side record of how far
 | Expires at | Ten minutes after the start |
 | Client | The address and browser description, passed on to the session |
 
-```mermaid
-stateDiagram-v2
-    [*] --> InProgress: start
-    InProgress --> InProgress: step satisfied, more steps remain
-    InProgress --> InProgress: step rejected, attempts remain
-    InProgress --> Completed: last step satisfied
-    InProgress --> Failed: too many rejections
-    InProgress --> Expired: ten minutes passed
-    Completed --> [*]
-    Failed --> [*]
-    Expired --> [*]
-```
+![The states of a sign-in in progress: start makes it In progress; a satisfied step with more steps remaining, or a rejected step with attempts remaining, keeps it In progress; the last step satisfied makes it Completed; too many rejections make it Failed; ten minutes passed make it Expired; Completed, Failed and Expired end it](../../images/diagrams/authentication-sign-in-states.svg)
 
 Rules:
 
@@ -449,19 +404,7 @@ From there the steps that are not required are performed or passed over by their
 
 Two things a person does without being signed in, both proved through their mailbox: creating an account, and choosing a new password after forgetting the old one. Both follow the same shape: ask, receive a link by email, finish with the link.
 
-```mermaid
-sequenceDiagram
-    actor Person
-    participant Hodor
-    participant Mailbox as The person's mailbox
-
-    Person->>Hodor: ask, giving an email address
-    Hodor-->>Person: the same answer, whoever the address belongs to
-    Hodor->>Mailbox: a message with a link, if there is one to send
-    Person->>Mailbox: reads the message
-    Person->>Hodor: finish, giving the token from the link and a password
-    Hodor-->>Person: done
-```
+![Registration and password recovery, between the person, Hodor and the person's mailbox: the person asks, giving an email address; Hodor gives the same answer whoever the address belongs to, and sends a message with a link to the mailbox if there is one to send; the person reads the message, then finishes, giving the token from the link and a password; Hodor answers done](../../images/diagrams/authentication-mailbox-proof.svg)
 
 ### The rule both follow: only the mailbox decides
 
@@ -550,27 +493,7 @@ Finishing spans several contexts, each of which commits on its own. The order ab
 
 An administrator invites a person to an organization by their email address ([invitations](identity.md#invitations)). The person accepts with the link that arrives in their mailbox, and becomes a member.
 
-```mermaid
-sequenceDiagram
-    actor Administrator
-    participant Hodor
-    participant Mailbox as The person's mailbox
-    actor Person
-
-    Administrator->>Hodor: invite ana@example.com to Acme
-    Hodor->>Mailbox: organization_invitation, with the link
-    Person->>Mailbox: reads the message
-    Person->>Hodor: describe the invitation, giving the token
-    Hodor-->>Person: Acme; the address has an account, or not
-    alt the address has no account
-        Person->>Hodor: accept, giving the token and a password
-        Hodor-->>Person: the account and the membership
-    else the address has an account
-        Person->>Hodor: signs in as that account
-        Person->>Hodor: accept, giving the token
-        Hodor-->>Person: the membership
-    end
-```
+![Accepting an invitation to an organization, between the administrator, Hodor, the person and the person's mailbox: the administrator invites ana@example.com to Acme; Hodor sends organization_invitation, with the link, to the mailbox; the person reads it and asks Hodor to describe the invitation, giving the token; Hodor answers Acme, and whether the address has an account; when it has none, the person accepts giving the token and a password, and receives the account and the membership; when it has one, the person signs in as that account, accepts giving the token, and receives the membership](../../images/diagrams/authentication-organization-invitation.svg)
 
 ### Inviting
 

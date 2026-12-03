@@ -1,0 +1,29 @@
+# How a person signs in with a code or a link sent to their mailbox, message
+# by message. Shown in docs/architecture/contexts/authentication.md, section
+# "Signing in with a code or a link by email".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+person: Person {class: [actor; participant]; icon: ../../site/diagrams/icons/person.svg}
+browser: "The browser that asked" {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+hodor: Hodor {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+mailbox: "The person's mailbox" {class: [actor; participant]; icon: ../../site/diagrams/icons/email.svg}
+
+person -> browser: "types an address,\nasks for a code or a link" {class: flow}
+browser -> hodor: "ask, within its sign-in,\ngiving the address" {class: flow}
+hodor -> browser: "accepted, whoever\nthe address belongs to" {class: reply}
+hodor -> mailbox: "the code, or the link,\nif the address is someone's" {class: flow}
+
+by_code: "With a code" {
+  class: sequence-group
+  person -> browser: "types the code" {class: flow}
+  browser -> hodor: "the code, within its sign-in" {class: flow}
+}
+by_link: "With a link" {
+  class: sequence-group
+  person -> mailbox: "opens the link,\nin the same browser" {class: flow}
+  browser -> hodor: "the token from the link,\nwithin its sign-in" {class: flow}
+}
+
+hodor -> browser: "completed, or the next step" {class: reply}

@@ -30,18 +30,7 @@ Some slugs are reserved and cannot be chosen: `system`, `platform`, `admin`, `ap
 
 ## Lifecycle
 
-```mermaid
-stateDiagram-v2
-    [*] --> Provisioning: create
-    Provisioning --> Active: activate
-    Active --> Suspended: suspend
-    Suspended --> Active: reactivate
-    Active --> PendingDeletion: schedule deletion
-    Suspended --> PendingDeletion: schedule deletion
-    PendingDeletion --> Suspended: cancel deletion
-    PendingDeletion --> Deleted: mark deleted, after the deletion date
-    Deleted --> [*]
-```
+![The lifecycle of a tenant: create makes it Provisioning; activate makes it Active; suspend makes it Suspended and reactivate makes it Active again; schedule deletion makes an Active or a Suspended tenant Pending deletion; cancel deletion returns it to Suspended; mark deleted, after the deletion date, makes it Deleted, where its lifecycle ends](../../images/diagrams/tenant-states.svg)
 
 | Status | Serves requests | Meaning | What a request to `/t/{slug}` gets |
 |---|---|---|---|

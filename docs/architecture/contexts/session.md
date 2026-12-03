@@ -50,15 +50,7 @@ A [step-up](authentication.md#step-up) does not start a new session: it **raises
 
 ## Lifecycle
 
-```mermaid
-stateDiagram-v2
-    [*] --> Active: start
-    Active --> Active: used
-    Active --> Expired: idle for too long, or absolute expiry reached
-    Active --> Revoked: sign out, administrator, password change
-    Expired --> [*]
-    Revoked --> [*]
-```
+![The lifecycle of a session: start makes it Active; being used keeps it Active; idle for too long, or the absolute expiry reached, makes it Expired; sign out, an administrator or a password change makes it Revoked; Expired and Revoked end it](../../images/diagrams/session-states.svg)
 
 | State | Accepted | How it is reached |
 |---|---|---|

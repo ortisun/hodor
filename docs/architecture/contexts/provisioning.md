@@ -8,15 +8,7 @@ This page specifies what Issue-90 builds: Users and Groups with the core and ent
 
 ## Where it sits
 
-```mermaid
-flowchart LR
-    client["SCIM client"] -->|"HTTP, access token"| protocolHttp["protocol-http"]
-    protocolHttp -->|"checks the token"| oauth["oauth"]
-    protocolHttp --> provisioning["provisioning"]
-    provisioning -->|"use cases in one unit of work"| identity["identity"]
-    provisioning --> kernel["kernel"]
-    identity --> kernel
-```
+![Where the provisioning context sits: a SCIM client calls protocol-http in Hodor over HTTP with an access token; protocol-http checks the token with oauth and calls provisioning; provisioning uses the use cases of identity in one unit of work; provisioning and identity depend on kernel](../../images/diagrams/provisioning-dependencies.svg)
 
 - **It depends on the kernel and the identity context, and nothing depends on it**, the way the authentication context depends on identity. It changes users and groups only through the identity context's use cases, so every rule of [users](identity.md#what-a-user-is) and [groups](identity.md#groups) holds for what SCIM writes, and every change produces the identity context's events.
 - **It does not check tokens.** The HTTP layer checks the caller's token with the OAuth context, as it does for [the Authorization API](authorization.md#who-may-ask), and gives the use cases the calling client as the actor.

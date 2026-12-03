@@ -1,0 +1,19 @@
+# The statuses of a workload, a service account or an agent, and the
+# transitions between them. Shown in docs/architecture/contexts/identity.md,
+# section "Its lifecycle".
+...@../../site/diagrams/style.d2
+
+direction: down
+
+start: "" {class: start}
+active: Active {class: box; width: 150}
+disabled: Disabled {class: box; width: 150}
+deleted: Deleted {class: box; width: 150}
+end: "" {class: end}
+
+start -> active: "create" {class: flow}
+active -> disabled: "disable" {class: flow}
+disabled -> active: "enable" {class: flow}
+active -> deleted: "delete" {class: flow}
+disabled -> deleted: "delete" {class: flow}
+deleted -> end {class: flow}

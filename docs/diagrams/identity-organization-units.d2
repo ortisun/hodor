@@ -1,0 +1,17 @@
+# An example of an organization divided into units, and a unit divided into
+# departments. Shown in docs/architecture/contexts/identity.md, section
+# "Units".
+...@../../site/diagrams/style.d2
+
+direction: down
+
+acme: "Acme\n(organization)" {class: box; width: 170}
+sales: "Sales\n(unit)" {class: box; width: 170}
+engineering: "Engineering\n(unit)" {class: box; width: 170}
+platform: "Platform\n(department)" {class: box; width: 170}
+mobile: "Mobile\n(department)" {class: box; width: 170}
+
+acme -> sales {class: flow}
+acme -> engineering {class: flow}
+engineering -> platform {class: flow}
+engineering -> mobile {class: flow}

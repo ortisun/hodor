@@ -1,0 +1,18 @@
+# The statuses of a webhook delivery and the transitions between them. Shown
+# in docs/architecture/contexts/webhooks.md, section "Deliveries".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+start: "" {class: start}
+pending: Pending {class: box; width: 120}
+delivered: Delivered {class: box; width: 120}
+aside: Set aside {class: box; width: 120}
+end: "" {class: end}
+
+start -> pending: "an event of a\nsubscribed type" {class: flow}
+pending -> pending: "an attempt failed,\ntry again later" {class: flow}
+pending -> delivered: "the endpoint\nanswered 2xx" {class: flow}
+pending -> aside: "the last\nattempt failed" {class: flow}
+aside -> pending: "delivered again\non request" {class: flow}
+delivered -> end {class: flow}

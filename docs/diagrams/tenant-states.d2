@@ -1,0 +1,24 @@
+# The statuses of a tenant and the transitions between them; any transition
+# not drawn is rejected. Shown in docs/architecture/contexts/tenant.md,
+# section "Lifecycle".
+...@../../site/diagrams/style.d2
+
+direction: down
+
+start: "" {class: start}
+provisioning: Provisioning {class: box; width: 170}
+active: Active {class: box; width: 170}
+suspended: Suspended {class: box; width: 170}
+pending: Pending deletion {class: box; width: 170}
+deleted: Deleted {class: box; width: 170}
+end: "" {class: end}
+
+start -> provisioning: "create" {class: flow}
+provisioning -> active: "activate" {class: flow}
+active -> suspended: "suspend" {class: flow}
+suspended -> active: "reactivate" {class: flow}
+active -> pending: "schedule deletion" {class: flow}
+suspended -> pending: "schedule deletion" {class: flow}
+pending -> suspended: "cancel deletion" {class: flow}
+pending -> deleted: "mark deleted,\nafter the deletion date" {class: flow}
+deleted -> end {class: flow}

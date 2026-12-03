@@ -1,0 +1,27 @@
+# How a request is evaluated by the engine bound to its namespace, and where
+# each failure goes. What a failure is answered is drawn in
+# authorization-engine-failure.d2. Shown in
+# docs/architecture/contexts/authorization.md, section "Evaluating".
+...@../../site/diagrams/style.d2
+
+direction: down
+
+request: "Request and the\ncaller's tenant" {class: box; width: 200}
+binding: "Binding for\nthe namespace?" {class: box; width: 200}
+unbound: "deny:\nno_engine_bound" {class: box; width: 160}
+engine: "Engine registered?" {class: box; width: 200}
+subject: "Resolve the subject's\nattributes" {class: box; width: 200}
+ask: "Ask the engine within\nthe time limit" {class: box; width: 200}
+answer: "The engine's answer" {class: box; width: 200}
+failure: "A failure" {class: box; width: 160}
+
+request -> binding {class: flow}
+binding -> unbound: "none" {class: flow}
+binding -> engine: "found" {class: flow}
+binding -> failure: "cannot be read" {class: flow}
+engine -> subject: "yes" {class: flow}
+engine -> failure: "no" {class: flow}
+subject -> ask {class: flow}
+subject -> failure: "cannot be resolved" {class: flow}
+ask -> answer: "answers allow or\ndeny in time" {class: flow}
+ask -> failure: "fails, times out or\nanswers indeterminate" {class: flow}

@@ -1,0 +1,22 @@
+# The statuses of a message waiting to be sent, and the transitions between
+# them. Shown in docs/architecture/contexts/notification.md, section
+# "What a message is".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+start: "" {class: start}
+pending: Pending {class: box; width: 130}
+sent: Sent {class: box; width: 130}
+failed: Failed {class: box; width: 130}
+expired: Expired {class: box; width: 130}
+end: "" {class: end}
+
+start -> pending: "enqueued" {class: flow}
+pending -> pending: "delivery failed,\nwill retry" {class: flow}
+pending -> sent: "the mail server accepted it" {class: flow}
+pending -> failed: "delivery failed too many times" {class: flow}
+pending -> expired: "not delivered before it expired" {class: flow}
+sent -> end {class: flow}
+failed -> end {class: flow}
+expired -> end {class: flow}

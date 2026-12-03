@@ -1,0 +1,18 @@
+# The states of a session and the transitions between them. Shown in
+# docs/architecture/contexts/session.md, section "Lifecycle".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+start: "" {class: start}
+active: Active {class: box; width: 130}
+expired: Expired {class: box; width: 130}
+revoked: Revoked {class: box; width: 130}
+end: "" {class: end}
+
+start -> active: "start" {class: flow}
+active -> active: "used" {class: flow}
+active -> expired: "idle for too long, or\nabsolute expiry reached" {class: flow}
+active -> revoked: "sign out, administrator,\npassword change" {class: flow}
+expired -> end {class: flow}
+revoked -> end {class: flow}
