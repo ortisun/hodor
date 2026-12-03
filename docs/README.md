@@ -46,6 +46,7 @@ The user guide explains Hodor to the people who use it, one capability at a time
 | 23 | API Specifications | [api/api-spec.md](api/api-spec.md) |
 | — | The interaction interface: how a browser signs in | [api/interaction-api.md](api/interaction-api.md) |
 | — | The administration interface: users, sessions and the audit log for the people who run a tenant | [api/admin-api.md](api/admin-api.md) |
+| — | The conventions of the administration interface: versions of a resource with `ETag` and `If-Match`, repeating a request safely with `Idempotency-Key`, and lists | [api/admin-conventions.md](api/admin-conventions.md) |
 | — | The hosted pages: what a person sees when they register, sign in or recover a password, and how the pages are served and tested | [architecture/hosted-pages.md](architecture/hosted-pages.md) |
 | 24 | Plugin Architecture | [architecture/plugins.md](architecture/plugins.md) |
 | 25 | Testing Strategy | [architecture/testing.md](architecture/testing.md) |

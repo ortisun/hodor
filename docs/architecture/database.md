@@ -42,8 +42,11 @@ All tables below have `tenant_id`, `created_at` and, where they are aggregates, 
 |---|---|---|
 | `tenant` | `id`, `slug` (unique), `display_name`, `status`, `status_reason`, `settings jsonb`, `deletion_scheduled_for`, `version` | `tenant_id = id`. Settings live in this row as validated JSON, not in a separate table |
 | `tenant_domain` | `id`, `hostname` (globally unique when verified), `purpose`, `verification_token`, `verified_at` | Phase 3 |
+| `request_counter` | `tenant_id`, `endpoint`, `bound`, `key`, `window_start` | The counters of limits on requests |
+| `idempotency_key` | `id`; `tenant_id`, `caller_id`, `key` (unique), `fingerprint`, `sealed_answer`, `claimed_until`, `expires_at` | The keys of the administration interface, kept a day per tenant and caller |
+| `resource_lock` | `tenant_id`, `resource`, `holder`, `expires_at` | The lock of a resource while the administration interface changes it |
 
-Slug lookup goes through `platform.tenant_directory`, a routing table outside row-level security. Both tables are specified in [the tenant context](contexts/tenant.md#storage).
+Slug lookup goes through `platform.tenant_directory`, a routing table outside row-level security. These tables are specified in [the tenant context](contexts/tenant.md#storage).
 
 ### `identity`
 
@@ -168,7 +171,6 @@ Slug lookup goes through `platform.tenant_directory`, a routing table outside ro
 | `audit.record`, `audit.chain_head` | See [the audit context](contexts/audit.md#storage) | `hodor_app` has `INSERT` and `SELECT` only on `audit.record`; a trigger refuses every update and delete |
 | `platform.outbox` | `id`, `tenant_id`, `event_type`, `payload jsonb`, `occurred_at`, `dispatched_at`, `attempts` | Polled with `FOR UPDATE SKIP LOCKED` |
 | `platform.job` | `id`, `tenant_id`, `kind`, `payload`, `run_at`, `locked_by`, `attempts`, `last_error` | Same locking pattern |
-| `platform.idempotency_key` | `tenant_id`, `key`, `request_hash`, `response`, `expires_at` | — |
 
 ## Data volume and retention
 

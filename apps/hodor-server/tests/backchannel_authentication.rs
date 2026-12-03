@@ -297,6 +297,35 @@ impl World {
         (status, response.json().await.unwrap_or(Value::Null))
     }
 
+    /// Replaces a document that requires `If-Match`: reads its `ETag`,
+    /// then puts `body` with it. Must succeed.
+    async fn replace(&self, path: &str, body: Value) -> Value {
+        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let read = Client::new()
+            .get(&url)
+            .bearer_auth(&self.administrator)
+            .send()
+            .await
+            .expect("read");
+        let tag = read
+            .headers()
+            .get(reqwest::header::ETAG)
+            .expect("a tag")
+            .clone();
+        let response = Client::new()
+            .put(&url)
+            .bearer_auth(&self.administrator)
+            .header(reqwest::header::IF_MATCH, tag)
+            .json(&body)
+            .send()
+            .await
+            .expect("response");
+        let status = response.status();
+        let answer = response.json().await.unwrap_or(Value::Null);
+        assert!(status.is_success(), "PUT {path}: {status} {answer}");
+        answer
+    }
+
     /// A request to the administration interface, which must succeed.
     async fn admin(&self, method: Method, path: &str, body: Option<Value>) -> Value {
         let (status, answer) = self.admin_answer(method.clone(), path, body).await;
@@ -916,15 +945,14 @@ async fn a_client_registers_itself_for_backchannel_authentication() {
         )
         .await;
     world
-        .admin(
-            Method::PUT,
+        .replace(
             "/client-registration",
-            Some(json!({
+            json!({
                 "enabled": true,
                 "application_id": partners["id"],
                 "ways": ["open"],
                 "policy": { "grant_types": ["authorization_code", CIBA] },
-            })),
+            }),
         )
         .await;
     let register = |body: Value| {

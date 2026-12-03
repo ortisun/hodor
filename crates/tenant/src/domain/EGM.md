@@ -158,6 +158,15 @@ The vocabulary of limits on requests (Decision 0105).
 
 - None. `Tenant::create` calls `TenantId::generate` for the identifier.
 
+## Guards (`guards.rs`)
+
+`IdempotencyKey::parse` (1 to 255 characters from `!` to `~`, otherwise
+`request.idempotency_key_invalid`), `Fingerprint::of(digest, method, path,
+body)`, `tag_of(digest, body)` (a strong entity tag of the SHA-256 in
+base64url), `names(header, tag)` (`*`, a list, a weak form of the tag), and
+the lifetimes `IDEMPOTENCY_KEY_LIFETIME`, `IDEMPOTENCY_CLAIM_LIFETIME` and
+`RESOURCE_LOCK_LIFETIME`.
+
 ## Verification
 
 - Run: `cargo test -p hodor-tenant`

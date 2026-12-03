@@ -76,6 +76,12 @@ pub const SEALED_COLUMNS: &[SealedColumn] = &[
         column: "sealed_secret",
         purpose: hodor_webhooks::api::SIGNING_SECRET_PURPOSE,
     },
+    SealedColumn {
+        table: "tenant.idempotency_key",
+        key: "id",
+        column: "sealed_answer",
+        purpose: hodor_tenant::api::IDEMPOTENCY_ANSWER_PURPOSE,
+    },
 ];
 
 /// What sealing a tenant's secrets again did.

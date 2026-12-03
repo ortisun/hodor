@@ -61,6 +61,7 @@ mod certificate_authority;
 mod claim_mappers;
 mod client_certificate_authorities;
 mod client_registration;
+mod conventions;
 mod decisions;
 mod factors;
 mod groups;
@@ -748,6 +749,546 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     ),
 ];
 
+/// Whether a change of a resource requires `If-Match`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IfMatch {
+    /// Taken when sent; the change is made without it otherwise.
+    Taken,
+    /// Refused with `428` without it.
+    Required,
+}
+
+/// Every change of a resource that has a read of its own: method, path
+/// as written in the OpenAPI document, the path of the read of the
+/// resource it changes, and whether `If-Match` is required. The layer of
+/// [`conventions`] answers tags, `If-Match` and `If-None-Match` from it,
+/// and a test holds it, [`ADMIN_CHANGES_WITHOUT_A_READ`] and the document
+/// together. See `docs/api/admin-conventions.md`.
+pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
+    (
+        "POST",
+        "/users/{user_id}:suspend",
+        "/users/{user_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/users/{user_id}/claims",
+        "/users/{user_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PATCH",
+        "/identity-providers/{provider_id}",
+        "/identity-providers/{provider_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/identity-providers/{provider_id}/client-secret",
+        "/identity-providers/{provider_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/identity-providers/{provider_id}:disable",
+        "/identity-providers/{provider_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/identity-providers/{provider_id}:enable",
+        "/identity-providers/{provider_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/keys/{key_set}:rotate",
+        "/keys/{key_set}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/keys/{key_set}/versions/{version_id}:revoke",
+        "/keys/{key_set}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/trust-domains/{trust_domain_id}",
+        "/trust-domains/{trust_domain_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/trust-domains/{trust_domain_id}",
+        "/trust-domains/{trust_domain_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/certificate-authority:install",
+        "/certificate-authority",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/certificate-authority",
+        "/certificate-authority",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/certificate-authority/intermediates/{intermediate_id}:withdraw",
+        "/certificate-authority/intermediates/{intermediate_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PATCH",
+        "/applications/{application_id}",
+        "/applications/{application_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/applications/{application_id}:disable",
+        "/applications/{application_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/applications/{application_id}:enable",
+        "/applications/{application_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PATCH",
+        "/clients/{client_id}",
+        "/clients/{client_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/clients/{client_id}:disable",
+        "/clients/{client_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/clients/{client_id}:enable",
+        "/clients/{client_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/clients/{client_id}/secrets",
+        "/clients/{client_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/clients/{client_id}/secrets/{secret_id}",
+        "/clients/{client_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/clients/{client_id}/keys",
+        "/clients/{client_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/clients/{client_id}/keys/{key_id}",
+        "/clients/{client_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/clients/{client_id}/claim-mappers/{claim_mapper_id}",
+        "/clients/{client_id}/claim-mappers/{claim_mapper_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/clients/{client_id}/claim-mappers/{claim_mapper_id}",
+        "/clients/{client_id}/claim-mappers/{claim_mapper_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/client-registration",
+        "/client-registration",
+        IfMatch::Required,
+    ),
+    (
+        "DELETE",
+        "/client-registration/initial-access-tokens/{token_id}",
+        "/client-registration/initial-access-tokens/{token_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/client-registration/software-statement-issuers/{issuer_id}",
+        "/client-registration/software-statement-issuers/{issuer_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/client-certificate-authorities/{authority_id}",
+        "/client-certificate-authorities/{authority_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PATCH",
+        "/resource-servers/{resource_server_id}",
+        "/resource-servers/{resource_server_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/scim-deprovisioning",
+        "/scim-deprovisioning",
+        IfMatch::Taken,
+    ),
+    ("PUT", "/email-sign-in", "/email-sign-in", IfMatch::Taken),
+    (
+        "PUT",
+        "/pushed-authorization-requests",
+        "/pushed-authorization-requests",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/breached-passwords",
+        "/breached-passwords",
+        IfMatch::Taken,
+    ),
+    ("PUT", "/dpop", "/dpop", IfMatch::Taken),
+    (
+        "PUT",
+        "/session-management",
+        "/session-management",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/backchannel-authentication",
+        "/backchannel-authentication",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/request-limits",
+        "/request-limits",
+        IfMatch::Required,
+    ),
+    (
+        "PUT",
+        "/assurance-levels",
+        "/assurance-levels",
+        IfMatch::Required,
+    ),
+    ("PUT", "/decision-log", "/decision-log", IfMatch::Taken),
+    (
+        "PUT",
+        "/resource-servers/{resource_server_id}/roles/{role}",
+        "/resource-servers/{resource_server_id}/roles/{role}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/resource-servers/{resource_server_id}/roles/{role}",
+        "/resource-servers/{resource_server_id}/roles/{role}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/access-entries/{entry_id}",
+        "/access-entries/{entry_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/resource-servers/{resource_server_id}/binding",
+        "/resource-servers/{resource_server_id}/binding",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/resource-servers/{resource_server_id}/binding",
+        "/resource-servers/{resource_server_id}/binding",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/policy-versions/{number}:validate",
+        "/policy-versions/{number}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/policy-versions/{number}:test",
+        "/policy-versions/{number}",
+        IfMatch::Taken,
+    ),
+    (
+        "PATCH",
+        "/groups/{group_id}",
+        "/groups/{group_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/groups/{group_id}",
+        "/groups/{group_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PATCH",
+        "/organizations/{organization_id}",
+        "/organizations/{organization_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/organizations/{organization_id}",
+        "/organizations/{organization_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PATCH",
+        "/service-accounts/{service_account_id}",
+        "/service-accounts/{service_account_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/service-accounts/{service_account_id}",
+        "/service-accounts/{service_account_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/service-accounts/{service_account_id}:disable",
+        "/service-accounts/{service_account_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/service-accounts/{service_account_id}:enable",
+        "/service-accounts/{service_account_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PATCH",
+        "/agents/{agent_id}",
+        "/agents/{agent_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/agents/{agent_id}",
+        "/agents/{agent_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/agents/{agent_id}:disable",
+        "/agents/{agent_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/agents/{agent_id}:enable",
+        "/agents/{agent_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/webhook-endpoints/{endpoint_id}",
+        "/webhook-endpoints/{endpoint_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/webhook-endpoints/{endpoint_id}/subscriptions",
+        "/webhook-endpoints/{endpoint_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/webhook-endpoints/{endpoint_id}:rotate-secret",
+        "/webhook-endpoints/{endpoint_id}",
+        IfMatch::Taken,
+    ),
+];
+
+/// Every other change, with the reason it takes no `If-Match`: a creation,
+/// or an entry that no read of one resource shows. A `POST` among them
+/// still takes `Idempotency-Key`.
+pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
+    (
+        "DELETE",
+        "/users/{user_id}/consents/{client_id}",
+        "a consent no read of one resource shows",
+    ),
+    (
+        "DELETE",
+        "/users/{user_id}/factors/authenticator-application",
+        "a factor no read of one resource shows",
+    ),
+    (
+        "DELETE",
+        "/users/{user_id}/factors/keys/{key_id}",
+        "a factor no read of one resource shows",
+    ),
+    (
+        "DELETE",
+        "/users/{user_id}/factors/recovery-codes",
+        "a factor no read of one resource shows",
+    ),
+    (
+        "DELETE",
+        "/sessions/{session_id}",
+        "a session no read of one resource shows",
+    ),
+    ("POST", "/users", "a creation"),
+    ("POST", "/identity-providers", "a creation"),
+    ("POST", "/trust-domains", "a creation"),
+    ("POST", "/certificate-authority", "a creation"),
+    ("POST", "/certificate-authority/intermediates", "a creation"),
+    ("POST", "/applications", "a creation"),
+    (
+        "POST",
+        "/applications/{application_id}/clients",
+        "a creation",
+    ),
+    ("POST", "/clients/{client_id}/claim-mappers", "a creation"),
+    (
+        "POST",
+        "/client-registration/initial-access-tokens",
+        "a creation",
+    ),
+    (
+        "POST",
+        "/client-registration/software-statement-issuers",
+        "a creation",
+    ),
+    ("POST", "/client-certificate-authorities", "a creation"),
+    ("POST", "/resource-servers", "a creation"),
+    (
+        "POST",
+        "/backchannel-authentication-requests/{request_id}:approve",
+        "an answer to a request no read of one resource shows",
+    ),
+    (
+        "POST",
+        "/backchannel-authentication-requests/{request_id}:deny",
+        "an answer to a request no read of one resource shows",
+    ),
+    (
+        "PUT",
+        "/resource-servers/{resource_server_id}/permissions/{permission}",
+        "an entry of a list",
+    ),
+    (
+        "DELETE",
+        "/resource-servers/{resource_server_id}/permissions/{permission}",
+        "an entry of a list",
+    ),
+    ("POST", "/role-assignments", "an entry of a list"),
+    ("POST", "/role-assignments:revoke", "an entry of a list"),
+    (
+        "POST",
+        "/resource-servers/{resource_server_id}/access-entries",
+        "a creation",
+    ),
+    ("POST", "/policy-versions", "a creation"),
+    (
+        "POST",
+        "/policy-versions/{number}/simulations",
+        "a creation",
+    ),
+    ("POST", "/groups", "a creation"),
+    ("POST", "/groups/{group_id}/members", "an entry of a list"),
+    (
+        "POST",
+        "/groups/{group_id}/members:remove",
+        "an entry of a list",
+    ),
+    ("POST", "/organizations", "a creation"),
+    (
+        "POST",
+        "/organizations/{organization_id}/units",
+        "an entry of a list",
+    ),
+    (
+        "PUT",
+        "/organizations/{organization_id}/units/{unit_id}",
+        "an entry of a list",
+    ),
+    (
+        "DELETE",
+        "/organizations/{organization_id}/units/{unit_id}",
+        "an entry of a list",
+    ),
+    (
+        "PUT",
+        "/organizations/{organization_id}/members/{user_id}",
+        "an entry of a list",
+    ),
+    (
+        "DELETE",
+        "/organizations/{organization_id}/members/{user_id}",
+        "an entry of a list",
+    ),
+    (
+        "POST",
+        "/organizations/{organization_id}/invitations",
+        "an entry of a list",
+    ),
+    (
+        "DELETE",
+        "/organizations/{organization_id}/invitations/{invitation_id}",
+        "an entry of a list",
+    ),
+    ("POST", "/service-accounts", "a creation"),
+    ("POST", "/agents", "a creation"),
+    ("POST", "/webhook-endpoints", "a creation"),
+    (
+        "POST",
+        "/webhook-deliveries/{delivery_id}:redeliver",
+        "a delivery no read of one resource shows",
+    ),
+    (
+        "POST",
+        "/service-accounts/{service_account_id}/api-keys",
+        "an entry of a list",
+    ),
+    (
+        "DELETE",
+        "/service-accounts/{service_account_id}/api-keys/{api_key_id}",
+        "an entry of a list",
+    ),
+    (
+        "POST",
+        "/service-accounts/{service_account_id}/api-keys/{api_key_id}:rotate",
+        "an entry of a list",
+    ),
+    ("POST", "/agents/{agent_id}/api-keys", "an entry of a list"),
+    (
+        "DELETE",
+        "/agents/{agent_id}/api-keys/{api_key_id}",
+        "an entry of a list",
+    ),
+    (
+        "POST",
+        "/agents/{agent_id}/api-keys/{api_key_id}:rotate",
+        "an entry of a list",
+    ),
+];
+
 /// What the administration handlers need.
 #[derive(Clone)]
 pub struct AdminState {
@@ -827,6 +1368,9 @@ pub struct AdminState {
     /// The installation's ceilings of limits on requests, which the
     /// tenant's own bounds apply below.
     pub request_limit_ceilings: hodor_tenant::api::RequestLimitCeilings,
+    /// The idempotency keys and the locks of resources of the
+    /// conventions of the interface.
+    pub guards: hodor_tenant::api::InterfaceGuards,
 }
 
 /// What the console interface needs on top of the administration
@@ -1531,29 +2075,42 @@ async fn set_backchannel_authentication(
 /// The routes of the administration interface, to be mounted under a
 /// tenant at `/api/v1/admin`.
 pub fn admin_routes(state: AdminState) -> Router {
-    with_authority(shared_routes(), &state)
+    let shared = Shared {
+        administration: state,
+        by_session: None,
+    };
+    with_conventions(with_authority(shared_routes(), &shared), &shared)
         .route("/openapi.json", get(openapi))
-        .with_state(Shared {
-            administration: state,
-            by_session: None,
-        })
+        .with_state(shared)
+}
+
+/// The routes, every one of them wrapped in the layer of
+/// [the conventions](conventions), which reads resources through the same
+/// routes without the layer.
+fn with_conventions(routes: Router<Shared>, shared: &Shared) -> Router<Shared> {
+    let guarded = conventions::Guarded {
+        shared: shared.clone(),
+        reader: routes.clone().with_state(shared.clone()),
+    };
+    routes.layer(middleware::from_fn_with_state(guarded, conventions::guard))
 }
 
 /// The routes of the console interface, to be mounted under a tenant at
 /// `/console/api`: those of the administration interface, and `/me`.
 pub fn console_routes(state: ConsoleState) -> Router {
-    with_authority(shared_routes(), &state.administration)
+    let shared = Shared {
+        administration: state.administration,
+        by_session: Some(BySession {
+            digest: state.digest,
+            clock: state.clock,
+        }),
+    };
+    with_conventions(with_authority(shared_routes(), &shared), &shared)
         .route("/me", get(me))
         // Cookies are sent by the browser whoever asks, so a request that
         // changes something must come from this origin.
         .layer(middleware::from_fn(refuse_other_origins))
-        .with_state(Shared {
-            administration: state.administration,
-            by_session: Some(BySession {
-                digest: state.digest,
-                clock: state.clock,
-            }),
-        })
+        .with_state(shared)
 }
 
 /// The operations of the certificate authority, routed only when the
@@ -1667,6 +2224,10 @@ async fn authorize(
     method: &str,
     path: &str,
 ) -> Result<Caller, Box<Response>> {
+    // The layer of the conventions already checked this request.
+    if let Some(caller) = conventions::authorized(method, path) {
+        return Ok(caller);
+    }
     let (user_id, key) = match &state.by_session {
         None => by_token(state, tenant, headers).await?,
         Some(by_session) => {

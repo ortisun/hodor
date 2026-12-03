@@ -110,6 +110,9 @@ curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/applications/01a23b99-
 
 The answer, `201`, is the whole client; `client_secret` is in this answer alone. `name`, `type` and `grant_types` are required. Every member a client may have is in [the administration interface](../../api/admin-api.md#applications-clients-and-resource-servers).
 
+> [!TIP]
+> A script that creates clients should send `Idempotency-Key` with a value of its own, such as a UUID, on every `POST`. If the answer is lost, the script sends the same request with the same key, and Hodor answers the first answer, with the same `client_secret`, instead of making a second client. The key is kept for a day ([repeating a request safely](../../api/admin-conventions.md#repeating-a-request-safely)).
+
 > [!IMPORTANT]
 > The secret is shown once, in the answer that makes the client. Hodor keeps only its hash. If it is lost, [give the client a new one](rotate-a-client-secret.md).
 

@@ -217,6 +217,34 @@ impl World {
         )
     }
 
+    /// Replaces a document of the tenant that requires `If-Match`: reads
+    /// its `ETag` with `token`, then puts `body` with it.
+    async fn replace(
+        &self,
+        tenant: &Tenant,
+        token: &str,
+        path: &str,
+        body: serde_json::Value,
+    ) -> (StatusCode, serde_json::Value) {
+        let url = format!("{}/t/{}/api/v1/admin{path}", self.server.base, tenant.slug);
+        let read = Client::new()
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .expect("read");
+        let mut request = Client::new().put(&url).bearer_auth(token).json(&body);
+        if let Some(tag) = read.headers().get(reqwest::header::ETAG) {
+            request = request.header(reqwest::header::IF_MATCH, tag.clone());
+        }
+        let response = request.send().await.expect("response");
+        let status = response.status();
+        (
+            status,
+            response.json().await.unwrap_or(serde_json::Value::Null),
+        )
+    }
+
     /// A request carrying a session cookie that the caller chose, whatever
     /// a browser would have sent.
     async fn with_session_cookie(
@@ -1183,12 +1211,11 @@ async fn one_tenants_assurance_levels_are_not_another_tenants() {
         { "acr": "urn:acme:strong", "requirement": "phishing_resistant" },
     ] });
     let (status, body) = world
-        .admin(
+        .replace(
             acme,
             &acme.administrator_token,
-            Method::PUT,
             "/assurance-levels",
-            Some(levels.clone()),
+            levels.clone(),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -1201,6 +1228,7 @@ async fn one_tenants_assurance_levels_are_not_another_tenants() {
             Some(levels),
         )
         .await;
+    // Refused before If-Match is asked for.
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     let supported = |tenant: &'static str| {
@@ -7501,12 +7529,11 @@ async fn registration_on(
     application: &str,
 ) -> (StatusCode, serde_json::Value) {
     world
-        .admin(
+        .replace(
             tenant,
             &tenant.administrator_token,
-            Method::PUT,
             "/client-registration",
-            Some(serde_json::json!({ "enabled": true, "application_id": application })),
+            serde_json::json!({ "enabled": true, "application_id": application }),
         )
         .await
 }
@@ -8931,14 +8958,13 @@ async fn registration_ways(
     ways: serde_json::Value,
 ) -> (StatusCode, serde_json::Value) {
     world
-        .admin(
+        .replace(
             tenant,
             &tenant.administrator_token,
-            Method::PUT,
             "/client-registration",
-            Some(serde_json::json!({
+            serde_json::json!({
                 "enabled": true, "application_id": application, "ways": ways,
-            })),
+            }),
         )
         .await
 }
@@ -9775,16 +9801,15 @@ async fn an_issuer_of_software_statements_one_tenant_trusts_means_nothing_in_ano
     for tenant in [acme, globex] {
         let partners = partners_application(&world, tenant).await;
         let (status, body) = world
-            .admin(
+            .replace(
                 tenant,
                 &tenant.administrator_token,
-                Method::PUT,
                 "/client-registration",
-                Some(serde_json::json!({
+                serde_json::json!({
                     "enabled": true,
                     "application_id": partners,
                     "ways": ["software_statement"],
-                })),
+                }),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -10158,16 +10183,15 @@ async fn a_tenant_that_lets_registered_clients_go_without_pkce_speaks_for_no_oth
     for (tenant, without_pkce) in [(acme, true), (globex, false)] {
         let application = partners_application(&world, tenant).await;
         let (status, body) = world
-            .admin(
+            .replace(
                 tenant,
                 &tenant.administrator_token,
-                Method::PUT,
                 "/client-registration",
-                Some(serde_json::json!({
+                serde_json::json!({
                     "enabled": true,
                     "application_id": application,
                     "policy": { "confidential_clients_without_pkce": without_pkce },
-                })),
+                }),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{body}");

@@ -559,6 +559,11 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "key",
         "the SHA-256 of the client's identifier or of the address a limit on requests counts",
     ),
+    (
+        "tenant.idempotency_key",
+        "fingerprint",
+        "the SHA-256 of the method, path and body of a request to the administration interface",
+    ),
 ];
 
 #[tokio::test]

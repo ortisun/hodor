@@ -193,6 +193,12 @@ pub enum ExpiredKind {
     BackchannelAuthenticationRequests,
     /// The counters of limits on requests whose window ended.
     RequestCounters,
+    /// The idempotency keys of the administration interface past their
+    /// day.
+    IdempotencyKeys,
+    /// The locks of resources past their time, whose server stopped
+    /// before giving them back.
+    ResourceLocks,
 }
 
 /// The query that finds tenants with rows to remove (`$1` the moment
@@ -225,7 +231,7 @@ macro_rules! expired_rows {
 
 impl ExpiredKind {
     /// Every kind, in the order the worker starts their jobs.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 22] = [
         Self::Sessions,
         Self::SignIns,
         Self::VerificationTokens,
@@ -246,6 +252,8 @@ impl ExpiredKind {
         Self::DpopProofs,
         Self::BackchannelAuthenticationRequests,
         Self::RequestCounters,
+        Self::IdempotencyKeys,
+        Self::ResourceLocks,
     ];
 
     /// The kind's name, in settings, metrics and logs.
@@ -272,6 +280,8 @@ impl ExpiredKind {
             Self::DpopProofs => "dpop_proofs",
             Self::BackchannelAuthenticationRequests => "backchannel_authentication_requests",
             Self::RequestCounters => "request_counters",
+            Self::IdempotencyKeys => "idempotency_keys",
+            Self::ResourceLocks => "resource_locks",
         }
     }
 
@@ -285,7 +295,9 @@ impl ExpiredKind {
             | Self::ClientAssertions
             | Self::FrontChannelLogouts
             | Self::DpopProofs
-            | Self::RequestCounters => 0,
+            | Self::RequestCounters
+            | Self::IdempotencyKeys
+            | Self::ResourceLocks => 0,
             Self::SignIns
             | Self::EmailSignIns
             | Self::AuthorizationCodes
@@ -370,6 +382,12 @@ impl ExpiredKind {
             ),
             Self::RequestCounters => {
                 expired_rows!("tenant.request_counter", "window_end <= $1")
+            }
+            Self::IdempotencyKeys => {
+                expired_rows!("tenant.idempotency_key", "expires_at <= $1")
+            }
+            Self::ResourceLocks => {
+                expired_rows!("tenant.resource_lock", "expires_at <= $1")
             }
         }
     }

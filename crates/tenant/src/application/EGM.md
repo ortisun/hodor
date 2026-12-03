@@ -54,6 +54,26 @@ what routing needs to know about a tenant.
 
 There is no service entry point for `Tenant::mark_deleted`.
 
+### Guards of the administration interface (`guards.rs`)
+
+`IdempotencyStore` (`claim(uow, &NewClaim) -> StoredClaim`, `answer(uow,
+ClaimId, status, Option<&SealedSecret>, at)`, `release(uow, ClaimId)`) and
+`ResourceLocks` (`take(uow, resource, LockHolderId, now, until) -> bool`,
+`give_back(uow, resource, holder)`) are implemented by `PgIdempotencyStore`
+and `PgResourceLocks` in `crates/adapters-postgres/src/interface_guards.rs`
+and by `InMemoryIdempotencyKeys` and `InMemoryResourceLocks`; they pass
+`run_idempotency_contract` and `run_lock_contract`.
+
+`InterfaceGuards::new(InterfaceGuardPorts { units_of_work, keys, locks,
+secrets: Option<Arc<dyn SecretBox>>, digest, clock })`: `tag(body)`,
+`fingerprint(method, path, body)`, `claim(context, caller: UserId, key,
+fingerprint) -> Claim` (`Claimed(ClaimId)`, `Answered(KeptAnswer)`,
+`InProgress`, `AnswerNotKept`, `Reused`), `keep(context, claim, &KeptAnswer)`
+sealing the answer for `tenant.idempotency_answer` when it can,
+`give_back(context, claim)`, `lock(context, resource) -> Option<Lock>` (one
+try) and `unlock(context, Lock)`. A claim holds a key 60 seconds; a key is
+kept 24 hours; a lock 30 seconds.
+
 ### Limits on requests (`limits.rs`)
 
 `RequestLimiter` (`#[async_trait]`, `Send + Sync`) counts one request:

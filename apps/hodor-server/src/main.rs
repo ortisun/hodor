@@ -21,17 +21,17 @@ use hodor_adapters_postgres::{
     PgClientAssertionStore, PgClientCertificateAuthorityStore, PgClientRegistrationStore,
     PgClientStore, PgConsentStore, PgDecisionLogStore, PgDeliveryStore, PgDeprovisioningPolicy,
     PgDpopProofStore, PgEmailSignInStore, PgEndpointStore, PgEngineBindingStore,
-    PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy, PgGroupRepository,
+    PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy, PgGroupRepository, PgIdempotencyStore,
     PgInitialAccessTokenStore, PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore,
     PgInvitationRepository, PgKeyStore, PgLinkStore, PgMessageQueue, PgNativeRoleStore,
     PgOrganizationRepository, PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore,
     PgPolicyVersionStore, PgProviderStore, PgProvisionedGroupRepository,
     PgProvisionedUserRepository, PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore,
-    PgRequestLimiter, PgResourceServerStore, PgRoleAssignmentStore, PgSealingStateStore,
-    PgSessionClients, PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore,
-    PgTenantDirectory, PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
-    PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgWebAuthnStore,
-    PgWorkloadRepository,
+    PgRequestLimiter, PgResourceLocks, PgResourceServerStore, PgRoleAssignmentStore,
+    PgSealingStateStore, PgSessionClients, PgSessionStore, PgSimulationStore,
+    PgSoftwareStatementIssuerStore, PgTenantDirectory, PgTenantRepository, PgTotpStore,
+    PgTransactionStore, PgTrustDomainStore, PgUploadedDecisionStore, PgUserRepository,
+    PgVerificationTokenStore, PgWebAuthnStore, PgWorkloadRepository,
 };
 use hodor_audit::api::AuditService;
 use hodor_authentication::api::{
@@ -91,7 +91,8 @@ use hodor_protocol_http::{
 use hodor_provisioning::api::{ProvisioningPorts, ProvisioningService};
 use hodor_session::api::SessionService;
 use hodor_tenant::api::{
-    RequestLimitCeilings, RequestLimits, TenantDirectory as _, TenantService, TenantStatus,
+    InterfaceGuardPorts, InterfaceGuards, RequestLimitCeilings, RequestLimits,
+    TenantDirectory as _, TenantService, TenantStatus,
 };
 use hodor_webhooks::api::WebhookService;
 use standing::{ServerMemberships, ServerStanding};
@@ -2090,6 +2091,7 @@ fn administration(
         api_keys: api_keys(database),
         backchannel_answers: backchannel_answers(database),
         request_limit_ceilings: config.request_limits.clone(),
+        guards: interface_guards(config, database)?,
         sessions: SessionService::new(
             units(),
             Arc::new(PgSessionStore),
@@ -2248,6 +2250,24 @@ fn webhooks(config: &Config, database: &Database) -> Result<Option<WebhookServic
         Arc::new(OsRandom),
         Arc::new(SystemClock),
     )))
+}
+
+/// The guards of the administration interface: its idempotency keys,
+/// whose answers are kept sealed when the installation has keys to seal
+/// with, and the locks of its resources.
+fn interface_guards(config: &Config, database: &Database) -> Result<InterfaceGuards, DomainError> {
+    let secrets = match &config.secret_keys {
+        Some(setting) => Some(secret_box(setting, database)?),
+        None => None,
+    };
+    Ok(InterfaceGuards::new(InterfaceGuardPorts {
+        units_of_work: Arc::new(database.clone()),
+        keys: Arc::new(PgIdempotencyStore),
+        locks: Arc::new(PgResourceLocks),
+        secrets,
+        digest: Arc::new(Sha256Digest),
+        clock: Arc::new(SystemClock),
+    }))
 }
 
 async fn wait_for(mut stopped: watch::Receiver<bool>) {

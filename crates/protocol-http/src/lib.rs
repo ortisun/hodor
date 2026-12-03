@@ -41,8 +41,9 @@ mod tenant;
 mod token;
 
 pub use admin::{
-    ADMIN_OPENAPI, ADMIN_OPERATIONS, AdminState, CERTIFICATE_AUTHORITY_AUDIENCE,
-    CONSOLE_SESSION_HOURS, ConsoleState, admin_routes, console_routes,
+    ADMIN_CHANGES_WITHOUT_A_READ, ADMIN_CONDITIONAL_CHANGES, ADMIN_OPENAPI, ADMIN_OPERATIONS,
+    AdminState, CERTIFICATE_AUTHORITY_AUDIENCE, CONSOLE_SESSION_HOURS, ConsoleState, IfMatch,
+    admin_routes, console_routes,
 };
 pub use authority_bundle::authority_bundle_routes;
 pub use authorization_api::{

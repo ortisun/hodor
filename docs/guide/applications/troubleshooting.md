@@ -106,8 +106,27 @@ For a refresh token: it expired, it was unused for too long, it was already used
 4. If the refusals name a bound per client that your application does not reach on its own, someone else may be sending requests that name your client. The tenant's audit log and the metric `hodor.http.request_limit.refused` show when it began.
 5. Check the tenant's own bounds with `GET /request-limits` of the administration interface: a bound the tenant set is in force when it is lower than the installation's.
 
+## A change of a client or an application is refused with `412` or `428`
+
+**What you see.** A `PATCH`, `PUT`, `DELETE` or action of the administration interface is answered `412` with `request.precondition_failed`, or `428` with `request.precondition_required`.
+
+**Why.** `412`: the request sent `If-Match` with the tag of a version the client, the application or the setting no longer has. Someone else changed it after you read it, an administrator, the console or `hodor-cli`, and your change would have undone theirs. `428`: `PUT /assurance-levels`, `PUT /request-limits` and `PUT /client-registration` replace a whole list and are refused without `If-Match`.
+
+**What to do.**
+
+1. Read the resource again and keep its `ETag`. The `412` answer already carries it.
+2. Compare what you meant to change with what changed, and decide.
+3. Send the change again with `If-Match` and the new tag ([changing what someone else changed](../../api/admin-conventions.md#changing-what-someone-else-changed)).
+
+## A creation is refused with `422` and `request.idempotency_key_reused`
+
+**Why.** The `Idempotency-Key` was used in the last 24 hours, by the same caller, for another request: another path or another body. Hodor refuses rather than guessing which one you meant.
+
+**What to do.** Use a new key for every new request, and the same key only to send the very same request again ([repeating a request safely](../../api/admin-conventions.md#repeating-a-request-safely)).
+
 ## Related
 
 - [Quotas and limits](quotas.md), for the limits on requests and the codes of a change the administration interface refuses
 - [The token endpoint](../../architecture/contexts/oauth.md#token-endpoint-and-client-authentication)
 - [The interface specifications](../../api/api-spec.md)
+- [The conventions of the administration interface](../../api/admin-conventions.md)

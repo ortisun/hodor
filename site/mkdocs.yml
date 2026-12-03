@@ -189,6 +189,7 @@ nav:
       - api/api-spec.md
       - api/interaction-api.md
       - api/admin-api.md
+      - api/admin-conventions.md
       - api/admin-reference.md
       - api/authorization-reference.md
       - api/console-interface.md
@@ -310,6 +311,7 @@ nav:
       - decisions/0106-the-origins-of-a-client.md
       - decisions/0107-breached-passwords.md
       - decisions/0108-diagrams-are-drawn-with-d2.md
+      - decisions/0109-the-conventions-of-the-administration-interface.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md
