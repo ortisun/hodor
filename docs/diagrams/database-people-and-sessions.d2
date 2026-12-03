@@ -1,0 +1,33 @@
+# The core tables of tenants, people, organizations, credentials and sessions,
+# and how their rows relate: each arrow goes from a row to the rows it has, and
+# says how many. Shown in docs/architecture/database.md.
+...@../../site/diagrams/style.d2
+
+direction: down
+
+tenant: tenant {class: box}
+tenant_domain: tenant_domain {class: box}
+identity_provider: identity_provider {class: box}
+organization: organization {class: box}
+user: user {class: box; width: 560}
+user_identifier: user_identifier {class: box}
+external_identity: external_identity {class: box}
+group: group {class: box}
+organization_unit: organization_unit {class: box}
+membership: membership {class: box}
+credential: credential {class: box}
+sso_session: sso_session {class: box}
+client_session: client_session {class: box}
+
+tenant -> tenant_domain: "has any\nnumber of" {class: flow}
+tenant -> user: "contains any\nnumber of" {class: flow}
+user -> user_identifier: "is found by\nany number of" {class: flow}
+identity_provider -> external_identity: "asserts any\nnumber of" {class: flow}
+user -> external_identity: "is linked to\nany number of" {class: flow}
+user -- group: "member of,\nmany to many" {class: flow}
+user -> credential: "owns any\nnumber of" {class: flow}
+user -> sso_session: "has any\nnumber of" {class: flow}
+sso_session -> client_session: "contains any\nnumber of" {class: flow}
+user -> membership: "holds any\nnumber of" {class: flow}
+organization -> membership: "has any\nnumber of" {class: flow}
+organization -> organization_unit: "has any\nnumber of" {class: flow}

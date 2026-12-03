@@ -1,0 +1,47 @@
+# Where each part of Hodor runs and what it talks to: the containers of the
+# system (C4 level 2). Shown in docs/architecture/overview.md.
+...@../../site/diagrams/style.d2
+
+direction: down
+
+browser: Browser {
+  class: outside-area
+  grid-rows: 1
+  grid-gap: 64
+  hosted: "auth-ui:\nhosted pages" {class: hodor; icon: ../../site/diagrams/icons/hosted-pages.svg}
+  admin: "admin-console" {class: hodor; icon: ../../site/diagrams/icons/admin-console.svg}
+  account: "account-console,\nplanned" {class: hodor; icon: ../../site/diagrams/icons/account-pages.svg}
+}
+
+hodor: Hodor {
+  class: hodor-area
+  server: "hodor-server:\nprotocols, interfaces,\nconsole backend" {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  worker: "hodor-worker:\noutbox, webhooks,\nscheduled jobs" {class: hodor; icon: ../../site/diagrams/icons/hodor-worker.svg}
+}
+
+calls: What Hodor calls {
+  class: outside-area
+  # Its name stands at the top right, clear of the arrows that come in.
+  label.near: top-right
+  policy: "Open Policy Agent,\nsidecar or remote" {class: actor; icon: ../../site/diagrams/icons/open-policy-agent.svg}
+  telemetry: "OpenTelemetry\ncollector" {class: actor; icon: ../../site/diagrams/icons/telemetry.svg}
+  services: "Identity providers,\nkey management,\nemail, security\nevents" {class: actor; icon: ../../site/diagrams/icons/cloud.svg}
+}
+
+stores: Data stores {
+  class: outside-area
+  postgresql: "PostgreSQL:\nstate, outbox,\naudit" {class: actor; icon: ../../site/diagrams/icons/postgresql.svg}
+  redis: "Redis, optional:\ncache, rate limits,\nreplay" {class: actor; icon: ../../site/diagrams/icons/redis.svg}
+}
+
+operator: Platform operator {class: actor; icon: ../../site/diagrams/icons/operator.svg}
+
+cli: "hodor-cli:\nmigrations, bootstrap,\noperations" {class: hodor; icon: ../../site/diagrams/icons/hodor-cli.svg}
+
+browser -> hodor.server: pages and interfaces {class: flow}
+hodor.server <-> calls.policy: decisions, bundles, logs {class: flow}
+hodor -> calls.telemetry {class: flow}
+hodor -> calls.services {class: flow}
+hodor -> stores: reads and writes {class: flow}
+operator -> cli {class: flow}
+cli -> stores.postgresql {class: flow}

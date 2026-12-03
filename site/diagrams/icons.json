@@ -19,6 +19,7 @@
     "hosted-pages":           { "glyph": "log-in",            "category": "hodor" },
     "admin-console":          { "glyph": "settings",          "category": "hodor" },
     "account-pages":          { "glyph": "id-card",           "category": "hodor" },
+    "static-files":           { "glyph": "file-code",         "category": "hodor" },
     "authorization-engine":   { "glyph": "scale",             "category": "hodor" },
     "tenant":                 { "glyph": "building-2",        "category": "hodor" },
 

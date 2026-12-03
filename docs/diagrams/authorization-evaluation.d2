@@ -1,0 +1,47 @@
+# How Hodor answers an authorization request: the messages between the
+# application, hodor-server, the authorization context, its subject attribute
+# source, the engine, Open Policy Agent and PostgreSQL, with the two engines and
+# the failure policy as framed alternatives.
+# Shown in docs/architecture/authorization.md, "Evaluation sequence".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+application: "Application, the\npolicy enforcement\npoint" {class: [actor; participant]; icon: ../../site/diagrams/icons/web-application.svg}
+server: hodor-server {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+authorization: "authorization\ncontext" {class: [hodor; participant]; icon: ../../site/diagrams/icons/authorization-engine.svg}
+attributes: "Subject attribute\nsource" {class: [hodor; participant]; icon: ../../site/diagrams/icons/account-pages.svg}
+engine: "Engine: native,\nor the Open Policy\nAgent adapter" {class: [hodor; participant]; icon: ../../site/diagrams/icons/policy.svg}
+policy: Open Policy Agent {class: [actor; participant]; icon: ../../site/diagrams/icons/open-policy-agent.svg}
+database: PostgreSQL {class: [actor; participant]; icon: ../../site/diagrams/icons/postgresql.svg}
+
+application -> server: Evaluate, with an access token {class: flow}
+server -> server: Authenticate the caller {class: flow}
+server -> authorization: Evaluate for the tenant {class: flow}
+authorization -> authorization: Choose the engine {class: flow}
+authorization -> attributes: Roles, groups, attributes {class: flow}
+
+native: If the engine is native {
+  class: sequence-group
+  authorization -> engine: Evaluate {class: flow}
+  engine -> database: Roles, entries, tuples {class: flow}
+}
+
+opa: If the engine is Open Policy Agent {
+  class: sequence-group
+  authorization -> engine: Evaluate {class: flow}
+  engine -> engine: Circuit closed? {class: flow}
+  engine -> policy: Decision request {class: flow}
+  policy -> engine: Result {class: reply}
+  engine -> engine: Check the revision {class: flow}
+}
+
+failure: If the engine fails, times out or its circuit is open {
+  class: sequence-group
+  engine -> authorization: Error {class: reply}
+  authorization -> authorization: Apply the failure policy {class: flow}
+}
+
+authorization -> authorization: Build the decision {class: flow}
+authorization -> database: Record the decision {class: flow}
+server -> application: The decision {class: reply}

@@ -56,6 +56,8 @@ exchange of more than one round trip between two or three parties).
 | `participant` | Added to `hodor` or `actor` in a sequence diagram (`class: [actor; participant]`) | A thin, grey, dashed lifeline |
 | `reply` | An answer in a sequence diagram, back to whoever asked | Dashed grey |
 | `sequence-group` | A group of messages in a sequence diagram: one of two alternatives, one transaction | A dashed grey frame, its name at the top left |
+| `record` | A record of the domain model or a table, drawn as `sql_table` | A teal header with the name, then one row per field and operation |
+| `row` | Lines boxes up in a row, with `direction: right`, without a frame of its own | Nothing |
 
 The circled numbers are the characters `①②③④⑤⑥⑦⑧⑨⑩⑪⑫`. More than twelve steps is
 two diagrams.

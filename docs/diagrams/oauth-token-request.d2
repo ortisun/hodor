@@ -1,0 +1,18 @@
+# How the oauth context answers a token request: it authenticates the client,
+# hands the request to the handler of its grant type, and issues the tokens.
+# Shown in docs/architecture/overview.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+context: oauth context, token endpoint {
+  class: hodor-area
+
+  request: TokenRequest {class: box}
+  client: ClientAuthenticator {class: box}
+  grants: "GrantHandler,\none per grant_type" {class: box}
+  issuer: "TokenIssuer:\nclaims mappers,\nsigning through keys" {class: box}
+  store: "Grant,\nRefreshTokenFamily" {class: box}
+
+  request -> client -> grants -> issuer -> store {class: flow}
+}

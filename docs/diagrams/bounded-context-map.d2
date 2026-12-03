@@ -1,0 +1,57 @@
+# The bounded contexts of Hodor and how each depends on the others. Every arrow
+# goes from the context that uses to the context it uses. The contexts used by
+# others are in the middle row; those that use them are above and below, so
+# that fewer of their arrows cross. Shown in docs/architecture/domain-model.md.
+...@../../site/diagrams/style.d2
+
+direction: down
+
+# Above: the contexts of signing in, and SAML.
+federation: federation {class: box}
+authentication: authentication {class: box}
+saml: saml {class: box}
+
+# The middle row: the contexts the others use.
+notification: notification {class: box}
+credential: credential {class: box}
+tenant: tenant {class: box}
+session: session {class: box}
+keys: keys {class: box}
+identity: identity {class: box}
+
+# Below: OAuth and the other users of identity. Their arrows are
+# written from the upstream end, with the arrowhead at the start, so that the
+# layout puts them under the middle row.
+oauth: "oauth\nOAuth 2.x, OpenID Connect,\nclients, consent" {class: box}
+provisioning: "provisioning\nthe SCIM server" {class: box}
+authorization: authorization {class: box}
+
+# Aside: the shared kernel and the audit context.
+audit: audit {class: box}
+kernel: "kernel\nShared Kernel: identifiers,\nTenantContext, events, errors" {class: box}
+
+legend: "An arrow goes from the context that uses\nto the context it uses. An arrow without a\nlabel is a Customer/Supplier relationship." {class: note}
+
+federation -> authentication: "implements the Authenticator\nservice provider interface" {class: flow}
+federation -> identity {class: flow}
+
+authentication -> notification {class: flow}
+authentication -> credential {class: flow}
+authentication -> tenant: Conformist {class: flow}
+authentication -> session {class: flow}
+authentication -> identity {class: flow}
+
+tenant <- oauth: Conformist {class: flow}
+session <- oauth {class: flow}
+keys <- oauth {class: flow}
+identity <- oauth {class: flow}
+
+saml -> session: uses {class: flow}
+saml -> keys: uses {class: flow}
+saml -> identity: uses {class: flow}
+
+identity <- provisioning {class: flow}
+
+identity <- authorization: "policy information point:\nreads roles and groups\nthrough a port" {class: optional}
+
+audit -> kernel: "consumes events,\naccess control list" {class: optional}

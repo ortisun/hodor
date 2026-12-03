@@ -1,0 +1,89 @@
+# The OAuth aggregates: an application with its clients, their secrets and keys,
+# and its resource server; a grant with its refresh token family and
+# authorization code; and a consent, with their fields and operations.
+# Shown in docs/architecture/domain-model.md.
+...@../../site/diagrams/style.d2
+
+direction: down
+
+application: Application {
+  class: record
+  id: ApplicationId
+  name: Name
+  firstParty: bool
+  status: Status
+}
+
+client: Client {
+  class: record
+  id: ClientId
+  type: ClientType
+  redirectUris: "RedirectUri[]"
+  grantTypes: "GrantType[]"
+  authMethod: AuthMethod
+  allowedScopes: "Scope[]"
+  requirePkce: bool
+  tokenPolicy: TokenPolicy
+  status: Status
+}
+
+secret: ClientSecret {
+  class: record
+  hash: SecretHash
+  expiresAt: Timestamp
+}
+
+key: ClientKey {
+  class: record
+  kid: KeyId
+  publicKey: Jwk
+}
+
+resource: ResourceServer {
+  class: record
+  audience: Audience
+  name: Name
+  scopes: "Scope[]"
+}
+
+consent: Consent {
+  class: record
+  user: UserId
+  client: ClientId
+  scopes: "Scope[]"
+  expiresAt: Timestamp
+}
+
+grant: Grant {
+  class: record
+  id: GrantId
+  subject: UserId
+  client: ClientId
+  scopes: "Scope[]"
+  session: SessionId
+  status: GrantStatus
+}
+
+family: RefreshTokenFamily {
+  class: record
+  id: FamilyId
+  current: TokenHash
+  generation: int
+  "rotate()": ""
+  "detectReuse()": ""
+}
+
+code: AuthorizationCode {
+  class: record
+  hash: CodeHash
+  challenge: CodeChallenge
+  expiresAt: Timestamp
+}
+
+application -> resource: "has at\nmost one" {class: flow}
+application -> client: "holds any\nnumber of" {class: flow}
+client -> secret: "holds at\nmost two" {class: flow}
+client -> key: "holds at\nmost five" {class: flow}
+grant -> family: "holds at\nmost one" {class: flow}
+grant -> code: "holds at\nmost one" {class: flow}
+consent -> client: "refers to\nexactly one" {class: flow}

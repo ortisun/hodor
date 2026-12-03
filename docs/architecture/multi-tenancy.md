@@ -9,25 +9,7 @@ The specification uses *tenant* and *organization* in overlapping ways and also 
 - **Cross-tenant access** is federation: tenant A registers tenant B as an OpenID Connect identity provider. No row is ever shared across tenants.
 - The **`system` tenant** holds platform administrators. Platform operations (create tenant, suspend tenant, platform health) are a separate API with separate permissions; a platform administrator has no standing access to a tenant's data and gains it only through an audited, time-boxed support grant issued by that tenant or by break-glass.
 
-```mermaid
-flowchart TB
-    subgraph platform["Hodor installation"]
-        systemTenant["system tenant<br/>platform admins"]
-        subgraph tenantAcme["Tenant acme"]
-            acmeUsers["Users"]
-            contoso["Organization: Contoso"]
-            fabrikam["Organization: Fabrikam"]
-            acmeConfiguration["Clients, identity providers, policies, keys"]
-        end
-        subgraph tenantGlobex["Tenant globex"]
-            globexUsers["Users"]
-            globexConfiguration["Clients, identity providers, policies, keys"]
-        end
-    end
-    acmeUsers --- contoso
-    acmeUsers --- fabrikam
-    tenantGlobex -. "federation: globex trusts acme as identity provider" .-> tenantAcme
-```
+![What one Hodor installation holds: the system tenant, with the platform administrators; tenant globex, with its users and its clients, identity providers, policies and keys; and tenant acme, with its users, who are members of the organizations Contoso and Fabrikam, and its own clients, identity providers, policies and keys. A dashed arrow from globex to acme is federation: globex trusts acme as an identity provider](../images/diagrams/tenants-in-an-installation.svg)
 
 ## Tenant resolution
 
@@ -88,18 +70,7 @@ Large or regulated customers who need physical isolation get a dedicated Hodor d
 
 ## Tenant lifecycle
 
-```mermaid
-stateDiagram-v2
-    [*] --> Provisioning: create
-    Provisioning --> Active: keys generated, admin invited, default flow and roles seeded
-    Active --> Suspended: operator or billing action
-    Suspended --> Active: reactivate
-    Active --> PendingDeletion: delete requested
-    Suspended --> PendingDeletion: delete requested
-    PendingDeletion --> Suspended: cancelled within the grace period
-    PendingDeletion --> Deleted: grace period over, rows purged, keys destroyed
-    Deleted --> [*]
-```
+![The states of a tenant. Create makes it Provisioning. It becomes Active once its keys are made, its first administrator is invited and its default flow and roles are seeded. An operator or billing action makes an Active tenant Suspended, and reactivating makes it Active again. A delete request makes an Active or Suspended tenant Pending deletion; cancelling within the grace period makes it Suspended, and the end of the grace period makes it Deleted, which is the end](../images/diagrams/tenant-lifecycle.svg)
 
 The exact rules of each transition are in [the tenant context](contexts/tenant.md#lifecycle). A suspended tenant keeps its data but refuses authentication, token issuance and API calls with a distinct error. Deletion is a worker job that purges table by table, destroys the tenant's keys and leaves a tombstone audit record in the `system` tenant.
 

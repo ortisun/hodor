@@ -1,0 +1,35 @@
+# What one Hodor installation holds: the system tenant of the platform
+# administrators and the tenants, each with its own users, organizations and
+# configuration, and federation as the only way across tenants.
+# Shown in docs/architecture/multi-tenancy.md, "Model".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+installation: Hodor installation {
+  class: hodor-area
+
+  system: System tenant {
+    class: tenant-area
+    administrators: Platform administrators {class: actor; icon: ../../site/diagrams/icons/administrator.svg}
+  }
+
+  globex: Tenant globex {
+    class: tenant-area
+    users: Users {class: actor; icon: ../../site/diagrams/icons/people.svg}
+    configuration: "Clients, identity providers,\npolicies, keys" {class: box}
+  }
+
+  acme: Tenant acme {
+    class: tenant-area
+    users: Users {class: actor; icon: ../../site/diagrams/icons/people.svg}
+    contoso: "Organization:\nContoso" {class: box}
+    fabrikam: "Organization:\nFabrikam" {class: box}
+    configuration: "Clients, identity providers,\npolicies, keys" {class: box}
+
+    users -- contoso: Members {class: flow}
+    users -- fabrikam: Members {class: flow}
+  }
+
+  globex -> acme: "Federation: globex trusts\nacme as identity provider" {class: optional}
+}

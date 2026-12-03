@@ -1,0 +1,24 @@
+# The core tables of applications, clients, consents, grants and refresh
+# tokens, and how their rows relate: each arrow goes from a row to the rows it
+# has, and says how many. Shown in docs/architecture/database.md.
+...@../../site/diagrams/style.d2
+
+direction: down
+
+application: application {class: box}
+client: client {class: box; width: 360}
+client_secret: client_secret {class: box}
+user: user {class: box; width: 240}
+consent: consent {class: box}
+grant: grant {class: box}
+refresh_token_family: refresh_token_family {class: box}
+refresh_token: refresh_token {class: box}
+
+application -> client: "owns any\nnumber of" {class: flow}
+client -> client_secret: "has any\nnumber of" {class: flow}
+client -> consent: "receives any\nnumber of" {class: flow}
+user -> consent: "gives any\nnumber of" {class: flow}
+client -> grant: "receives any\nnumber of" {class: flow}
+user -> grant: "authorizes any\nnumber of" {class: flow}
+grant -> refresh_token_family: "has at\nmost one" {class: flow}
+refresh_token_family -> refresh_token: "contains any\nnumber of" {class: flow}

@@ -2,40 +2,7 @@
 
 ## Bounded context map
 
-```mermaid
-flowchart TB
-    kernel["kernel<br/>Shared Kernel: Identifiers, TenantContext, events, errors"]
-
-    tenant["tenant"]
-    identity["identity"]
-    credential["credential"]
-    session["session"]
-    keys["keys"]
-    authentication["authentication"]
-    federation["federation"]
-    oauth["oauth<br/>OAuth 2.x, OpenID Connect, clients, consent"]
-    saml["saml"]
-    provisioning["provisioning<br/>the SCIM server"]
-    authorization["authorization"]
-    audit["audit"]
-    notification["notification"]
-
-    authentication -->|"Customer/Supplier"| identity
-    authentication -->|"Customer/Supplier"| credential
-    authentication -->|"Customer/Supplier"| session
-    authentication -->|"Conformist"| tenant
-    authentication -->|"Customer/Supplier"| notification
-    federation -->|"implements the Authenticator service provider interface"| authentication
-    federation -->|"Customer/Supplier"| identity
-    oauth -->|"Customer/Supplier"| session
-    oauth -->|"Customer/Supplier"| identity
-    oauth -->|"Customer/Supplier"| keys
-    oauth -->|"Conformist"| tenant
-    saml --> session & identity & keys
-    provisioning -->|"Customer/Supplier"| identity
-    audit -. "consumes events, access control list" .-> kernel
-    authorization -. "policy information point: reads roles and groups through a port" .-> identity
-```
+![The bounded contexts of Hodor and how they depend on each other. Above, federation implements the Authenticator service provider interface of authentication and is a Customer/Supplier of identity; saml uses session, keys and identity; authentication is a Customer/Supplier of notification, credential, session and identity and a Conformist of tenant. In the middle row, the contexts the others use: notification, credential, session, keys, identity and tenant. Below, oauth (OAuth 2.x, OpenID Connect, clients and consent) is a Customer/Supplier of session, keys and identity and a Conformist of tenant; provisioning (the SCIM server) is a Customer/Supplier of identity; authorization reads roles and groups from identity through a port, as a policy information point. Aside, audit consumes events from the kernel, the Shared Kernel of identifiers, TenantContext, events and errors, through an access control list. A note says that an arrow goes from the context that uses to the context it uses, and that an arrow without a label is a Customer/Supplier relationship](../images/diagrams/bounded-context-map.svg)
 
 Relevant relationships:
 
@@ -75,34 +42,7 @@ Relevant relationships:
 
 ### `tenant`
 
-```mermaid
-classDiagram
-    class Tenant {
-        TenantId id
-        Slug slug
-        TenantStatus status
-        TenantSettings settings
-        suspend()
-        reactivate()
-        scheduleDeletion()
-    }
-    class Domain {
-        DomainId id
-        Hostname name
-        VerificationState verification
-        DomainPurpose purpose
-    }
-    class TenantSettings {
-        PasswordPolicy password
-        SessionPolicy session
-        LockoutPolicy lockout
-        RegistrationPolicy registration
-        Branding branding
-        Quotas quotas
-    }
-    Tenant "1" *-- "1" TenantSettings
-    Tenant "1" o-- "*" Domain
-```
+![The tenant aggregate. Tenant has the fields id (TenantId), slug (Slug), status (TenantStatus) and settings (TenantSettings) and the operations suspend, reactivate and scheduleDeletion. A tenant holds exactly one TenantSettings, with the fields password (PasswordPolicy), session (SessionPolicy), lockout (LockoutPolicy), registration (RegistrationPolicy), branding (Branding) and quotas (Quotas). A tenant has any number of Domain, with the fields id (DomainId), name (Hostname), verification (VerificationState) and purpose (DomainPurpose)](../images/diagrams/tenant-aggregate.svg)
 
 Invariants: `slug` is unique and never changes; a verified domain belongs to one tenant; a suspended tenant issues no tokens and creates no sessions.
 
@@ -110,64 +50,7 @@ The full specification of this context, with slug rules, lifecycle, settings and
 
 ### `identity`
 
-```mermaid
-classDiagram
-    class User {
-        UserId id
-        UserKind kind
-        UserStatus status
-        Profile profile
-        Attributes attributes
-        activate()
-        suspend(reason)
-        deactivate()
-    }
-    class Identifier {
-        IdentifierKind kind
-        NormalizedValue value
-        bool verified
-        bool primary
-    }
-    class ExternalIdentity {
-        ProviderId provider
-        ExternalSubject subject
-        Timestamp linkedAt
-        LinkMethod method
-    }
-    class Group {
-        GroupId id
-        Name name
-        GroupId parent
-    }
-    class Organization {
-        OrganizationId id
-        Name name
-        OrgStatus status
-    }
-    class OrganizationUnit {
-        UnitId id
-        UnitId parent
-    }
-    class Membership {
-        UserId user
-        OrganizationId organization
-        UnitId unit
-        MembershipStatus status
-    }
-    class Invitation {
-        InvitationId id
-        Email email
-        TokenHash token
-        Timestamp expiresAt
-    }
-    User "1" *-- "*" Identifier
-    User "1" *-- "*" ExternalIdentity
-    User "*" -- "*" Group
-    Organization "1" *-- "*" OrganizationUnit
-    Organization "1" o-- "*" Membership
-    Membership "*" --> "1" User
-    Organization "1" o-- "*" Invitation
-```
+![The identity aggregates. User has the fields id (UserId), kind (UserKind), status (UserStatus), profile (Profile) and attributes (Attributes) and the operations activate, suspend with a reason, and deactivate. A user holds any number of Identifier (kind, value, verified, primary) and any number of ExternalIdentity (provider, subject, linkedAt, method), and is a member of groups, many to many; a Group has id, name and parent. Organization has id, name and status (OrgStatus); it holds any number of OrganizationUnit (id, parent) and has any number of Membership (user, organization, unit, status) and any number of Invitation (id, email, token, expiresAt). Each membership refers to exactly one user](../images/diagrams/identity-aggregates.svg)
 
 `UserKind` covers `human`, `service_account` and `agent`: workloads and agents are first-class principals with their own lifecycle and audit trail, and never receive human credentials.
 
@@ -194,34 +77,7 @@ Every credential has a `CredentialId`, an `owner: PrincipalId`, a `status` and c
 
 ### `session`
 
-```mermaid
-classDiagram
-    class SsoSession {
-        SessionId id
-        UserId user
-        Timestamp authTime
-        Acr acr
-        Amr[] amr
-        Timestamp lastActivity
-        Timestamp absoluteExpiry
-        DeviceInfo device
-        touch()
-        elevate(acr, amr)
-        revoke(reason)
-    }
-    class ClientSession {
-        ClientId client
-        Timestamp startedAt
-        string sid
-    }
-    class TrustedDevice {
-        DeviceId id
-        UserId user
-        TokenHash token
-        Timestamp expiresAt
-    }
-    SsoSession "1" *-- "*" ClientSession
-```
+![The session aggregates. SsoSession has the fields id (SessionId), user (UserId), authTime (Timestamp), acr (Acr), amr (a list of Amr), lastActivity and absoluteExpiry (Timestamp) and device (DeviceInfo), and the operations touch, elevate with acr and amr, and revoke with a reason. A single sign-on session holds any number of ClientSession, with the fields client (ClientId), startedAt (Timestamp) and sid (string). TrustedDevice stands apart, with the fields id (DeviceId), user (UserId), token (TokenHash) and expiresAt (Timestamp)](../images/diagrams/session-aggregate.svg)
 
 Browser sessions, the part built in Milestone 1, are specified in full in [the session context](contexts/session.md).
 
@@ -250,72 +106,7 @@ Invariants: a transaction only advances through its current step; it expires in 
 
 Specified in [the OAuth context](contexts/oauth.md). A client's subject type and sector decide how it knows a person ([pairwise subject identifiers](contexts/oauth.md#pairwise-subject-identifiers)).
 
-```mermaid
-classDiagram
-    class Application {
-        ApplicationId id
-        Name name
-        bool firstParty
-        Status status
-    }
-    class Client {
-        ClientId id
-        ClientType type
-        RedirectUri[] redirectUris
-        GrantType[] grantTypes
-        AuthMethod authMethod
-        Scope[] allowedScopes
-        bool requirePkce
-        TokenPolicy tokenPolicy
-        Status status
-    }
-    class ClientSecret {
-        SecretHash hash
-        Timestamp expiresAt
-    }
-    class ClientKey {
-        KeyId kid
-        Jwk publicKey
-    }
-    class ResourceServer {
-        Audience audience
-        Name name
-        Scope[] scopes
-    }
-    class Consent {
-        UserId user
-        ClientId client
-        Scope[] scopes
-        Timestamp expiresAt
-    }
-    class Grant {
-        GrantId id
-        UserId subject
-        ClientId client
-        Scope[] scopes
-        SessionId session
-        GrantStatus status
-    }
-    class RefreshTokenFamily {
-        FamilyId id
-        TokenHash current
-        int generation
-        rotate()
-        detectReuse()
-    }
-    class AuthorizationCode {
-        CodeHash hash
-        CodeChallenge challenge
-        Timestamp expiresAt
-    }
-    Application "1" *-- "*" Client
-    Application "1" o-- "0..1" ResourceServer
-    Client "1" *-- "0..2" ClientSecret
-    Client "1" *-- "0..5" ClientKey
-    Grant "1" *-- "0..1" RefreshTokenFamily
-    Grant "1" *-- "0..1" AuthorizationCode
-    Consent "*" --> "1" Client
-```
+![The OAuth aggregates. Application (id, name, firstParty, status) holds any number of Client and has at most one ResourceServer (audience, name, scopes). Client (id, type, redirectUris, grantTypes, authMethod, allowedScopes, requirePkce, tokenPolicy, status) holds at most two ClientSecret (hash, expiresAt) and at most five ClientKey (kid, publicKey as a JWK). Consent (user, client, scopes, expiresAt) refers to exactly one client. Grant (id, subject, client, scopes, session, status) holds at most one RefreshTokenFamily (id, current, generation, with the operations rotate and detectReuse) and at most one AuthorizationCode (hash, challenge, expiresAt)](../images/diagrams/oauth-aggregates.svg)
 
 Invariants: redirect URIs are compared by exact equality; a public client has no secret and requires PKCE; at most two secrets of a client work at once, and only their hashes are kept; an authorization code is redeemed at most once, and a second attempt revokes the grant; presenting an already rotated refresh token revokes the whole family.
 

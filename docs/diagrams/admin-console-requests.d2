@@ -1,0 +1,29 @@
+# What the administrator's browser asks hodor-server for when the admin
+# console runs, and what answers each request. Shown in
+# docs/architecture/admin-console.md. The numbers are the steps of the
+# numbered list under the diagram.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+browser: "Administrator's browser" {
+  class: outside-area
+  console: admin-console {class: hodor; icon: ../../site/diagrams/icons/admin-console.svg}
+}
+
+server: hodor-server, at the tenant's address {
+  class: hodor-area
+
+  files: "The console's page\nand files" {class: hodor; icon: ../../site/diagrams/icons/static-files.svg}
+  signin: "Hosted pages:\nsign-in" {class: hodor; icon: ../../site/diagrams/icons/hosted-pages.svg}
+  console: "Console interface" {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  handlers: "Handlers and permissions\nof the administration\ninterface" {class: hodor; icon: ../../site/diagrams/icons/policy.svg}
+  contexts: "Identity, session,\nauthorization, audit" {class: hodor; icon: ../../site/diagrams/icons/tenant.svg}
+
+  console -> handlers: ④ {class: step}
+  handlers -> contexts: ⑤ {class: step}
+}
+
+browser -> server.files: ① {class: step}
+browser -> server.signin: ② {class: step}
+browser -> server.console: ③ {class: step}
