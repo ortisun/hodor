@@ -4,6 +4,7 @@
 //! them. Settings are validated as a whole: a tenant never holds a partly
 //! valid policy.
 
+use crate::domain::limits::RequestLimitPolicy;
 use hodor_kernel::DomainError;
 use serde::{Deserialize, Serialize};
 use time::Duration;
@@ -600,6 +601,11 @@ pub struct TenantSettings {
     /// off.
     #[serde(default)]
     pub backchannel_authentication: BackchannelAuthenticationPolicy,
+    /// The tenant's own bounds on requests, within the installation's
+    /// ceilings. Settings stored before this policy existed read as the
+    /// default, none.
+    #[serde(default)]
+    pub request_limits: RequestLimitPolicy,
 }
 
 impl TenantSettings {
@@ -615,6 +621,7 @@ impl TenantSettings {
         self.groups.validate()?;
         self.pushed_requests.validate()?;
         self.backchannel_authentication.validate()?;
+        self.request_limits.validate()?;
         self.authentication.assurance_levels.validate()
     }
 }

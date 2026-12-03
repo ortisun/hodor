@@ -45,6 +45,7 @@ mod outbox;
 mod policy_bundles;
 mod policy_lifecycle;
 mod provisioning;
+mod request_limit;
 mod resealing;
 mod session;
 mod tenant;
@@ -112,6 +113,7 @@ pub use policy_lifecycle::{
 pub use provisioning::{
     PgDeprovisioningPolicy, PgProvisionedGroupRepository, PgProvisionedUserRepository,
 };
+pub use request_limit::PgRequestLimiter;
 pub use resealing::{ResealReport, SEALED_COLUMNS, SealedColumn, reseal_tenant};
 pub use session::PgSessionStore;
 pub use sqlx::migrate::MigrateError;

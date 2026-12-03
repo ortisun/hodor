@@ -26,4 +26,14 @@ pub mod api {
     pub use crate::domain::slug::Slug;
     pub use crate::domain::tenant::{Tenant, TenantSnapshot, TenantStatus};
     pub use hodor_kernel::Caller;
+
+    /// Limits on requests: `docs/architecture/contexts/tenant.md`,
+    /// "Limits on requests".
+    pub use crate::application::limits::{
+        Admission, Counted, Counter, LimitedRequest, RequestLimiter, RequestLimits,
+    };
+    pub use crate::domain::limits::{
+        Bound, LONGEST_COUNTED_CLIENT_ID, LimitedEndpoint, MOST_PER_MINUTE, RequestLimit,
+        RequestLimitCeilings, RequestLimitPolicy, WINDOW_SECONDS, Window,
+    };
 }

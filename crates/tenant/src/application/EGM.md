@@ -54,6 +54,27 @@ what routing needs to know about a tenant.
 
 There is no service entry point for `Tenant::mark_deleted`.
 
+### Limits on requests (`limits.rs`)
+
+`RequestLimiter` (`#[async_trait]`, `Send + Sync`) counts one request:
+`count(&self, uow, counter: &Counter<'_>) -> Result<u32, DomainError>` adds
+one to the counter of the tenant the unit of work is bound to, for
+`Counter { endpoint, bound, key, window }`, and answers the count with this
+request. Implemented by `PgRequestLimiter` in
+`crates/adapters-postgres/src/request_limit.rs` and by
+`InMemoryRequestLimiter`; both pass `run_limiter_contract`.
+
+`RequestLimits::new(units_of_work, tenants, limiter, ceilings: RequestLimitCeilings, clock)`;
+`admit(&self, context, request: &LimitedRequest<'_>) -> Result<Admission, DomainError>`
+reads the tenant's settings and counts per address, client and tenant,
+narrowest first, in one unit of work, stopping at the first bound passed.
+A client identifier longer than `LONGEST_COUNTED_CLIENT_ID` is not counted
+per client. When a count is the bound plus one it records
+`tenant.request_limit_reached` as `Actor::Anonymous`. `NotFound` when the
+tenant has no settings. `Admission { counted: Vec<Counted>, seconds_left }`
+has `refused_by()`, `admitted()` and `tightest()`, the bound that refused or
+the one with the fewest requests left, narrowest first among equals.
+
 Kernel items used (`hodor_kernel`): `Caller`, `Clock`, `DomainError`,
 `EventEnvelope`, `EventMetadata`, `TenantContext`, `TenantId`, `UnitOfWork`,
 `UnitOfWorkFactory`.
