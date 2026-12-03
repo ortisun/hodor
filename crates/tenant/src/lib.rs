@@ -27,10 +27,22 @@ pub mod api {
     pub use crate::domain::tenant::{Tenant, TenantSnapshot, TenantStatus};
     pub use hodor_kernel::Caller;
 
+    /// The guards of the administration interface:
+    /// `docs/architecture/contexts/tenant.md`, "Guards of the
+    /// administration interface".
+    pub use crate::application::guards::{
+        Claim, ClaimId, IdempotencyStore, InterfaceGuardPorts, InterfaceGuards, KeptAnswer, Lock,
+        LockHolderId, NewClaim, ResourceLocks, StoredClaim, StoredKey,
+    };
     /// Limits on requests: `docs/architecture/contexts/tenant.md`,
     /// "Limits on requests".
     pub use crate::application::limits::{
         Admission, Counted, Counter, LimitedRequest, RequestLimiter, RequestLimits,
+    };
+    pub use crate::domain::guards::{
+        Fingerprint, IDEMPOTENCY_ANSWER_PURPOSE, IDEMPOTENCY_CLAIM_LIFETIME,
+        IDEMPOTENCY_KEY_LIFETIME, IdempotencyKey, LONGEST_IDEMPOTENCY_KEY, RESOURCE_LOCK_LIFETIME,
+        names, tag_of,
     };
     pub use crate::domain::limits::{
         Bound, LONGEST_COUNTED_CLIENT_ID, LimitedEndpoint, MOST_PER_MINUTE, RequestLimit,

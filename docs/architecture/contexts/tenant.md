@@ -299,6 +299,7 @@ Claiming a key answers one of:
 
 A lock names one resource of the interface by the path of its read, such as `/clients/0193f1c2-…`, inside the tenant. It is held by one request, named by a random identifier, for at most 30 seconds, and given back when the change is done. Taking a lock that another request holds and has not given back, before its 30 seconds pass, fails; the interface tries again every 50 milliseconds for 5 seconds. A lock whose 30 seconds passed is taken over, so a server that stopped while holding one blocks nobody for long.
 
+## Events
 
 | Event type | When |
 |---|---|

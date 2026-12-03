@@ -64,6 +64,17 @@ provider is offered), `digest: Arc<dyn Digest>` and `clock: Arc<dyn Clock>`
 (`hodor_kernel`), and `front_channel: Option<FrontChannel>` (`None` when the
 installation issues no ID token: no client knows a session then).
 
+The layer of `admin/conventions.rs` wraps every route of both
+interfaces (`with_conventions`). From `ADMIN_OPERATIONS` and
+`ADMIN_CONDITIONAL_CHANGES` (with `IfMatch::Taken` or `Required`; every
+other change is in `ADMIN_CHANGES_WITHOUT_A_READ`), it answers `ETag` and
+`304` on the reads of resources that change, takes the lock of the resource
+and compares `If-Match` before a change (`412`, `428`, `409`
+`request.change_in_progress`), and claims `Idempotency-Key` on a `POST`
+through `AdminState::guards: InterfaceGuards`. It authorizes once and hands
+the caller to the handler's `authorize` through the task-local
+`AUTHORIZED`; it reads a resource through the same routes without the layer.
+
 `AdminState` holds `tokens: AccessTokenService` (`hodor_credential`),
 `authorization: AuthorizationService` (`hodor_authorization`),
 `identity: IdentityService` (`hodor_identity`), `sessions: SessionService`,

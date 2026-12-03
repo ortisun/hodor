@@ -2413,6 +2413,7 @@ name = "hodor-tenant"
 version = "0.5.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "hodor-kernel",
  "hodor-tenant",
  "proptest",

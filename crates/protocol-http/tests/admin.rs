@@ -93,6 +93,9 @@ struct World {
     fanned_out: AtomicUsize,
     /// The bundle endpoints trust domains are fetched from.
     bundle_endpoints: hodor_keys::testing::FakeBundleEndpoints,
+    /// The idempotency keys and locks of the conventions of the interface.
+    idempotency_keys: hodor_tenant::testing::InMemoryIdempotencyKeys,
+    resource_locks: hodor_tenant::testing::InMemoryResourceLocks,
     /// The administrator of Acme and their token.
     administrator: UserId,
     administrator_token: String,
@@ -404,6 +407,8 @@ async fn world_with_keys(with_keys: bool) -> World {
             digest: Arc::new(FakeDigest),
             clock: clock.clone(),
         });
+    let idempotency_keys = hodor_tenant::testing::InMemoryIdempotencyKeys::default();
+    let resource_locks = hodor_tenant::testing::InMemoryResourceLocks::default();
     let state = AdminState {
         tokens: tokens.clone(),
         authorization: authorization.clone(),
@@ -475,6 +480,14 @@ async fn world_with_keys(with_keys: bool) -> World {
             })
         },
         request_limit_ceilings: hodor_tenant::api::RequestLimitCeilings::default(),
+        guards: hodor_tenant::api::InterfaceGuards::new(hodor_tenant::api::InterfaceGuardPorts {
+            units_of_work: Arc::new(units_of_work.clone()),
+            keys: Arc::new(idempotency_keys.clone()),
+            locks: Arc::new(resource_locks.clone()),
+            secrets: Some(Arc::new(FakeSecretBox)),
+            digest: Arc::new(FakeDigest),
+            clock: clock.clone(),
+        }),
     };
     let router = public_router(
         Arc::new(Tenants {
@@ -507,6 +520,8 @@ async fn world_with_keys(with_keys: bool) -> World {
         endpoints: hodor_webhooks::testing::RecordingEndpoints::default(),
         fanned_out: AtomicUsize::new(0),
         bundle_endpoints,
+        idempotency_keys,
+        resource_locks,
         administrator: UserId::generate(),
         administrator_token: String::new(),
     };
@@ -650,6 +665,93 @@ impl World {
             body,
         )
         .await
+    }
+    /// A request to Acme's interface as its administrator, with headers.
+    async fn as_administrator_with(
+        &self,
+        method: Method,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<serde_json::Value>,
+    ) -> Reply {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(format!("/t/acme/api/v1/admin{path}"))
+            .header(header::HOST, "auth.example")
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", self.administrator_token),
+            );
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let request = match body {
+            Some(body) => request
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string())),
+            None => request.body(Body::empty()),
+        }
+        .expect("request");
+        let response = self
+            .router
+            .clone()
+            .oneshot(request)
+            .await
+            .expect("response");
+        let (parts, body) = response.into_parts();
+        let bytes = body.collect().await.expect("body").to_bytes();
+        Reply {
+            status: parts.status,
+            headers: parts.headers,
+            body: serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+        }
+    }
+
+    /// A request with a token of someone else, a body and headers.
+    async fn send_with(
+        &self,
+        method: Method,
+        path: &str,
+        token: &str,
+        headers: &[(&str, &str)],
+        body: serde_json::Value,
+    ) -> Reply {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, "auth.example")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = self
+            .router
+            .clone()
+            .oneshot(request.body(Body::from(body.to_string())).expect("request"))
+            .await
+            .expect("response");
+        let (parts, body) = response.into_parts();
+        let bytes = body.collect().await.expect("body").to_bytes();
+        Reply {
+            status: parts.status,
+            headers: parts.headers,
+            body: serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+        }
+    }
+
+    /// Replaces a document that requires `If-Match`, with the tag of the
+    /// document as it is now, as a caller that read it first does.
+    async fn replace(&self, path: &str, body: Option<serde_json::Value>) -> Reply {
+        let read = self.as_administrator(Method::GET, path, None).await;
+        let tag = read
+            .headers
+            .get(header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .expect("the read answers a tag")
+            .to_owned();
+        self.as_administrator_with(Method::PUT, path, &[("if-match", &tag)], body)
+            .await
     }
 }
 
@@ -4219,8 +4321,7 @@ async fn an_administrator_reads_and_replaces_the_assurance_levels_of_their_tenan
     );
 
     let replaced = world
-        .as_administrator(
-            Method::PUT,
+        .replace(
             "/assurance-levels",
             Some(serde_json::json!({ "levels": [
                 { "acr": "urn:acme:strong", "requirement": "phishing_resistant" },
@@ -4282,15 +4383,12 @@ async fn levels_that_break_a_rule_are_refused_and_an_auditor_only_reads_them() {
             { "acr": "same", "requirement": "multi_factor" },
         ]}),
     ] {
-        let refused = world
-            .as_administrator(Method::PUT, "/assurance-levels", Some(levels))
-            .await;
+        let refused = world.replace("/assurance-levels", Some(levels)).await;
         assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(refused.code(), "tenant.settings_invalid");
     }
     let unknown = world
-        .as_administrator(
-            Method::PUT,
+        .replace(
             "/assurance-levels",
             Some(serde_json::json!({ "levels": [{ "acr": "x", "requirement": "very_strong" }] })),
         )
@@ -5546,8 +5644,7 @@ async fn an_administrator_reads_and_replaces_the_tenant_s_bounds_on_requests() {
     );
 
     let set = world
-        .as_administrator(
-            Method::PUT,
+        .replace(
             "/request-limits",
             Some(serde_json::json!({ "limits": [
                 { "endpoint": "token", "bound": "address", "per_minute": 100 },
@@ -5576,9 +5673,7 @@ async fn an_administrator_reads_and_replaces_the_tenant_s_bounds_on_requests() {
         .await
         .body;
     again["limits"] = serde_json::json!([]);
-    let cleared = world
-        .as_administrator(Method::PUT, "/request-limits", Some(again))
-        .await;
+    let cleared = world.replace("/request-limits", Some(again)).await;
     assert_eq!(cleared.status, StatusCode::OK, "{:?}", cleared.body);
     assert_eq!(bound(&cleared.body, "token", "address")["per_minute"], 600);
 
@@ -5604,9 +5699,7 @@ async fn an_administrator_reads_and_replaces_the_tenant_s_bounds_on_requests() {
         ),
         (serde_json::json!({}), "request.body_invalid"),
     ] {
-        let answer = world
-            .as_administrator(Method::PUT, "/request-limits", Some(refused))
-            .await;
+        let answer = world.replace("/request-limits", Some(refused)).await;
         assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(answer.body["code"], code);
     }
@@ -7624,8 +7717,7 @@ async fn an_administrator_turns_client_registration_on_and_hands_out_initial_acc
     // A first-party application cannot hold registered clients.
     let first_party = new_application(&world, "Console", true).await;
     let refused = world
-        .as_administrator(
-            Method::PUT,
+        .replace(
             "/client-registration",
             Some(serde_json::json!({ "enabled": true, "application_id": first_party })),
         )
@@ -7671,7 +7763,7 @@ async fn an_administrator_turns_client_registration_on_and_hands_out_initial_acc
         (serde_json::json!({ "on": true }), "request.body_invalid"),
     ] {
         let refused = world
-            .as_administrator(Method::PUT, "/client-registration", Some(body.clone()))
+            .replace("/client-registration", Some(body.clone()))
             .await;
         assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
         assert_eq!(refused.code(), code, "{body}");
@@ -7679,8 +7771,7 @@ async fn an_administrator_turns_client_registration_on_and_hands_out_initial_acc
 
     let partners = new_application(&world, "Partners", false).await;
     let on = world
-        .as_administrator(
-            Method::PUT,
+        .replace(
             "/client-registration",
             Some(serde_json::json!({
                 "enabled": true,
@@ -7822,8 +7913,7 @@ async fn an_administrator_turns_client_registration_on_and_hands_out_initial_acc
 
     // Without the way of tokens, none is made.
     let open_only = world
-        .as_administrator(
-            Method::PUT,
+        .replace(
             "/client-registration",
             Some(serde_json::json!({
                 "enabled": true,
@@ -8481,4 +8571,562 @@ async fn an_administrator_holds_a_client_to_fapi_2_0_message_signing() {
         assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
         assert_eq!(changed.body["security_profile"], profile);
     }
+}
+
+// The conventions of the interface: versions of a resource and repeating
+// a request safely. See `docs/api/admin-conventions.md`.
+
+fn tag(reply: &Reply) -> String {
+    reply
+        .headers
+        .get(header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_else(|| panic!("no ETag: {} {}", reply.status, reply.body))
+        .to_owned()
+}
+
+/// A client of a new application of Acme, and the path of its read.
+async fn a_client(world: &World) -> String {
+    let application = new_application(world, "Shop", false).await;
+    let created = world
+        .as_administrator(
+            Method::POST,
+            &format!("/applications/{application}/clients"),
+            Some(web_client()),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    format!("/clients/{}", created.body["id"].as_str().expect("id"))
+}
+
+#[test]
+fn the_tables_say_what_every_change_takes_and_the_document_says_the_same() {
+    use hodor_protocol_http::{ADMIN_CHANGES_WITHOUT_A_READ, ADMIN_CONDITIONAL_CHANGES, IfMatch};
+    let operations: BTreeSet<(&str, &str)> = ADMIN_OPERATIONS
+        .iter()
+        .map(|(method, path, _)| (*method, *path))
+        .collect();
+    let conditional: BTreeSet<(&str, &str)> = ADMIN_CONDITIONAL_CHANGES
+        .iter()
+        .map(|(method, path, _, _)| (*method, *path))
+        .collect();
+    let without: BTreeSet<(&str, &str)> = ADMIN_CHANGES_WITHOUT_A_READ
+        .iter()
+        .map(|(method, path, _)| (*method, *path))
+        .collect();
+    let changes: BTreeSet<(&str, &str)> = operations
+        .iter()
+        .filter(|(method, _)| *method != "GET")
+        .copied()
+        .collect();
+    assert!(
+        conditional.is_disjoint(&without),
+        "a change is in both tables"
+    );
+    let listed: BTreeSet<(&str, &str)> = conditional.union(&without).copied().collect();
+    assert_eq!(listed, changes, "every change is in exactly one table");
+    assert_eq!(conditional.len(), ADMIN_CONDITIONAL_CHANGES.len());
+    for (_, change, read, _) in ADMIN_CONDITIONAL_CHANGES {
+        assert!(
+            operations.contains(&("GET", *read)),
+            "{change} reads {read}, not routed"
+        );
+    }
+
+    let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
+    let parameter = |operation: &serde_json::Value, name: &str| {
+        operation["parameters"]
+            .as_array()
+            .is_some_and(|parameters| {
+                parameters
+                    .iter()
+                    .any(|p| p["$ref"] == format!("#/components/parameters/{name}"))
+            })
+    };
+    let reads: BTreeSet<&str> = ADMIN_CONDITIONAL_CHANGES
+        .iter()
+        .map(|(_, _, read, _)| *read)
+        .collect();
+    for read in &reads {
+        let operation = &document["paths"][read]["get"];
+        assert!(parameter(operation, "IfNoneMatch"), "GET {read}");
+        assert!(operation["responses"]["304"].is_object(), "GET {read}");
+        assert!(
+            operation["responses"]["200"]["headers"]["ETag"].is_object(),
+            "GET {read}"
+        );
+    }
+    for (method, change, _, if_match) in ADMIN_CONDITIONAL_CHANGES {
+        let operation = &document["paths"][change][method.to_lowercase()];
+        let label = format!("{method} {change}");
+        let required = *if_match == IfMatch::Required;
+        assert!(
+            parameter(
+                operation,
+                if required {
+                    "IfMatchRequired"
+                } else {
+                    "IfMatch"
+                }
+            ),
+            "{label}"
+        );
+        assert!(operation["responses"]["412"].is_object(), "{label}");
+        assert_eq!(
+            operation["responses"]["428"].is_object(),
+            required,
+            "{label}"
+        );
+    }
+    for (path, methods) in document["paths"].as_object().expect("paths") {
+        let Some(operation) = methods.get("post") else {
+            continue;
+        };
+        assert!(parameter(operation, "IdempotencyKey"), "POST {path}");
+        for status in ["409", "422"] {
+            assert!(
+                operation["responses"][status].is_object(),
+                "POST {path} {status}"
+            );
+        }
+        for (method, _) in methods.as_object().expect("operations") {
+            if method != "post" {
+                assert!(
+                    !parameter(&methods[method], "IdempotencyKey"),
+                    "{method} {path} takes no key"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_change_with_a_stale_tag_changes_nothing() {
+    let world = world().await;
+    let client = a_client(&world).await;
+
+    let read = world.as_administrator(Method::GET, &client, None).await;
+    assert_eq!(read.status, StatusCode::OK);
+    let first = tag(&read);
+    let again = world.as_administrator(Method::GET, &client, None).await;
+    assert_eq!(tag(&again), first, "the same version has the same tag");
+
+    let changed = world
+        .as_administrator_with(
+            Method::PATCH,
+            &client,
+            &[("if-match", &first)],
+            Some(serde_json::json!({ "name": "Shop on the web" })),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    let second = tag(&changed);
+    assert_ne!(second, first);
+
+    // Another administrator, who read the first version, is refused.
+    let stale = world
+        .as_administrator_with(
+            Method::PATCH,
+            &client,
+            &[("if-match", &first)],
+            Some(serde_json::json!({ "name": "Shop, overwritten" })),
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(stale.code(), "request.precondition_failed");
+    assert_eq!(tag(&stale), second, "the refusal names the current version");
+    for action in [":disable", "/secrets"] {
+        let refused = world
+            .as_administrator_with(
+                Method::POST,
+                &format!("{client}{action}"),
+                &[("if-match", &first)],
+                Some(serde_json::json!({})),
+            )
+            .await;
+        assert_eq!(refused.status, StatusCode::PRECONDITION_FAILED, "{action}");
+    }
+    let now = world.as_administrator(Method::GET, &client, None).await;
+    assert_eq!(now.body["name"], "Shop on the web");
+    assert_eq!(now.body["status"], "enabled");
+    assert_eq!(now.body["secrets"].as_array().map(Vec::len), Some(1));
+    assert_eq!(tag(&now), second);
+
+    // A read that names the version it holds is answered without a body.
+    let unchanged = world
+        .as_administrator_with(Method::GET, &client, &[("if-none-match", &second)], None)
+        .await;
+    assert_eq!(unchanged.status, StatusCode::NOT_MODIFIED);
+    assert_eq!(tag(&unchanged), second);
+    let changed_since = world
+        .as_administrator_with(Method::GET, &client, &[("if-none-match", &first)], None)
+        .await;
+    assert_eq!(changed_since.status, StatusCode::OK);
+
+    // `*` matches any version; a change without If-Match is still made.
+    let any = world
+        .as_administrator_with(
+            Method::POST,
+            &format!("{client}:disable"),
+            &[("if-match", "*")],
+            None,
+        )
+        .await;
+    assert_eq!(any.status, StatusCode::OK, "{}", any.body);
+    let blind = world
+        .as_administrator(Method::POST, &format!("{client}:enable"), None)
+        .await;
+    assert_eq!(blind.status, StatusCode::OK);
+    assert_ne!(tag(&blind), tag(&any));
+    assert_eq!(world.resource_locks.held(), 0, "every lock was given back");
+}
+
+#[tokio::test]
+async fn two_changes_sent_at_once_with_one_tag_are_not_both_made() {
+    let world = world().await;
+    let client = a_client(&world).await;
+    let read = world.as_administrator(Method::GET, &client, None).await;
+    let first = tag(&read);
+    let precondition = [("if-match", first.as_str())];
+    let (one, other) = tokio::join!(
+        world.as_administrator_with(
+            Method::PATCH,
+            &client,
+            &precondition,
+            Some(serde_json::json!({ "name": "One" })),
+        ),
+        world.as_administrator_with(
+            Method::PATCH,
+            &client,
+            &precondition,
+            Some(serde_json::json!({ "name": "Other" })),
+        ),
+    );
+    let mut statuses = [one.status, other.status];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::PRECONDITION_FAILED]);
+    let made = if one.status == StatusCode::OK {
+        "One"
+    } else {
+        "Other"
+    };
+    let now = world.as_administrator(Method::GET, &client, None).await;
+    assert_eq!(now.body["name"], made);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_waits_for_another_of_the_same_resource_then_gives_up() {
+    use hodor_kernel::UnitOfWorkFactory as _;
+    use hodor_tenant::api::{LockHolderId, ResourceLocks as _};
+    let world = world().await;
+    let client = a_client(&world).await;
+    // Another server holds the lock of the client and does not finish.
+    let mut uow = world.units_of_work.begin(&world.acme).await.expect("begin");
+    let taken = world
+        .resource_locks
+        .take(
+            uow.as_mut(),
+            &client,
+            LockHolderId::generate(),
+            Timestamp::UNIX_EPOCH,
+            Timestamp::UNIX_EPOCH + Duration::seconds(30),
+        )
+        .await
+        .expect("take");
+    uow.commit().await.expect("commit");
+    assert!(taken);
+    let refused = world
+        .as_administrator(
+            Method::PATCH,
+            &client,
+            Some(serde_json::json!({ "name": "Waited" })),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert_eq!(refused.code(), "request.change_in_progress");
+    let now = world.as_administrator(Method::GET, &client, None).await;
+    assert_eq!(now.body["name"], web_client()["name"]);
+}
+
+#[tokio::test]
+async fn the_documents_replaced_whole_require_if_match() {
+    let world = world().await;
+    for path in [
+        "/assurance-levels",
+        "/request-limits",
+        "/client-registration",
+    ] {
+        let before = world.as_administrator(Method::GET, path, None).await;
+        let body = if path == "/client-registration" {
+            serde_json::json!({ "enabled": false })
+        } else {
+            before.body.clone()
+        };
+        let refused = world
+            .as_administrator(Method::PUT, path, Some(body.clone()))
+            .await;
+        assert_eq!(refused.status, StatusCode::PRECONDITION_REQUIRED, "{path}");
+        assert_eq!(refused.code(), "request.precondition_required", "{path}");
+        let stale = world
+            .as_administrator_with(
+                Method::PUT,
+                path,
+                &[("if-match", "\"stale\"")],
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED, "{path}");
+        let after = world.as_administrator(Method::GET, path, None).await;
+        assert_eq!(tag(&after), tag(&before), "{path} did not change");
+        let replaced = world
+            .as_administrator_with(
+                Method::PUT,
+                path,
+                &[("if-match", &tag(&before))],
+                Some(body),
+            )
+            .await;
+        assert!(replaced.status.is_success(), "{path}: {}", replaced.body);
+    }
+}
+
+#[tokio::test]
+async fn a_creation_repeated_with_one_key_answers_the_first_and_makes_one() {
+    let world = world().await;
+    let count = |reply: &Reply| reply.body["items"].as_array().map_or(0, Vec::len);
+    let before = count(&world.as_administrator(Method::GET, "/users", None).await);
+    let ana = serde_json::json!({ "email": "ana@example.com" });
+    let key = [("idempotency-key", "6f1c2d4e-9a87-4b1e-8f2a-3c9d0e5b7a10")];
+
+    let first = world
+        .as_administrator_with(Method::POST, "/users", &key, Some(ana.clone()))
+        .await;
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+    assert!(first.headers.get("idempotent-replayed").is_none());
+    let repeat = world
+        .as_administrator_with(Method::POST, "/users", &key, Some(ana.clone()))
+        .await;
+    assert_eq!(repeat.status, StatusCode::CREATED);
+    assert_eq!(repeat.body, first.body, "the first answer");
+    assert_eq!(
+        repeat
+            .headers
+            .get("idempotent-replayed")
+            .map(|v| v.as_bytes()),
+        Some(b"true".as_slice())
+    );
+    assert_eq!(
+        count(&world.as_administrator(Method::GET, "/users", None).await),
+        before + 1,
+        "one user was made"
+    );
+    assert_eq!(world.idempotency_keys.len(), 1, "one key is kept");
+
+    // The same key for another request is refused, and makes nothing.
+    let reused = world
+        .as_administrator_with(
+            Method::POST,
+            "/users",
+            &key,
+            Some(serde_json::json!({ "email": "bia@example.com" })),
+        )
+        .await;
+    assert_eq!(reused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(reused.code(), "request.idempotency_key_reused");
+    for bad in ["", "has space", "é"] {
+        let refused = world
+            .as_administrator_with(
+                Method::POST,
+                "/users",
+                &[("idempotency-key", bad)],
+                Some(ana.clone()),
+            )
+            .await;
+        assert_eq!(refused.code(), "request.idempotency_key_invalid", "{bad:?}");
+    }
+
+    // A creation that failed made nothing and keeps nothing: the same key
+    // tries again.
+    let taken = [("idempotency-key", "second")];
+    let failed = world
+        .as_administrator_with(Method::POST, "/users", &taken, Some(ana.clone()))
+        .await;
+    assert_eq!(failed.status, StatusCode::CONFLICT);
+    let failed_again = world
+        .as_administrator_with(Method::POST, "/users", &taken, Some(ana.clone()))
+        .await;
+    assert_eq!(failed_again.code(), "identity.identifier_taken");
+
+    // A day later the key is forgotten.
+    world.clock.advance(Duration::hours(24));
+    let token = world
+        .token_for(&world.acme, world.administrator, Duration::hours(1))
+        .await;
+    let later = world
+        .send_with(
+            Method::POST,
+            "/t/acme/api/v1/admin/users",
+            &token,
+            &key,
+            ana,
+        )
+        .await;
+    assert_eq!(later.code(), "identity.identifier_taken", "a new request");
+}
+
+#[tokio::test]
+async fn a_key_belongs_to_its_caller_and_tenant_and_a_secret_is_shown_again_only_to_them() {
+    let world = world().await;
+    let application = new_application(&world, "Shop", false).await;
+    let path = format!("/applications/{application}/clients");
+    let key = [("idempotency-key", "client-1")];
+    let first = world
+        .as_administrator_with(Method::POST, &path, &key, Some(web_client()))
+        .await;
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+    let secret = first.body["client_secret"]
+        .as_str()
+        .expect("secret shown once");
+    let repeat = world
+        .as_administrator_with(Method::POST, &path, &key, Some(web_client()))
+        .await;
+    assert_eq!(
+        repeat.body["client_secret"], secret,
+        "the first answer, its secret too"
+    );
+    let clients = world.as_administrator(Method::GET, &path, None).await;
+    assert_eq!(clients.body["items"].as_array().map(Vec::len), Some(1));
+
+    // Another administrator of Acme with the same key makes their own.
+    let (_, other) = world
+        .person(
+            &world.acme,
+            "second@example.com",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let theirs = world
+        .send_with(
+            Method::POST,
+            &format!("/t/acme/api/v1/admin{path}"),
+            &other,
+            &key,
+            web_client(),
+        )
+        .await;
+    assert_eq!(theirs.status, StatusCode::CREATED);
+    assert!(theirs.headers.get("idempotent-replayed").is_none());
+    assert_ne!(theirs.body["client_secret"], secret);
+
+    // Globex's administrator with the same key creates a user of Globex.
+    let (_, globex) = world
+        .person(
+            &world.globex,
+            "root@globex.example",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let users = [("idempotency-key", "same")];
+    let acme_user = world
+        .as_administrator_with(
+            Method::POST,
+            "/users",
+            &users,
+            Some(serde_json::json!({ "email": "x@example.com" })),
+        )
+        .await;
+    let globex_user = world
+        .send_with(
+            Method::POST,
+            "/t/globex/api/v1/admin/users",
+            &globex,
+            &users,
+            serde_json::json!({ "email": "x@example.com" }),
+        )
+        .await;
+    assert_eq!(globex_user.status, StatusCode::CREATED);
+    assert!(globex_user.headers.get("idempotent-replayed").is_none());
+    assert_ne!(globex_user.body["id"], acme_user.body["id"]);
+}
+
+#[tokio::test]
+async fn every_operation_is_tried_with_and_without_the_headers() {
+    let world = world().await;
+    let headers = [
+        ("if-match", "\"stale\""),
+        ("if-none-match", "\"stale\""),
+        ("idempotency-key", "every-operation"),
+    ];
+    for operation in documented_operations() {
+        let label = format!("{} {}", operation.method, operation.template);
+        // Without a token, the headers change nothing: refused first.
+        let mut request = Request::builder()
+            .method(operation.method.clone())
+            .uri(operation.path())
+            .header(header::HOST, "auth.example");
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        let reply = world
+            .router
+            .clone()
+            .oneshot(request.body(Body::empty()).expect("request"))
+            .await
+            .expect("response");
+        assert_eq!(reply.status(), StatusCode::UNAUTHORIZED, "{label}");
+
+        // With the administrator's token, the operation answers with them
+        // and without them; on things that do not exist, a stale tag is
+        // never what is answered.
+        for with in [true, false] {
+            let sent: &[(&str, &str)] = if with { &headers } else { &[] };
+            let reply = world
+                .as_administrator_with(
+                    operation.method.clone(),
+                    &operation.path().replace("/t/acme/api/v1/admin", ""),
+                    sent,
+                    Some(serde_json::json!({ "email": "new@example.com", "reason": "test" })),
+                )
+                .await;
+            let label = format!(
+                "{label} with headers {with}: {} {}",
+                reply.status, reply.body
+            );
+            assert!(!reply.status.is_server_error(), "{label}");
+            assert_ne!(reply.status, StatusCode::FORBIDDEN, "{label}");
+            // Only a tenant's settings and its key sets always exist.
+            let exists =
+                !operation.template.contains('{') || operation.template.starts_with("/keys/");
+            if !exists {
+                assert_ne!(reply.status, StatusCode::PRECONDITION_FAILED, "{label}");
+            }
+        }
+    }
+
+    // The tenant's settings exist: their reads answer a tag, and a stale
+    // one refuses each of their changes.
+    for (method, change, read, _) in hodor_protocol_http::ADMIN_CONDITIONAL_CHANGES {
+        if change.contains('{') || *method != "PUT" {
+            continue;
+        }
+        let before = world.as_administrator(Method::GET, read, None).await;
+        let refused = world
+            .as_administrator_with(
+                Method::PUT,
+                change,
+                &[("if-match", "\"stale\"")],
+                Some(before.body.clone()),
+            )
+            .await;
+        assert_eq!(
+            refused.status,
+            StatusCode::PRECONDITION_FAILED,
+            "PUT {change}"
+        );
+        let unchanged = world
+            .as_administrator_with(Method::GET, read, &[("if-none-match", &tag(&before))], None)
+            .await;
+        assert_eq!(unchanged.status, StatusCode::NOT_MODIFIED, "GET {read}");
+    }
+    assert_eq!(world.resource_locks.held(), 0, "every lock was given back");
 }

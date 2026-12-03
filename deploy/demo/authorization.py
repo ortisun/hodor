@@ -51,6 +51,18 @@ class Administrator:
             raise Failed(f"{method} {path} answered {answer.status}: {answer.text}")
         return answer.json() if answer.text else {}
 
+    def replace(self, path, body):
+        """Replaces a document that requires If-Match: reads its ETag, then
+        puts the body with it, so a change made in between is refused."""
+        read = request("GET", f"{SERVER}/t/{self.tenant}/api/v1/admin{path}", None, self.headers)
+        if read.status != 200:
+            raise Failed(f"GET {path} answered {read.status}: {read.text}")
+        headers = {**self.headers, "If-Match": read.headers.get("ETag", "")}
+        answer = request("PUT", f"{SERVER}/t/{self.tenant}/api/v1/admin{path}", body, headers)
+        if answer.status != 200:
+            raise Failed(f"PUT {path} answered {answer.status}: {answer.text}")
+        return answer.json()
+
 
 def token_for(tenant, client, scope):
     """An access token for the Authorization API, by client credentials."""

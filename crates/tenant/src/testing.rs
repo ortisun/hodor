@@ -5,11 +5,13 @@
 //! faithful stand-in in the use case tests.
 
 use crate::api::{
-    Bound, Counter, DirectoryEntry, LimitedEndpoint, RequestLimiter, Slug, Tenant, TenantDirectory,
-    TenantRepository, Window,
+    Bound, ClaimId, Counter, DirectoryEntry, Fingerprint, IdempotencyKey, IdempotencyStore,
+    LimitedEndpoint, LockHolderId, NewClaim, RequestLimiter, ResourceLocks, Slug, StoredClaim,
+    StoredKey, Tenant, TenantDirectory, TenantRepository, Window,
 };
 use hodor_kernel::{
-    DomainError, TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory,
+    DomainError, SealedSecret, TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory,
+    UserId,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -456,5 +458,456 @@ pub async fn run_limiter_contract(
         count_once(units_of_work, limiter, &tenant, &counter).await,
         3,
         "the first counter kept its count"
+    );
+}
+
+/// One idempotency key kept in memory.
+#[derive(Debug, Clone)]
+struct KeyRow {
+    id: ClaimId,
+    fingerprint: Fingerprint,
+    status: Option<u16>,
+    sealed_answer: Option<SealedSecret>,
+    claimed_until: Timestamp,
+    expires_at: Timestamp,
+}
+
+type KeyRows = BTreeMap<(TenantId, UserId, IdempotencyKey), KeyRow>;
+
+type LockRows = BTreeMap<(TenantId, String), (LockHolderId, Timestamp)>;
+
+/// Idempotency keys of [`IdempotencyStore`] kept in memory. Like the other
+/// fakes, it writes at once, whether the unit of work commits or not.
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryIdempotencyKeys {
+    rows: Arc<Mutex<KeyRows>>,
+}
+
+impl InMemoryIdempotencyKeys {
+    fn rows(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<(TenantId, UserId, IdempotencyKey), KeyRow>> {
+        self.rows.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// How many keys every tenant has, for tests.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.rows().len()
+    }
+
+    /// Whether no tenant has a key.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.rows().is_empty()
+    }
+}
+
+#[async_trait::async_trait]
+impl IdempotencyStore for InMemoryIdempotencyKeys {
+    async fn claim(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        claim: &NewClaim<'_>,
+    ) -> Result<StoredClaim, DomainError> {
+        let mut rows = self.rows();
+        let place = (uow.tenant().tenant_id(), claim.caller, claim.key.clone());
+        if let Some(row) = rows.get(&place) {
+            let free = row.expires_at <= claim.now
+                || (row.status.is_none() && row.claimed_until <= claim.now);
+            if !free {
+                return Ok(StoredClaim::Held(StoredKey {
+                    fingerprint: row.fingerprint,
+                    status: row.status,
+                    sealed_answer: row.sealed_answer.clone(),
+                }));
+            }
+        }
+        rows.insert(
+            place,
+            KeyRow {
+                id: claim.id,
+                fingerprint: claim.fingerprint,
+                status: None,
+                sealed_answer: None,
+                claimed_until: claim.claimed_until,
+                expires_at: claim.expires_at,
+            },
+        );
+        Ok(StoredClaim::Claimed)
+    }
+
+    async fn answer(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        claim: ClaimId,
+        status: u16,
+        sealed_answer: Option<&SealedSecret>,
+        _at: Timestamp,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        for ((owner, _, _), row) in self.rows().iter_mut() {
+            if *owner == tenant && row.id == claim {
+                row.status = Some(status);
+                row.sealed_answer = sealed_answer.cloned();
+            }
+        }
+        Ok(())
+    }
+
+    async fn release(&self, uow: &mut dyn UnitOfWork, claim: ClaimId) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        self.rows()
+            .retain(|(owner, _, _), row| !(*owner == tenant && row.id == claim));
+        Ok(())
+    }
+}
+
+/// Locks of [`ResourceLocks`] kept in memory.
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryResourceLocks {
+    rows: Arc<Mutex<LockRows>>,
+}
+
+impl InMemoryResourceLocks {
+    /// How many locks are held, in every tenant, for tests.
+    #[must_use]
+    pub fn held(&self) -> usize {
+        self.rows.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+}
+
+#[async_trait::async_trait]
+impl ResourceLocks for InMemoryResourceLocks {
+    async fn take(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        resource: &str,
+        holder: LockHolderId,
+        now: Timestamp,
+        until: Timestamp,
+    ) -> Result<bool, DomainError> {
+        let mut rows = self.rows.lock().unwrap_or_else(|e| e.into_inner());
+        let place = (uow.tenant().tenant_id(), resource.to_owned());
+        if rows
+            .get(&place)
+            .is_some_and(|(_, expires_at)| *expires_at > now)
+        {
+            return Ok(false);
+        }
+        rows.insert(place, (holder, until));
+        Ok(true)
+    }
+
+    async fn give_back(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        resource: &str,
+        holder: LockHolderId,
+    ) -> Result<(), DomainError> {
+        let mut rows = self.rows.lock().unwrap_or_else(|e| e.into_inner());
+        let place = (uow.tenant().tenant_id(), resource.to_owned());
+        if rows
+            .get(&place)
+            .is_some_and(|(held_by, _)| *held_by == holder)
+        {
+            rows.remove(&place);
+        }
+        Ok(())
+    }
+}
+
+fn contract_moment(seconds: i64) -> Timestamp {
+    Timestamp::from_unix_timestamp(1_800_000_000 + seconds).expect("moment")
+}
+
+async fn claim_once(
+    units_of_work: &dyn UnitOfWorkFactory,
+    keys: &dyn IdempotencyStore,
+    tenant: &TenantContext,
+    claim: &NewClaim<'_>,
+) -> StoredClaim {
+    let mut uow = units_of_work.begin(tenant).await.expect("begin");
+    let stored = keys.claim(uow.as_mut(), claim).await.expect("claim");
+    uow.commit().await.expect("commit");
+    stored
+}
+
+/// Runs the contract of [`IdempotencyStore`]: a key is claimed once per
+/// tenant and caller, held with its answer until its day passes, given
+/// back, and taken over when its claim passed without an answer.
+///
+/// # Panics
+///
+/// Panics when the implementation breaks the contract.
+pub async fn run_idempotency_contract(
+    units_of_work: &dyn UnitOfWorkFactory,
+    keys: &dyn IdempotencyStore,
+) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let other = TenantContext::assume(TenantId::generate());
+    let caller = UserId::generate();
+    let someone_else = UserId::generate();
+    let key = IdempotencyKey::parse("contract-key").expect("key");
+    let fingerprint = Fingerprint::from_bytes([1; 32]);
+    let new = |id: ClaimId, caller: UserId, now: i64| NewClaim {
+        id,
+        caller,
+        key: &key,
+        fingerprint,
+        now: contract_moment(now),
+        claimed_until: contract_moment(now + 60),
+        expires_at: contract_moment(now + 86_400),
+    };
+
+    let first = ClaimId::generate();
+    assert_eq!(
+        claim_once(units_of_work, keys, &tenant, &new(first, caller, 0)).await,
+        StoredClaim::Claimed,
+        "a new key"
+    );
+    let held = StoredClaim::Held(StoredKey {
+        fingerprint,
+        status: None,
+        sealed_answer: None,
+    });
+    assert_eq!(
+        claim_once(
+            units_of_work,
+            keys,
+            &tenant,
+            &new(ClaimId::generate(), caller, 1)
+        )
+        .await,
+        held,
+        "a key claimed and not answered"
+    );
+    assert_eq!(
+        claim_once(
+            units_of_work,
+            keys,
+            &tenant,
+            &new(ClaimId::generate(), someone_else, 1)
+        )
+        .await,
+        StoredClaim::Claimed,
+        "another caller's key of the same value"
+    );
+    assert_eq!(
+        claim_once(
+            units_of_work,
+            keys,
+            &other,
+            &new(ClaimId::generate(), caller, 1)
+        )
+        .await,
+        StoredClaim::Claimed,
+        "another tenant's key of the same caller and value"
+    );
+
+    // Answered, it is held with its answer until its day passes, even
+    // after its claim passed; another tenant's answer is not touched.
+    let sealed = SealedSecret::from_stored(vec![7, 7, 7]);
+    let mut uow = units_of_work.begin(&other).await.expect("begin");
+    keys.answer(uow.as_mut(), first, 201, Some(&sealed), contract_moment(2))
+        .await
+        .expect("answer from another tenant");
+    uow.commit().await.expect("commit");
+    assert_eq!(
+        claim_once(
+            units_of_work,
+            keys,
+            &tenant,
+            &new(ClaimId::generate(), caller, 3)
+        )
+        .await,
+        held,
+        "another tenant cannot answer a key"
+    );
+    let mut uow = units_of_work.begin(&tenant).await.expect("begin");
+    keys.answer(uow.as_mut(), first, 201, Some(&sealed), contract_moment(2))
+        .await
+        .expect("answer");
+    uow.commit().await.expect("commit");
+    let answered = StoredClaim::Held(StoredKey {
+        fingerprint,
+        status: Some(201),
+        sealed_answer: Some(sealed),
+    });
+    assert_eq!(
+        claim_once(
+            units_of_work,
+            keys,
+            &tenant,
+            &new(ClaimId::generate(), caller, 120)
+        )
+        .await,
+        answered,
+        "an answered key after its claim passed"
+    );
+    assert_eq!(
+        claim_once(
+            units_of_work,
+            keys,
+            &tenant,
+            &new(ClaimId::generate(), caller, 86_399)
+        )
+        .await,
+        answered,
+        "an answered key within its day"
+    );
+    assert_eq!(
+        claim_once(
+            units_of_work,
+            keys,
+            &tenant,
+            &new(ClaimId::generate(), caller, 86_400)
+        )
+        .await,
+        StoredClaim::Claimed,
+        "a key whose day passed is claimed again"
+    );
+
+    // A claim that passed without an answer is taken over; one given back
+    // is free at once.
+    let stale = IdempotencyKey::parse("stale").expect("key");
+    let claim = |id: ClaimId, now: i64| NewClaim {
+        id,
+        caller,
+        key: &stale,
+        fingerprint,
+        now: contract_moment(now),
+        claimed_until: contract_moment(now + 60),
+        expires_at: contract_moment(now + 86_400),
+    };
+    let abandoned = ClaimId::generate();
+    assert_eq!(
+        claim_once(units_of_work, keys, &tenant, &claim(abandoned, 0)).await,
+        StoredClaim::Claimed
+    );
+    let taker = ClaimId::generate();
+    assert_eq!(
+        claim_once(units_of_work, keys, &tenant, &claim(taker, 60)).await,
+        StoredClaim::Claimed,
+        "a claim past its 60 seconds without an answer"
+    );
+    // The abandoned claim no longer holds the key: giving it back does
+    // nothing, and its answer is not kept.
+    let mut uow = units_of_work.begin(&tenant).await.expect("begin");
+    keys.release(uow.as_mut(), abandoned)
+        .await
+        .expect("release");
+    keys.answer(uow.as_mut(), abandoned, 200, None, contract_moment(61))
+        .await
+        .expect("late answer");
+    uow.commit().await.expect("commit");
+    assert!(
+        matches!(
+            claim_once(
+                units_of_work,
+                keys,
+                &tenant,
+                &claim(ClaimId::generate(), 62)
+            )
+            .await,
+            StoredClaim::Held(StoredKey { status: None, .. })
+        ),
+        "the taker still holds it, unanswered"
+    );
+    let mut uow = units_of_work.begin(&tenant).await.expect("begin");
+    keys.release(uow.as_mut(), taker).await.expect("release");
+    uow.commit().await.expect("commit");
+    assert_eq!(
+        claim_once(
+            units_of_work,
+            keys,
+            &tenant,
+            &claim(ClaimId::generate(), 63)
+        )
+        .await,
+        StoredClaim::Claimed,
+        "a key given back"
+    );
+}
+
+async fn take_once(
+    units_of_work: &dyn UnitOfWorkFactory,
+    locks: &dyn ResourceLocks,
+    tenant: &TenantContext,
+    resource: &str,
+    holder: LockHolderId,
+    now: i64,
+) -> bool {
+    let mut uow = units_of_work.begin(tenant).await.expect("begin");
+    let taken = locks
+        .take(
+            uow.as_mut(),
+            resource,
+            holder,
+            contract_moment(now),
+            contract_moment(now + 30),
+        )
+        .await
+        .expect("take");
+    uow.commit().await.expect("commit");
+    taken
+}
+
+/// Runs the contract of [`ResourceLocks`]: a lock is held by one holder
+/// per tenant and resource until it is given back or its time passes.
+///
+/// # Panics
+///
+/// Panics when the implementation breaks the contract.
+pub async fn run_lock_contract(units_of_work: &dyn UnitOfWorkFactory, locks: &dyn ResourceLocks) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let other = TenantContext::assume(TenantId::generate());
+    let (first, second) = (LockHolderId::generate(), LockHolderId::generate());
+    let resource = "/clients/0193f1c2-0000-7000-8000-000000000000";
+
+    assert!(take_once(units_of_work, locks, &tenant, resource, first, 0).await);
+    assert!(
+        !take_once(units_of_work, locks, &tenant, resource, second, 1).await,
+        "held"
+    );
+    assert!(
+        take_once(units_of_work, locks, &tenant, "/groups/1", second, 1).await,
+        "another resource"
+    );
+    assert!(
+        take_once(units_of_work, locks, &other, resource, second, 1).await,
+        "another tenant's resource of the same path"
+    );
+
+    // Only its holder gives it back.
+    let mut uow = units_of_work.begin(&tenant).await.expect("begin");
+    locks
+        .give_back(uow.as_mut(), resource, second)
+        .await
+        .expect("not the holder");
+    uow.commit().await.expect("commit");
+    assert!(
+        !take_once(units_of_work, locks, &tenant, resource, second, 2).await,
+        "still held"
+    );
+    let mut uow = units_of_work.begin(&tenant).await.expect("begin");
+    locks
+        .give_back(uow.as_mut(), resource, first)
+        .await
+        .expect("give back");
+    uow.commit().await.expect("commit");
+    assert!(
+        take_once(units_of_work, locks, &tenant, resource, second, 3).await,
+        "given back"
+    );
+
+    // A lock whose time passed is taken over.
+    assert!(
+        !take_once(units_of_work, locks, &tenant, resource, first, 32).await,
+        "within its time"
+    );
+    assert!(
+        take_once(units_of_work, locks, &tenant, resource, first, 33).await,
+        "past its time"
     );
 }

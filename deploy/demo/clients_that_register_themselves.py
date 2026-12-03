@@ -97,7 +97,7 @@ def not_turned_on(tenant):
 def turned_on(admin):
     step("The administrator turns registration on")
     application = admin.call("POST", "/applications", {"name": "Partners", "first_party": False})
-    settings = admin.call("PUT", "/client-registration", {
+    settings = admin.replace("/client-registration", {
         "enabled": True, "application_id": application["id"],
         "ways": ["initial_access_token", "software_statement"]})
     policy = settings["policy"]
@@ -222,7 +222,7 @@ def nothing_at_another_tenant(admin, other_admin, client_id):
     made = admin.call("POST", "/client-registration/initial-access-tokens",
                       {"name": "Kept for Globex", "max_registrations": 1})
     application = other_admin.call("POST", "/applications", {"name": "Partners", "first_party": False})
-    other_admin.call("PUT", "/client-registration", {"enabled": True, "application_id": application["id"]})
+    other_admin.replace("/client-registration", {"enabled": True, "application_id": application["id"]})
     refused(register(other_admin.tenant, {"redirect_uris": [REDIRECT]}, made["initial_access_token"]),
             401, "invalid_token", f"{admin.tenant}'s initial access token at {other_admin.tenant}")
     check(other_admin.call("GET", f"/clients/{client_id}", expected=(404,)).get("code") is not None,

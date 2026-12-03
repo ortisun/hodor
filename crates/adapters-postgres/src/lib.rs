@@ -18,6 +18,7 @@ mod decision_log;
 mod federation;
 mod group;
 mod identity;
+mod interface_guards;
 mod intermediates;
 mod invitation;
 mod key_rotation;
@@ -76,6 +77,7 @@ pub use decision_log::{
 pub use federation::{PgLinkStore, PgPendingAuthorizationStore, PgProviderStore};
 pub use group::{PgGroupPolicy, PgGroupRepository};
 pub use identity::{PgUserRepository, PgWorkloadRepository};
+pub use interface_guards::{PgIdempotencyStore, PgResourceLocks};
 pub use intermediates::PgIntermediateStore;
 pub use invitation::PgInvitationRepository;
 pub use key_rotation::{KeyRotationJob, RotationPass};

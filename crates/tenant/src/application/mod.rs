@@ -1,5 +1,6 @@
 //! Use cases of the tenant context and the ports they need.
 
+pub(crate) mod guards;
 pub(crate) mod limits;
 pub(crate) mod ports;
 pub(crate) mod service;
