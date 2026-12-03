@@ -50,6 +50,9 @@ Start with the [critical review](architecture/critical-review.md): it lists wher
 | — | cert-manager's issuer: `hodor-cert-manager-issuer`, which keeps the meshes' intermediates signed by the tenant's certificate authority | [operations/hodor-cert-manager-issuer.md](operations/hodor-cert-manager-issuer.md) |
 | — | Quick-start: from a clean checkout to a tenant people sign in to, and the demonstration of Milestone 1 | [operations/quick-start.md](operations/quick-start.md) |
 | — | OpenID conformance: the OpenID Foundation's suite run against Hodor on every pull request, and the results it is expected to give | [operations/conformance.md](operations/conformance.md) |
+| — | How certification is obtained: what the OpenID Foundation asks, what it costs, and what only the owner can do | [operations/certification.md](operations/certification.md) |
+| — | The certification deployment: the runbook of `deploy/certification/`, from the deployment to retiring what was made | [operations/certification-deployment.md](operations/certification-deployment.md) |
+| — | The Certification of Conformance, drafted for 0.5.0: the fields of each profile, for the owner to complete and sign | [operations/certification-of-conformance.md](operations/certification-of-conformance.md) |
 | — | Examples: a tenant and its first administrator, signing in through identity providers, calling the administration interface | [examples/](examples/README.md) |
 | 27 | Decision records | [decisions/](decisions/README.md) |
 | 28 | Product Roadmap | [product/roadmap.md](product/roadmap.md) |

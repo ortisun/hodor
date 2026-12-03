@@ -212,7 +212,7 @@ It prints what it did and each check, and ends in failure if a check did not hol
 
 What only people can do, in order:
 
-1. **Fill in the Certification of Conformance** ([the form](https://openid.net/wordpress-content/uploads/2021/07/OpenID-Certification-of-Conformance.pdf)) for the batch: the implementer, the deployment, its address `https://<name>`, the version printed as `version`, each profile as the Foundation names it, and the suite's version, shown on the hosted suite. Issue-143 drafts the fields for the owner.
+1. **Fill in the Certification of Conformance** ([the form](https://openid.net/wordpress-content/uploads/2021/07/OpenID-Certification-of-Conformance.pdf)) for the batch: the implementer, the deployment, its address `https://<name>`, the version printed as `version`, each profile as the Foundation names it, and the suite's version, shown on the hosted suite. [The drafts for 0.5.0](certification-of-conformance.md) hold the fields of each profile, for the owner to complete and sign.
 2. **Pay, or ask for the open-source fee waiver**, to get a payment code ([what it costs](certification.md#what-it-costs)). The waiver covers one batch of every OpenID Connect and logout profile a year: submit them all at once.
 3. **Submit at `submissions.openid.net`**, with the packages attached ([how it is sent](certification.md#what-the-foundation-asks)).
 4. **Sign the declaration** sent by DocuSign, "Declaration of Conformance signing", as a person who works for the implementer. Nothing is processed until it is signed.

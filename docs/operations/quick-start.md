@@ -520,6 +520,30 @@ The OpenID conformance suite's Dynamic plan, with `code`, `id_token` and `code i
 
 It ends with `The demonstration of Milestone 15 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 14. The variables of [the first demonstration](#the-demonstration) tell it where the stack is.
 
+## The demonstration of Milestone 16
+
+[Milestone 16](../product/epics.md#milestone-16-sign-out-and-session-state-through-the-browser-and-the-openid-connect-certification) tells applications through the browser that a session ended: front-channel logout loads each application's address in a frame of Hodor's signed-out page, and session management lets an application watch the session from a frame of its own. Its demonstration plays an administrator, three applications and a person against the development stack:
+
+```bash
+python3 deploy/demo/sign_out_through_the_browser.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants, their administrators, and a person | Two tenants, each with a signing key and a first administrator made with the command-line tool; Ana Lima in the first, choosing a password through a recovery link |
+| The administrator turns session management on | Discovery names no `check_session_iframe` and the iframe answers `404` until the administrator turns the tenant's session management policy on through the administration interface; then discovery names it, and says `frontchannel_logout_supported` and `frontchannel_logout_session_supported` |
+| Three applications | Through the administration interface: Travel, with a front-channel logout address on its own site that wants `iss` and `sid`; Notes, which watches the session; Payroll, told through the back channel at the stack's receiver of webhooks |
+| Ana signs in to all three | Each gets a code and an ID token with the session's `sid`. Notes' answer carries `session_state`, which the script computes as Notes' iframe would, from Notes' identifier, its origin, the browser state the browser holds and the salt: the iframe answers `unchanged`. Hodor's iframe says Notes' origin is Notes', and another origin is not |
+| She signs out at Notes | Notes sends her to the end-session endpoint with its ID token as the hint. The session ends at once, and Hodor sends the browser to its signed-out page, whose policy lets it frame Travel's site and no other. The page is given one frame: Travel's address with the tenant as `iss` and the `sid` of Travel's ID token, and none for Notes or Payroll, which named no such address. The browser state is gone from the browser, so Notes' iframe answers `changed`. Payroll receives a logout token through the back channel |
+| An administrator ends her next session | Ana signs in again to all three; her administrator ends the session from the administration interface. Payroll receives a logout token for it; the browser is given no frame, as Hodor never saw it; Notes' iframe still answers `unchanged`, since nothing reached the browser, until Notes asks Hodor with `prompt=none` and is answered `login_required` with a new `session_state` |
+| Nothing of one tenant's sign-outs is anything at another | The second tenant, whose session management is off, names no iframe and answers `404` there, and its signed-out route gives the browser no frame of the first tenant's |
+
+The applications are played by the script, as in [the demonstration of Milestone 4](#the-demonstration-of-milestone-4): they register redirect addresses nobody listens on, and read where the browser is sent. The frames and the iframe are what Hodor's pages would do in a browser, done by the script from what Hodor gives them; the pages themselves are tested by the frontend's tests and by the conformance plans.
+
+The rest of the milestone's demonstration script is run elsewhere. The OpenID conformance suite's Front-Channel and Session plans, with the RP-Initiated and Back-Channel plans, each in every response type, run in [the conformance job](conformance.md) with every plan, every night and on a pull request labelled `conformance: full` ([expected results](conformance.md#expected-results)). The certification script, `make` then `retire`, runs against Hodor in the job `Certification deployment against Hodor` ([how it is tested](certification-deployment.md#how-it-is-tested)).
+
+It ends with `The demonstration of Milestone 16 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 15. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_WEBHOOK_RECEIVER_URL` where the receiver is, `http://localhost:9600` unless given.
+
 ## Stop
 
 Stop the stack and delete its data:

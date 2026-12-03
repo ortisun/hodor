@@ -145,6 +145,7 @@ nav:
       - OpenID conformance: operations/conformance.md
       - OpenID certification: operations/certification.md
       - The certification deployment: operations/certification-deployment.md
+      - The Certification of Conformance, drafted: operations/certification-of-conformance.md
   - Examples:
       - examples/README.md
       - examples/first-tenant-and-administrator.md
