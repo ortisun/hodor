@@ -144,6 +144,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PATCH /resource-servers/{resource_server_id}` | `applications:write` | Change its name or its scopes |
 | `GET /scim-deprovisioning` | `users:read` | Read the tenant's SCIM deprovisioning policy |
 | `PUT /scim-deprovisioning` | `users:write` | Set it |
+| `GET /breached-passwords` | `users:read` | Read whether new passwords found in breach lists are refused, and what happens when the list cannot be read |
+| `PUT /breached-passwords` | `users:write` | Set it |
 | `GET /email-sign-in` | `users:read` | Read whether people of the tenant may sign in with a code or a link by email |
 | `PUT /email-sign-in` | `users:write` | Set it |
 | `GET /pushed-authorization-requests` | `applications:read` | Read how long a pushed authorization request lives and whether every client must push its requests |
@@ -1091,6 +1093,16 @@ The tenant's [email sign-in policy](../architecture/contexts/tenant.md#email-sig
 ```
 
 `GET /email-sign-in` answers the policy in force, both `false` when none was set. `PUT /email-sign-in` takes the same document, both fields required, and answers it as it is now; a change applies to requests that arrive after it, and is recorded as `tenant.settings_changed`. Another body is `422` with `request.body_invalid`.
+
+### Breached passwords
+
+The tenant's [password policy](../architecture/contexts/tenant.md#password-policy) on [passwords found in breach lists](../architecture/contexts/credential.md#passwords-found-in-breach-lists): whether a new password found in the list is refused, and, when the list cannot be read, whether a new password is refused or allowed.
+
+```json
+{ "reject": true, "when_unreachable": "allow" }
+```
+
+`GET /breached-passwords` answers the policy in force, `true` and `allow` when none was set. `PUT /breached-passwords` takes the same document, both fields required, and answers it as it is now; a change applies to passwords given after it, and is recorded as `tenant.settings_changed`. `when_unreachable` is `allow` or `refuse`; another value, or another body, is `422` with `request.body_invalid`.
 
 ### Pushed authorization requests
 

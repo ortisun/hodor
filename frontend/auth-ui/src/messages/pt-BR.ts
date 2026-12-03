@@ -298,6 +298,7 @@ export const ptBR: Messages = {
   passwordTooLong: "Esta senha é longa demais.",
   passwordIsOwnName: "Não use seu próprio nome ou endereço como senha.",
   passwordReused: "Você já usou esta senha. Escolha outra.",
+  passwordBreached: "Esta senha aparece numa lista de senhas vazadas de outros sites. Escolha outra.",
   displayNameInvalid: "Este nome não pode ser usado.",
   tooManyAttempts: "Tentativas demais.",
   tryAgainInSeconds: (seconds) =>
@@ -307,6 +308,7 @@ export const ptBR: Messages = {
   tryAgainLater: "Tente de novo mais tarde.",
   registrationClosed: "Esta organização não aceita novos cadastros.",
   serverBusy: "O servidor está ocupado. Tente de novo em instantes.",
+  passwordNotChecked: "Não foi possível verificar a senha agora. Tente de novo em instantes.",
   unreachable: "Não foi possível falar com o servidor. Confira sua conexão e tente de novo.",
   somethingWentWrong: "Algo deu errado. Tente de novo.",
   requestIdentifier: (identifier) => `Se for relatar o problema, informe ${identifier}.`,

@@ -32,6 +32,7 @@ docs/operations/quick-start.md.
 import base64
 import json
 import os
+import secrets
 import string
 import subprocess
 import sys
@@ -73,7 +74,9 @@ ENVOY_GATEWAY_CHART = "oci://docker.io/envoyproxy/gateway-helm"
 
 API = "urn:hodor:authorization"
 ORDERS = "https://orders.example.com"
-PASSWORD = "correct horse battery staple"
+# Made for each run, so that no list of breached passwords holds it: the
+# server refuses a new password that one does (Decision 0107).
+PASSWORD = "demonstration-" + secrets.token_urlsafe(18)
 FORGED_ADDRESS = "198.51.100.7"
 
 

@@ -68,7 +68,8 @@ watched page and the steps a person repeats.
     `node:crypto` as RFC 6238 says, `steps` periods of thirty seconds from
     now.
   - `at(page, tenant = TENANT)` (path of a page of a tenant), `newAddress()`
-    (`person-{uuid}@example.com`), `PASSWORD`, `PROVIDER_NAME`
+    (`person-{uuid}@example.com`), `PASSWORD` (`browser-tests-{uuid}`, made for
+    each run so that no list of breached passwords holds it), `PROVIDER_NAME`
     (`"Development provider"`), and re-exports `en`, `PROVIDER`, `TENANT`.
 - Spec files (scenarios by `test(...)` title):
   - `profile.spec.ts` - in a tenant of its own (`newTenant()`), so that its

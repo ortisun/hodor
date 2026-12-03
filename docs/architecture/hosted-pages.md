@@ -165,7 +165,8 @@ The pages show their own words, chosen by the `code` of the [problem document](.
 | `authentication.verification_token_invalid` | The link was already used or has expired; how to ask for a new one |
 | `authentication.method_not_offered` | This way of signing in is not offered here |
 | `authentication.enrollment_not_needed` | The person has a second factor now and is to sign in again to use it; the page starts the sign-in again, which asks for it |
-| `credential.password_too_short`, `credential.password_too_long`, `credential.password_is_own_name`, `credential.password_reused` | What is wrong with the password, next to the field |
+| `credential.password_too_short`, `credential.password_too_long`, `credential.password_is_own_name`, `credential.password_reused`, `credential.password_breached` | What is wrong with the password, next to the field |
+| `credential.breach_check_unavailable` | The password could not be checked; try again in a moment |
 | `identity.display_name_invalid` | The name cannot be used, next to the field |
 | `credential.hashing_overloaded` | The server is busy; try again in a moment |
 | `authentication.recent_sign_in_required` | Sign in again to make this change, with a button to do it |

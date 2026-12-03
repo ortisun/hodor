@@ -45,6 +45,8 @@ Configuration (`Config`, clap, command name `hodor-server`):
 | `--password-hash-lanes` | `HODOR_PASSWORD_HASH_LANES` | 1 |
 | `--password-hash-concurrency` | `HODOR_PASSWORD_HASH_CONCURRENCY` | `HashingLimits::for_this_machine()` |
 | `--password-hash-queue` | `HODOR_PASSWORD_HASH_QUEUE` | four times the concurrency |
+| `--breached-passwords-range-url` | `HODOR_BREACHED_PASSWORDS_RANGE_URL` | `https://api.pwnedpasswords.com/range/` (`DEFAULT_RANGE_ADDRESS`) |
+| `--breached-passwords-file` | `HODOR_BREACHED_PASSWORDS_FILE` | unset; set and not empty, `BreachedPasswordFile::open` must succeed or the server does not start, and the range service is not asked |
 
 Routers, as assembled in `run`:
 

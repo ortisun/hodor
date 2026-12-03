@@ -254,6 +254,14 @@ services:
       HODOR_LOG_FORMAT: pretty
       HODOR_OTLP_METRICS_ENDPOINT: http://victoriametrics:8428/opentelemetry/v1/metrics
       HODOR_OTLP_TRACES_ENDPOINT: http://victoriatraces:10428/insert/opentelemetry/v1/traces
+      # A short list of breached passwords of the stack's own, such as
+      # `passwordpassword`, read instead of asking a service outside, so
+      # that the stack and its demonstrations need no network and give the
+      # same answer every time. Anywhere real, leave it unset for the range
+      # service, or name the whole list.
+      HODOR_BREACHED_PASSWORDS_FILE: /etc/hodor/breached-passwords.txt
+    volumes:
+      - ./breached-passwords.txt:/etc/hodor/breached-passwords.txt:ro
     ports:
       - "127.0.0.1:${HODOR_HTTP_PORT:-8080}:8080"
       - "127.0.0.1:${HODOR_OPS_PORT:-9090}:9090"

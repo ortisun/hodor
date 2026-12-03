@@ -4134,6 +4134,116 @@
         }
       }
     },
+    "/breached-passwords": {
+      "get": {
+        "operationId": "readBreachedPasswords",
+        "summary": "Read whether new passwords found in breach lists are refused, and what happens when the list cannot be read",
+        "x-hodor-permission": "users:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy in force, `true` and `allow` when none was set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreachedPasswords"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setBreachedPasswords",
+        "summary": "Set whether new passwords found in breach lists are refused, and what happens when the list cannot be read",
+        "x-hodor-permission": "users:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BreachedPasswords"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy now in force.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreachedPasswords"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A body that is not this document (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/email-sign-in": {
       "get": {
         "operationId": "readEmailSignIn",
@@ -18394,6 +18504,28 @@
               "delete"
             ],
             "description": "What a SCIM client's `DELETE` of a user or `active: false` does: deactivate the person, or delete them. Either way their sessions and grants end."
+          }
+        }
+      },
+      "BreachedPasswords": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reject",
+          "when_unreachable"
+        ],
+        "properties": {
+          "reject": {
+            "type": "boolean",
+            "description": "Whether a new password found in a list of breached passwords is refused."
+          },
+          "when_unreachable": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "refuse"
+            ],
+            "description": "What happens to a new password when the list cannot be read: accepted, or refused with `credential.breach_check_unavailable`. Either way the audit log records it."
           }
         }
       },

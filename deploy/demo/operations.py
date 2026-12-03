@@ -38,7 +38,9 @@ EDGE = os.environ.get("HODOR_EDGE_URL", "http://localhost:8081")
 # The worker's platform role sees every tenant: the script counts rows with
 # it, as an operator would. A placeholder credential of the stack.
 PLATFORM_DATABASE_URL = "postgres://hodor_worker_platform:dev-worker@postgres:5432/hodor"
-PASSWORD = "a password for the demonstration of milestone six"
+# Made for each run, so that no list of breached passwords holds it: the
+# server refuses a new password that one does (Decision 0107).
+PASSWORD = "demonstration-" + secrets.token_urlsafe(18)
 CLEANUP_WORKER = "hodor-demonstration-cleanup"
 
 

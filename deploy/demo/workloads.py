@@ -27,6 +27,7 @@ import hashlib
 import hmac
 import json
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -42,7 +43,9 @@ RECEIVER = os.environ.get("HODOR_WEBHOOK_RECEIVER_URL", "http://localhost:9600")
 RECEIVER_INSIDE = "http://webhook-receiver:9600"
 # The worker of the development stack sets a delivery aside after this many attempts.
 ATTEMPTS = 3
-PASSWORD = "a password for the demonstration of milestone eight"
+# Made for each run, so that no list of breached passwords holds it: the
+# server refuses a new password that one does (Decision 0107).
+PASSWORD = "demonstration-" + secrets.token_urlsafe(18)
 PAYROLL = "https://payroll.example.com"
 ASSISTANT = "https://assistant.example.com"
 TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"

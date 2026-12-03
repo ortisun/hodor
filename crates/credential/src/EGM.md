@@ -20,7 +20,7 @@ The `application` and `domain` modules are private; other crates use the
   - Password use cases: `CredentialService`, `NewPassword`, `PasswordCheck`.
   - Access tokens: `AccessToken`, `AccessTokenEvent`, `AccessTokenHash`, `AccessTokenId`, `AccessTokenSecret`, `AccessTokenSnapshot`.
   - API keys: `ApiKey`, `ApiKeyEvent`, `ApiKeyHash`, `ApiKeyId`, `ApiKeySecret`, `ApiKeySettings`, `ApiKeySnapshot`, `ApiKeyStatus`, `KeyApplicationId`, `looks_like_api_key`, and the constants `API_KEY_PREFIX` (`hodor_ak_`), `MAX_API_KEYS`, `MAX_API_KEY_SCOPES`, the lifetimes, the overlaps, `LAST_USE_PRECISION` and `REVOKED_BY_ADMINISTRATOR`.
-  - Passwords: `PasswordEvent`, `HistoricHash`, `MAX_PASSWORD_BYTES`, `PasswordHash`, `PasswordRecord`, `PasswordRules`, `check_acceptable`.
+  - Passwords: `PasswordEvent`, `HistoricHash`, `MAX_PASSWORD_BYTES`, `PasswordHash`, `PasswordRecord`, `PasswordRules`, `check_acceptable`, `password_breached`, `breach_check_unavailable`, and the port `BreachedPasswords` (`contains(password)`).
   - Authenticator applications: `Totp`, `TotpEnrollment`, `TotpEvent`, `TotpId`, `TotpSnapshot`, `TotpStatus`, `ENROLLMENT_LIFETIME`, `STEP_SECONDS`, `TOTP_SEALING_PURPOSE`.
   - WebAuthn use cases and port: `WebAuthnService`, `WebAuthnStore`, `BegunRegistration`, `AssertionChallenge`.
   - WebAuthn: `AssertionResponse`, `Challenge`, `CoseAlgorithm`, `CreationOptions`, `CredentialDescriptor`, `PendingRegistration`, `PendingRegistrationSnapshot`, `RegistrationResponse`, `RelyingParty`, `RequestOptions`, `WebAuthnCredential`, `WebAuthnCredentialId`, `WebAuthnCredentialSnapshot`, `WebAuthnEvent`, `WebAuthnRegistrationId`, `user_handle`.

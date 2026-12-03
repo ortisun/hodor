@@ -7,8 +7,9 @@
 use clap::{Parser, ValueEnum};
 use hodor_adapters_crypto::{
     Argon2Parameters, Argon2idHasher, AwsLcEncryption, AwsLcHmacSha1, AwsLcHmacSha256,
-    AwsLcVerifier, HashingLimits, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest,
-    X509CertificateCheck, X509Certificates,
+    AwsLcVerifier, BreachedPasswordFile, BreachedPasswordRange, DEFAULT_RANGE_ADDRESS,
+    HashingLimits, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest, X509CertificateCheck,
+    X509Certificates,
 };
 use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient};
 use hodor_adapters_kms::KeyProviderSettings;
@@ -49,8 +50,8 @@ use hodor_authorization_opa::api::{
     BundleService, Instances, OpenPolicyAgentEngine, PolicyService, StoredRevisions,
 };
 use hodor_credential::api::{
-    AccessTokenService, ApiKeyService, CredentialService, RecoveryCodeService, RelyingParty,
-    TotpService, WebAuthnService,
+    AccessTokenService, ApiKeyService, BreachedPasswords, CredentialService, RecoveryCodeService,
+    RelyingParty, TotpService, WebAuthnService,
 };
 use hodor_federation::api::{
     EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn, FederationService, GitHubClient,
@@ -303,6 +304,17 @@ struct Config {
     /// concurrency.
     #[arg(long, env = "HODOR_PASSWORD_HASH_QUEUE")]
     password_hash_queue: Option<usize>,
+
+    /// Where a new password is looked up in a list of breached passwords:
+    /// an HTTPS address the first five characters of its SHA-1 are added
+    /// to (Decision 0107).
+    #[arg(long, env = "HODOR_BREACHED_PASSWORDS_RANGE_URL", default_value = DEFAULT_RANGE_ADDRESS)]
+    breached_passwords_range_url: String,
+
+    /// A list file of breached passwords, sorted, read instead of the range
+    /// service. The server does not start if it cannot be read.
+    #[arg(long, env = "HODOR_BREACHED_PASSWORDS_FILE")]
+    breached_passwords_file: Option<PathBuf>,
 }
 
 /// Resolves tenants through the directory, answering by status as
@@ -691,7 +703,8 @@ fn interaction(
         .with_groups(Arc::new(PgGroupRepository))
         .with_organizations(Arc::new(PgOrganizationRepository));
     let credentials =
-        CredentialService::new(units(), Arc::new(PgPasswordStore), hasher, clock.clone());
+        CredentialService::new(units(), Arc::new(PgPasswordStore), hasher, clock.clone())
+            .with_breached_passwords(breached_passwords(config)?);
     let sessions = SessionService::new(
         units(),
         Arc::new(PgSessionStore),
@@ -1464,6 +1477,29 @@ fn front_channel_logout(
 
 /// The hosts that may be reached at a private address and over plain
 /// HTTP: empty anywhere real.
+/// The list of breached passwords new passwords are looked up in: the list
+/// file when one is named, the range service otherwise, through the guarded
+/// outbound client (Decision 0107).
+fn breached_passwords(config: &Config) -> Result<Arc<dyn BreachedPasswords>, DomainError> {
+    if let Some(path) = config
+        .breached_passwords_file
+        .as_ref()
+        .filter(|path| !path.as_os_str().is_empty())
+    {
+        tracing::info!("new passwords are looked up in a list file of breached passwords");
+        return Ok(Arc::new(BreachedPasswordFile::open(path)?));
+    }
+    let http = GuardedHttpClient::new(OutboundPolicy {
+        development_hosts: development_hosts(config),
+        max_response_bytes: 256 * 1024,
+        ..OutboundPolicy::default()
+    })?;
+    Ok(Arc::new(BreachedPasswordRange::new(
+        Arc::new(http),
+        config.breached_passwords_range_url.clone(),
+    )))
+}
+
 fn development_hosts(config: &Config) -> Vec<String> {
     config
         .outbound_development_hosts

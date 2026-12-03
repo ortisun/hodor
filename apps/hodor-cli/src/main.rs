@@ -48,9 +48,9 @@ use hodor_keys::api::{
     KeyVersionId, RotationPolicy, TenantSecretBox,
 };
 use hodor_tenant::api::{
-    AssuranceLevel, AssuranceLevels, AssuranceRequirement, Bound, Caller, CreateTenant,
-    Deprovisioning, DirectoryEntry, LimitedEndpoint, RequestLimit, RequestLimitPolicy,
-    SecondFactorPolicy, TenantDirectory as _, TenantService,
+    AssuranceLevel, AssuranceLevels, AssuranceRequirement, Bound, BreachedUnreachable, Caller,
+    CreateTenant, Deprovisioning, DirectoryEntry, LimitedEndpoint, RequestLimit,
+    RequestLimitPolicy, SecondFactorPolicy, TenantDirectory as _, TenantService,
 };
 use std::error::Error;
 use std::io::{Read as _, Write as _};
@@ -954,6 +954,31 @@ enum SecondFactorArg {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+enum UnreachableArg {
+    /// The password is accepted as if it were not in the list.
+    Allow,
+    /// The password is refused.
+    Refuse,
+}
+
+impl UnreachableArg {
+    const fn policy(self) -> BreachedUnreachable {
+        match self {
+            Self::Allow => BreachedUnreachable::Allow,
+            Self::Refuse => BreachedUnreachable::Refuse,
+        }
+    }
+}
+
+/// `allow` or `refuse`, as the command-line tool writes the choice.
+const fn allow_refuse(value: BreachedUnreachable) -> &'static str {
+    match value {
+        BreachedUnreachable::Allow => "allow",
+        BreachedUnreachable::Refuse => "refuse",
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 enum OnOffArg {
     /// Offered.
     On,
@@ -1086,6 +1111,20 @@ enum TenantCommand {
         /// The deepest a group may be.
         #[arg(long)]
         depth: u8,
+    },
+    /// Say whether a new password found in a list of breached passwords is
+    /// refused, and whether a new password is refused or allowed when the
+    /// list cannot be read. What is not given stays as it was.
+    BreachedPasswords {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Refusing passwords found in the list.
+        #[arg(long, value_enum)]
+        reject: Option<OnOffArg>,
+        /// What happens to a new password when the list cannot be read.
+        #[arg(long, value_enum)]
+        when_unreachable: Option<UnreachableArg>,
     },
     /// Say whether people of the tenant may sign in with a code, or with a
     /// link, sent to their address. What is not given stays as it was.
@@ -1333,6 +1372,33 @@ async fn run_tenant(
             settings.groups.max_depth = depth;
             service.change_settings(&tenant, settings, caller()).await?;
             Ok(format!("{} group-depth {depth}", entry.slug))
+        }
+        TenantCommand::BreachedPasswords {
+            slug,
+            reject,
+            when_unreachable,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            if let Some(reject) = reject {
+                settings.password.reject_breached = reject.is_on();
+            }
+            if let Some(choice) = when_unreachable {
+                settings.password.breached_unreachable = choice.policy();
+            }
+            let now = if reject.is_some() || when_unreachable.is_some() {
+                service.change_settings(&tenant, settings, caller()).await?
+            } else {
+                service.get(&tenant).await?
+            };
+            let policy = &now.snapshot().settings.password;
+            Ok(format!(
+                "{} breached-passwords reject {} when-unreachable {}",
+                entry.slug,
+                on_off(policy.reject_breached),
+                allow_refuse(policy.breached_unreachable)
+            ))
         }
         TenantCommand::EmailSignIn { slug, code, link } => {
             let entry = existing(service, &slug).await?;

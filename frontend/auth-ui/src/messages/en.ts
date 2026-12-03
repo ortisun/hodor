@@ -295,6 +295,7 @@ export const en = {
   passwordTooLong: "This password is too long.",
   passwordIsOwnName: "Do not use your own name or address as the password.",
   passwordReused: "You have used this password before. Choose another one.",
+  passwordBreached: "This password appears in a list of passwords leaked from other sites. Choose another one.",
   displayNameInvalid: "This name cannot be used.",
   tooManyAttempts: "Too many attempts.",
   tryAgainInSeconds: (seconds: number) =>
@@ -304,6 +305,7 @@ export const en = {
   tryAgainLater: "Try again later.",
   registrationClosed: "This organization does not accept registrations.",
   serverBusy: "The server is busy. Try again in a moment.",
+  passwordNotChecked: "The password could not be checked right now. Try again in a moment.",
   unreachable: "The server could not be reached. Check your connection and try again.",
   somethingWentWrong: "Something went wrong. Try again.",
   requestIdentifier: (identifier: string) => `If you report this, quote ${identifier}.`,

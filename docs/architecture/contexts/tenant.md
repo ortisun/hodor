@@ -62,7 +62,10 @@ Settings are the tenant's policies. Other contexts read them; only the tenant co
 | Minimum length | 12 | 8 to 128 |
 | Maximum length | 128 | minimum length to 1024 |
 | History depth: how many previous passwords cannot be reused | 5 | 0 to 24 |
-| Reject passwords found in breach lists | Yes | Yes or no |
+| Reject passwords found in [breach lists](credential.md#passwords-found-in-breach-lists) | Yes | Yes or no |
+| When the breach list cannot be read | Allow the password | Allow or refuse; either way the audit log records it |
+
+The two breach settings are read and set with `hodor-cli tenant breached-passwords --slug <slug> [--reject <on|off>] [--when-unreachable <allow|refuse>]`, or with `GET` and `PUT /breached-passwords` of [the administration interface](../../api/admin-api.md#breached-passwords), and recorded as `tenant.settings_changed`.
 
 ### Session policy
 
@@ -360,6 +363,7 @@ Resolving a request starts from a slug, before any tenant is known, so it cannot
 | `hodor-cli tenant suspend --slug <slug> --reason <text>` | Suspends a tenant | The tenant's new status |
 | `hodor-cli tenant reactivate --slug <slug>` | Reactivates a suspended tenant | The tenant's new status |
 | `hodor-cli tenant second-factor --slug <slug> --policy <required\|not-required>` | Sets the [authentication policy](#authentication-policy) | The policy now in force |
+| `hodor-cli tenant breached-passwords --slug <slug> [--reject <on\|off>] [--when-unreachable <allow\|refuse>]` | Sets the [password policy](#password-policy) on breached passwords; what is not given stays as it was | The policy now in force: `<slug> breached-passwords reject <on\|off> when-unreachable <allow\|refuse>` |
 | `hodor-cli tenant group-depth --slug <slug> --depth <1 to 10>` | Sets the [group policy](#group-policy) | The depth now allowed |
 | `hodor-cli tenant email-sign-in --slug <slug> [--code <on\|off>] [--link <on\|off>]` | Sets the [email sign-in policy](#email-sign-in-policy); what is not given stays as it was | The policy now in force: `<slug> email-sign-in code <on\|off> link <on\|off>` |
 | `hodor-cli tenant scim-deprovisioning --slug <slug> --policy <deactivate\|delete>` | Sets the [SCIM deprovisioning policy](#scim-deprovisioning-policy) | The policy now in force |

@@ -16,6 +16,7 @@ See docs/operations/quick-start.md.
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -34,8 +35,10 @@ COMPOSE_FILE = Path(__file__).resolve().parent.parent / "docker" / "compose.yaml
 # placeholder credentials of the development stack.
 CLI_DATABASE_URL = "postgres://hodor_server:dev-server@postgres:5432/hodor"
 
-PASSWORD_AT_FIRST = "correct horse battery staple"
-PASSWORD_AT_SECOND = "an entirely different passphrase"
+# Made for each run, so that no list of breached passwords holds it: the
+# server refuses a new password that one does (Decision 0107).
+PASSWORD_AT_FIRST = "demonstration-first-" + secrets.token_urlsafe(18)
+PASSWORD_AT_SECOND = "demonstration-second-" + secrets.token_urlsafe(18)
 
 
 class Failed(Exception):

@@ -747,7 +747,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 183);
+    assert_eq!(served.len(), 185);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -5610,6 +5610,50 @@ async fn an_administrator_reads_and_replaces_the_tenant_s_bounds_on_requests() {
         assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(answer.body["code"], code);
     }
+}
+
+#[tokio::test]
+async fn an_administrator_reads_and_sets_the_policy_on_breached_passwords() {
+    let world = world().await;
+    let read = world
+        .as_administrator(Method::GET, "/breached-passwords", None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{:?}", read.body);
+    assert_eq!(
+        read.body,
+        serde_json::json!({ "reject": true, "when_unreachable": "allow" })
+    );
+    let set = world
+        .as_administrator(
+            Method::PUT,
+            "/breached-passwords",
+            Some(serde_json::json!({ "reject": true, "when_unreachable": "refuse" })),
+        )
+        .await;
+    assert_eq!(set.status, StatusCode::OK, "{:?}", set.body);
+    assert_eq!(
+        set.body,
+        serde_json::json!({ "reject": true, "when_unreachable": "refuse" })
+    );
+    for refused in [
+        serde_json::json!({ "reject": false }),
+        serde_json::json!({ "reject": true, "when_unreachable": "maybe" }),
+        serde_json::json!({ "reject": "yes", "when_unreachable": "allow" }),
+        serde_json::json!({ "reject": true, "when_unreachable": "allow", "source": "file" }),
+    ] {
+        let answer = world
+            .as_administrator(Method::PUT, "/breached-passwords", Some(refused))
+            .await;
+        assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(answer.body["code"], "request.body_invalid");
+    }
+    let read = world
+        .as_administrator(Method::GET, "/breached-passwords", None)
+        .await;
+    assert_eq!(
+        read.body,
+        serde_json::json!({ "reject": true, "when_unreachable": "refuse" })
+    );
 }
 
 #[tokio::test]

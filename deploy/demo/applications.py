@@ -24,6 +24,7 @@ See docs/operations/quick-start.md.
 
 import base64
 import json
+import secrets
 import sys
 import time
 import urllib.parse
@@ -32,7 +33,9 @@ from demo import SERVER, Browser, Failed, check, cli, link_from_message, request
 from external_identities import post_form, query_of
 from strong_authentication import REDIRECT_URI, Application, decode
 
-PASSWORD = "correct horse battery staple"
+# Made for each run, so that no list of breached passwords holds it: the
+# server refuses a new password that one does (Decision 0107).
+PASSWORD = "demonstration-" + secrets.token_urlsafe(18)
 AUDIENCE = "https://api.billing.example.com"
 SCOPES = "openid email offline_access invoices:read"
 # What the person agreed to: `offline_access` is asked for every time.

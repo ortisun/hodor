@@ -85,7 +85,7 @@ See [the keys context](../architecture/contexts/keys.md) and [secrets at rest](.
 
 A tenant has two kinds of rules.
 
-- **Settings**, which the tenant context calls its policies: how long passwords must be, how long sessions last, how many failed attempts lock an address out, whether anyone may register, whether a second factor is required. Every tenant starts with defaults.
+- **Settings**, which the tenant context calls its policies: how long passwords must be and whether one found in a breach list is refused, how long sessions last, how many failed attempts lock an address out, whether anyone may register, whether a second factor is required. Every tenant starts with defaults.
 - **Authorization**: who may do what. Permissions name what can be done, such as `invoices:approve`, and roles gather permissions. Hodor's own administration is protected by built-in roles, such as `tenant_administrator`. A tenant defines roles for its own resource servers, gives them to people, groups and clients, and adds entries to access control lists for one resource at a time. An application asks the **Authorization API** whether someone may do something, and Hodor's native engine, or Open Policy Agent with policies written in Rego, answers.
 
 See [the tenant's settings](../architecture/contexts/tenant.md#settings), [the authorization context](../architecture/contexts/authorization.md) and [authorization](../architecture/authorization.md).

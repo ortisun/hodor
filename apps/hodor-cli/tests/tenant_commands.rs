@@ -207,6 +207,68 @@ async fn signing_in_by_email_is_turned_on_and_off_one_method_at_a_time() {
 }
 
 #[tokio::test]
+async fn the_policy_on_breached_passwords_is_set_one_choice_at_a_time() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+    let read = || async {
+        let (policy,): (Option<String>,) = sqlx::query_as(
+            "SELECT jsonb_build_object('reject_breached', settings -> 'password' -> 'reject_breached',
+                                       'breached_unreachable', settings -> 'password' -> 'breached_unreachable')::text
+             FROM tenant.tenant",
+        )
+        .fetch_one(database.owner())
+        .await
+        .expect("the setting");
+        policy
+    };
+    let shown = cli(&database, &["breached-passwords", "--slug", "acme"]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    assert_eq!(
+        stdout(&shown),
+        "acme breached-passwords reject on when-unreachable allow"
+    );
+    let set = cli(
+        &database,
+        &[
+            "breached-passwords",
+            "--slug",
+            "acme",
+            "--when-unreachable",
+            "refuse",
+        ],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(
+        stdout(&set),
+        "acme breached-passwords reject on when-unreachable refuse"
+    );
+    let set = cli(
+        &database,
+        &["breached-passwords", "--slug", "acme", "--reject", "off"],
+    );
+    assert_eq!(
+        stdout(&set),
+        "acme breached-passwords reject off when-unreachable refuse"
+    );
+    assert_eq!(
+        read().await.as_deref(),
+        Some(r#"{"reject_breached": false, "breached_unreachable": "refuse"}"#)
+    );
+    let refused = cli(
+        &database,
+        &[
+            "breached-passwords",
+            "--slug",
+            "acme",
+            "--when-unreachable",
+            "maybe",
+        ],
+    );
+    assert!(!refused.status.success(), "an unknown value was accepted");
+}
+
+#[tokio::test]
 async fn the_life_and_the_requirement_of_pushed_requests_are_set_within_their_bounds() {
     let database = TestDatabase::start().await;
     let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);

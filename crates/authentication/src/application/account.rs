@@ -12,7 +12,7 @@ use crate::domain::event::AuthenticationEvent;
 use crate::domain::verification::{
     TokenPurpose, VerificationSecret, VerificationToken, VerificationTokenHash,
 };
-use hodor_credential::api::{CredentialService, NewPassword, PasswordRules, check_acceptable};
+use hodor_credential::api::{CredentialService, NewPassword, PasswordRules};
 use hodor_identity::api::{
     CreateUser, IdentifierKind, IdentityService, NormalizedIdentifier, Profile, StandardClaims,
     User, UserKind,
@@ -23,7 +23,7 @@ use hodor_kernel::{
 };
 use hodor_notification::api::{EnqueueMessage, Locale, Notifier, Template};
 use hodor_session::api::SessionService;
-use hodor_tenant::api::{RegistrationPolicy, TenantService, TenantSnapshot};
+use hodor_tenant::api::{BreachedUnreachable, RegistrationPolicy, TenantService, TenantSnapshot};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use time::Duration;
@@ -91,6 +91,8 @@ pub(crate) fn password_rules(tenant: &TenantSnapshot) -> PasswordRules {
         min_length: policy.min_length,
         max_length: policy.max_length,
         history_depth: policy.history_depth,
+        reject_breached: policy.reject_breached,
+        refuse_when_unreachable: policy.breached_unreachable == BreachedUnreachable::Refuse,
     }
 }
 
@@ -245,7 +247,17 @@ impl AccountService {
 
         // Everything that can be refused is checked before the token is
         // used up, so that the person can correct it and try again.
-        check_acceptable(password, &rules, &[email.as_str()])?;
+        self.credentials
+            .check_password(
+                tenant,
+                NewPassword {
+                    password,
+                    rules,
+                    own_names: &[email.as_str()],
+                },
+                caller,
+            )
+            .await?;
         let display_name = display_name
             .map(|name| name.trim().to_owned())
             .filter(|name| !name.is_empty());
@@ -446,6 +458,7 @@ impl AccountService {
                     rules,
                     own_names: &own_names,
                 },
+                caller,
             )
             .await?;
 

@@ -3,7 +3,7 @@
 
 use hodor_authentication::api::{InvitationContexts, InvitationService};
 use hodor_credential::api::{CredentialService, PasswordCheck};
-use hodor_credential::testing::{FakeHasher, InMemoryPasswords};
+use hodor_credential::testing::{FakeBreachedPasswords, FakeHasher, InMemoryPasswords};
 use hodor_identity::api::{
     CreateUser, IdentifierKind, IdentityService, OrganizationService, Profile, UnitKind, UserKind,
 };
@@ -22,6 +22,8 @@ use std::sync::Arc;
 use time::Duration;
 
 const PASSWORD: &str = "correct horse battery staple";
+/// A password of the list of breached passwords the world reads.
+const BREACHED: &str = "a password everyone has used";
 
 struct World {
     invitations: InvitationService,
@@ -54,7 +56,8 @@ async fn world() -> World {
         Arc::new(InMemoryPasswords::default()),
         Arc::new(FakeHasher::default()),
         clock.clone(),
-    );
+    )
+    .with_breached_passwords(Arc::new(FakeBreachedPasswords::listing(&[BREACHED])));
     let organizations = OrganizationService::new(
         factory(),
         Arc::new(InMemoryOrganizations::default()),
@@ -250,6 +253,20 @@ async fn a_password_that_is_not_acceptable_leaves_the_invitation_good() {
         .await
         .expect_err("too short");
     assert_eq!(refused.code(), "credential.password_too_short");
+    let refused = world
+        .accept_as_new(&token, BREACHED)
+        .await
+        .expect_err("breached");
+    assert_eq!(refused.code(), "credential.password_breached");
+    assert!(
+        world
+            .identity
+            .find_by_login(&world.tenant, "ana@example.com")
+            .await
+            .expect("looked up")
+            .is_none(),
+        "nobody was created"
+    );
     world
         .accept_as_new(&token, PASSWORD)
         .await

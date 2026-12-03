@@ -4,6 +4,8 @@
 
 Demonstration scripts that run against the development stack of [docker](../docker/EGM.md) and check, step by step, what the milestones promise; `workload_identity.py`, `service_mesh.py` and `certificate_authority.py` run against kind clusters they make. All use Python 3 and nothing outside the standard library, and all but those three, which run it in the server's pod, run `hodor-cli` through Docker Compose. Every answer is checked; the first one that is not what it should be stops the demonstration with exit status 1.
 
+Every script makes the password of its people for each run (`secrets.token_urlsafe`, after a fixed prefix), so that no list of breached passwords holds it: the server refuses one that a list does ([Decision 0107](../../docs/decisions/0107-breached-passwords.md)), and the scripts that run Hodor's chart on kind reach the range service.
+
 - `demo.py`: the demonstration of Milestone 1. A person registers, verifies an address and signs in to a tenant, and tenants are kept apart.
 - `external_identities.py`: the demonstration of Milestone 2. Signing in with external identities through the development OpenID Connect provider ([dev-provider](../dev-provider/EGM.md)), the development LDAP directory and the development SAML identity provider ([dev-saml-provider](../dev-saml-provider/EGM.md)).
 - `applications.py`: the demonstration of Milestone 3. A third-party application registered with the command-line tool, the consent page, the ID token and UserInfo, a refresh token that ends when an old one comes back, a token a client gets for itself, revocation and introspection, a rotated key, and tenants kept apart.

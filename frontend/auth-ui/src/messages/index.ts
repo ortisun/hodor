@@ -42,6 +42,8 @@ export function fieldProblem(failure: Failure, text: Messages): FieldProblem | n
       return { field: "password", message: text.passwordIsOwnName };
     case "credential.password_reused":
       return { field: "password", message: text.passwordReused };
+    case "credential.password_breached":
+      return { field: "password", message: text.passwordBreached };
     case "identity.display_name_invalid":
       return { field: "displayName", message: text.displayNameInvalid };
     default:
@@ -77,6 +79,8 @@ export function describe(failure: Failure, text: Messages): string {
       return text.methodNotOffered;
     case "credential.hashing_overloaded":
       return text.serverBusy;
+    case "credential.breach_check_unavailable":
+      return text.passwordNotChecked;
     case "oauth.backchannel_assurance_unreachable":
       return text.backchannelUnreachable;
     case "oauth.backchannel_request_not_waiting":
