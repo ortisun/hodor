@@ -226,16 +226,17 @@ describe("the certification script, as plans.json stands", () => {
     ].sort());
   });
 
-  it("says what each waiting plan waits for", () => {
-    for (const entry of printed.waiting) {
-      assert.ok(entry.waitingFor.length > 0, entry.plan);
-      for (const reason of entry.waitingFor) {
-        assert.match(reason, /^Issue-\d+(, pull request \d+)?: .+/);
-      }
+  it("has no plan waiting, and would say what one waits for", () => {
+    // Every feature is built since Issue-140.
+    assert.deepEqual(printed.waiting, []);
+    const plans = structuredClone(PLANS);
+    plans.features["session-management"].built = false;
+    const session = readPlans(plans).waiting.filter((entry) => entry.plan
+      === "oidcc-session-management-certification-test-plan");
+    assert.equal(session.length, PLANS.allResponseTypes.length);
+    for (const entry of session) {
+      assert.deepEqual(entry.waitingFor, ["Issue-140, pull request 206: session management"]);
     }
-    const dynamic = printed.waiting.find((entry) => entry.plan
-      === "oidcc-dynamic-certification-test-plan");
-    assert.ok(dynamic.waitingFor.some((reason) => reason.startsWith("Issue-137")), JSON.stringify(dynamic));
   });
 
   it("gives every ready plan a complete configuration, written to its file", async () => {

@@ -12,10 +12,10 @@
 // of the same response types, the RP-Initiated, Back-Channel and
 // Front-Channel plans in each of the other five response types, the
 // Front-Channel plan with `code` with a public and with a pairwise client,
-// or the 3rd Party-Init and Dynamic plans, whose clients the suite
-// registers itself, the Dynamic plan once for each of `code` (in the core
-// set), `id_token` and `code id_token`. Continuous integration runs one
-// plan in each job.
+// the Session plan in each of the six response types, or the 3rd Party-Init
+// and Dynamic plans, whose clients the suite registers itself, the Dynamic
+// plan once for each of `code` (in the core set), `id_token` and
+// `code id_token`. Continuous integration runs one plan in each job.
 //
 // NOT FOR ANYTHING REAL: the person, the clients and their secrets are made
 // here for the run and written to the console.
@@ -168,6 +168,11 @@ function seedHodor() {
   if (!cli("tenant", "list").split("\n").some((line) => line.includes(` ${TENANT} `) || line.startsWith(`${TENANT} `))) {
     cli("tenant", "create", "--slug", TENANT, "--name", "Conformance", "--open-registration");
   }
+  // Session management, Issue-140: every answer to a request of OpenID
+  // Connect carries `session_state`, and discovery names the
+  // `check_session_iframe`, for the Session plan. The other plans ignore
+  // both, as a relying party that does not watch the session does.
+  cli("tenant", "session-management", "--slug", TENANT, "--enabled", "on");
   // A first-party application: nobody is asked for consent.
   const application = printed(
     cli("application", "add", "--tenant", TENANT, "--name", "OpenID conformance suite", "--first-party"),
@@ -586,10 +591,10 @@ const RESPONSE_TYPES = [
 ];
 
 /**
- * The runners of the RP-Initiated plan in every response type, and of the
- * Back-Channel and Front-Channel plans in every response type but `code`,
- * whose runners are written out in `main`. Each plan takes the response
- * type as a variant.
+ * The runners of the RP-Initiated and Session plans in every response type,
+ * and of the Back-Channel and Front-Channel plans in every response type
+ * but `code`, whose runners are written out in `main`. Each plan takes the
+ * response type as a variant.
  */
 function logoutPlans(config, clients, browser) {
   const runners = {};
@@ -598,6 +603,14 @@ function logoutPlans(config, clients, browser) {
     runners[`rp-initiated${ending}`] = () => runPlan("oidcc-rp-initiated-logout-certification-test-plan",
       { ...config, client2: undefined, client_secret_post: undefined }, variant, browser,
       `oidcc-rp-initiated-logout-certification-test-plan (${responseType})`);
+    // Issue-140: the Session plan signs the person in, asks Hodor's
+    // `check_session_iframe` from a frame of the suite's beside it, which
+    // must answer `unchanged`, signs the person out at the end-session
+    // endpoint with the ID token as its hint, and asks again, which must
+    // answer `changed`. It uses the Basic plan's first client.
+    runners[`session${ending}`] = () => runPlan("oidcc-session-management-certification-test-plan",
+      { ...config, client2: undefined, client_secret_post: undefined }, variant, browser,
+      `oidcc-session-management-certification-test-plan (${responseType})`);
     if (ending === "") {
       continue;
     }
@@ -734,7 +747,8 @@ async function main() {
       // client, which has no logout address of its own; the Back-Channel
       // and Front-Channel plans their own clients, which have every
       // response type and the mark too. With `code`, the Back-Channel and
-      // Front-Channel plans are those above.
+      // Front-Channel plans are those above. The Session plan, Issue-140,
+      // runs once for each response type as well.
       ...logoutPlans(config, clients, browser),
       // Issue-134: the suite registers a client with `initiate_login_uri`,
       // reads it back with its registration access token and removes it,
