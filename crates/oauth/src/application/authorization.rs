@@ -438,13 +438,8 @@ impl AuthorizationCodeService {
             }
             Err(_) => return Err(unreachable()),
         };
-        let object = fetched_object(
-            response.status,
-            &response.body,
-            &address,
-            self.ports.digest.as_ref(),
-        )
-        .map_err(|refusal| refused_fetch(parameters, client, refusal))?;
+        let object = fetched_object(response.status, &response.body)
+            .map_err(|refusal| refused_fetch(parameters, client, refusal))?;
         let parameters = with_fetched_object(parameters, object);
         let keys = self.object_keys(tenant, Some(client), &parameters).await;
         check_request(

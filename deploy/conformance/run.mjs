@@ -3,14 +3,17 @@
 // for its plan, as docs/operations/conformance.md says. The plans are those
 // of plans.json, by their short names: the core set, the Basic OpenID
 // Provider, Config OpenID Provider and Back-Channel OpenID Provider plans and
-// the Basic and Back-Channel plans again with pairwise clients, unless
+// the Basic and Back-Channel plans again with pairwise clients and the
+// Dynamic plan with `code`, unless
 // CONFORMANCE_PLANS names others: the Implicit plan for the response types
 // `id_token` and `id_token token`, the Hybrid plan for `code id_token`,
 // `code token` and `code id_token token`, the three Form Post plans, of the
 // code flow and of the implicit and hybrid flows in each of the same
 // response types, the Front-Channel plan with a public and with a pairwise
-// client, or the 3rd Party-Init plan, whose clients the suite registers
-// itself. Continuous integration runs one plan in each job.
+// client, or the 3rd Party-Init and Dynamic plans, whose clients the suite
+// registers itself, the Dynamic plan once for each of `code` (in the core
+// set), `id_token` and `code id_token`. Continuous integration runs one
+// plan in each job.
 //
 // NOT FOR ANYTHING REAL: the person, the clients and their secrets are made
 // here for the run and written to the console.
@@ -47,6 +50,8 @@ const ALIAS = "hodor";
 const PERSON = "conformance@example.com";
 const OPERATOR = "operator@example.com";
 const PASSWORD = "conformance-suite-password";
+// The keys of compose.yaml's server, which seal its signing keys.
+const SECRET_KEYS = "conformance:gV8TjmTiZoYOlhsN4OdTTiWMwWa1t/o5RPNGCdbBNro=";
 const ISSUER = `${HODOR}/t/${TENANT}`;
 const CALLBACK = `${SUITE}test/a/${ALIAS}/callback`;
 const POST_LOGOUT = `${SUITE}test/a/${ALIAS}/post_logout_redirect`;
@@ -95,6 +100,8 @@ function cli(...args) {
       "compose", "-f", COMPOSE_FILE, "run", "--rm", "--no-deps", "-T",
       "--entrypoint", "/usr/local/bin/hodor-cli",
       "-e", "HODOR_DATABASE_URL=postgres://hodor_server:dev-server@postgres:5432/hodor",
+      // The server's, so that `keys rotate` makes a key the server can use.
+      "-e", `HODOR_SECRET_KEYS=${SECRET_KEYS}`,
       // The back-channel logout address is checked, and the sector
       // identifier address fetched, when the client is made, as the server
       // does it: the relay and the sector document are the exceptions.
@@ -172,7 +179,8 @@ function seedHodor() {
       "--scope", "openid", "--scope", "profile", "--scope", "email", "--scope", "address",
       "--scope", "phone", "--scope", "offline_access",
       // The suite's request object tests send unsigned objects, which Hodor
-      // reads only from a client that chose `none`.
+      // reads only from a client that chose `none` or no algorithm
+      // (Decision 0091); `none` says so outright.
       "--request-object-signing-alg", "none",
       ...more,
     );
@@ -241,10 +249,20 @@ function seedHodor() {
 
 // The tenant whose clients register themselves, for the plans of dynamic
 // registration: open, for the suite's host alone, in an application of its
-// own that is never first party.
+// own that is never first party. Its policy allows what the Dynamic plan
+// registers: the response types that return no access token, never one
+// that does (Decision 0083); every scope the person has claims for; a
+// secret, sent either way, or a key; a public or a pairwise subject; and
+// confidential clients without PKCE, since the suite sends no code
+// challenge (Decision 0089).
 const DYNAMIC_TENANT = "conformance-dynamic";
+let registrationSeeded = false;
 
 function seedRegistration() {
+  if (registrationSeeded) {
+    return;
+  }
+  registrationSeeded = true;
   step(`The tenant ${DYNAMIC_TENANT}, open to the suite's registrations`);
   if (!cli("tenant", "list").split("\n").some((line) => line.startsWith(`${DYNAMIC_TENANT} `))) {
     cli("tenant", "create", "--slug", DYNAMIC_TENANT, "--name", "Conformance, registration");
@@ -255,39 +273,58 @@ function seedRegistration() {
   );
   cli(
     "client-registration", "on", "--tenant", DYNAMIC_TENANT, "--application", application,
-    "--way", "open", "--host", new URL(SUITE).hostname,
+    // The suite names two hosts of its own besides itself: a second
+    // redirect address at example.org that no authorization uses, and
+    // terms of service at openid.net.
+    "--way", "open", "--host", new URL(SUITE).hostname, "--host", "example.org", "--host", "openid.net",
+    "--grant", "authorization_code", "--grant", "refresh_token",
+    "--response-type", "code", "--response-type", "id_token", "--response-type", "code id_token",
+    ...["openid", "profile", "email", "address", "phone", "offline_access"].flatMap((scope) => ["--scope", scope]),
+    ...["client_secret_basic", "client_secret_post", "private_key_jwt"].flatMap((method) => ["--method", method]),
+    "--subject-type", "public", "--subject-type", "pairwise",
+    "--confidential-clients-without-pkce",
   );
 }
 
-async function messageLink(address) {
+/** The links of the messages sent to `address`, newest first. */
+async function messageLinks(address) {
+  const found = await (await fetch(`${MAIL}/api/v1/search?query=${encodeURIComponent(`to:"${address}"`)}`)).json();
+  const links = [];
+  for (const summary of found.messages) {
+    const message = await (await fetch(`${MAIL}/api/v1/message/${summary.ID}`)).json();
+    const link = /https?:\/\/\S+#token=[0-9a-f]+/.exec(message.Text);
+    if (link !== null) {
+      links.push(link[0]);
+    }
+  }
+  return links;
+}
+
+/** The link of the newest message sent to `address` by `tenant`. */
+async function messageLink(address, tenant) {
   for (let attempt = 0; attempt < 40; attempt += 1) {
-    const found = await (await fetch(`${MAIL}/api/v1/search?query=${encodeURIComponent(`to:"${address}"`)}`)).json();
-    if (found.messages.length > 0) {
-      const message = await (await fetch(`${MAIL}/api/v1/message/${found.messages[0].ID}`)).json();
-      const link = /https?:\/\/\S+#token=[0-9a-f]+/.exec(message.Text);
-      if (link === null) {
-        throw new Error(`the message to ${address} carries no link`);
-      }
-      return link[0];
+    const link = (await messageLinks(address)).find((candidate) => candidate.includes(`/t/${tenant}/`));
+    if (link !== undefined) {
+      return link;
     }
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
-  throw new Error(`no message reached ${address}`);
+  throw new Error(`no message of ${tenant} reached ${address}`);
 }
 
-async function makePerson(browser) {
-  step(`The person the suite signs in as: ${PERSON}`);
-  const earlier = await (await fetch(`${MAIL}/api/v1/search?query=${encodeURIComponent(`to:"${PERSON}"`)}`)).json();
-  if (earlier.messages.length > 0) {
+async function makePerson(browser, tenant = TENANT) {
+  step(`The person the suite signs in as at ${tenant}: ${PERSON}`);
+  if ((await messageLinks(PERSON)).some((link) => link.includes(`/t/${tenant}/`))) {
     console.log("made by an earlier run on this stack");
     return;
   }
+  const issuer = `${HODOR}/t/${tenant}`;
   // Made by an administrator with a username and a name, and given every
   // standard claim, so that UserInfo has each claim the tests of the scopes
   // want; the person then chooses a password through the link that
   // recovering it sends, as any person made this way would.
-  const token = printed(cli("admin", "bootstrap", "--tenant", TENANT, "--email", OPERATOR), "token");
-  const made = await fetch(`${ISSUER}/api/v1/admin/users`, {
+  const token = printed(cli("admin", "bootstrap", "--tenant", tenant, "--email", OPERATOR), "token");
+  const made = await fetch(`${issuer}/api/v1/admin/users`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify({ email: PERSON, username: "ada", display_name: "Ada Conformance", locale: "en" }),
@@ -296,7 +333,7 @@ async function makePerson(browser) {
     throw new Error(`the administration interface did not make ${PERSON}: ${made.status} ${await made.text()}`);
   }
   cli(
-    "user", "claims", "--tenant", TENANT, "--user", PERSON,
+    "user", "claims", "--tenant", tenant, "--user", PERSON,
     "--given-name", "Ada", "--middle-name", "Augusta", "--family-name", "Conformance",
     "--nickname", "Ada", "--gender", "female", "--birthdate", "1990-12-10",
     "--zoneinfo", "Europe/London", "--profile", "https://ada.example.com/profile",
@@ -308,11 +345,11 @@ async function makePerson(browser) {
   );
   const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: "en-US" });
   const page = await context.newPage();
-  await page.goto(`${ISSUER}/account/recover`);
+  await page.goto(`${issuer}/account/recover`);
   const email = page.locator('input[type="email"], input[name="email"]').first();
   await email.fill(PERSON);
   await email.press("Enter");
-  await page.goto(await messageLink(PERSON));
+  await page.goto(await messageLink(PERSON, tenant));
   const password = page.locator('input[name="password"], input[autocomplete="new-password"]').first();
   await password.fill(PASSWORD);
   await password.press("Enter");
@@ -328,6 +365,9 @@ async function makePerson(browser) {
 async function throughHodor(page) {
   const identifier = page.locator('input[name="identifier"]').first();
   const password = page.locator('input[name="password"]').first();
+  // The question a client that is not first party asks, as every client
+  // the suite registers is: allowed, once for each page that asks it.
+  const allow = page.getByRole("button", { name: "Allow" }).first();
   let acted = "";
   for (let tick = 0; tick < 60; tick += 1) {
     const url = page.url();
@@ -346,6 +386,11 @@ async function throughHodor(page) {
           await identifier.fill(PERSON);
           await identifier.press("Enter");
           acted = `identifier ${url}`;
+        }
+      } else if (await allow.isVisible().catch(() => false)) {
+        if (acted !== `consent ${url}`) {
+          await allow.click();
+          acted = `consent ${url}`;
         }
       } else if (url.includes("/account/signed-out")) {
         // Hodor's signed-out page loads the clients' frames and goes on by
@@ -384,6 +429,13 @@ async function runModule(plan, entry, browser) {
   const visited = new Set();
   try {
     let state = await waitForState(module, ["CONFIGURED", "WAITING", "FINISHED"], 120);
+    if (state === "CONFIGURED" && entry.testModule === "oidcc-server-rotate-keys") {
+      // The test waits for the operator to rotate the server's signing
+      // keys, then to start it: Hodor's own command does the first.
+      step(`Rotating the signing keys of ${DYNAMIC_TENANT}`);
+      console.log(cli("keys", "rotate", "--tenant", DYNAMIC_TENANT, "--algorithm", "rs256").trim());
+      await suite("POST", `api/runner/${module}`);
+    }
     if (state === "CONFIGURED") {
       state = await waitForState(module, ["WAITING", "FINISHED"], 120);
     }
@@ -557,8 +609,9 @@ async function main() {
       // reads it back with its registration access token and removes it,
       // and registers one whose address is not HTTPS, which is refused.
       // The plan sets every variant but the response type.
-      "3rdparty-init": () => {
+      "3rdparty-init": async () => {
         seedRegistration();
+        await makePerson(browser, DYNAMIC_TENANT);
         return runPlan("oidcc-3rdparty-init-login-certification-test-plan", {
           alias: ALIAS,
           description: "Hodor, 3rd Party-Init",
@@ -566,6 +619,24 @@ async function main() {
           client: { client_name: "Hodor 3rd Party-Init" },
         }, { response_type: "code" }, browser);
       },
+      // Issue-137: the Dynamic plan, whose clients the suite registers at
+      // the same tenant, once for each response type a registration may
+      // name. Its sector identifier documents, key sets and request objects
+      // are the suite's own addresses, which Hodor fetches through
+      // `suite-for-hodor`; one of its tests waits while Hodor's own command
+      // rotates the tenant's signing keys.
+      ...Object.fromEntries([["dynamic-code", "code"], ["dynamic-id-token", "id_token"],
+        ["dynamic-code-id-token", "code id_token"]].map(([short, responseType]) => [short, async () => {
+        seedRegistration();
+        await makePerson(browser, DYNAMIC_TENANT);
+        return runPlan("oidcc-dynamic-certification-test-plan", {
+          alias: ALIAS,
+          description: "Hodor, Dynamic",
+          server: { discoveryUrl: `${HODOR}/t/${DYNAMIC_TENANT}/.well-known/openid-configuration` },
+          client: { client_name: "Hodor Dynamic" },
+        }, { response_type: responseType }, browser,
+        `oidcc-dynamic-certification-test-plan (${responseType})`);
+      }])),
     };
     // Every plan of plans.json has its runner here, and every runner its
     // entry there, so that continuous integration never gives a job to a

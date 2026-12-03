@@ -12,9 +12,7 @@ use crate::domain::backchannel::check_backchannel_logout_uri;
 use crate::domain::client::{Client, MAX_REDIRECT_URI_LENGTH};
 use crate::domain::pushed::{Reference, refused_reference};
 use crate::domain::request_object::MAX_REQUEST_OBJECT_BYTES;
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use hodor_kernel::{Digest, DomainError};
+use hodor_kernel::DomainError;
 use std::time::Duration;
 
 /// The most request object addresses a client registers.
@@ -61,14 +59,14 @@ pub fn check_request_uri(value: &str) -> Result<(), DomainError> {
     }
 }
 
-/// An address a request names, to be fetched: the address without its
-/// fragment, and the fragment, the hash the client gave of the content.
+/// An address a request names, to be fetched without its fragment. The
+/// fragment only tells a provider that keeps what it fetched that the
+/// content changed (OpenID Connect Core, section 6.2); Hodor keeps nothing,
+/// so it reads none (Decision 0091).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AddressToFetch<'a> {
     /// What is fetched: the address without its fragment.
     pub url: &'a str,
-    /// What follows `#`, when the address has one.
-    pub fragment: Option<&'a str>,
 }
 
 /// Whether `reference` starts, before its fragment, with one of the
@@ -129,16 +127,10 @@ pub fn address_to_fetch<'a>(
             "the request_uri is not at an address the client registered",
         ));
     }
-    Ok(match reference.split_once('#') {
-        Some((url, fragment)) => AddressToFetch {
-            url,
-            fragment: Some(fragment),
-        },
-        None => AddressToFetch {
-            url: reference,
-            fragment: None,
-        },
-    })
+    let url = reference
+        .split_once('#')
+        .map_or(reference, |(url, _fragment)| url);
+    Ok(AddressToFetch { url })
 }
 
 /// Why an address that may be fetched gave no request object.
@@ -151,8 +143,6 @@ pub enum FetchRefusal {
     Status,
     /// It answered more than 16 kibibytes.
     TooLarge,
-    /// The fragment is not the SHA-256 of what it answered.
-    HashMismatch,
     /// What it answered is not text.
     NotText,
 }
@@ -166,35 +156,24 @@ impl FetchRefusal {
             Self::Unreachable => "the request_uri could not be fetched",
             Self::Status => "the request_uri did not answer a request object",
             Self::TooLarge => "the request_uri answered more than 16 kibibytes",
-            Self::HashMismatch => "the content of the request_uri does not have the hash after #",
             Self::NotText => "the content of the request_uri is not a request object",
         }
     }
 }
 
 /// Reads what an address answered, with `status`, as the request object:
-/// within 16 kibibytes, with the hash its fragment gives, text in UTF-8,
+/// within 16 kibibytes, text in UTF-8,
 /// without the spaces and line ends around it.
 ///
 /// # Errors
 ///
 /// Returns why it is not a request object.
-pub fn fetched_object(
-    status: u16,
-    body: &[u8],
-    address: &AddressToFetch<'_>,
-    digest: &dyn Digest,
-) -> Result<String, FetchRefusal> {
+pub fn fetched_object(status: u16, body: &[u8]) -> Result<String, FetchRefusal> {
     if !(200..300).contains(&status) {
         return Err(FetchRefusal::Status);
     }
     if body.len() > MAX_REQUEST_OBJECT_BYTES {
         return Err(FetchRefusal::TooLarge);
-    }
-    if let Some(fragment) = address.fragment
-        && URL_SAFE_NO_PAD.encode(digest.sha256(body)) != fragment
-    {
-        return Err(FetchRefusal::HashMismatch);
     }
     let text = std::str::from_utf8(body).map_err(|_| FetchRefusal::NotText)?;
     let object = text.trim_matches(|c: char| c.is_ascii_whitespace());

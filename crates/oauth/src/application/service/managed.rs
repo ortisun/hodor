@@ -196,7 +196,7 @@ impl ApplicationService {
         let keys = metadata
             .keys
             .iter()
-            .map(|jwk| ClientKey::parse(jwk, now))
+            .map(|jwk| ClientKey::registered(jwk, now, self.digest.as_ref()))
             .collect::<Result<Vec<_>, _>>()?;
         let mut client = current.clone();
         let mut events = client.change_registration(settings_asked, keys, now)?;

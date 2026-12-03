@@ -75,6 +75,10 @@ pub(crate) enum RegistrationCommand {
         /// any host unless given.
         #[arg(long = "host")]
         hosts: Vec<String>,
+        /// Let a confidential client that registers itself go without
+        /// PKCE. A public client always uses it.
+        #[arg(long)]
+        confidential_clients_without_pkce: bool,
     },
     /// Turn client registration off, keeping the settings and the tokens.
     Off {
@@ -242,6 +246,14 @@ fn described(settings: &RegistrationSettings) -> String {
             joined(hosts.iter().map(String::as_str).collect())
         ),
     });
+    lines.push(format!(
+        "pkce {}",
+        if policy.confidential_clients_without_pkce {
+            "public-clients-only"
+        } else {
+            "every-client"
+        }
+    ));
     lines.join("\n")
 }
 
@@ -279,6 +291,7 @@ fn policy_of(
     methods: Vec<String>,
     subject_types: Vec<String>,
     hosts: Vec<String>,
+    confidential_clients_without_pkce: bool,
 ) -> Result<RegistrationPolicy, DomainError> {
     let mut document = serde_json::Map::new();
     for (name, values) in [
@@ -293,6 +306,10 @@ fn policy_of(
             document.insert(name.to_owned(), serde_json::json!(values));
         }
     }
+    document.insert(
+        "confidential_clients_without_pkce".to_owned(),
+        serde_json::json!(confidential_clients_without_pkce),
+    );
     RegistrationPolicy::from_json(&serde_json::Value::Object(document))
 }
 
@@ -368,6 +385,7 @@ pub(crate) async fn run(
             methods,
             subject_types,
             hosts,
+            confidential_clients_without_pkce,
             ..
         } => {
             let application_id = application.parse::<ApplicationId>().map_err(|_| {
@@ -390,6 +408,7 @@ pub(crate) async fn run(
                 methods,
                 subject_types,
                 hosts,
+                confidential_clients_without_pkce,
             )?;
             let in_force = service
                 .replace(

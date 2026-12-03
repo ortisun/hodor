@@ -25,7 +25,7 @@ Every member is in one of four groups, written in [the registration endpoint](..
 
 A registration that leaves a member out gets the default of the specification that defines it, where an administrator's client gets Hodor's: `token_endpoint_auth_method` is `client_secret_basic`, `grant_types` `authorization_code`, `response_types` `code`, `application_type` `web` and `id_token_signed_response_alg` `RS256`, where Hodor's own default is `ES256`. A client written to the specifications gets what it expects. Where the specifications give no default, Hodor chooses: a registration without `scope` may ask for every scope the policy allows, and one without `client_name` is named `Registered client`.
 
-A registered client always uses PKCE, as an administrator's client does unless the administrator says otherwise: no member of the specifications says it, and RFC 9700 recommends it. The Dynamic plan of the conformance suite sends no code challenge in most of its tests; how the conformance tenant registers clients without PKCE is Issue-137's to decide.
+A registered client always uses PKCE, as an administrator's client does unless the administrator says otherwise: no member of the specifications says it, and RFC 9700 recommends it. The Dynamic plan of the conformance suite sends no code challenge in most of its tests; how the conformance tenant registers clients without PKCE is Issue-137's to decide, and [Decision 0089](0089-confidential-clients-registered-without-pkce.md) decides it.
 
 ### One set of checks, the administrator's, and the policy after it
 

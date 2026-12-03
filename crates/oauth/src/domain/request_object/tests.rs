@@ -336,18 +336,14 @@ fn what_is_accepted_depends_on_the_client_s_algorithm() {
         .is_ok()
     };
 
-    // None chosen: any of the three, never unsigned.
+    // None chosen: any of the three, or unsigned, as OpenID Connect
+    // Registration lets a client that names no algorithm use any the
+    // provider offers (Decision 0091).
     let open = setting(None);
     assert!(accepted(&open, &es256(&open)));
     assert!(accepted(&open, &rs256(&open)));
     assert!(accepted(&open, &ps256(&open)));
-    assert_eq!(
-        refused_with(&open, &none(&open)),
-        (
-            "invalid_request_object",
-            "this client's request objects must be signed"
-        )
-    );
+    assert!(accepted(&open, &none(&open)));
 
     // One chosen: only that one.
     let strict = setting(Some(RequestObjectAlgorithm::Ps256));
@@ -362,8 +358,11 @@ fn what_is_accepted_depends_on_the_client_s_algorithm() {
         );
     }
     assert_eq!(
-        refused_with(&strict, &none(&strict)).0,
-        "invalid_request_object",
+        refused_with(&strict, &none(&strict)),
+        (
+            "invalid_request_object",
+            "this client's request objects must be signed"
+        ),
         "a client that names an algorithm is never sent an unsigned object"
     );
 
@@ -714,7 +713,8 @@ fn the_parameters_of_an_object_are_read_as_text() {
 
 #[test]
 fn a_refused_object_is_answered_only_at_one_of_the_client_s_addresses() {
-    let setting = setting(None);
+    // A client that signs its objects, so that an unsigned one is refused.
+    let setting = setting(Some(RequestObjectAlgorithm::Es256));
     let mut inside = claims(&setting.client);
     inside["redirect_uri"] = json!(OTHER_REDIRECT);
     let bad = unsigned(&inside);

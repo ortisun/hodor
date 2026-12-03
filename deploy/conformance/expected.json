@@ -25,5 +25,47 @@
         "formpost-implicit-id-token", "formpost-implicit-id-token-token", "formpost-hybrid-code-id-token",
         "formpost-hybrid-code-token", "formpost-hybrid-code-id-token-token"]
     }
+  },
+  "oidcc-idtoken-unsigned": {
+    "SKIPPED": {
+      "why": "The test needs a client whose ID tokens are unsigned, and is skipped when discovery does not name `none` among `id_token_signing_alg_values_supported`; Hodor never offers it.",
+      "plans": ["dynamic-code"]
+    }
+  },
+  "oidcc-ensure-redirect-uri-in-authorization-request": {
+    "REVIEW": {
+      "why": "The client registers two redirect addresses and the request names neither: Hodor shows its own error page and sends the browser nowhere, and the suite keeps a screenshot of that page for a person to look at.",
+      "plans": ["dynamic-code", "dynamic-id-token", "dynamic-code-id-token"]
+    }
+  },
+  "oidcc-redirect-uri-query-mismatch": {
+    "REVIEW": {
+      "why": "The request's redirect address has a query the registered one does not: Hodor shows its own error page and sends the browser nowhere, and the suite keeps a screenshot of that page for a person to look at.",
+      "plans": ["dynamic-code", "dynamic-id-token", "dynamic-code-id-token"]
+    }
+  },
+  "oidcc-redirect-uri-query-added": {
+    "REVIEW": {
+      "why": "The request adds a query to the registered redirect address: Hodor shows its own error page and sends the browser nowhere, and the suite keeps a screenshot of that page for a person to look at.",
+      "plans": ["dynamic-code", "dynamic-id-token", "dynamic-code-id-token"]
+    }
+  },
+  "oidcc-registration-logo-uri": {
+    "REVIEW": {
+      "why": "The client registers a `logo_uri`, which Hodor's consent page shows; the suite keeps a screenshot for a person to look at. The test passes otherwise.",
+      "plans": ["dynamic-code", "dynamic-id-token", "dynamic-code-id-token"]
+    }
+  },
+  "oidcc-registration-policy-uri": {
+    "REVIEW": {
+      "why": "The client registers a `policy_uri`, which Hodor's consent page links to; the suite keeps a screenshot for a person to look at. The test passes otherwise.",
+      "plans": ["dynamic-code", "dynamic-id-token", "dynamic-code-id-token"]
+    }
+  },
+  "oidcc-registration-tos-uri": {
+    "REVIEW": {
+      "why": "The client registers a `tos_uri`, which Hodor's consent page links to; the suite keeps a screenshot for a person to look at. The test passes otherwise.",
+      "plans": ["dynamic-code", "dynamic-id-token", "dynamic-code-id-token"]
+    }
   }
 }

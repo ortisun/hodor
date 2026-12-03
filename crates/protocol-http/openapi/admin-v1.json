@@ -18266,7 +18266,8 @@
           "scopes",
           "token_endpoint_auth_methods",
           "subject_types",
-          "hosts"
+          "hosts",
+          "confidential_clients_without_pkce"
         ],
         "properties": {
           "grant_types": {
@@ -18333,6 +18334,10 @@
               "type": "string"
             },
             "description": "`null` for any host, or 1 to 50 hosts that every address of a registration must name; `null` unless given."
+          },
+          "confidential_clients_without_pkce": {
+            "type": "boolean",
+            "description": "Whether a confidential client that registers itself goes without PKCE; a public client always uses it. `false` unless given."
           }
         }
       },
@@ -18404,6 +18409,10 @@
               "type": "string"
             },
             "description": "`null` for any host, or 1 to 50 hosts that every address of a registration must name; `null` unless given."
+          },
+          "confidential_clients_without_pkce": {
+            "type": "boolean",
+            "description": "Whether a confidential client that registers itself goes without PKCE; a public client always uses it. `false` unless given."
           }
         },
         "description": "Any member left out takes its default."

@@ -458,7 +458,7 @@ python3 deploy/demo/requests_and_claims.py
 | Two applications that sign their requests | Through the administration interface, Billing and Payroll, each of the tenant's own, each with a client that proves who it is with `private_key_jwt`, signs its request objects with `ES256`, keeps them under an address of its own at the stack's receiver, and has a P-256 key the script makes |
 | A request object, signed | Billing sends Ana's browser with its request as a request object signed with its key, asking through `claims` for her names, her number and her address in the ID token. It gets a code at once, redeems it with an assertion signed by the same key, and the ID token, checked against the tenant's key set, holds each claim under its own name |
 | A pushed request | Billing pushes its request, proving who it is with its key, and gets a reference that lives 60 seconds. The browser brought with the reference alone gets a code, whose ID token carries the pushed `nonce`; brought again, the reference is `invalid_request_uri` |
-| A request object at the application's own address | Billing keeps a signed object at its address at the receiver, and sends the browser with that address and the SHA-256 of the object after `#`. Hodor fetches it once and it is the request. An address under Payroll's, which Billing did not register, is `invalid_request_uri` and never fetched; Billing's own address with the hash of other content is `invalid_request_uri` |
+| A request object at the application's own address | Billing keeps a signed object at its address at the receiver, and sends the browser with that address and the SHA-256 of the object after `#`. Hodor fetches it once, without what follows `#`, and it is the request. An address under Payroll's, which Billing did not register, is `invalid_request_uri` and never fetched. Billing then keeps new content at the same address and names it with a fragment that is not its hash, as a version: Hodor reads no fragment and keeps nothing it fetched ([Decision 0091](../decisions/0091-registered-keys-without-a-kid-and-request-object-addresses-with-a-hash.md)), so it fetches the address again and the new content is the request |
 | What must be refused, refused | Billing's request signed by Payroll's key is `invalid_request_object`. A reference Payroll pushed, brought for Billing, and a reference the second tenant's own application pushed there, brought to the first tenant for Billing, are each `invalid_request_uri`. Each is answered at Billing's redirect address, never with a code |
 | A claim of a scope she did not agree to | Travel, an application of another company, asks for the scope `openid` alone and, through `claims`, for her email address as essential, in the ID token and at UserInfo. The consent page asks about `openid` alone; she agrees, and neither the ID token nor UserInfo holds her address |
 | An essential `acr` steps her up | Ana sets up an authenticator application. Billing asks, in a signed request object, for `acr` as essential with the multi-factor level: the session of her password is not enough, only the application's code is asked for, and the ID token says `urn:hodor:acr:mfa` with `pwd`, `otp` and `mfa` |
@@ -494,6 +494,31 @@ The applications are played by the script, as in [the demonstration of Milestone
 The OpenID conformance suite's Implicit, Hybrid and three Form Post plans, the last part of the milestone's demonstration script, are run by [the conformance job](conformance.md) rather than here, with every plan: every test passes, but three that keep a screenshot for review in each plan ([expected results](conformance.md#expected-results)).
 
 It ends with `The demonstration of Milestone 14 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 13 and before that of Milestone 6, whose second worker removes the delivered messages this one reads. The variables of [the first demonstration](#the-demonstration) tell it where the stack is.
+
+## The demonstration of Milestone 15
+
+[Milestone 15](../product/epics.md#milestone-15-clients-that-register-themselves) lets a client register itself in a tenant that allows it, within the tenant's policy, and manage its registration afterwards; a client's keys may also be at its own address. Its demonstration plays an administrator and four applications against the development stack:
+
+```bash
+python3 deploy/demo/clients_that_register_themselves.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants and their administrators | Two tenants, each with a signing key and a first administrator made with the command-line tool |
+| A tenant that has not turned registration on | Discovery names no registration endpoint, and the endpoint answers `404`, as an address that does not exist |
+| The administrator turns registration on | Through the administration interface, for an application that is not first party, by initial access token or software statement, under the default policy: the code grant alone, a secret or keys, and PKCE for every client that registers itself. Discovery now names the endpoint. An initial access token good for one registration, shown once |
+| An application registers, reads its registration, changes it and removes itself | Registered with the token: a secret and a registration access token, shown once; the administrator sees a registered client that uses PKCE. At its `registration_client_uri`, with its token, it reads its registration back, changes its name, which replaces the token so that the old one is refused with `invalid_token`, and removes itself; the administrator finds it no more. The same initial access token is refused for a second registration with `invalid_token` |
+| A software statement of an issuer the tenant trusts, and one of another | The administrator names a directory with its key. A registration with a statement the directory signed is accepted, and what the statement says takes the place of what the body says; one of an issuer the tenant does not name is refused with `unapproved_software_statement`, and one in the directory's name signed by another key with `invalid_software_statement` |
+| An application whose keys are at its own address | Payroll registers with `private_key_jwt` and a `jwks_uri` on the stack's receiver of webhooks, and gets no secret. An assertion signed with its key is accepted at the introspection endpoint; Payroll publishes a new key in place of the old one there, and its next assertion, signed with the new key, is accepted once Hodor fetches the set again, which it does for a key it does not know at most once a minute; one signed with the retired key is refused |
+| A grant the policy does not allow | A registration that names `client_credentials` is refused with `invalid_client_metadata`, and spends nothing of its token: the same registration without it is accepted |
+| Nothing of one tenant's registrations is anything at another | The first tenant's initial access token is refused at the second tenant's registration endpoint with `invalid_token`; the second tenant's administrator finds no client of the first, and no issuer the first named |
+
+The applications are played by the script: they register redirect addresses nobody listens on, and sign with P-256 keys made in the script, as in [the demonstration of Milestone 13](#the-demonstration-of-milestone-13).
+
+The OpenID conformance suite's Dynamic plan, with `code`, `id_token` and `code id_token`, and its 3rd Party-Init plan, the last part of the milestone's demonstration script, are run by [the conformance job](conformance.md) rather than here: the Dynamic plan with `code` on every pull request, the others with every plan ([expected results](conformance.md#expected-results)).
+
+It ends with `The demonstration of Milestone 15 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 14. The variables of [the first demonstration](#the-demonstration) tell it where the stack is.
 
 ## Stop
 

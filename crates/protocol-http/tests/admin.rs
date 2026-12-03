@@ -7018,6 +7018,7 @@ async fn an_administrator_turns_client_registration_on_and_hands_out_initial_acc
                 "token_endpoint_auth_methods": ["client_secret_basic", "private_key_jwt"],
                 "subject_types": ["public"],
                 "hosts": null,
+                "confidential_clients_without_pkce": false,
             },
             "updated_at": null,
         })
@@ -7103,6 +7104,7 @@ async fn an_administrator_turns_client_registration_on_and_hands_out_initial_acc
                     "grant_types": ["authorization_code", "refresh_token"],
                     "scopes": ["openid", "offline_access"],
                     "hosts": ["partner.example.com"],
+                    "confidential_clients_without_pkce": true,
                 },
             })),
         )
@@ -7127,6 +7129,7 @@ async fn an_administrator_turns_client_registration_on_and_hands_out_initial_acc
         on.body["policy"]["hosts"],
         serde_json::json!(["partner.example.com"])
     );
+    assert_eq!(on.body["policy"]["confidential_clients_without_pkce"], true);
     assert!(on.body["updated_at"].is_string());
     let read = world
         .as_administrator(Method::GET, "/client-registration", None)

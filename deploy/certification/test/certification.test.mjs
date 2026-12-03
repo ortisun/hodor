@@ -214,6 +214,7 @@ describe("the certification script, as plans.json stands", () => {
       ...eachType("oidcc-backchannel-rp-initiated-logout-certification-test-plan"),
       "oidcc-basic-certification-test-plan",
       "oidcc-config-certification-test-plan",
+      "oidcc-dynamic-certification-test-plan",
       "oidcc-formpost-basic-certification-test-plan",
       "oidcc-formpost-hybrid-certification-test-plan",
       "oidcc-formpost-implicit-certification-test-plan",

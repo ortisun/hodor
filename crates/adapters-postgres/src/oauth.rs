@@ -336,7 +336,7 @@ async fn load_client(
     })
     .collect::<Result<Vec<_>, DomainError>>()?;
     let keys = sqlx::query(
-        "SELECT jwk, added_at FROM oauth.client_key
+        "SELECT key_id, jwk, added_at FROM oauth.client_key
          WHERE tenant_id = $1 AND client_id = $2 ORDER BY position",
     )
     .bind(tenant)
@@ -348,9 +348,11 @@ async fn load_client(
     .map(|key| {
         let jwk: serde_json::Value = key.try_get("jwk").map_err(get)?;
         let added_at: Timestamp = key.try_get("added_at").map_err(get)?;
+        let key_id: String = key.try_get("key_id").map_err(get)?;
         // Read through the same rules it was stored under, which also
-        // writes it in its one form.
-        ClientKey::parse(&jwk.to_string(), added_at).map_err(|_| corrupted("client key"))
+        // writes it in its one form; a key a client registered without a
+        // `kid` is kept by its thumbprint (Decision 0091).
+        ClientKey::stored(key_id, &jwk.to_string(), added_at).map_err(|_| corrupted("client key"))
     })
     .collect::<Result<Vec<_>, DomainError>>()?;
     Ok(Client::from_snapshot(ClientSnapshot {

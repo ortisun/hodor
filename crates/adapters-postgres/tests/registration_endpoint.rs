@@ -205,6 +205,38 @@ async fn a_registered_client_is_stored_and_read_back_with_what_it_named() {
 }
 
 #[tokio::test]
+async fn a_key_registered_without_a_kid_is_read_back_by_its_thumbprint() {
+    let database = TestDatabase::start().await;
+    let world = world(&database, 1, 100).await;
+    let client = world
+        .register(
+            json!({
+                "redirect_uris": ["https://portal.partner.example/callback"],
+                "token_endpoint_auth_method": "private_key_jwt",
+                "jwks": { "keys": [{
+                    "kty": "EC", "crv": "P-256",
+                    "x": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+                    "y": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI"
+                }] }
+            }),
+            None,
+        )
+        .await
+        .expect("registered without a kid");
+    let kept = &client.snapshot().keys[0];
+    assert!(!kept.key_id.is_empty());
+    assert!(!kept.jwk.contains("kid"), "{}", kept.jwk);
+    // Read back by the name it was stored by, not refused as stored data
+    // that cannot be read (Decision 0091).
+    let read = world
+        .applications
+        .client(&world.tenant, client.id())
+        .await
+        .expect("read back");
+    assert_eq!(read, client);
+}
+
+#[tokio::test]
 async fn the_eleventh_registration_of_a_minute_from_one_address_spends_nothing() {
     let database = TestDatabase::start().await;
     let world = world(&database, 50, 100).await;

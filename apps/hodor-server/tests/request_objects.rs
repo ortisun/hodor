@@ -540,19 +540,18 @@ async fn a_request_object_that_must_be_refused_is_refused() {
     assert_eq!(answer["error"], "invalid_request_object", "{answer:?}");
     assert_eq!(answer["state"], "outside");
 
-    // Not signed, for a client that names no algorithm and for one that
-    // names ES256.
-    for named in [client, strict] {
-        let answer = authorize(
-            &mut browser,
-            "acme",
-            named,
-            &unsigned(&claims("acme", named, "n")),
-            &outside,
-        )
-        .await;
-        assert_eq!(answer["error"], "invalid_request_object", "{answer:?}");
-    }
+    // Not signed, for a client that names ES256. One that names no
+    // algorithm may send it (Decision 0091), as the next part shows of one
+    // whose administrator chose `none`.
+    let answer = authorize(
+        &mut browser,
+        "acme",
+        strict,
+        &unsigned(&claims("acme", strict, "n")),
+        &outside,
+    )
+    .await;
+    assert_eq!(answer["error"], "invalid_request_object", "{answer:?}");
 
     // Not signed, for the client whose administrator chose `none`: read,
     // and the code is redeemed with its secret.
@@ -581,9 +580,9 @@ async fn a_request_object_that_must_be_refused_is_refused() {
 
     // An object for nobody this tenant knows and an address of nobody's:
     // Hodor's own page.
-    let mut nowhere = claims("acme", client, "n");
+    let mut nowhere = claims("acme", strict, "n");
     nowhere["redirect_uri"] = json!("https://elsewhere.example.com/callback");
-    let id = client.to_string();
+    let id = strict.to_string();
     let query = form_urlencoded::Serializer::new(String::new())
         .extend_pairs([("client_id", id.as_str()), ("request", &unsigned(&nowhere))])
         .finish();
@@ -707,7 +706,9 @@ async fn a_request_object_at_the_client_s_address_carries_the_request_to_its_tok
     let mut browser = Browser::not_following(&server);
     browser.sign_in("acme", "ana@example.com", PASSWORD).await;
 
-    // Kept as a file is, with a line end, and named with its hash.
+    // Kept as a file is, with a line end, and named with a fragment that is
+    // not its hash, as the conformance suite names it: the fragment is never
+    // read (Decision 0091).
     let object = format!(
         "{}\n",
         es256(&keys, &claims("acme", client, "nonce-at-address"))
@@ -716,7 +717,7 @@ async fn a_request_object_at_the_client_s_address_carries_the_request_to_its_tok
     let reference = format!(
         "{}#{}",
         web.url("/requests/one"),
-        sha256_fragment(object.as_bytes())
+        sha256_fragment(b"another object")
     );
     let answer = authorize_by_reference(
         &mut browser,
@@ -838,22 +839,6 @@ async fn a_request_object_at_an_address_that_must_be_refused_is_refused() {
         "nothing was fetched: {:?}",
         web.asked()
     );
-
-    // Content whose hash differs from the fragment.
-    web.serve("/requests/one", Answer::content(object.clone()));
-    let answer = authorize_by_reference(
-        &mut browser,
-        "acme",
-        client,
-        &format!(
-            "{}#{}",
-            web.url("/requests/one"),
-            sha256_fragment(b"another object")
-        ),
-        &outside,
-    )
-    .await;
-    refused(&answer, "hash");
 
     // More than 16 kibibytes.
     web.serve(
