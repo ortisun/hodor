@@ -1,0 +1,44 @@
+# Who and what Hodor talks to: the context of the whole system.
+# Shown in docs/architecture/overview.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+users: Who uses Hodor {
+  class: outside-area
+  grid-columns: 1
+  grid-gap: 28
+  person: Person {class: actor; icon: ../../site/diagrams/icons/person.svg}
+  administrator: Tenant administrator {class: actor; icon: ../../site/diagrams/icons/administrator.svg}
+  operator: Platform operator {class: actor; icon: ../../site/diagrams/icons/operator.svg}
+}
+
+clients: What asks Hodor {
+  class: outside-area
+  grid-columns: 1
+  grid-gap: 28
+  applications: Applications {class: actor; icon: ../../site/diagrams/icons/web-application.svg}
+  workloads: Workloads and agents {class: actor; icon: ../../site/diagrams/icons/agent.svg}
+  provisioning: SCIM clients {class: actor; icon: ../../site/diagrams/icons/scim-client.svg}
+}
+
+hodor: Hodor {
+  class: hodor-area
+  server: "Identity provider,\nauthorization server,\npolicy decisions" {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+}
+
+outside: What Hodor calls {
+  class: outside-area
+  grid-columns: 1
+  grid-gap: 28
+  social: Social identity providers {class: actor; icon: ../../site/diagrams/icons/identity-provider.svg}
+  enterprise: Enterprise identity providers and directories {class: actor; icon: ../../site/diagrams/icons/directory.svg}
+  policy: Open Policy Agent {class: actor; icon: ../../site/diagrams/icons/open-policy-agent.svg}
+  keys: Key management services {class: actor; icon: ../../site/diagrams/icons/key-management-service.svg}
+  messages: Email and text messages {class: actor; icon: ../../site/diagrams/icons/email.svg}
+  events: Webhooks and security event systems {class: actor; icon: ../../site/diagrams/icons/webhook.svg}
+}
+
+users -> hodor: ① {class: step}
+clients -> hodor: ② {class: step}
+hodor -> outside: ③ {class: step}

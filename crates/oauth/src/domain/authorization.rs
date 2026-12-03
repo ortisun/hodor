@@ -9,13 +9,16 @@ use crate::domain::application::Application;
 use crate::domain::claims_parameter::{ClaimsRequest, GrantClaims, read_claims};
 use crate::domain::client::{Client, ClientId, GrantType};
 use crate::domain::consent::ConsentWait;
+use crate::domain::dpop::KeyThumbprint;
 use crate::domain::event::OauthEvent;
 use crate::domain::logout::IdTokenHint;
+use crate::domain::openid::asks_for_openid;
+use crate::domain::profile::RequestShape;
 use crate::domain::request_object::{
     RequestObjectCheck, RequestObjectRefusal, check_request_object, unchecked_claims,
 };
 use crate::domain::resource_server::{OPENID_SCOPES, ResourceServer};
-use crate::domain::response::{ResponseMode, ResponseType, error_mode};
+use crate::domain::response::{ReadResponseType, ResponseMode, ResponseType, error_mode};
 use crate::domain::text::is_scope;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -150,6 +153,20 @@ impl AuthorizationParameters {
         Self { pairs }
     }
 
+    /// The same parameters with `object`, the request object an encrypted
+    /// one held, as `request` in its place.
+    #[must_use]
+    pub(crate) fn with_opened_object(&self, object: String) -> Self {
+        let mut pairs: Vec<(String, String)> = self
+            .pairs
+            .iter()
+            .filter(|(name, _)| name != "request")
+            .cloned()
+            .collect();
+        pairs.push(("request".to_owned(), object));
+        Self { pairs }
+    }
+
     /// The same parameters, naming `client` as `client_id`, whatever they
     /// named before: the client that proved who it is when it pushed them.
     #[must_use]
@@ -236,11 +253,22 @@ pub struct AuthorizationRequest {
     /// The languages the client prefers for the claims, as given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claims_locales: Option<String>,
+    /// What the answer holds. A request kept before response types
+    /// existed reads as `code`.
+    #[serde(default)]
+    pub response_type: ResponseType,
+    /// The key the code is bound to: by `dpop_jkt`, or by the proof of
+    /// the pushed request. The code is redeemed only with a proof of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dpop_key: Option<KeyThumbprint>,
 }
 
 /// An error that may be sent back to the client at its redirect address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthorizationError {
+    /// The client it is sent to, whose redirect address is trusted: the
+    /// audience of the error when it is signed.
+    pub client_id: ClientId,
     /// The trusted redirect address it is sent to.
     pub redirect_uri: String,
     /// The `error` of RFC 6749.
@@ -262,6 +290,94 @@ pub enum AuthorizationRefusal {
     NotRedirectable(&'static str),
     /// Sent back to the client at its redirect address.
     Redirect(AuthorizationError),
+}
+
+/// The scopes a request asks for, each once in the order given: at least
+/// one, each a scope and allowed to `client`. Shared by the authorization
+/// endpoint and backchannel authentication.
+pub(crate) fn requested_scopes(
+    parameters: &AuthorizationParameters,
+    client: &Client,
+) -> Result<Vec<String>, (&'static str, &'static str)> {
+    let mut scopes: Vec<String> = Vec::new();
+    for scope in parameters.once("scope").unwrap_or_default().split(' ') {
+        if !scope.is_empty() && !scopes.iter().any(|known| known == scope) {
+            scopes.push(scope.to_owned());
+        }
+    }
+    let allowed = &client.snapshot().settings.allowed_scopes;
+    if scopes.is_empty()
+        || scopes
+            .iter()
+            .any(|scope| !is_scope(scope) || !allowed.contains(scope))
+    {
+        return Err((
+            "invalid_scope",
+            "a scope is missing, or one is not allowed to this client",
+        ));
+    }
+    Ok(scopes)
+}
+
+/// The resource servers a request with `scopes` is for: those its
+/// `resource` names, or, without one, those that define one of its scopes.
+/// Every scope that is not one of OpenID Connect's must be defined by one
+/// of them. Shared by the authorization endpoint and backchannel
+/// authentication.
+pub(crate) fn requested_targets<'a>(
+    parameters: &AuthorizationParameters,
+    servers: &'a [ResourceServer],
+    scopes: &[String],
+) -> Result<Vec<&'a ResourceServer>, (&'static str, &'static str)> {
+    let resources = parameters.all("resource");
+    if resources.len() > MAX_RESOURCES {
+        return Err(("invalid_target", "at most 10 resources may be named"));
+    }
+    let mut targets: Vec<&'a ResourceServer> = Vec::new();
+    for resource in &resources {
+        if !is_absolute_without_fragment(resource) {
+            return Err((
+                "invalid_target",
+                "a resource is an absolute address without a fragment",
+            ));
+        }
+        match servers
+            .iter()
+            .find(|server| server.snapshot().audience.as_str() == *resource)
+        {
+            Some(server) if !targets.iter().any(|t| t.id() == server.id()) => {
+                targets.push(server);
+            }
+            Some(_) => {}
+            None => {
+                return Err((
+                    "invalid_target",
+                    "a resource is not a resource server of this tenant",
+                ));
+            }
+        }
+    }
+    let own_scopes: Vec<&String> = scopes
+        .iter()
+        .filter(|scope| !OPENID_SCOPES.contains(&scope.as_str()))
+        .collect();
+    if resources.is_empty() {
+        for server in servers {
+            if own_scopes.iter().any(|scope| server.defines(scope)) {
+                targets.push(server);
+            }
+        }
+    }
+    if own_scopes
+        .iter()
+        .any(|scope| !targets.iter().any(|server| server.defines(scope)))
+    {
+        return Err((
+            "invalid_scope",
+            "a scope is defined by no resource server of the request",
+        ));
+    }
+    Ok(targets)
 }
 
 pub(crate) fn is_printable(value: &str) -> bool {
@@ -360,6 +476,7 @@ fn refused_object(
     });
     match target {
         Some((redirect_uri, state, mode)) => AuthorizationRefusal::Redirect(AuthorizationError {
+            client_id: client.id(),
             redirect_uri,
             error: refusal.error(),
             description: refusal.description(),
@@ -391,9 +508,45 @@ pub fn check_request(
     objects: RequestObjectCheck<'_>,
     pushed_only: bool,
 ) -> Result<AuthorizationRequest, AuthorizationRefusal> {
+    check_arrived(
+        parameters,
+        client,
+        application,
+        servers,
+        objects,
+        Arrival {
+            pushed_only,
+            pushed: false,
+            object: false,
+        },
+    )
+}
+
+/// How a request arrived, as the checks that depend on it read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Arrival {
+    /// The client or its tenant requires pushed requests, and this one
+    /// was not pushed.
+    pub(crate) pushed_only: bool,
+    /// It was pushed, at the pushed request endpoint.
+    pub(crate) pushed: bool,
+    /// Its parameters are those of a checked request object.
+    pub(crate) object: bool,
+}
+
+/// [`check_request`] for a request that arrived as `arrival` says: at the
+/// authorization endpoint, or pushed.
+pub(crate) fn check_arrived(
+    parameters: &AuthorizationParameters,
+    client: Option<&Client>,
+    application: Option<&Application>,
+    servers: &[ResourceServer],
+    objects: RequestObjectCheck<'_>,
+    arrival: Arrival,
+) -> Result<AuthorizationRequest, AuthorizationRefusal> {
     let object = match parameters.given("request") {
         Given::Absent => {
-            return check_parameters(parameters, client, application, servers, pushed_only);
+            return check_parameters(parameters, client, application, servers, arrival);
         }
         Given::Once(object) => Some(object),
         Given::Repeated => None,
@@ -411,20 +564,86 @@ pub fn check_request(
             Some(client),
             Some(application),
             servers,
-            pushed_only,
+            Arrival {
+                object: true,
+                ..arrival
+            },
         ),
         Err(refusal) => Err(refused_object(parameters, object, client, refusal)),
     }
 }
 
+/// Why `client` may not be answered `response_type` for `scopes`, as an
+/// `error` and its description: a type the client did not register, or one
+/// that returns an access token for a client that is not marked for it, is
+/// `unauthorized_client`; a scope the mark does not allow, `invalid_scope`.
+fn browser_access_refusal(
+    client: &Client,
+    response_type: ResponseType,
+    scopes: &[String],
+) -> Option<(&'static str, &'static str)> {
+    if !client
+        .snapshot()
+        .settings
+        .response_types
+        .contains(&response_type)
+    {
+        return Some((
+            "unauthorized_client",
+            "the client may not use this response type",
+        ));
+    }
+    if !response_type.returns_access_token() {
+        return None;
+    }
+    let Some(mark) = client.browser_access_tokens() else {
+        return Some((
+            "unauthorized_client",
+            "the client is not marked for access tokens through the browser",
+        ));
+    };
+    if scopes.iter().any(|scope| !mark.allows(scope)) {
+        return Some((
+            "invalid_scope",
+            "a scope is not one the client's mark for access tokens through the browser allows",
+        ));
+    }
+    None
+}
+
+/// Whether `request`, checked when it arrived and kept while the person
+/// signed in or was asked for consent, may still be answered to `client`
+/// as it is now: for a type that returns an access token, the client must
+/// still have the type and the mark, and the mark still allow every scope.
+/// The error, at the request's redirect address and in its mode, if not.
+#[must_use]
+pub fn still_answerable(
+    client: &Client,
+    request: &AuthorizationRequest,
+) -> Option<AuthorizationError> {
+    if !request.response_type.returns_access_token() {
+        return None;
+    }
+    browser_access_refusal(client, request.response_type, &request.scopes).map(
+        |(error, description)| AuthorizationError {
+            client_id: request.client_id,
+            redirect_uri: request.redirect_uri.clone(),
+            error,
+            description,
+            state: request.state.clone(),
+            mode: request.response_mode,
+        },
+    )
+}
+
 /// Checks the parameters of a request, without a request object: those
-/// given, or those a checked request object gave.
+/// given, or those a checked request object gave, as `arrival` says.
 fn check_parameters(
     parameters: &AuthorizationParameters,
     client: Option<&Client>,
     application: Option<&Application>,
     servers: &[ResourceServer],
-    pushed_only: bool,
+    arrival: Arrival,
 ) -> Result<AuthorizationRequest, AuthorizationRefusal> {
     let (client, application) = trusted_client(parameters, client, application)?;
     let redirect_uri = match parameters.given("redirect_uri") {
@@ -453,6 +672,7 @@ fn check_parameters(
     );
     let refuse = |error: &'static str, description: &'static str| {
         AuthorizationRefusal::Redirect(AuthorizationError {
+            client_id: client.id(),
             redirect_uri: redirect_uri.clone(),
             error,
             description,
@@ -462,8 +682,20 @@ fn check_parameters(
     };
     let invalid = |description: &'static str| refuse("invalid_request", description);
 
-    if pushed_only {
+    // A client held to a security profile that no longer keeps it, saved
+    // under an older rule or changed in storage, is refused before its
+    // request is read.
+    if let Some(rule) = client.profile_breach() {
+        return Err(refuse("unauthorized_client", rule));
+    }
+    if arrival.pushed_only {
         return Err(invalid("this client must push its authorization requests"));
+    }
+    let profile = client.security_profile();
+    if !arrival.object && profile.is_some_and(|profile| profile.requires_request_objects()) {
+        return Err(invalid(
+            "this client's security profile asks for a signed request object",
+        ));
     }
     if parameters.any_repeated() {
         return Err(invalid("a parameter is given more than once"));
@@ -476,38 +708,49 @@ fn check_parameters(
             "request_uri cannot be given with the request it would name",
         ));
     }
-    let response_type = match parameters.once("response_type") {
+    let response_type = match parameters.once("response_type").map(ResponseType::read) {
         None => return Err(invalid("response_type is required")),
-        Some(given) => match ResponseType::read(given) {
-            Some(kind) => kind,
-            None => {
-                return Err(refuse(
-                    "unsupported_response_type",
-                    "the only response type is code",
-                ));
-            }
-        },
+        Some(ReadResponseType::Offered(kind)) => kind,
+        Some(ReadResponseType::Unknown) => {
+            return Err(refuse(
+                "unsupported_response_type",
+                "the response type is not one of OpenID Connect",
+            ));
+        }
     };
+    if let Some((error, description)) = browser_access_refusal(client, response_type, &[]) {
+        return Err(refuse(error, description));
+    }
+    // `jwt` is read as the signed default of the type, and kept so.
     let response_mode = match parameters.once("response_mode") {
         None => response_type.default_mode(),
-        Some(given) => match ResponseMode::read(given) {
-            Some(asked) if response_type.allows(asked) => asked,
-            Some(_) => {
+        Some(given) => match ResponseMode::read(given).map(|asked| response_type.mode_for(asked)) {
+            None => {
                 return Err(invalid(
-                    "the response type may not be answered in this response mode",
+                    "the response modes are query, fragment, form_post, query.jwt, \
+                     fragment.jwt, form_post.jwt and jwt",
                 ));
             }
-            None => {
-                return Err(invalid("the response modes are query and form_post"));
+            Some(asked) if !response_type.allows(asked) => {
+                return Err(invalid(
+                    "a response type that returns a token is never answered in the query",
+                ));
             }
+            Some(asked) => asked,
         },
     };
 
+    // Only a code has a verifier to meet: a type without one does not read
+    // the challenge.
     let code_challenge = match (
-        parameters.once("code_challenge"),
-        parameters.once("code_challenge_method"),
+        parameters
+            .once("code_challenge")
+            .filter(|_| response_type.returns_code()),
+        parameters
+            .once("code_challenge_method")
+            .filter(|_| response_type.returns_code()),
     ) {
-        (None, _) if client.snapshot().settings.require_pkce => {
+        (None, _) if response_type.returns_code() && client.snapshot().settings.require_pkce => {
             return Err(invalid("this client must send a code challenge"));
         }
         (None, None) => None,
@@ -519,6 +762,18 @@ fn check_parameters(
             return Err(invalid("the code challenge is not an S256 challenge"));
         }
         (Some(challenge), _) => Some(challenge.to_owned()),
+    };
+    // The key the code will be bound to, read only for a type that returns
+    // a code (RFC 9449, section 10).
+    let dpop_key = match parameters
+        .once("dpop_jkt")
+        .filter(|_| response_type.returns_code())
+    {
+        None => None,
+        Some(given) => Some(
+            KeyThumbprint::from_jkt(given)
+                .ok_or_else(|| invalid("dpop_jkt is not the thumbprint of a key"))?,
+        ),
     };
 
     if parameters
@@ -537,6 +792,9 @@ fn check_parameters(
         return Err(invalid(
             "nonce is too long or holds characters that are not printable",
         ));
+    }
+    if nonce.is_none() && response_type.returns_id_token() {
+        return Err(invalid("nonce is required where an ID token is returned"));
     }
 
     let prompt: Vec<String> = parameters
@@ -619,73 +877,32 @@ fn check_parameters(
     };
 
     // Scopes and the resource servers they are for.
-    let mut scopes: Vec<String> = Vec::new();
-    for scope in parameters.once("scope").unwrap_or_default().split(' ') {
-        if !scope.is_empty() && !scopes.iter().any(|known| known == scope) {
-            scopes.push(scope.to_owned());
-        }
-    }
-    let allowed = &client.snapshot().settings.allowed_scopes;
-    if scopes.is_empty()
-        || scopes
-            .iter()
-            .any(|scope| !is_scope(scope) || !allowed.contains(scope))
-    {
+    let scopes = requested_scopes(parameters, client).map_err(|(error, why)| refuse(error, why))?;
+    if response_type.returns_id_token() && !asks_for_openid(&scopes) {
         return Err(refuse(
             "invalid_scope",
-            "a scope is missing, or one is not allowed to this client",
+            "a response type that returns an ID token needs the scope openid",
         ));
     }
-    let resources = parameters.all("resource");
-    if resources.len() > MAX_RESOURCES {
-        return Err(refuse(
-            "invalid_target",
-            "at most 10 resources may be named",
-        ));
+    if let Some((error, description)) = browser_access_refusal(client, response_type, &scopes) {
+        return Err(refuse(error, description));
     }
-    let mut targets: Vec<&ResourceServer> = Vec::new();
-    for resource in &resources {
-        if !is_absolute_without_fragment(resource) {
-            return Err(refuse(
-                "invalid_target",
-                "a resource is an absolute address without a fragment",
-            ));
-        }
-        match servers
-            .iter()
-            .find(|server| server.snapshot().audience.as_str() == *resource)
-        {
-            Some(server) if !targets.iter().any(|t| t.id() == server.id()) => {
-                targets.push(server);
-            }
-            Some(_) => {}
-            None => {
-                return Err(refuse(
-                    "invalid_target",
-                    "a resource is not a resource server of this tenant",
-                ));
-            }
-        }
-    }
-    let own_scopes: Vec<&String> = scopes
-        .iter()
-        .filter(|scope| !OPENID_SCOPES.contains(&scope.as_str()))
-        .collect();
-    if resources.is_empty() {
-        for server in servers {
-            if own_scopes.iter().any(|scope| server.defines(scope)) {
-                targets.push(server);
-            }
-        }
-    }
-    if own_scopes
-        .iter()
-        .any(|scope| !targets.iter().any(|server| server.defines(scope)))
-    {
-        return Err(refuse(
-            "invalid_scope",
-            "a scope is defined by no resource server of the request",
-        ));
+    let targets = requested_targets(parameters, servers, &scopes)
+        .map_err(|(error, why)| refuse(error, why))?;
+
+    // The rules of the client's profile about each request come last.
+    if let Some((error, description)) = profile.and_then(|profile| {
+        profile.request_breach(&RequestShape {
+            pushed: arrival.pushed,
+            response_type,
+            response_mode,
+            code_challenge: code_challenge.is_some(),
+            openid: asks_for_openid(&scopes),
+            nonce: nonce.is_some(),
+            state: state.is_some(),
+        })
+    }) {
+        return Err(refuse(error, description));
     }
 
     Ok(AuthorizationRequest {
@@ -697,6 +914,7 @@ fn check_parameters(
             .map(|server| server.snapshot().audience.as_str().to_owned())
             .collect(),
         code_challenge,
+        dpop_key,
         state,
         nonce,
         prompt,
@@ -704,13 +922,16 @@ fn check_parameters(
         login_hint,
         ui_locales,
         acr_values,
-        first_party: application.snapshot().settings.first_party,
+        // A client that registered itself is never first party, whatever
+        // its application says.
+        first_party: application.snapshot().settings.first_party && !client.is_registered(),
         organization,
         response_mode,
         id_token_hint: None,
         given_hint: parameters.id_token_hint().map(str::to_owned),
         claims,
         claims_locales,
+        response_type,
     })
 }
 
@@ -784,6 +1005,7 @@ impl AuthorizationRequest {
     #[must_use]
     pub fn registration_refusal(&self, registration_open: bool) -> Option<AuthorizationError> {
         (self.asks_to_register() && !registration_open).then(|| AuthorizationError {
+            client_id: self.client_id,
             redirect_uri: self.redirect_uri.clone(),
             error: "invalid_request",
             description: "prompt=create is not supported: this tenant does not accept \
@@ -815,6 +1037,7 @@ impl AuthorizationRequest {
         };
         Err((
             AuthorizationRefusal::Redirect(AuthorizationError {
+                client_id: self.client_id,
                 redirect_uri: self.redirect_uri,
                 error: "invalid_request",
                 description: "id_token_hint is not an ID token this tenant issued to this client",
@@ -1170,6 +1393,9 @@ pub struct AuthorizationCode {
     pub audiences: Vec<String>,
     /// The S256 challenge the verifier must meet, if there was one.
     pub code_challenge: Option<String>,
+    /// The key a proof must be of for the code to be redeemed, if it is
+    /// bound to one.
+    pub dpop_key: Option<KeyThumbprint>,
     /// For the ID token.
     pub nonce: Option<String>,
     /// The session the person was signed in with.
@@ -1200,6 +1426,8 @@ pub struct CodePresentation<'a> {
     pub redirect_uri: Option<&'a str>,
     /// The `code_verifier` it sent.
     pub verifier: Option<&'a str>,
+    /// The key the request's DPoP proof proved, if it came with one.
+    pub key: Option<&'a KeyThumbprint>,
 }
 
 /// Why a code cannot be redeemed. The client is told `invalid_grant`
@@ -1222,6 +1450,8 @@ pub enum CodeRefusal {
     VerifierWrong,
     /// A verifier came for a code without a challenge.
     VerifierWithoutChallenge,
+    /// The code is bound to a key, and the request proved another or none.
+    OtherKey,
 }
 
 impl CodeRefusal {
@@ -1237,6 +1467,7 @@ impl CodeRefusal {
             Self::VerifierMalformed => "verifier_malformed",
             Self::VerifierWrong => "verifier_wrong",
             Self::VerifierWithoutChallenge => "verifier_without_challenge",
+            Self::OtherKey => "other_key",
         }
     }
 }
@@ -1268,6 +1499,7 @@ impl AuthorizationCode {
             scopes: request.scopes.clone(),
             audiences: request.audiences.clone(),
             code_challenge: request.code_challenge.clone(),
+            dpop_key: request.dpop_key,
             nonce: request.nonce.clone(),
             session_id: person.session_id,
             user_id: person.user_id,
@@ -1304,6 +1536,13 @@ impl AuthorizationCode {
         }
         if presented.redirect_uri != Some(self.redirect_uri.as_str()) {
             return Err(CodeRefusal::OtherRedirectUri);
+        }
+        if self
+            .dpop_key
+            .as_ref()
+            .is_some_and(|bound| presented.key != Some(bound))
+        {
+            return Err(CodeRefusal::OtherKey);
         }
         match (&self.code_challenge, presented.verifier) {
             (None, None) => Ok(()),

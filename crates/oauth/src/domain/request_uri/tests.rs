@@ -197,16 +197,13 @@ fn an_address_is_fetched_only_once_every_other_check_has_passed() {
         to_fetch,
         AddressToFetch {
             url: "https://payroll.example.com/requests/abc",
-            fragment: Some("hash"),
-        }
+        },
+        "fetched without its fragment, which is never read"
     );
     let plain = parameters(&[("client_id", &id), ("request_uri", REGISTERED)]);
     assert_eq!(
         address_to_fetch(&plain, &client, false).expect("fetched"),
-        AddressToFetch {
-            url: REGISTERED,
-            fragment: None,
-        }
+        AddressToFetch { url: REGISTERED }
     );
 
     let (error, _, state) = redirected(
@@ -244,50 +241,26 @@ fn an_address_is_fetched_only_once_every_other_check_has_passed() {
 }
 
 #[test]
-fn what_was_fetched_must_be_small_text_with_the_hash_of_its_fragment() {
+fn what_was_fetched_must_be_small_text() {
     let object = b"eyJhbGciOiJub25lIn0.eyJzY29wZSI6Im9wZW5pZCJ9.\n";
-    let hash = URL_SAFE_NO_PAD.encode(FakeDigest.sha256(object));
-    let with = |fragment| AddressToFetch {
-        url: REGISTERED,
-        fragment,
-    };
     assert_eq!(
-        fetched_object(200, object, &with(None), &FakeDigest),
+        fetched_object(200, object),
         Ok("eyJhbGciOiJub25lIn0.eyJzY29wZSI6Im9wZW5pZCJ9.".to_owned()),
         "the line end around it is not part of it"
     );
-    assert_eq!(
-        fetched_object(200, object, &with(Some(&hash)), &FakeDigest).map(|text| text.len()),
-        Ok(object.len() - 1),
-        "the hash of the content exactly as it was received"
-    );
-    let padded = format!("{hash}=");
-    for wrong in ["", "AAAA", &hash[1..], &padded] {
-        assert_eq!(
-            fetched_object(200, object, &with(Some(wrong)), &FakeDigest),
-            Err(FetchRefusal::HashMismatch),
-            "{wrong}"
-        );
-    }
     for status in [301, 302, 304, 400, 404, 500] {
         assert_eq!(
-            fetched_object(status, object, &with(None), &FakeDigest),
+            fetched_object(status, object),
             Err(FetchRefusal::Status),
             "{status}"
         );
     }
     let largest = vec![b'a'; MAX_REQUEST_OBJECT_BYTES];
-    assert!(fetched_object(200, &largest, &with(None), &FakeDigest).is_ok());
+    assert!(fetched_object(200, &largest).is_ok());
     let larger = vec![b'a'; MAX_REQUEST_OBJECT_BYTES + 1];
-    assert_eq!(
-        fetched_object(200, &larger, &with(None), &FakeDigest),
-        Err(FetchRefusal::TooLarge)
-    );
+    assert_eq!(fetched_object(200, &larger), Err(FetchRefusal::TooLarge));
     for not_text in [&b"\xff\xfe"[..], b"", b" \r\n"] {
-        assert_eq!(
-            fetched_object(200, not_text, &with(None), &FakeDigest),
-            Err(FetchRefusal::NotText)
-        );
+        assert_eq!(fetched_object(200, not_text), Err(FetchRefusal::NotText));
     }
 }
 
@@ -305,7 +278,6 @@ fn a_refused_fetch_never_names_the_address() {
         FetchRefusal::Unreachable,
         FetchRefusal::Status,
         FetchRefusal::TooLarge,
-        FetchRefusal::HashMismatch,
         FetchRefusal::NotText,
     ] {
         let (error, description, state) = redirected(refused_fetch(&given, &client, refusal));

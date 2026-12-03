@@ -4,6 +4,7 @@ use crate::application::ports::{ApplicationStore, ClientStore, ResourceServerSto
 use crate::domain::application::{
     Application, ApplicationId, ApplicationSettings, MAX_APPLICATIONS, Status,
 };
+use crate::domain::browser_access::BrowserAccessTokens;
 use crate::domain::client::{Client, ClientId, ClientSettings, ClientType, MAX_CLIENTS};
 use crate::domain::event::OauthEvent;
 use crate::domain::forwarded::WorkloadIdentity;
@@ -21,6 +22,13 @@ use hodor_kernel::{
 };
 use std::sync::Arc;
 use time::Duration;
+
+mod managed;
+mod registered;
+pub use managed::{ChangeRegistration, ChangedRegistration, ManageRegistration};
+pub use registered::{
+    MOST_REGISTRATIONS_PER_ADDRESS, REGISTRATION_WINDOW, RegisterClient, RegisteredClient,
+};
 
 /// What is needed to create a client.
 #[derive(Debug, Clone)]
@@ -150,7 +158,7 @@ fn request_address_forbidden() -> DomainError {
 
 /// What the guarded client said of a key set address, in the OAuth
 /// context's words.
-fn refused_jwks_address(error: DomainError) -> DomainError {
+pub(crate) fn refused_jwks_address(error: DomainError) -> DomainError {
     match error.code() {
         "http.url_invalid" => DomainError::invalid(
             "oauth.client_jwks_uri_invalid",
@@ -167,7 +175,7 @@ fn refused_jwks_address(error: DomainError) -> DomainError {
     }
 }
 
-fn jwks_address_forbidden() -> DomainError {
+pub(crate) fn jwks_address_forbidden() -> DomainError {
     DomainError::invalid(
         "oauth.client_jwks_uri_forbidden",
         "the address leads somewhere Hodor may not call: it must be public",
@@ -349,6 +357,46 @@ impl ApplicationService {
             ));
         };
         destinations.check(url).await.map_err(refused_address)
+    }
+
+    /// Checks the addresses Hodor will call that a change of a client
+    /// makes new, from `before` to `after`: an address the client already
+    /// had is not checked again, so a name that leads elsewhere since does
+    /// not stop other changes.
+    async fn check_changed_addresses(
+        &self,
+        before: &ClientSettings,
+        after: &ClientSettings,
+    ) -> Result<(), DomainError> {
+        if let Some(url) = after.backchannel_logout_uri.as_deref()
+            && before.backchannel_logout_uri.as_deref() != Some(url)
+        {
+            self.check_backchannel_address(url).await?;
+        }
+        // Only a request object address new to the client is checked.
+        let new_addresses: Vec<&String> = after
+            .request_uris
+            .iter()
+            .filter(|address| !before.request_uris.contains(address))
+            .collect();
+        self.check_request_addresses(&new_addresses).await?;
+        // So is only a new or changed key set address.
+        if let Some(url) = after.jwks_uri.as_deref()
+            && before.jwks_uri.as_deref() != Some(url)
+        {
+            self.check_jwks_address(url).await?;
+        }
+        // The sector identifier document is fetched again only when what it
+        // vouches for changes: its address, the redirect addresses it must
+        // list, or the client becoming pairwise.
+        if after.subject_type == SubjectType::Pairwise
+            && (before.subject_type != SubjectType::Pairwise
+                || before.sector_identifier_uri != after.sector_identifier_uri
+                || before.redirect_uris != after.redirect_uris)
+        {
+            self.check_sector_address(after).await?;
+        }
+        Ok(())
     }
 
     fn record(
@@ -541,10 +589,15 @@ impl ApplicationService {
         command: CreateClient,
         caller: Caller,
     ) -> Result<(Client, Option<ClientSecretValue>), DomainError> {
+        let mut settings = command.settings;
+        // The mark records who set it and when.
+        settings.browser_access_tokens = settings
+            .browser_access_tokens
+            .map(|mark| mark.stamped(None, caller.actor, self.clock.now()));
         let (client, secret) = Client::create(
             command.application_id,
             command.client_type,
-            command.settings,
+            settings,
             command
                 .secret_lifetime
                 .unwrap_or(ClientSecret::DEFAULT_LIFETIME),
@@ -552,6 +605,9 @@ impl ApplicationService {
             self.random.as_ref(),
             self.digest.as_ref(),
         )?;
+        // Made without keys: a client asking for encrypted answers gives
+        // its key set address, or its keys and then its encryption.
+        client.check_encryption_keys()?;
         if let Some(url) = client.backchannel_logout_uri() {
             self.check_backchannel_address(url).await?;
         }
@@ -622,42 +678,25 @@ impl ApplicationService {
         &self,
         tenant: &TenantContext,
         id: ClientId,
-        settings: ClientSettings,
+        mut settings: ClientSettings,
         caller: Caller,
     ) -> Result<Client, DomainError> {
-        // Only a new or changed back-channel logout address is checked: a
-        // name that leads elsewhere since does not stop other changes.
         let current = self.client(tenant, id).await?;
+        // A mark whose scopes stay the same keeps who set it and when.
+        settings.browser_access_tokens = settings
+            .browser_access_tokens
+            .map(BrowserAccessTokens::checked)
+            .transpose()?
+            .map(|mark| {
+                mark.stamped(
+                    current.browser_access_tokens(),
+                    caller.actor,
+                    self.clock.now(),
+                )
+            });
         let settings = settings.checked(current.client_type())?;
-        if let Some(url) = settings.backchannel_logout_uri.as_deref()
-            && current.backchannel_logout_uri() != Some(url)
-        {
-            self.check_backchannel_address(url).await?;
-        }
-        // Only a request object address new to the client is checked.
-        let new_addresses: Vec<&String> = settings
-            .request_uris
-            .iter()
-            .filter(|address| !current.snapshot().settings.request_uris.contains(address))
-            .collect();
-        self.check_request_addresses(&new_addresses).await?;
-        // So is only a new or changed key set address.
-        if let Some(url) = settings.jwks_uri.as_deref()
-            && current.jwks_uri() != Some(url)
-        {
-            self.check_jwks_address(url).await?;
-        }
-        // The sector identifier document is fetched again only when what it
-        // vouches for changes: its address, the redirect addresses it must
-        // list, or the client becoming pairwise.
-        let before = &current.snapshot().settings;
-        if settings.subject_type == SubjectType::Pairwise
-            && (before.subject_type != SubjectType::Pairwise
-                || before.sector_identifier_uri != settings.sector_identifier_uri
-                || before.redirect_uris != settings.redirect_uris)
-        {
-            self.check_sector_address(&settings).await?;
-        }
+        self.check_changed_addresses(&current.snapshot().settings, &settings)
+            .await?;
         let now = self.clock.now();
         self.change_client_with(tenant, id, caller, |client| {
             Ok(((), client.change(settings, now)?))
@@ -855,6 +894,28 @@ impl ApplicationService {
             .find_by_application(uow.as_mut(), id)
             .await?;
         Ok((application, resource_server))
+    }
+
+    /// The clients of the tenant marked for access tokens through the
+    /// browser, enabled or not, the one marked longest first: what the
+    /// security posture finds of them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn marked_clients(&self, tenant: &TenantContext) -> Result<Vec<Client>, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        let mut clients = self
+            .clients
+            .marked_for_browser_access_tokens(uow.as_mut())
+            .await?;
+        clients.sort_by_key(|client| {
+            (
+                client.browser_access_tokens().map(|mark| mark.marked_at),
+                client.id(),
+            )
+        });
+        Ok(clients)
     }
 
     /// The clients of an application, oldest first.

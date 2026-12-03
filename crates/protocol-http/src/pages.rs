@@ -7,6 +7,7 @@
 //! files are the same for all tenants and are served outside `/t/{slug}`.
 
 use crate::problem::Problem;
+use crate::signed_out::{FrontChannel, SIGNED_OUT_PAGE, SignedOutPage, signed_out_page};
 use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::header::{self, HeaderValue};
@@ -21,7 +22,8 @@ use tower_http::services::ServeDir;
 
 /// The paths, under `/t/{slug}`, that are answered with the application.
 /// Each is a page the application has; anything else under `/account` is
-/// not found.
+/// not found. The signed-out page, [`SIGNED_OUT_PAGE`], is answered with
+/// the application too, with a policy of its own.
 pub const PAGE_PATHS: &[&str] = &[
     "/account",
     "/account/sign-in",
@@ -75,9 +77,25 @@ pub const CONSOLE_PATHS: &[&str] = &[
 pub const CONSOLE_ASSETS_PATH: &str = "/admin-console/assets";
 
 /// The policy sent with the page. Everything the page loads comes from
-/// files served by this server; no inline script or style, no `eval`, and
-/// no way to turn text into markup or script.
+/// files served by this server, but the logo of a client that registered
+/// itself, an image at an HTTPS address of its choosing, which the consent
+/// page shows; no inline script or style, no `eval`, and no way to turn
+/// text into markup or script.
 pub const PAGES_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; \
+     script-src 'self'; \
+     style-src 'self'; \
+     font-src 'self'; \
+     img-src 'self' https:; \
+     connect-src 'self'; \
+     form-action 'none'; \
+     base-uri 'none'; \
+     frame-ancestors 'none'; \
+     require-trusted-types-for 'script'; \
+     trusted-types 'none'";
+
+/// The policy sent with the admin console: everything it loads comes from
+/// files served by this server, images included.
+pub const CONSOLE_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; \
      script-src 'self'; \
      style-src 'self'; \
      font-src 'self'; \
@@ -101,6 +119,13 @@ pub struct Pages {
     /// Pages whose path has a part that varies, beside the fixed ones.
     varying: &'static [&'static str],
     assets_path: &'static str,
+    policy: &'static str,
+    /// Whether the application has the signed-out page: the hosted pages
+    /// have it, the console does not.
+    signed_out: bool,
+    /// What the signed-out page reads its frames through, when this
+    /// installation tells clients through the browser.
+    front_channel: Option<FrontChannel>,
 }
 
 impl Pages {
@@ -112,12 +137,25 @@ impl Pages {
     /// Returns an error naming the directory if `index.html` cannot be
     /// read from it.
     pub fn load(directory: &Path) -> io::Result<Self> {
-        Self::read(
+        let mut pages = Self::read(
             directory,
             PAGE_PATHS,
             &[PROVIDER_CALLBACK_PAGE],
             PAGE_ASSETS_PATH,
-        )
+            PAGES_CONTENT_SECURITY_POLICY,
+        )?;
+        pages.signed_out = true;
+        Ok(pages)
+    }
+
+    /// Sends the signed-out page with a policy that allows the frames the
+    /// server kept for the browser's sign-out, read through
+    /// `front_channel`. Without it the page is sent with the pages' own
+    /// policy, which allows no frame.
+    #[must_use]
+    pub fn with_front_channel(mut self, front_channel: FrontChannel) -> Self {
+        self.front_channel = Some(front_channel);
+        self
     }
 
     /// Reads the admin console from `directory`, as [`Pages::load`] reads
@@ -128,7 +166,13 @@ impl Pages {
     /// Returns an error naming the directory if `index.html` cannot be
     /// read from it.
     pub fn load_console(directory: &Path) -> io::Result<Self> {
-        Self::read(directory, CONSOLE_PATHS, &[], CONSOLE_ASSETS_PATH)
+        Self::read(
+            directory,
+            CONSOLE_PATHS,
+            &[],
+            CONSOLE_ASSETS_PATH,
+            CONSOLE_CONTENT_SECURITY_POLICY,
+        )
     }
 
     fn read(
@@ -136,6 +180,7 @@ impl Pages {
         paths: &'static [&'static str],
         varying: &'static [&'static str],
         assets_path: &'static str,
+        policy: &'static str,
     ) -> io::Result<Self> {
         let index = std::fs::read_to_string(directory.join("index.html")).map_err(|error| {
             io::Error::new(
@@ -152,6 +197,9 @@ impl Pages {
             paths,
             varying,
             assets_path,
+            policy,
+            signed_out: false,
+            front_channel: None,
         })
     }
 
@@ -161,7 +209,19 @@ impl Pages {
         for path in self.paths.iter().chain(self.varying) {
             router = router.route(path, get(page));
         }
-        router.with_state(self.index.clone())
+        let router = router.with_state((self.index.clone(), self.policy));
+        if self.signed_out {
+            router.merge(
+                Router::new()
+                    .route(SIGNED_OUT_PAGE, get(signed_out_page))
+                    .with_state(SignedOutPage {
+                        index: self.index.clone(),
+                        front_channel: self.front_channel.clone(),
+                    }),
+            )
+        } else {
+            router
+        }
     }
 
     /// The routes of the application's files, to be mounted at the root.
@@ -175,14 +235,11 @@ impl Pages {
     }
 }
 
-async fn page(State(index): State<Arc<str>>) -> Response {
+async fn page(State((index, policy)): State<(Arc<str>, &'static str)>) -> Response {
     (
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (
-                header::CONTENT_SECURITY_POLICY,
-                PAGES_CONTENT_SECURITY_POLICY,
-            ),
+            (header::CONTENT_SECURITY_POLICY, policy),
             // The browser asks every time whether the page changed: it
             // names the files to load, and those names change.
             (header::CACHE_CONTROL, "no-cache"),

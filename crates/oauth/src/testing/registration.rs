@@ -233,7 +233,9 @@ impl InitialAccessTokenStore for InMemoryInitialAccessTokens {
 }
 
 /// The use cases of client registration on in-memory stores, over the
-/// applications of `stores`.
+/// applications of `stores`: software statements read with issuers kept in
+/// memory, the stand-in signature checking of [`super::FakeVerifier`], and
+/// no key set address fetched.
 #[must_use]
 pub fn client_registration_service(
     units_of_work: Arc<dyn UnitOfWorkFactory>,
@@ -248,6 +250,12 @@ pub fn client_registration_service(
         digest: Arc::new(hodor_kernel::random::testing::FakeDigest),
         random: Arc::new(super::DistinctRandom),
         clock,
+    })
+    .with_software_statements(crate::api::SoftwareStatementPorts {
+        issuers: Arc::new(super::InMemorySoftwareStatementIssuers::default()),
+        verifier: Arc::new(super::FakeVerifier),
+        key_sets: None,
+        destinations: Some(Arc::new(super::FakeDestinations)),
     })
 }
 

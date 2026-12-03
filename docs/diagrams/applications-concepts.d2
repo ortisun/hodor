@@ -1,0 +1,30 @@
+# How the concepts of applications relate: an application, its clients and
+# resource server, what a client is registered with, and the tokens a grant
+# gives. Shown in docs/guide/applications/concepts.md.
+...@../../site/diagrams/style.d2
+
+direction: down
+
+application: Application {class: box}
+client: Client {class: box}
+resource: Resource server {class: box}
+redirect: Redirect addresses {class: box}
+proof: "Secret, keys or\nanother proof" {class: box}
+grant: Grant type {class: box}
+scopes: Scopes {class: box; width: 220}
+access: Access token {class: box}
+identity: ID token {class: box}
+refresh: Refresh token {class: box}
+claims: Claims {class: box}
+
+application -> client: has up to 20 {class: flow}
+application -> resource: exposes at most one {class: flow}
+client -> redirect: sends people back to {class: flow}
+client -> proof: proves who it is with {class: flow}
+client -> grant: is allowed {class: flow}
+resource -> scopes: defines {class: flow}
+client -> scopes: may ask for {class: flow}
+grant -> access: gives {class: flow}
+grant -> identity: gives, with openid {class: flow}
+grant -> refresh: may give {class: flow}
+identity -> claims: carries {class: flow}

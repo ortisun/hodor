@@ -153,7 +153,8 @@ pub struct RegistrationPolicy {
     /// The grants a registration may name: `authorization_code` and
     /// `refresh_token` only.
     pub grant_types: Vec<GrantType>,
-    /// The response types it may name, among those Hodor answers.
+    /// The response types it may name, among those Hodor answers, never
+    /// one that returns an access token.
     pub response_types: Vec<ResponseType>,
     /// The scopes it may ask for.
     pub scopes: Vec<String>,
@@ -164,6 +165,10 @@ pub struct RegistrationPolicy {
     /// The hosts every address of a registration must name, or `None` for
     /// any host.
     pub hosts: Option<Vec<String>>,
+    /// Whether a confidential client that registers itself goes without
+    /// PKCE. A public client always uses it, whatever this says; `false`
+    /// unless the administrator writes otherwise (Decision 0089).
+    pub confidential_clients_without_pkce: bool,
 }
 
 impl Default for RegistrationPolicy {
@@ -181,6 +186,7 @@ impl Default for RegistrationPolicy {
             ],
             subject_types: vec![SubjectType::Public],
             hosts: None,
+            confidential_clients_without_pkce: false,
         }
     }
 }
@@ -200,7 +206,7 @@ impl RegistrationPolicy {
         if grant_types.iter().any(|grant| {
             !matches!(
                 grant,
-                GrantType::AuthorizationCode | GrantType::RefreshToken
+                GrantType::AuthorizationCode | GrantType::RefreshToken | GrantType::Ciba
             )
         }) {
             return Err(policy_invalid(
@@ -209,15 +215,27 @@ impl RegistrationPolicy {
         }
         if grant_types.contains(&GrantType::RefreshToken)
             && !grant_types.contains(&GrantType::AuthorizationCode)
+            && !grant_types.contains(&GrantType::Ciba)
         {
             return Err(policy_invalid(
-                "`refresh_token` comes with `authorization_code`",
+                "`refresh_token` comes with `authorization_code` or the backchannel \
+                 authentication grant",
             ));
         }
         let response_types = once(self.response_types);
         if response_types.is_empty() {
             return Err(policy_invalid(
                 "the policy allows at least one response type",
+            ));
+        }
+        // Those need an administrator's mark, which a client that
+        // registers itself never has (Decision 0083).
+        if response_types
+            .iter()
+            .any(|kind| kind.returns_access_token())
+        {
+            return Err(policy_invalid(
+                "a registered client never has a response type that returns an access token",
             ));
         }
         let scopes = once(self.scopes);
@@ -274,6 +292,7 @@ impl RegistrationPolicy {
             authentication_methods,
             subject_types,
             hosts,
+            confidential_clients_without_pkce: self.confidential_clients_without_pkce,
         })
     }
 
@@ -291,6 +310,7 @@ impl RegistrationPolicy {
                 .collect::<Vec<_>>(),
             "subject_types": self.subject_types.iter().map(|subject| subject.as_str()).collect::<Vec<_>>(),
             "hosts": self.hosts,
+            "confidential_clients_without_pkce": self.confidential_clients_without_pkce,
         })
     }
 
@@ -305,13 +325,14 @@ impl RegistrationPolicy {
         let object = value
             .as_object()
             .ok_or_else(|| policy_invalid("the policy is an object"))?;
-        const KNOWN: [&str; 6] = [
+        const KNOWN: [&str; 7] = [
             "grant_types",
             "response_types",
             "scopes",
             "token_endpoint_auth_methods",
             "subject_types",
             "hosts",
+            "confidential_clients_without_pkce",
         ];
         if let Some(unknown) = object.keys().find(|key| !KNOWN.contains(&key.as_str())) {
             return Err(policy_invalid(format!(
@@ -371,7 +392,7 @@ impl RegistrationPolicy {
             Some(names) => names
                 .iter()
                 .map(|name| {
-                    ResponseType::read(name).ok_or_else(|| {
+                    ResponseType::read(name).offered().ok_or_else(|| {
                         policy_invalid(format!("`{name}` is not a response type Hodor answers"))
                     })
                 })
@@ -381,6 +402,16 @@ impl RegistrationPolicy {
             None | Some(Value::Null) => None,
             Some(_) => texts("hosts")?,
         };
+        let confidential_clients_without_pkce =
+            match object.get("confidential_clients_without_pkce") {
+                None => defaults.confidential_clients_without_pkce,
+                Some(Value::Bool(value)) => *value,
+                Some(_) => {
+                    return Err(policy_invalid(
+                        "`confidential_clients_without_pkce` is `true` or `false`",
+                    ));
+                }
+            };
         Ok(Self {
             grant_types,
             response_types,
@@ -388,6 +419,7 @@ impl RegistrationPolicy {
             authentication_methods,
             subject_types,
             hosts,
+            confidential_clients_without_pkce,
         })
     }
 
@@ -503,6 +535,32 @@ pub fn check_registration(
         ));
     }
     Ok(())
+}
+
+/// Checks the hosts of a registration's redirect addresses against the
+/// policy, before [`check_registration`] checks every address, so that the
+/// registration endpoint can answer a redirect address it refuses with
+/// `invalid_redirect_uri`, as RFC 7591 asks.
+///
+/// # Errors
+///
+/// `oauth.registration_redirect_host_not_allowed`, whose detail names the
+/// address.
+pub fn check_redirect_hosts(
+    policy: &RegistrationPolicy,
+    redirect_uris: &[String],
+) -> Result<(), DomainError> {
+    match redirect_uris
+        .iter()
+        .find(|address| !policy.allows_address(address))
+    {
+        Some(address) => Err(not_allowed(
+            "oauth.registration_redirect_host_not_allowed",
+            "the tenant's registration policy does not allow a redirect address of this host",
+            format!("`{address}`"),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// What an administrator sets about client registration in a tenant.

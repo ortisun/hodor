@@ -4,6 +4,7 @@
 
 mod applications;
 mod authority;
+mod client_certificate_authorities;
 mod decisions;
 mod memberships;
 mod mesh;
@@ -302,8 +303,9 @@ enum Command {
         command: applications::ClientCommand,
     },
 
-    /// Turn client registration on or off in a tenant, and make, list and
-    /// revoke its initial access tokens.
+    /// Turn client registration on or off in a tenant, make, list and
+    /// revoke its initial access tokens, and name the issuers of software
+    /// statements it trusts.
     ClientRegistration {
         /// Connection URL of the application role.
         #[arg(
@@ -313,8 +315,33 @@ enum Command {
             global = true
         )]
         database_url: Option<String>,
+        /// Hosts with their ports that an issuer's key set address may
+        /// name over plain HTTP, separated by commas, as the server has
+        /// them. For a development stack; never set it anywhere real.
+        #[arg(
+            long,
+            env = "HODOR_OUTBOUND_DEVELOPMENT_HOSTS",
+            value_delimiter = ',',
+            global = true
+        )]
+        development_hosts: Vec<String>,
         #[command(subcommand)]
         command: registration::RegistrationCommand,
+    },
+
+    /// Manage the authorities whose certificates may authenticate a
+    /// tenant's clients of `tls_client_auth` with a subject value.
+    ClientCertificateAuthority {
+        /// Connection URL of the application role.
+        #[arg(
+            long,
+            env = "HODOR_DATABASE_URL",
+            hide_env_values = true,
+            global = true
+        )]
+        database_url: Option<String>,
+        #[command(subcommand)]
+        command: client_certificate_authorities::AuthorityCommand,
     },
 
     /// Manage a tenant's resource servers.
@@ -626,7 +653,8 @@ struct RoleArgs {
     /// The user's identifier.
     #[arg(long)]
     user: hodor_kernel::UserId,
-    /// `tenant_administrator`, `tenant_auditor` or `certificate_signer`.
+    /// `tenant_administrator`, `tenant_auditor`, `certificate_signer` or
+    /// `authentication_device_service`.
     #[arg(long)]
     role: String,
 }
@@ -748,18 +776,26 @@ enum ProviderCommand {
 enum KeySetArg {
     /// The signing keys.
     Sig,
+    /// The encryption keys.
+    Enc,
     /// The data keys.
     Data,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
-enum SigningAlgorithmArg {
+enum KeyAlgorithmArg {
     /// ECDSA on P-256, the default.
     Es256,
     /// RSA with PKCS#1 version 1.5 padding, for interoperability.
     Rs256,
     /// RSA with PSS padding, for interoperability.
     Ps256,
+    /// An encryption key: RSA-OAEP with SHA-256, 3072 bits.
+    #[value(name = "rsa-oaep-256")]
+    RsaOaep256,
+    /// An encryption key: ECDH-ES on P-256.
+    #[value(name = "ecdh-es")]
+    EcdhEs,
 }
 
 #[derive(Subcommand)]
@@ -773,15 +809,16 @@ enum KeysCommand {
         #[arg(long, value_enum, default_value = "sig")]
         key_set: KeySetArg,
     },
-    /// Activate a new signing key at once. The one it replaces stays
-    /// published for the overlap.
+    /// Activate a new signing or encryption key at once. A replaced signing
+    /// key stays published for the overlap; a replaced encryption key
+    /// leaves the published key set and still decrypts for the overlap.
     Rotate {
         /// The tenant's slug.
         #[arg(long)]
         tenant: String,
         /// The algorithm to rotate.
         #[arg(long, value_enum, default_value = "es256")]
-        algorithm: SigningAlgorithmArg,
+        algorithm: KeyAlgorithmArg,
     },
     /// Revoke a key version. A signing key leaves the published key set at
     /// once: rotate first if it is the active one.
@@ -934,6 +971,58 @@ const fn on_off(value: bool) -> &'static str {
     if value { "on" } else { "off" }
 }
 
+/// An assurance requirement, as the command-line tool writes it.
+#[derive(Clone, Copy, ValueEnum)]
+enum AssuranceArg {
+    /// One factor.
+    SingleFactor,
+    /// Two kinds of factor.
+    MultiFactor,
+    /// Two kinds of factor, one of them a key bound to the tenant's
+    /// address.
+    PhishingResistant,
+}
+
+impl AssuranceArg {
+    const fn requirement(self) -> AssuranceRequirement {
+        match self {
+            Self::SingleFactor => AssuranceRequirement::SingleFactor,
+            Self::MultiFactor => AssuranceRequirement::MultiFactor,
+            Self::PhishingResistant => AssuranceRequirement::PhishingResistant,
+        }
+    }
+}
+
+/// An assurance requirement, or none.
+#[derive(Clone, Copy, ValueEnum)]
+enum BoundArg {
+    /// No requirement: nothing is allowed.
+    None,
+    /// One factor.
+    SingleFactor,
+    /// Two kinds of factor.
+    MultiFactor,
+    /// Two kinds of factor, one of them a key bound to the tenant's
+    /// address.
+    PhishingResistant,
+}
+
+impl BoundArg {
+    const fn requirement(self) -> Option<AssuranceRequirement> {
+        match self {
+            Self::None => None,
+            Self::SingleFactor => Some(AssuranceRequirement::SingleFactor),
+            Self::MultiFactor => Some(AssuranceRequirement::MultiFactor),
+            Self::PhishingResistant => Some(AssuranceRequirement::PhishingResistant),
+        }
+    }
+}
+
+/// A requirement as the command-line tool writes it: `multi-factor`.
+fn requirement_name(requirement: AssuranceRequirement) -> String {
+    requirement.as_str().replace('_', "-")
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum DeprovisioningArg {
     /// Deactivate the person: they can be restored.
@@ -1023,6 +1112,55 @@ enum TenantCommand {
         /// Whether every client must push its requests.
         #[arg(long, value_enum)]
         required: Option<OnOffArg>,
+    },
+    /// Set whether the tenant offers client-initiated backchannel
+    /// authentication, how long a request lives, how long a client waits
+    /// between two polls, what an approval must reach, whether the person
+    /// is sent a message by email and what an authentication device
+    /// service may vouch for; what is not given stays as it was.
+    BackchannelAuthentication {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Whether the tenant offers it.
+        #[arg(long, value_enum)]
+        enabled: Option<OnOffArg>,
+        /// The life of a request, in seconds: 10 to 600.
+        #[arg(long)]
+        seconds: Option<u16>,
+        /// How long a client waits between two polls, in seconds: 5 to 60.
+        #[arg(long)]
+        interval: Option<u16>,
+        /// The least an approval must reach, whatever the request asks.
+        #[arg(long, value_enum)]
+        approval_assurance: Option<AssuranceArg>,
+        /// Whether the person a request names is sent a message by email.
+        #[arg(long, value_enum)]
+        email: Option<OnOffArg>,
+        /// The most an authentication device service may vouch for;
+        /// `none` lets no service approve.
+        #[arg(long, value_enum)]
+        device_service_assurance: Option<BoundArg>,
+    },
+    /// Set whether every DPoP proof sent to the tenant must carry a nonce
+    /// Hodor gave.
+    Dpop {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Whether proofs must carry a nonce.
+        #[arg(long, value_enum)]
+        nonces: OnOffArg,
+    },
+    /// Set whether the tenant offers session management to its clients'
+    /// pages: `session_state` and the `check_session_iframe`.
+    SessionManagement {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Whether session management is on.
+        #[arg(long, value_enum)]
+        enabled: OnOffArg,
     },
     /// Set what deprovisioning a person through SCIM does: `DELETE` of a
     /// user or `active: false`. Either way their sessions and grants end.
@@ -1214,6 +1352,87 @@ async fn run_tenant(
                 entry.slug,
                 policy.lifetime_seconds,
                 on_off(policy.required)
+            ))
+        }
+        TenantCommand::BackchannelAuthentication {
+            slug,
+            enabled,
+            seconds,
+            interval,
+            approval_assurance,
+            email,
+            device_service_assurance,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            let policy = &mut settings.backchannel_authentication;
+            if let Some(enabled) = enabled {
+                policy.enabled = enabled.is_on();
+            }
+            if let Some(seconds) = seconds {
+                policy.lifetime_seconds = seconds;
+            }
+            if let Some(interval) = interval {
+                policy.interval_seconds = interval;
+            }
+            if let Some(approval_assurance) = approval_assurance {
+                policy.approval_assurance = approval_assurance.requirement();
+            }
+            if let Some(email) = email {
+                policy.email = email.is_on();
+            }
+            if let Some(bound) = device_service_assurance {
+                policy.device_service_assurance = bound.requirement();
+            }
+            let changed = enabled.is_some()
+                || seconds.is_some()
+                || interval.is_some()
+                || approval_assurance.is_some()
+                || email.is_some()
+                || device_service_assurance.is_some();
+            let now = if changed {
+                service.change_settings(&tenant, settings, caller()).await?
+            } else {
+                service.get(&tenant).await?
+            };
+            let policy = now.snapshot().settings.backchannel_authentication;
+            Ok(format!(
+                "{} backchannel-authentication enabled {} seconds {} interval {} \
+                 approval-assurance {} email {} device-service-assurance {}",
+                entry.slug,
+                on_off(policy.enabled),
+                policy.lifetime_seconds,
+                policy.interval_seconds,
+                requirement_name(policy.approval_assurance),
+                on_off(policy.email),
+                policy
+                    .device_service_assurance
+                    .map_or_else(|| "none".to_owned(), requirement_name)
+            ))
+        }
+        TenantCommand::Dpop { slug, nonces } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            settings.dpop.nonces_required = nonces.is_on();
+            let changed = service.change_settings(&tenant, settings, caller()).await?;
+            Ok(format!(
+                "{} dpop nonces {}",
+                entry.slug,
+                on_off(changed.snapshot().settings.dpop.nonces_required)
+            ))
+        }
+        TenantCommand::SessionManagement { slug, enabled } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            settings.session_management.enabled = enabled.is_on();
+            let changed = service.change_settings(&tenant, settings, caller()).await?;
+            Ok(format!(
+                "{} session-management enabled {}",
+                entry.slug,
+                on_off(changed.snapshot().settings.session_management.enabled)
             ))
         }
         TenantCommand::ScimDeprovisioning { slug, policy } => {
@@ -1928,6 +2147,7 @@ async fn run_keys(
         KeysCommand::List { key_set, .. } => {
             let key_use = match key_set {
                 KeySetArg::Sig => KeyUse::Signing,
+                KeySetArg::Enc => KeyUse::Encryption,
                 KeySetArg::Data => KeyUse::Data,
             };
             let set = keys.key_set(&tenant, key_use).await?;
@@ -1940,9 +2160,11 @@ async fn run_keys(
         }
         KeysCommand::Rotate { algorithm, .. } => {
             let algorithm = match algorithm {
-                SigningAlgorithmArg::Es256 => KeyAlgorithm::Es256,
-                SigningAlgorithmArg::Rs256 => KeyAlgorithm::Rs256,
-                SigningAlgorithmArg::Ps256 => KeyAlgorithm::Ps256,
+                KeyAlgorithmArg::Es256 => KeyAlgorithm::Es256,
+                KeyAlgorithmArg::Rs256 => KeyAlgorithm::Rs256,
+                KeyAlgorithmArg::Ps256 => KeyAlgorithm::Ps256,
+                KeyAlgorithmArg::RsaOaep256 => KeyAlgorithm::RsaOaep256,
+                KeyAlgorithmArg::EcdhEs => KeyAlgorithm::EcdhEs,
             };
             let version = keys
                 .rotate_now(&tenant, algorithm, &policy, caller())
@@ -2367,10 +2589,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         Command::ClientRegistration {
             database_url,
+            development_hosts,
             command,
         } => {
             let database = connect(database_url).await?;
-            print(registration::run(&database, command).await)?;
+            print(registration::run(&database, command, &development_hosts).await)?;
+        }
+        Command::ClientCertificateAuthority {
+            database_url,
+            command,
+        } => {
+            let database = connect(database_url).await?;
+            print(client_certificate_authorities::run(&database, command).await)?;
         }
         Command::ResourceServer {
             database_url,

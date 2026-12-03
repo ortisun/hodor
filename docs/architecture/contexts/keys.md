@@ -1,10 +1,10 @@
 # The keys context
 
-The `keys` context owns the keys a tenant's tokens are signed with and, later, the keys its secrets are encrypted under, and the keys of others a tenant trusts: the bundles of its [trust domains](#trust-domains). It answers two questions for the rest of the system: which key signs now, and which keys may a signature be checked against?
+The `keys` context owns the keys a tenant's tokens are signed with, the keys its secrets are encrypted under, the keys clients encrypt what they send it to, and the keys of others a tenant trusts: the bundles of its [trust domains](#trust-domains). It answers three questions for the rest of the system: which key signs now, which keys may a signature be checked against, and which key opens what was encrypted to the tenant?
 
 It holds no cryptography of its own. Keys are made, kept and used by a **key provider**, a port with two implementations: the local provider of `hodor-adapters-crypto`, on `aws-lc-rs` ([Decision 0008](../../decisions/0008-cryptography.md)), and the OpenBao provider of `hodor-adapters-kms`, where keys are made and used in OpenBao and never leave it ([Decision 0030](../../decisions/0030-optional-certificate-authority.md#what-protects-the-key)). This context decides which key is used when, and keeps what the provider hands back.
 
-This page specifies what Issues 50, 51, 52, 105, 115, 116, 119 and 130 build. Issue-50: key sets, key versions and their states, the key provider port, the local provider and the storage. Issue-51: rotation on a schedule, the published key set, and managing keys with the command-line tool and the administration interface. Issue-52: [secrets sealed under data keys](#secrets-under-data-keys), which moves the secrets of Milestone 2 under managed keys. Issue-105: [trust domains](#trust-domains) and their bundles, which [Decision 0042](../../decisions/0042-trust-domains.md) puts in this context. Issue-115: [the OpenBao provider](#the-openbao-provider), signatures in two encodings, and [several providers at once](#choosing-the-provider). Issue-116: [the certificate authority of a tenant](#the-certificate-authority-of-a-tenant), which [Decision 0062](../../decisions/0062-the-certificate-authority-of-a-tenant.md) puts in this context; Issue-119 lets it leave URIs unconstrained and permit DNS names besides its trust domains ([Decision 0076](../../decisions/0076-names-an-authority-leaves-to-its-meshes.md)). Issue-130: EdDSA, with keys on the Ed25519 curve made by both providers, and a key in [the published key set](#the-published-key-set) for every algorithm a client may choose.
+This page specifies what Issues 50, 51, 52, 105, 115, 116, 119 and 130 build. Issue-50: key sets, key versions and their states, the key provider port, the local provider and the storage. Issue-51: rotation on a schedule, the published key set, and managing keys with the command-line tool and the administration interface. Issue-52: [secrets sealed under data keys](#secrets-under-data-keys), which moves the secrets of Milestone 2 under managed keys. Issue-105: [trust domains](#trust-domains) and their bundles, which [Decision 0042](../../decisions/0042-trust-domains.md) puts in this context. Issue-115: [the OpenBao provider](#the-openbao-provider), signatures in two encodings, and [several providers at once](#choosing-the-provider). Issue-116: [the certificate authority of a tenant](#the-certificate-authority-of-a-tenant), which [Decision 0062](../../decisions/0062-the-certificate-authority-of-a-tenant.md) puts in this context; Issue-119 lets it leave URIs unconstrained and permit DNS names besides its trust domains ([Decision 0076](../../decisions/0076-names-an-authority-leaves-to-its-meshes.md)). Issue-130: EdDSA, with keys on the Ed25519 curve made by both providers, and a key in [the published key set](#the-published-key-set) for every algorithm a client may choose. Issue-152: [encryption keys](#encryption-keys) and [JSON Web Encryption](#json-web-encryption), as [Decision 0048](../../decisions/0048-encryption.md) and [Decision 0096](../../decisions/0096-json-web-encryption-as-built.md) say.
 
 ## Key sets and key versions
 
@@ -13,7 +13,7 @@ A tenant has one **key set** per use. A key set holds **key versions**: one key 
 | Use | Name | What its keys do | Algorithms offered |
 |---|---|---|---|
 | Signing | `sig` | Sign the tokens Hodor issues | ES256 (the default), RS256 and PS256 for interoperability, EdDSA on Ed25519 ([RFC 8037](https://www.rfc-editor.org/rfc/rfc8037)) |
-| Encryption | `enc` | Decrypt what others encrypt for Hodor | None yet: offered when Hodor accepts encrypted requests or encrypts tokens |
+| Encryption | `enc` | Decrypt what others encrypt for Hodor | `RSA-OAEP-256`, RSA of 3072 bits with OAEP and SHA-256, and `ECDH-ES`, the agreement on P-256 ([RFC 7518, section 4](https://www.rfc-editor.org/rfc/rfc7518#section-4)). See [encryption keys](#encryption-keys) |
 | Data | `data` | Encrypt the tenant's secrets at rest | AES-256-GCM |
 
 The key set is not stored as a row of its own: it is the versions of one tenant and one use. A key set with no version exists all the same, and has nothing to sign with.
@@ -25,7 +25,7 @@ The key set is not stored as a row of its own: it is the versions of one tenant 
 | Identifier | A `KeyVersionId`. Published as the key identifier, `kid`, of a signing key. Safe to show: it grants nothing |
 | Use and algorithm | Fixed when the version is made. The algorithm decides the use |
 | State | See the lifecycle below |
-| Public key | For a signing key: its numbers, which anyone may know |
+| Public key | For a signing or an encryption key: its numbers, which anyone may know |
 | Key material | What the provider handed back: the private key or the data key, sealed by the provider. This context never reads it and has no way to |
 | Provider | Which provider made it, `local` or `openbao`. Every later use of the version goes to that provider and to no other |
 | Times | When it was made, activated, set to retire, retired and revoked |
@@ -34,25 +34,13 @@ The key set is not stored as a row of its own: it is the versions of one tenant 
 
 ## Lifecycle
 
-```mermaid
-stateDiagram-v2
-    [*] --> Pending: made
-    Pending --> Active: activated
-    Active --> Retiring: another version of the same algorithm activated
-    Retiring --> Retired: retired, once its time has passed
-    Pending --> Revoked: revoked
-    Active --> Revoked: revoked
-    Retiring --> Revoked: revoked
-    Retired --> Revoked: revoked
-    Retired --> [*]
-    Revoked --> [*]
-```
+![The lifecycle of a key version: made, it is Pending; activated, it is Active; when another version of the same algorithm is activated it is Retiring; once its time has passed it is Retired; a Pending, Active, Retiring or Retired version can be Revoked; Retired and Revoked end it](../../images/diagrams/keys-key-version-states.svg)
 
 | State | Signs or encrypts | Checks or decrypts | How it is reached |
 |---|---|---|---|
-| Pending | No | No | Made, not yet in use. It is published before it signs, so that those who check signatures know it in advance |
+| Pending | No | No | Made, not yet in use. A signing key is published before it signs, so that those who check signatures know it in advance; an encryption key is not published |
 | Active | Yes | Yes | Activated |
-| Retiring | No | Yes | Replaced by a newer version of the same algorithm; stays until everything it signed has expired |
+| Retiring | No | Yes | Replaced by a newer version of the same algorithm; stays until everything it signed has expired, or, for an encryption key, until nothing encrypted to it before the rotation is still on its way |
 | Retired | No | No | Retired after its time |
 | Revoked | No | No | Revoked: no longer trusted, whatever its state was |
 
@@ -76,9 +64,10 @@ Rules:
 | Revoke | Revokes a version, with a reason |
 | Read a key set | Returns the versions of one use, newest first |
 | Rotate what is due | Runs one step of [rotation](#rotation) in a tenant: retires, makes and activates the versions whose time has come |
-| Rotate now | Activates a new signing version of an algorithm at once, for an operator who will not wait for the schedule |
-| Published keys | The signing versions that [the published key set](#the-published-key-set) holds |
+| Rotate now | Activates a new signing or encryption version of an algorithm at once, for an operator who will not wait for the schedule |
+| Published keys | The signing and encryption versions that [the published key set](#the-published-key-set) holds |
 | Sign | Signs a message with the active version of an algorithm, and answers the signature with the version's identifier. Refused when the algorithm has no active version |
+| Decrypt | Opens an object encrypted to one of the tenant's encryption keys, as [decrypting](#decrypting-what-is-sent-to-a-tenant) says |
 
 Rotation, the published key set and the commands below call these, and nothing else changes a version.
 
@@ -98,7 +87,8 @@ Events carry identifiers, uses, algorithms and times. They never carry key mater
 | Port | Purpose |
 |---|---|
 | `KeyStore` | Store and load key versions; load the key set of one use |
-| `KeyProvider` | Make a key; sign with a signing key, in the JOSE or the DER encoding; encrypt and decrypt with a data key. Asynchronous, because a provider outside the server answers over the network |
+| `KeyProvider` | Make a key; sign with a signing key, in the JOSE or the DER encoding; encrypt and decrypt with a data key; recover, with an encryption key, the content key or the shared secret of an object encrypted to it. Asynchronous, because a provider outside the server answers over the network |
+| `JsonWebEncryption` (kernel) | Read an encrypted object and check its header, and open it with what the provider recovered. Given to [decrypting](#decrypting-what-is-sent-to-a-tenant) by its caller |
 | `Clock` | The times of the lifecycle |
 
 ## Rotation
@@ -128,11 +118,13 @@ The worker runs a step for every tenant that has something due. A step looks at 
 
 Each change is its own transaction with its own event, as with every other use of the operations above. An algorithm other than the default rotates only while it has an active version.
 
+The step then does the same to the tenant's encryption key set, but for the second part: no encryption algorithm is a default, so each rotates only while it has an active version, and a first one is made only when something needs it ([encryption keys](#encryption-keys)).
+
 **A first key is also made when something must sign and finds none.** The worker passes every ten minutes unless told otherwise (`HODOR_KEY_ROTATION_INTERVAL_MS`), so a tenant made a moment ago, or one whose active key was just revoked, may have nothing to sign with until it does. `KeyService::ensure_active` returns the active version of an algorithm, or makes one and activates it at once, as step 2 does for ES256. The `oauth` context calls it whenever it signs a token and the tenant has no active key of the algorithm: for ES256, which signs every access token, and for RS256, PS256 and EdDSA, the first time a client whose ID tokens or UserInfo answers are signed with one of them asks for one. The OpenID Provider says it supports all four, RS256 among them as OpenID Connect Discovery requires, and a tenant must not fail the first token a client asks for. A revoked key is never used again: the key made in its place is new. Two requests that make the first version at once both make one; the second to activate gets `keys.activation_conflict`, revokes its own version with the reason `lost the race to become the first key of its algorithm`, and signs with the winner. From then on the algorithm rotates like the default; a tenant stops signing with an algorithm when no client asks for it, not by revoking the key.
 
 The decision is made in the domain, by `KeySet::rotation_plan`, from the key set and the time alone; the step only carries it out.
 
-**Rotation never touches the data key set.** It makes, activates and retires signing versions only. A data version must not be retired while secrets sealed with it remain, and only the context that seals them knows when none do; [Secrets under data keys](#secrets-under-data-keys) says how a data version is made; replacing and retiring one is not built yet, so a data version is retired by nothing.
+**Rotation never touches the data key set.** It makes, activates and retires signing and encryption versions only. A data version must not be retired while secrets sealed with it remain, and only the context that seals them knows when none do; [Secrets under data keys](#secrets-under-data-keys) says how a data version is made; replacing and retiring one is not built yet, so a data version is retired by nothing.
 
 ### Two workers, one rotation
 
@@ -148,7 +140,7 @@ A worker started without `HODOR_SECRET_KEYS` cannot make keys: it does not rotat
 
 ### Rotating and revoking by hand
 
-An operator can rotate a tenant's signing key at once, with `hodor-cli keys rotate` or `POST /keys/sig:rotate`. A pending version of the algorithm is activated if there is one, and otherwise a new version is made and activated. A version activated this way is not published in advance: those who check signatures see a key identifier they do not know and fetch the key set again, which every library that reads a key set does.
+An operator can rotate a tenant's signing key at once, with `hodor-cli keys rotate` or `POST /keys/sig:rotate`, and an encryption key with `hodor-cli keys rotate --algorithm rsa-oaep-256` or `ecdh-es`, or `POST /keys/enc:rotate`. A pending version of the algorithm is activated if there is one, and otherwise a new version is made and activated. A version activated this way is not published in advance: those who check signatures see a key identifier they do not know and fetch the key set again, which every library that reads a key set does.
 
 Revoking, with `hodor-cli keys revoke` or `POST /keys/sig/versions/{version_id}:revoke`, takes a reason and removes the version from the published key set at once. Tokens it signed stop being accepted by those who fetch the key set again. To replace a key that is no longer trusted, **rotate first, then revoke the version that was replaced**: revoking the active version first leaves the tenant without a signing key until the next pass of the rotation job makes one.
 
@@ -156,21 +148,21 @@ A manual rotation can meet a step of the job in the same moment. The database st
 
 ## The published key set
 
-Those who check the signatures of a tenant read its signing keys at `GET /t/{tenant}/oauth2/jwks`, the address the OpenID Provider's Discovery document will name (Issue-59). The answer is a JSON Web Key Set (RFC 7517) with one key for each signing version that is **pending, active or retiring**. Retired and revoked versions are left out; a revoked version leaves the moment it is revoked.
+Those who check the signatures of a tenant read its signing keys at `GET /t/{tenant}/oauth2/jwks`, the address the OpenID Provider's Discovery document will name (Issue-59). The answer is a JSON Web Key Set (RFC 7517) with one key for each signing version that is **pending, active or retiring**, and one for each encryption version that is **active**, the key clients encrypt to ([encryption keys](#encryption-keys)). Retired and revoked versions are left out; a revoked version leaves the moment it is revoked.
 
 | Member | Value |
 |---|---|
 | `kid` | The version's identifier |
-| `kty` | `EC` for ES256, `RSA` for RS256 and PS256, `OKP` for EdDSA |
-| `use` | `sig` |
+| `kty` | `EC` for ES256 and ECDH-ES, `RSA` for RS256, PS256 and RSA-OAEP-256, `OKP` for EdDSA |
+| `use` | `sig` for a signing key, `enc` for an encryption key |
 | `alg` | The version's algorithm |
-| `crv`, `x`, `y` | For ES256: `P-256` and the point, base64url without padding |
-| `n`, `e` | For RS256 and PS256: the modulus and the exponent, base64url without padding |
+| `crv`, `x`, `y` | For ES256 and ECDH-ES: `P-256` and the point, base64url without padding |
+| `n`, `e` | For RS256, PS256 and RSA-OAEP-256: the modulus and the exponent, base64url without padding |
 | `crv`, `x` | For EdDSA: `Ed25519` and the public key's 32 bytes, base64url without padding, as RFC 8037 writes an octet key pair |
 
 Nothing else of a version is published: not its state, its times, or anything of its key material. Keys are listed newest first.
 
-**The set always names the key of the next token.** Before it answers, the address makes sure the tenant has an active version of every algorithm a token or an answer of the tenant may be signed with, ES256, RS256, PS256 and EdDSA, through `KeyService::ensure_active`. A relying party that reads the set of a tenant made a moment ago, before the worker gave it a key and before any token was signed, finds the key of the first token it then gets; the OpenID conformance suite reads the set once at the start of a test and fails a token whose key it does not find ([OpenID conformance](../../operations/conformance.md)). A revoked version is still left out at once, and the version made in its place is new.
+**The set always names the key of the next token.** Before it answers, the address makes sure the tenant has an active version of every algorithm a token or an answer of the tenant may be signed with, ES256, RS256, PS256 and EdDSA, and of both encryption algorithms, RSA-OAEP-256 and ECDH-ES, through `KeyService::ensure_active`. A relying party that reads the set of a tenant made a moment ago, before the worker gave it a key and before any token was signed, finds the key of the first token it then gets; the OpenID conformance suite reads the set once at the start of a test and fails a token whose key it does not find ([OpenID conformance](../../operations/conformance.md)). A revoked version is still left out at once, and the version made in its place is new.
 
 The answer carries `Cache-Control: public, max-age=300`: someone who keeps it at most five minutes sees a new version well within its publication time, and a revoked version disappears for everyone within five minutes. The key set of one tenant names only that tenant's versions, as every read inside a tenant does. Each algorithm has keys of its own: a PS256 version is never the RS256 version, though both are RSA keys, so that one key is never used with two paddings. When the server has no `HODOR_SECRET_KEYS`, there is no keys context and the address is not served.
 
@@ -200,14 +192,15 @@ Every provider passes one suite, `run_provider_contract` in the context's `testi
 - each signing algorithm it makes signs in both encodings, and the signature checks with the version's public key, independently of the provider, and with no other message; both providers are run with all four, ES256, RS256, PS256 and EdDSA, and an EdDSA signature is the same 64 bytes in both encodings;
 - two keys are never the same;
 - material is refused for another tenant, for another version of the same tenant, for a version of another tenant, for another algorithm, when any byte of it changed, and on a version another provider made;
-- a signing key does not encrypt and a data key does not sign; a provider that makes no data keys refuses to make one.
+- a signing key does not encrypt and a data key does not sign; a provider that makes no data keys refuses to make one;
+- each encryption algorithm it makes recovers what an object encrypted to its public key holds, and nothing from an object of another algorithm, for another tenant or version, or with a byte changed in its material; a signing or a data key recovers nothing; a provider that makes no encryption keys refuses to make one. The local provider is run with both encryption algorithms, OpenBao with none.
 
 ### Choosing the provider
 
 An installation may use both providers at once. `KeyProviders`, in this context, is a provider made of others:
 
 - **new signing keys** are made by the provider the operator chose, `HODOR_KEY_PROVIDER`: `local` (the default) or `openbao`;
-- **new data keys** are always made by the local provider: the policy Hodor holds in OpenBao allows signing and nothing else, and the root keys of [secrets at rest](../../security/secrets-at-rest.md) stay as they are ([Decision 0030](../../decisions/0030-optional-certificate-authority.md#what-protects-the-key));
+- **new data keys, and new encryption keys,** are always made by the local provider: the policy Hodor holds in OpenBao allows signing and nothing else, OpenBao's Transit engine agrees on no curve, and the root keys of [secrets at rest](../../security/secrets-at-rest.md) stay as they are ([Decision 0030](../../decisions/0030-optional-certificate-authority.md#what-protects-the-key), [Decision 0096](../../decisions/0096-json-web-encryption-as-built.md));
 - **the key of a [certificate authority](#the-certificate-authority-of-a-tenant)** is made by OpenBao whenever OpenBao is configured, whatever `HODOR_KEY_PROVIDER` says, and by the local provider otherwise, which only an installation of the authority for development accepts. Each provider says whether it **signs inside itself**: whether its keys are made and used where Hodor cannot read them. OpenBao does, the local provider does not;
 - **every version is used by the provider whose name it was stored with**, and by no other. A version whose provider is not configured is refused with `keys.provider_not_configured`. Nothing ever falls back: when OpenBao does not answer, a version made there does not sign, `keys.provider_unavailable`, and no key is made elsewhere instead, so a tenant whose signing keys are in OpenBao issues no token until it answers again.
 
@@ -217,9 +210,10 @@ Changing `HODOR_KEY_PROVIDER` changes where new keys are made, never where a ver
 
 `LocalKeyProvider` in `hodor-adapters-crypto` is the provider of Issue-50: keys are made and used inside the server with `aws-lc-rs`, and kept wrapped under a root key. This is the envelope encryption of Decision 0008.
 
-- **Making a key.** A P-256 key for ES256, an RSA key of 2048 bits for RS256 and PS256, an Ed25519 key for EdDSA, 32 random bytes for AES-256-GCM, all from the library and the operating system's random source.
+- **Making a key.** A P-256 key for ES256, an RSA key of 2048 bits for RS256 and PS256, an Ed25519 key for EdDSA, an RSA key of 3072 bits for RSA-OAEP-256, a P-256 key for ECDH-ES, 32 random bytes for AES-256-GCM, all from the library and the operating system's random source.
 - **Wrapping it.** The private key, as a PKCS#8 document, or the data key is sealed with the keys of `HODOR_SECRET_KEYS`, the same root keys as [secrets at rest](../../security/secrets-at-rest.md). The purpose it is sealed for names the algorithm and the version, `keys.<algorithm>.<version>`, and the tenant is bound in too: material copied to another version's row, another algorithm or another tenant does not open.
-- **Using it.** The material is opened for one operation and the key dropped after it. The private key in the clear lives only in the provider's memory, for the time of one signature.
+- **Using it.** The material is opened for one operation and the key dropped after it. The private key in the clear lives only in the provider's memory, for the time of one signature or one recovery.
+- **Recovering.** An RSA-OAEP-256 key decrypts an object's encrypted key with OAEP and SHA-256, and answers the content key; an ECDH-ES key agrees with the object's ephemeral key, `aws-lc-rs` checking that its point is on the curve, and answers the shared secret. Either refuses an object of another algorithm.
 - **Changing the root key** follows the rules of secrets at rest: the first root key wraps new material, every root key opens.
 
 What the root key protects against is what it protects for secrets at rest: a copy of the database alone yields no private key. Someone holding both the database and the server's configuration holds the keys. Keeping the key elsewhere is what the OpenBao provider is for.
@@ -235,6 +229,7 @@ What the root key protects against is what it protects for secrets at rest: a co
 | PS256 | `rsa-2048` | SHA-256, `signature_algorithm` `pss`, a salt as long as the hash, as JSON Web Algorithms ask |
 | EdDSA | `ed25519` | Ed25519 over the message itself, as RFC 8037 asks: no hash is named, and the message is not hashed first |
 | A256GCM | None | Refused with `keys.algorithm_unsupported`: data keys stay local |
+| RSA-OAEP-256, ECDH-ES | None | Refused with `keys.algorithm_unsupported`: encryption keys stay local |
 
 - **One key per tenant and version.** The Transit key of a version is named `tenant-<tenant>-version-<version>`, both identifiers as UUIDs. A rotation in Hodor makes a new version and so a new Transit key; a Transit key is never rotated, and Hodor signs with its first version only.
 - **Making a key.** Hodor asks OpenBao to make the key with its type and nothing else, so that it is made not exportable and with no plaintext backup; Hodor's policy refuses any other parameter. It then reads the key back and keeps it only if it is of the type asked, not exportable, without plaintext backup, not imported, and at its first version: a key that someone made under that name beforehand is refused with `keys.provider_failed`. The public key it reads, a PEM document for ECDSA and RSA or the key's 32 bytes in base64 for Ed25519, as OpenBao answers each, becomes the version's public key.
@@ -259,6 +254,50 @@ The kernel's `SecretBox` port, which every context that keeps a secret uses, is 
 |---|---|
 | `SealingStateStore` | Whether the tenant refuses the first format, and recording that it does |
 | `FirstFormatSecrets` | Opens a secret of the first format, and says whether bytes are one. Implemented by `SecretKeys` in `hodor-adapters-crypto` over the root keys |
+
+## Encryption keys
+
+Issue-152. A client may encrypt what it sends a tenant, a request object today, to one of the tenant's encryption keys, which it finds in [the published key set](#the-published-key-set). Why they are built this way is [Decision 0048](../../decisions/0048-encryption.md) and [Decision 0096](../../decisions/0096-json-web-encryption-as-built.md).
+
+- **Two algorithms, each with keys of its own.** `RSA-OAEP-256`, an RSA key of 3072 bits that decrypts with OAEP, SHA-256 and MGF1 with SHA-256; and `ECDH-ES`, a P-256 key that agrees on a content key with the sender's ephemeral key, directly. Each decrypts its own algorithm and no other: the RSA key never opens `RSA-OAEP`, with SHA-1, and the elliptic curve key never opens `ECDH-ES+A128KW` or `ECDH-ES+A256KW`.
+- **Made by the local provider, always**, whatever `HODOR_KEY_PROVIDER` says ([choosing the provider](#choosing-the-provider)).
+- **Made when first needed.** The published key set makes sure the tenant has an active version of both before it answers, through `KeyService::ensure_active`, so that a client finds a key to encrypt to before it sends anything.
+- **Published only while active.** A pending encryption key is not published: a client would encrypt to it at once, and it decrypts nothing until it is active. A retiring one is not published either, so that no client chooses it for something new, and it still decrypts until its overlap ends: an object encrypted to the set a client kept for five minutes, or just before a rotation, still opens.
+- **Rotated as the signing keys are**, with the same policy ([rotation](#rotation)), only while an algorithm has an active version; rotated by hand with `POST /keys/enc:rotate` or `hodor-cli keys rotate`, and revoked as any version is. A revoked encryption key decrypts nothing from that moment.
+- **They decrypt and never sign.** A signing algorithm cannot be put in the encryption key set, nor the reverse.
+
+## JSON Web Encryption
+
+The layer that reads and writes encrypted objects, [RFC 7516](https://www.rfc-editor.org/rfc/rfc7516) with the algorithms of [RFC 7518](https://www.rfc-editor.org/rfc/rfc7518), is the kernel's port `JsonWebEncryption`, implemented by `AwsLcEncryption` in `hodor-adapters-crypto` over `aws-lc-rs`: RSA-OAEP, the agreement on P-256, the Concat KDF of NIST SP 800-56A with SHA-256, AES key wrap, AES-GCM, AES-CBC and HMAC are calls into the library; the format is Hodor's own code ([Decision 0096](../../decisions/0096-json-web-encryption-as-built.md)). It encrypts what Hodor sends a client, as [the OAuth context](oauth.md#encrypted-answers) says, and reads what a client sends a tenant, as the next section says.
+
+**What it reads.** The compact serialization alone: five parts of base64url without padding, the first the protected header, the only header.
+
+| Part | Rule |
+|---|---|
+| The object | At most 64 kibibytes; five parts, each base64url without padding |
+| Header | A JSON object in UTF-8 with `alg` and `enc`, and none but `kid`, `typ`, `cty`, `epk`, `apu` and `apv` besides. `zip`, `crit`, `jku`, `jwk`, `x5u`, `x5c`, `x5t`, `x5t#S256` and every other member refuse the object, so that no compression is ever undone and no key an object names or carries is ever used |
+| `alg` | `RSA-OAEP`, `RSA-OAEP-256`, `ECDH-ES`, `ECDH-ES+A128KW` or `ECDH-ES+A256KW`, exactly. `RSA1_5`, `dir`, the AES and AES-GCM key wraps, the `PBES2` algorithms and any other name are refused |
+| `enc` | `A128CBC-HS256`, `A256CBC-HS512`, `A128GCM` or `A256GCM`, exactly |
+| `kid` | Text of 1 to 128 printable characters, when present |
+| `epk` | For the three agreements only, and required by them: a public `EC` key on `P-256`, `x` and `y` of 32 bytes each, no `d` |
+| `apu`, `apv` | For the three agreements only, when present: base64url of at most 256 bytes |
+| Encrypted key | Empty for `ECDH-ES`; for a key wrap, the content key's length plus 8 bytes; for RSA-OAEP, the length of the modulus |
+| Initialization vector | 12 bytes for AES-GCM, 16 for AES-CBC |
+| Tag | 16 bytes, but 32 for `A256CBC-HS512` |
+
+**How it fails.** One way: every refusal, from a header that does not read to a tag that does not match, is `encryption.undecryptable`, with nothing in the answer to tell which. Once the header has read, every failure takes the same steps: a content key the provider could not recover, an elliptic curve point not on the curve, or a key wrap that does not unwrap, is replaced by random bytes of the content key's length, as RFC 7516, section 11.5, recommends, and the object then fails where any object with a wrong key fails, at the tag. With AES-CBC the tag is compared in constant time before anything is decrypted, so a padding that does not read is only ever reached with the right key.
+
+**How it encrypts.** The content key, the initialization vector and the ephemeral key are drawn from the operating system's random source for each object. The header is `alg`, `enc`, `kid` when the recipient's key has one, `cty` `JWT` when the content is a signed JSON Web Token, and `epk` for an agreement, in that order; the additional authenticated data is the header as written. A recipient's RSA key shorter than 2048 bits, or an elliptic curve point not on P-256, is refused, `encryption.recipient_unusable`, and nothing is encrypted.
+
+### Decrypting what is sent to a tenant
+
+`KeyService::decrypt` opens an object encrypted to one of the tenant's encryption keys, with the layer its caller gives it:
+
+1. The layer **reads** the object and checks its header.
+2. The **version** is chosen among the tenant's encryption versions of the object's `alg`: the one whose identifier the object's `kid` names, which must be active or retiring; or, without a `kid`, the active one, then the retiring ones, newest first, each tried in turn. An `alg` that is not `RSA-OAEP-256` or `ECDH-ES`, a `kid` the tenant has no such version of, and a tenant with no such version are refused. Only the tenant's own versions are read, inside the tenant, so an object encrypted to another tenant's key is refused like any other.
+3. The **provider recovers** the content key or the shared secret with the version's private key, and the layer **opens** the object with it.
+
+Every refusal is `keys.undecryptable`, whatever its step: the caller learns that the object did not open, and nothing else. What was decrypted is a secret until its caller reads it.
 
 ## Trust domains
 
@@ -595,7 +634,7 @@ The signing operation takes such a token, and no other operation of the administ
 
 | Check | Refused with |
 |---|---|
-| It is good: signed by a published key of the tenant, from the tenant's issuer, not expired, presented with its certificate when it is [bound to one](oauth.md#certificate-bound-access-tokens), in force in the register of access tokens, its client and the client's application enabled. A token of another tenant fails here | `401` `admin.not_authenticated` |
+| It is good: signed by a published key of the tenant, from the tenant's issuer, not expired, presented with its certificate when it is [bound to one](oauth.md#certificate-bound-access-tokens), and as `DPoP` with a proof of its key when it is bound to a key with [DPoP](oauth.md#dpop), in force in the register of access tokens, its client and the client's application enabled. A token of another tenant fails here. A proof refused for its nonce adds the `DPoP-Nonce` header | `401` `admin.not_authenticated` |
 | Its audience includes `urn:hodor:certificate-authority` | `401` `admin.not_authenticated` |
 | Its client acts as a service account: its `principal_kind` is `service_account`. A token about a person, an agent or the client itself is not good here | `401` `admin.not_authenticated` |
 | It holds the scope `certificate-authority:sign` | `403` `admin.forbidden` |
@@ -672,12 +711,12 @@ Every signature is recorded in the transaction that keeps what was signed. The a
 |---|---|---|
 | `tenant_id`, `id` | `uuid` | Primary key |
 | `key_use` | `text` | `sig`, `enc` or `data` |
-| `algorithm` | `text` | `ES256`, `RS256`, `PS256`, `EdDSA` or `A256GCM`; checked against the use |
+| `algorithm` | `text` | `ES256`, `RS256`, `PS256` or `EdDSA` for `sig`, `RSA-OAEP-256` or `ECDH-ES` for `enc` (migration 0137), `A256GCM` for `data`; checked against the use |
 | `state` | `text` | `pending`, `active`, `retiring`, `retired` or `revoked` |
 | `provider` | `text` | `local` or `openbao`; any name of lowercase letters, digits and `_` up to 32 characters is accepted, for the providers to come |
 | `key_material` | `bytea` | As the provider handed it back |
-| `public_rsa_modulus`, `public_rsa_exponent` | `bytea` | For an RSA signing key |
-| `public_p256_x`, `public_p256_y` | `bytea` | For a P-256 signing key, 32 bytes each |
+| `public_rsa_modulus`, `public_rsa_exponent` | `bytea` | For an RSA signing or encryption key; at least 384 bytes of modulus for RSA-OAEP-256 |
+| `public_p256_x`, `public_p256_y` | `bytea` | For a P-256 signing or encryption key, 32 bytes each |
 | `public_ed25519` | `bytea` | For an Ed25519 signing key, its 32 bytes (migration 0108) |
 | `created_at`, `activated_at`, `retiring_at`, `retire_after`, `retired_at`, `revoked_at` | `timestamptz` | Null until reached |
 | `revocation_reason` | `text` | |
@@ -767,7 +806,7 @@ A tenant table under row-level security. An index on `public_key_sha256` serves 
 | Rotating the data key set: a new data version, every secret sealed again under it, and the old version retired once nothing is sealed with it | Not scheduled. Sealing again exists (`hodor-cli secrets reseal`); a data version is retired by nothing yet |
 | Signing tokens with these keys | Issue-56 |
 | Naming the published key set in Discovery | Issue-59 |
-| Algorithms for the encryption key set | When Hodor accepts encrypted requests or encrypts tokens |
+| Encryption keys in OpenBao or a key management service | Not scheduled ([Decision 0096](../../decisions/0096-json-web-encryption-as-built.md)) |
 | A rotation policy per tenant | When a tenant asks for one |
 | Following a temporary redirect of a bundle endpoint; the `https_spiffe` profile, where the endpoint proves itself with an SVID of its own trust domain | Not scheduled |
 | Asking for a bundle to be fetched again at once | Not scheduled: replacing the trust domain with the same address fetches it |

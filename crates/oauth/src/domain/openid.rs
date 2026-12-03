@@ -5,7 +5,9 @@
 //! Specified in `docs/architecture/contexts/oauth.md`, "OpenID Provider".
 
 use crate::domain::authorization::AuthorizationCode;
-use crate::domain::binding::{CONFIRMATION_CLAIM, CertificateThumbprint, check_confirmation};
+use crate::domain::binding::{
+    CONFIRMATION_CLAIM, CertificateThumbprint, Presented, check_binding, check_confirmation,
+};
 use crate::domain::claim_mapper::PersonAttributes;
 use crate::domain::client::{ClientId, IdTokenAlgorithm, RequestObjectAlgorithm};
 use crate::domain::resource_server::GROUPS_SCOPE;
@@ -15,11 +17,15 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hodor_identity::api::{PostalAddress, StandardClaims};
 use hodor_kernel::{
-    Digest, GroupId, OrganizationId, PublicKey, SignatureAlgorithm, SignatureVerifier, Timestamp,
+    ContentEncryption, Digest, GroupId, KeyManagement, OrganizationId, PublicKey,
+    SignatureAlgorithm, SignatureVerifier, Timestamp,
 };
 use serde_json::{Map, Value, json};
 use time::Duration;
 
+/// The grant OpenID Connect Discovery names for an ID token through the
+/// browser. No request to the token endpoint uses it.
+pub const IMPLICIT_GRANT: &str = "implicit";
 /// The scope that makes a request an OpenID Connect one.
 pub const OPENID_SCOPE: &str = "openid";
 /// The languages the hosted pages are written in.
@@ -122,28 +128,72 @@ pub fn authentication_methods(methods: &[String]) -> Vec<&'static str> {
         .collect()
 }
 
-/// `at_hash`: the base64url of the left half of the hash of the access
-/// token that the ID token's `algorithm` uses (OpenID Connect Core, section
-/// 3.1.3.6).
+/// The base64url of the left half of the hash of `value` that the ID
+/// token's `algorithm` uses, as `at_hash`, `c_hash` and `s_hash` are
+/// written (OpenID Connect Core, sections 3.1.3.6 and 3.3.2.11).
+#[must_use]
+pub fn left_half_hash(value: &str, algorithm: IdTokenAlgorithm, digest: &dyn Digest) -> String {
+    // The hash of the ID token's `alg`: SHA-256 for the algorithms named
+    // ...256, and SHA-512 for EdDSA on Ed25519, as OpenID Connect Core
+    // (errata set 2) says.
+    match algorithm {
+        IdTokenAlgorithm::EdDsa => {
+            let hash = digest.sha512(value.as_bytes());
+            URL_SAFE_NO_PAD.encode(&hash[..32])
+        }
+        IdTokenAlgorithm::Es256 | IdTokenAlgorithm::Rs256 | IdTokenAlgorithm::Ps256 => {
+            let hash = digest.sha256(value.as_bytes());
+            URL_SAFE_NO_PAD.encode(&hash[..16])
+        }
+    }
+}
+
+/// `at_hash`: the left half hash of the access token.
 #[must_use]
 pub fn access_token_hash(
     access_token: &str,
     algorithm: IdTokenAlgorithm,
     digest: &dyn Digest,
 ) -> String {
-    // The hash of the ID token's `alg`: SHA-256 for the algorithms named
-    // ...256, and SHA-512 for EdDSA on Ed25519, as OpenID Connect Core
-    // (errata set 2) says.
-    match algorithm {
-        IdTokenAlgorithm::EdDsa => {
-            let hash = digest.sha512(access_token.as_bytes());
-            URL_SAFE_NO_PAD.encode(&hash[..32])
-        }
-        IdTokenAlgorithm::Es256 | IdTokenAlgorithm::Rs256 | IdTokenAlgorithm::Ps256 => {
-            let hash = digest.sha256(access_token.as_bytes());
-            URL_SAFE_NO_PAD.encode(&hash[..16])
+    left_half_hash(access_token, algorithm, digest)
+}
+
+/// What an ID token says of the sign-in it was issued for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignInFacts<'a> {
+    /// When the person last proved something that counts: `auth_time`.
+    pub signed_in_at: Timestamp,
+    /// The `nonce` of the request, if it had one.
+    pub nonce: Option<&'a str>,
+    /// The level the sign-in reached: `acr`.
+    pub acr: Option<&'a str>,
+    /// Hodor's names of the methods that count, for `amr`.
+    pub methods: &'a [String],
+}
+
+impl<'a> SignInFacts<'a> {
+    /// What a code says of its sign-in.
+    #[must_use]
+    pub fn of_code(code: &'a AuthorizationCode) -> Self {
+        Self {
+            signed_in_at: code.signed_in_at,
+            nonce: code.nonce.as_deref(),
+            acr: code.acr.as_deref(),
+            methods: &code.methods,
         }
     }
+}
+
+/// The hashes that tie an ID token to what comes with it, each already
+/// written as [`left_half_hash`] writes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IdTokenHashes {
+    /// Of the access token that comes with it.
+    pub at_hash: Option<String>,
+    /// Of the code that comes with it.
+    pub c_hash: Option<String>,
+    /// Of the request's `state`.
+    pub s_hash: Option<String>,
 }
 
 /// Whether `scopes` make an OpenID Connect request.
@@ -186,6 +236,40 @@ pub fn id_token_claims(
     algorithm: IdTokenAlgorithm,
     digest: &dyn Digest,
 ) -> Value {
+    id_token_claims_for(
+        issuer,
+        SignInFacts::of_code(code),
+        names,
+        organization,
+        client_id,
+        lifetime,
+        now,
+        &IdTokenHashes {
+            at_hash: Some(access_token_hash(access_token, algorithm, digest)),
+            ..IdTokenHashes::default()
+        },
+    )
+}
+
+/// The claims of an ID token about the sign-in `sign_in`, naming the
+/// person and the session as `names` says, in the `organization` of its
+/// grant, with the hashes of what comes with it: what the token endpoint
+/// and the authorization endpoint both issue.
+#[must_use]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each is one part of the ID token; grouping them would only rename them"
+)]
+pub fn id_token_claims_for(
+    issuer: &str,
+    sign_in: SignInFacts<'_>,
+    names: IdTokenNames<'_>,
+    organization: Option<OrganizationId>,
+    client_id: ClientId,
+    lifetime: Duration,
+    now: Timestamp,
+    hashes: &IdTokenHashes,
+) -> Value {
     let mut claims = Map::new();
     claims.insert("iss".to_owned(), json!(issuer));
     claims.insert("sub".to_owned(), json!(names.subject));
@@ -194,29 +278,46 @@ pub fn id_token_claims(
     claims.insert("exp".to_owned(), json!((now + lifetime).unix_timestamp()));
     claims.insert(
         "auth_time".to_owned(),
-        json!(code.signed_in_at.unix_timestamp()),
+        json!(sign_in.signed_in_at.unix_timestamp()),
     );
-    if let Some(nonce) = &code.nonce {
+    if let Some(nonce) = sign_in.nonce {
         claims.insert("nonce".to_owned(), json!(nonce));
     }
-    if let Some(acr) = &code.acr {
+    if let Some(acr) = sign_in.acr {
         claims.insert("acr".to_owned(), json!(acr));
     }
-    let amr = authentication_methods(&code.methods);
+    let amr = authentication_methods(sign_in.methods);
     if !amr.is_empty() {
         claims.insert("amr".to_owned(), json!(amr));
     }
     if let Some(organization) = organization {
         claims.insert("org_id".to_owned(), json!(organization.to_string()));
     }
-    claims.insert(
-        "at_hash".to_owned(),
-        json!(access_token_hash(access_token, algorithm, digest)),
-    );
+    for (name, hash) in [
+        ("at_hash", &hashes.at_hash),
+        ("c_hash", &hashes.c_hash),
+        ("s_hash", &hashes.s_hash),
+    ] {
+        if let Some(hash) = hash {
+            claims.insert(name.to_owned(), json!(hash));
+        }
+    }
     // The session, never its token: logout needs to know whether an ID
     // token names the browser's current session.
     claims.insert("sid".to_owned(), json!(names.session));
     Value::Object(claims)
+}
+
+/// The person's claims of the `scopes` among `profile`, `email`, `address`
+/// and `phone`: what the ID token holds when no access token comes with
+/// it (OpenID Connect Core, section 5.4).
+#[must_use]
+pub fn claims_of_scopes(scopes: &[String]) -> Vec<String> {
+    PERSON_CLAIMS
+        .iter()
+        .filter(|(_, scope)| scopes.iter().any(|asked| asked == scope))
+        .map(|(claim, _)| (*claim).to_owned())
+        .collect()
 }
 
 /// Why an access token is refused at UserInfo (RFC 6750, section 3.1).
@@ -228,6 +329,12 @@ pub enum BearerRefusal {
     InvalidToken(&'static str),
     /// The token is good but lacks the `openid` scope.
     InsufficientScope,
+    /// The token came with the `DPoP` scheme, and its proof is missing or
+    /// refused (RFC 9449, section 7.1); the reason is for the logs.
+    InvalidDpopProof(&'static str),
+    /// The token came with the `DPoP` scheme, and its proof carries no
+    /// nonce in force in a tenant that asks for one (RFC 9449, section 9).
+    UseDpopNonce,
 }
 
 /// An access token whose every check passed.
@@ -299,6 +406,17 @@ impl ReadAccessToken {
         presented: Option<&CertificateThumbprint>,
     ) -> Result<(), &'static str> {
         check_confirmation(self.confirmation.as_ref(), presented)
+    }
+
+    /// Whether the request may use the token, by what it showed: the
+    /// certificate and the key of a proof, each compared with the member
+    /// of `cnf` that names it.
+    ///
+    /// # Errors
+    ///
+    /// The reason it may not, for Hodor's log.
+    pub fn check_presented(&self, presented: Presented<'_>) -> Result<(), &'static str> {
+        crate::domain::binding::check_binding(self.confirmation.as_ref(), presented)
     }
 }
 
@@ -429,9 +547,38 @@ pub fn check_access_token(
     verifier: &dyn SignatureVerifier,
     presented: Option<&CertificateThumbprint>,
 ) -> Result<CheckedAccessToken, BearerRefusal> {
+    check_presented_access_token(
+        token,
+        issuer,
+        keys,
+        now,
+        verifier,
+        Presented {
+            certificate: presented,
+            key: None,
+        },
+    )
+}
+
+/// The same, for a request that showed `presented`: the certificate it
+/// came with, and the key its DPoP proof proved when the token came with
+/// the `DPoP` scheme. Every binding the token carries must be shown, and a
+/// proof never stands for one it does not carry.
+///
+/// # Errors
+///
+/// Returns why the token is refused.
+pub fn check_presented_access_token(
+    token: &str,
+    issuer: &str,
+    keys: &[PublishedKey],
+    now: Timestamp,
+    verifier: &dyn SignatureVerifier,
+    presented: Presented<'_>,
+) -> Result<CheckedAccessToken, BearerRefusal> {
     use BearerRefusal::InvalidToken;
     let read = read_access_token(token, issuer, keys, now, verifier).map_err(InvalidToken)?;
-    read.check_certificate(presented).map_err(InvalidToken)?;
+    check_binding(read.confirmation.as_ref(), presented).map_err(InvalidToken)?;
     if !read.audiences.iter().any(|audience| audience == issuer) {
         return Err(InvalidToken("the token is not for this server"));
     }
@@ -630,6 +777,77 @@ pub fn with_registration(mut document: Value, registration_open: bool) -> Value 
     document
 }
 
+/// The tenant's discovery document with its registration endpoint,
+/// `{issuer}/oauth2/register`, when clients may register themselves in the
+/// tenant; without it otherwise. See `docs/architecture/contexts/oauth.md`,
+/// "Discovery".
+#[must_use]
+pub fn with_registration_endpoint(mut document: Value, issuer: &str, enabled: bool) -> Value {
+    if enabled && let Some(members) = document.as_object_mut() {
+        members.insert(
+            "registration_endpoint".to_owned(),
+            json!(format!("{issuer}/oauth2/register")),
+        );
+    }
+    document
+}
+
+/// The tenant's discovery document with its `check_session_iframe`,
+/// `{issuer}/oauth2/check-session`, while the tenant turns session
+/// management on; without it otherwise. See
+/// `docs/architecture/contexts/oauth.md`, "Discovery" and "Session
+/// management".
+#[must_use]
+pub fn with_check_session_iframe(mut document: Value, issuer: &str, enabled: bool) -> Value {
+    if enabled && let Some(members) = document.as_object_mut() {
+        members.insert(
+            "check_session_iframe".to_owned(),
+            json!(format!("{issuer}/oauth2/check-session")),
+        );
+    }
+    document
+}
+
+/// The tenant's discovery document with backchannel authentication, while
+/// the tenant offers it: the endpoint `{issuer}/oauth2/bc-authorize`, the
+/// poll mode, the algorithms of a signed request, no user code, and the
+/// grant `urn:openid:params:grant-type:ciba` among the grants. Without any
+/// of them otherwise. See `docs/architecture/contexts/oauth.md`, "Discovery".
+#[must_use]
+pub fn with_backchannel_authentication(mut document: Value, issuer: &str, enabled: bool) -> Value {
+    if !enabled {
+        return document;
+    }
+    if let Some(grants) = document
+        .get_mut("grant_types_supported")
+        .and_then(Value::as_array_mut)
+    {
+        grants.push(json!(crate::domain::client::CIBA_GRANT));
+    }
+    if let Some(members) = document.as_object_mut() {
+        members.insert(
+            "backchannel_authentication_endpoint".to_owned(),
+            json!(format!("{issuer}/oauth2/bc-authorize")),
+        );
+        members.insert(
+            "backchannel_token_delivery_modes_supported".to_owned(),
+            json!(["poll"]),
+        );
+        members.insert(
+            "backchannel_authentication_request_signing_alg_values_supported".to_owned(),
+            json!(
+                crate::domain::client::BackchannelSigningAlgorithm::ALL
+                    .map(crate::domain::client::BackchannelSigningAlgorithm::as_str)
+            ),
+        );
+        members.insert(
+            "backchannel_user_code_parameter_supported".to_owned(),
+            json!(false),
+        );
+    }
+    document
+}
+
 /// The header of a signed UserInfo answer: `alg` and `kid`, and no `typ`.
 /// The answer is not an ID token, and nothing that checks one, the
 /// end-session endpoint's hint among them, takes it for one. See
@@ -660,7 +878,7 @@ pub(crate) fn signed_userinfo_claims(claims: Value, issuer: &str, client_id: &st
 /// `create` through [`with_registration`].
 #[must_use]
 pub fn discovery_document(issuer: &str, acr_values: &[&str], pushed_required: bool) -> Value {
-    json!({
+    let mut document = json!({
         "issuer": issuer,
         "authorization_endpoint": format!("{issuer}/oauth2/authorize"),
         "token_endpoint": format!("{issuer}/oauth2/token"),
@@ -672,8 +890,17 @@ pub fn discovery_document(issuer: &str, acr_values: &[&str], pushed_required: bo
         "pushed_authorization_request_endpoint": format!("{issuer}/oauth2/par"),
         "response_types_supported": ResponseType::ALL.map(ResponseType::as_str),
         "response_modes_supported": ResponseMode::ALL.map(ResponseMode::as_str),
-        "grant_types_supported": crate::domain::token::SUPPORTED_GRANT_TYPES,
+        // The token endpoint's grants, and `implicit`: OpenID Connect
+        // Discovery names it for an ID token through the browser.
+        "grant_types_supported": crate::domain::token::SUPPORTED_GRANT_TYPES
+            .iter()
+            .copied()
+            .chain([IMPLICIT_GRANT])
+            .collect::<Vec<_>>(),
         "code_challenge_methods_supported": ["S256"],
+        // DPoP (RFC 9449, section 5.1): the algorithms of a proof Hodor
+        // checks.
+        "dpop_signing_alg_values_supported": crate::domain::dpop::PROOF_ALGORITHMS,
         // `spiffe_jwt` follows draft-ietf-oauth-spiffe-client-auth-03,
         // which asks for it in all three lists (section 4).
         "token_endpoint_auth_methods_supported": [
@@ -693,10 +920,15 @@ pub fn discovery_document(issuer: &str, acr_values: &[&str], pushed_required: bo
         // wants no signature gets JSON.
         "userinfo_signing_alg_values_supported":
             IdTokenAlgorithm::ALL.map(IdTokenAlgorithm::as_str),
+        // Signed answers of the authorization endpoint (JARM, section 3);
+        // never `none`.
+        "authorization_signing_alg_values_supported":
+            IdTokenAlgorithm::ALL.map(IdTokenAlgorithm::as_str),
         "subject_types_supported": ["public", "pairwise"],
         "scopes_supported": ["openid", "profile", "email", "address", "phone", "groups"],
         "claims_supported": [
-            "iss", "sub", "aud", "exp", "iat", "auth_time", "nonce", "acr", "amr", "at_hash", "sid",
+            "iss", "sub", "aud", "exp", "iat", "auth_time", "nonce", "acr", "amr", "at_hash", "c_hash",
+            "s_hash", "sid",
             "org_id", "name", "given_name", "family_name", "middle_name", "nickname",
             "preferred_username", "profile", "picture", "website", "gender", "birthdate",
             "zoneinfo", "locale", "updated_at", "email", "email_verified", "address",
@@ -723,7 +955,49 @@ pub fn discovery_document(issuer: &str, acr_values: &[&str], pushed_required: bo
         // carries `sid`.
         "backchannel_logout_supported": true,
         "backchannel_logout_session_supported": true,
-    })
+        // Every client with a front-channel logout address is loaded in a
+        // frame of the signed-out page when a session it signed a person
+        // in with ends in the browser, and every frame carries `iss` and
+        // `sid`.
+        "frontchannel_logout_supported": true,
+        "frontchannel_logout_session_supported": true,
+    });
+    // Signed introspection answers (RFC 9701, section 7). Added apart from
+    // the members above, which are as many as one `json!` can expand.
+    document["introspection_signing_alg_values_supported"] =
+        json!(IdTokenAlgorithm::ALL.map(IdTokenAlgorithm::as_str));
+    with_encryption(document)
+}
+
+/// `document` with the members of encryption: the algorithms of encrypted
+/// answers, ID tokens, UserInfo answers, JARM answers and introspection
+/// answers, to a key of the client's, and those of encrypted request
+/// objects, to the tenant's encryption keys, each of which decrypts its
+/// own algorithm.
+fn with_encryption(mut document: Value) -> Value {
+    let algorithms = json!(KeyManagement::ALL.map(KeyManagement::as_str));
+    let contents = json!(ContentEncryption::ALL.map(ContentEncryption::as_str));
+    let request_objects = json!(["RSA-OAEP-256", "ECDH-ES"]);
+    if let Value::Object(members) = &mut document {
+        for (name, value) in [
+            ("id_token_encryption_alg_values_supported", &algorithms),
+            ("id_token_encryption_enc_values_supported", &contents),
+            ("userinfo_encryption_alg_values_supported", &algorithms),
+            ("userinfo_encryption_enc_values_supported", &contents),
+            ("authorization_encryption_alg_values_supported", &algorithms),
+            ("authorization_encryption_enc_values_supported", &contents),
+            ("introspection_encryption_alg_values_supported", &algorithms),
+            ("introspection_encryption_enc_values_supported", &contents),
+            (
+                "request_object_encryption_alg_values_supported",
+                &request_objects,
+            ),
+            ("request_object_encryption_enc_values_supported", &contents),
+        ] {
+            members.insert(name.to_owned(), value.clone());
+        }
+    }
+    document
 }
 
 #[cfg(test)]
@@ -732,6 +1006,63 @@ pub(crate) mod tests;
 #[cfg(test)]
 mod registration_tests {
     use super::*;
+
+    #[test]
+    fn the_registration_endpoint_is_named_only_while_registration_is_on() {
+        let issuer = "https://hodor.example.com/t/acme";
+        let off = with_registration_endpoint(discovery_document(issuer, &[], false), issuer, false);
+        assert!(off.get("registration_endpoint").is_none());
+        let on = with_registration_endpoint(discovery_document(issuer, &[], false), issuer, true);
+        assert_eq!(
+            on["registration_endpoint"],
+            "https://hodor.example.com/t/acme/oauth2/register"
+        );
+    }
+
+    #[test]
+    fn backchannel_authentication_is_named_only_while_the_tenant_offers_it() {
+        let issuer = "https://hodor.example.com/t/acme";
+        let off =
+            with_backchannel_authentication(discovery_document(issuer, &[], false), issuer, false);
+        for member in [
+            "backchannel_authentication_endpoint",
+            "backchannel_token_delivery_modes_supported",
+            "backchannel_authentication_request_signing_alg_values_supported",
+            "backchannel_user_code_parameter_supported",
+        ] {
+            assert!(off.get(member).is_none(), "{member}");
+        }
+        assert!(
+            !off["grant_types_supported"]
+                .as_array()
+                .expect("grants")
+                .contains(&json!("urn:openid:params:grant-type:ciba"))
+        );
+        let on =
+            with_backchannel_authentication(discovery_document(issuer, &[], false), issuer, true);
+        assert_eq!(
+            on["backchannel_authentication_endpoint"],
+            "https://hodor.example.com/t/acme/oauth2/bc-authorize"
+        );
+        assert_eq!(
+            on["backchannel_token_delivery_modes_supported"],
+            json!(["poll"])
+        );
+        assert_eq!(
+            on["backchannel_authentication_request_signing_alg_values_supported"],
+            json!(["ES256", "RS256", "PS256"])
+        );
+        assert_eq!(
+            on["backchannel_user_code_parameter_supported"],
+            json!(false)
+        );
+        assert!(
+            on["grant_types_supported"]
+                .as_array()
+                .expect("grants")
+                .contains(&json!("urn:openid:params:grant-type:ciba"))
+        );
+    }
 
     #[test]
     fn create_is_named_by_a_tenant_open_to_registration_only() {

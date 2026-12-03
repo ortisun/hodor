@@ -1,6 +1,6 @@
 # Decision 0050: Front-channel logout is a page of Hodor's that loads each client's address in a frame before it finishes, and session management reads a browser state that is not the session
 
-Status: Proposed (requested by the project owner, who asked for every OpenID certification profile). It sets aside the reason [Decision 0037](0037-back-channel-logout.md) gave for leaving front-channel logout out, for the profiles that need it.
+Status: Proposed (requested by the project owner, who asked for every OpenID certification profile). It sets aside the reason [Decision 0037](0037-back-channel-logout.md) gave for leaving front-channel logout out, for the profiles that need it. Session management is built with the choices of [Decision 0088](0088-session-management-as-built.md).
 
 ## Context
 

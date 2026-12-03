@@ -30,18 +30,7 @@ Some slugs are reserved and cannot be chosen: `system`, `platform`, `admin`, `ap
 
 ## Lifecycle
 
-```mermaid
-stateDiagram-v2
-    [*] --> Provisioning: create
-    Provisioning --> Active: activate
-    Active --> Suspended: suspend
-    Suspended --> Active: reactivate
-    Active --> PendingDeletion: schedule deletion
-    Suspended --> PendingDeletion: schedule deletion
-    PendingDeletion --> Suspended: cancel deletion
-    PendingDeletion --> Deleted: mark deleted, after the deletion date
-    Deleted --> [*]
-```
+![The lifecycle of a tenant: create makes it Provisioning; activate makes it Active; suspend makes it Suspended and reactivate makes it Active again; schedule deletion makes an Active or a Suspended tenant Pending deletion; cancel deletion returns it to Suspended; mark deleted, after the deletion date, makes it Deleted, where its lifecycle ends](../../images/diagrams/tenant-states.svg)
 
 | Status | Serves requests | Meaning | What a request to `/t/{slug}` gets |
 |---|---|---|---|
@@ -148,6 +137,47 @@ How long a request a client [pushes](oauth.md#pushed-authorization-requests) wai
 
 The policy is set with `hodor-cli tenant pushed-requests --slug <slug> [--seconds <10 to 600>] [--required <on|off>]`, or with `PUT /pushed-authorization-requests` of [the administration interface](../../api/admin-api.md#pushed-authorization-requests), and applies to requests pushed or sent after it. A pushed request keeps the life it was given.
 
+### DPoP policy
+
+| Setting | Default | Allowed |
+|---|---|---|
+| Nonces required | Off | On or off |
+
+Whether every [DPoP](oauth.md#dpop) proof sent to the tenant must carry a [nonce](oauth.md#dpop) Hodor gave, at the token and pushed request endpoints, UserInfo, the Authorization API, the SCIM server and the signing of an intermediate ([Decision 0090](../../decisions/0090-dpop-nonces-and-proofs-at-hodor-s-own-resource-servers.md)). Turned on, a proof without a nonce, or with one that is no longer in force, is refused with `use_dpop_nonce` and the current nonce; turned off, a proof's `nonce` is not read. Settings stored before this policy existed read as the default.
+
+The policy is set with `hodor-cli tenant dpop --slug <slug> --nonces <on|off>`, or with `PUT /dpop` of [the administration interface](../../api/admin-api.md#dpop), and applies to requests that arrive after it.
+
+### Session management policy
+
+| Setting | Default | Allowed |
+|---|---|---|
+| Session management | Off | On or off |
+
+Whether the tenant offers [session management](oauth.md#session-management) to the pages of its clients: `session_state` in every answer of the authorization endpoint to a request of OpenID Connect, the browser state in a cookie a script can read, and the `check_session_iframe`, which discovery then names ([Decision 0088](../../decisions/0088-session-management-as-built.md)). Turned off, none of them is there, and the iframe's addresses answer `404`; a browser state written before stays until the browser's next sign-in, sign-out or authorization request in a tenant that turns it on again. Settings stored before this policy existed read as the default.
+
+The policy is set with `hodor-cli tenant session-management --slug <slug> --enabled <on|off>`, or with `PUT /session-management` of [the administration interface](../../api/admin-api.md#session-management), and applies to requests that arrive after it. Discovery may be kept by caches for five minutes, so a client may take that long to see it.
+
+### Backchannel authentication policy
+
+| Setting | Default | Allowed |
+|---|---|---|
+| On | Off | On or off |
+| Life of a request | 120 seconds | 10 to 600 seconds |
+| Interval | 5 seconds | 5 to 60 seconds |
+| Approval assurance | `multi_factor` | `single_factor`, `multi_factor` or `phishing_resistant` |
+| Message by email | Off | On or off |
+| Device service assurance | None | None, `single_factor`, `multi_factor` or `phishing_resistant` |
+
+Whether the tenant offers [client-initiated backchannel authentication](oauth.md#client-initiated-backchannel-authentication), how long a request waits for the person at most, and how long a client waits between two polls. While it is off, the backchannel authentication endpoint answers `404`, the token endpoint does not know the grant `urn:openid:params:grant-type:ciba`, and discovery names neither ([whether a tenant offers it](oauth.md#whether-a-tenant-offers-it)). The life of a request is both what a request lives when the client names no `requested_expiry` and the most it may live when the client names more: it is answered as `expires_in`. The interval is answered as `interval`, and a client that polls sooner is told `slow_down`. Settings stored before this policy existed read as the default, off.
+
+The last three settings are Issue-155's ([Decision 0100](../../decisions/0100-approving-a-backchannel-authentication-request.md)), and settings stored before them read as their defaults:
+
+- **The approval assurance** is the least an approval must reach, whatever the request asks: the approval reaches the stronger of it and the request's own level ([the level of an approval](oauth.md#the-level-of-an-approval)). A requirement, not a level's name, so that renaming a level never weakens it.
+- **The message by email**: whether the person a request names is sent a message when it arrives ([telling the person](oauth.md#telling-the-person)).
+- **The device service assurance** is the most an [authentication device service](oauth.md#through-an-authentication-device-service) may vouch for when it approves. While it is none, no service may approve; any service with the permission may deny.
+
+The policy is set with `hodor-cli tenant backchannel-authentication --slug <slug> [--enabled <on|off>] [--seconds <10 to 600>] [--interval <5 to 60>] [--approval-assurance <single-factor|multi-factor|phishing-resistant>] [--email <on|off>] [--device-service-assurance <none|single-factor|multi-factor|phishing-resistant>]`, or with `PUT /backchannel-authentication` of [the administration interface](../../api/admin-api.md#backchannel-authentication), and applies to requests that arrive after it, and to approvals given after it. A request keeps the life and the interval it was given; turning the policy off stops every request from being polled.
+
 ### Assurance levels
 
 An application names how strongly it wants the person to have proved who they are with an `acr` value, and every token says which level the sign-in reached ([OpenID Connect Core, section 2](https://openid.net/specs/openid-connect-core-1_0.html#IDToken)). A tenant chooses the names of its levels. Each level names one **requirement** from a closed set:
@@ -252,6 +282,9 @@ Resolving a request starts from a slug, before any tenant is known, so it cannot
 | `hodor-cli tenant email-sign-in --slug <slug> [--code <on\|off>] [--link <on\|off>]` | Sets the [email sign-in policy](#email-sign-in-policy); what is not given stays as it was | The policy now in force: `<slug> email-sign-in code <on\|off> link <on\|off>` |
 | `hodor-cli tenant scim-deprovisioning --slug <slug> --policy <deactivate\|delete>` | Sets the [SCIM deprovisioning policy](#scim-deprovisioning-policy) | The policy now in force |
 | `hodor-cli tenant pushed-requests --slug <slug> [--seconds <10 to 600>] [--required <on\|off>]` | Sets the [pushed authorization request policy](#pushed-authorization-request-policy); what is not given stays as it was | The policy now in force: `<slug> pushed-requests seconds <seconds> required <on\|off>` |
+| `hodor-cli tenant dpop --slug <slug> --nonces <on\|off>` | Sets the [DPoP policy](#dpop-policy) | The policy now in force: `<slug> dpop nonces <on\|off>` |
+| `hodor-cli tenant session-management --slug <slug> --enabled <on\|off>` | Sets the [session management policy](#session-management-policy) | The policy now in force: `<slug> session-management enabled <on\|off>` |
+| `hodor-cli tenant backchannel-authentication --slug <slug> [--enabled <on\|off>] [--seconds <10 to 600>] [--interval <5 to 60>] [--approval-assurance <single-factor\|multi-factor\|phishing-resistant>] [--email <on\|off>] [--device-service-assurance <none\|single-factor\|multi-factor\|phishing-resistant>]` | Sets the [backchannel authentication policy](#backchannel-authentication-policy); what is not given stays as it was | The policy now in force: `<slug> backchannel-authentication enabled <on\|off> seconds <seconds> interval <seconds> approval-assurance <requirement> email <on\|off> device-service-assurance <none\|requirement>` |
 | `hodor-cli tenant assurance-levels --slug <slug> [--level <name>=<requirement> …]` | Replaces the [assurance levels](#assurance-levels); without `--level`, prints them | One line per level: its name and its requirement |
 
 These commands connect with `HODOR_DATABASE_URL`, as a member of `hodor_app`. They need no cross-tenant role for the same reason the server does not. A command that fails prints the error's code and message and exits with a non-zero status.

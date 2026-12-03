@@ -14,6 +14,7 @@ export const PAGES = [
   "profile",
   "accept-invitation",
   "sign-in-link",
+  "signed-out",
 ] as const;
 
 export type PageName = (typeof PAGES)[number];
@@ -76,13 +77,23 @@ export function noticeOf(search: string): NoticeName | null {
 
 /**
  * What a sign-in started from this address continues: an application's
- * request, or a change on the security page that needs the person to sign
- * in again. Either way the person signs in even when they are signed in
- * already.
+ * request, a change on the security page that needs the person to sign
+ * in again, or an approval on the account page that needs more than the
+ * session has. Either way the person signs in even when they are signed
+ * in already.
  */
-export function continuationOf(search: string): "authorization" | "security" | null {
+export function continuationOf(search: string): "authorization" | "security" | "account" | null {
   const named = new URLSearchParams(search).get("continue");
-  return named === "authorization" || named === "security" ? named : null;
+  return named === "authorization" || named === "security" || named === "account" ? named : null;
+}
+
+/**
+ * Whether the signed-out page goes on to the finish of an application's
+ * request to sign out, rather than to the sign-in page. It names one of
+ * those two places of Hodor's own, never an address.
+ */
+export function continuesLogout(search: string): boolean {
+  return new URLSearchParams(search).get("continue") === "logout";
 }
 
 /**

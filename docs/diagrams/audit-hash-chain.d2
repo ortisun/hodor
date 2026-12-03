@@ -1,0 +1,13 @@
+# How the audit records of a tenant are chained: each record carries the hash
+# of the record before it. Shown in docs/architecture/contexts/audit.md,
+# section "The chain".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+first: "Record 1\nprevious hash:\nzeros" {class: box; width: 200}
+second: "Record 2\nprevious hash:\nthe hash of record 1" {class: box; width: 200}
+third: "Record 3\nprevious hash:\nthe hash of record 2" {class: box; width: 200}
+
+first -> second {class: flow}
+second -> third {class: flow}

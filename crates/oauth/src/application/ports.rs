@@ -126,6 +126,64 @@ pub trait ClientStore: Send + Sync {
         uow: &mut dyn UnitOfWork,
         application_id: ApplicationId,
     ) -> Result<Vec<Client>, DomainError>;
+
+    /// The clients of the tenant marked for access tokens through the
+    /// browser, oldest first, enabled or not.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn marked_for_browser_access_tokens(
+        &self,
+        uow: &mut dyn UnitOfWork,
+    ) -> Result<Vec<Client>, DomainError>;
+
+    /// How many clients an application holds, whoever made them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn count_for_application(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application_id: ApplicationId,
+    ) -> Result<usize, DomainError>;
+
+    /// How many clients registered themselves in the tenant at `since` or
+    /// later from the address whose SHA-256 is `address_hash`, or, with
+    /// `None`, from an address that was not known.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn count_registered_since(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        address_hash: Option<&[u8; 32]>,
+        since: Timestamp,
+    ) -> Result<usize, DomainError>;
+
+    /// The client with this identifier, if the tenant has it, with its row
+    /// locked until the unit of work ends: what a change of a registration
+    /// reads before it stores, so that two changes at once are made one
+    /// after the other.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn lock(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: ClientId,
+    ) -> Result<Option<Client>, DomainError>;
+
+    /// Deletes the client, with its secrets and keys and everything else
+    /// stored that names it. Answers whether the tenant had it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn delete(&self, uow: &mut dyn UnitOfWork, id: ClientId) -> Result<bool, DomainError>;
 }
 
 /// Stores resource servers.
@@ -442,6 +500,38 @@ pub trait ClientAssertionStore: Send + Sync {
     ) -> Result<bool, DomainError>;
 }
 
+/// Whether a tenant asks every DPoP proof for a nonce: its DPoP policy, of
+/// the tenant context. Decision 0090.
+#[async_trait::async_trait]
+pub trait DpopNoncePolicy: Send + Sync {
+    /// Whether every proof sent to `tenant` must carry a nonce in force.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the tenant's settings cannot be read.
+    async fn nonces_required(&self, tenant: &TenantContext) -> Result<bool, DomainError>;
+}
+
+/// Remembers the DPoP proofs that passed, so that each is used once.
+#[async_trait::async_trait]
+pub trait DpopProofStore: Send + Sync {
+    /// Remembers the proof `proof_id` of the key `key` until
+    /// `expires_at`. Returns whether this call was the first to remember
+    /// it, so that of two requests with the same proof at the same moment
+    /// exactly one goes on.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn remember(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        key: &crate::domain::dpop::KeyThumbprint,
+        proof_id: &str,
+        expires_at: Timestamp,
+    ) -> Result<bool, DomainError>;
+}
+
 /// Stores refresh token families and every token they have had, by the
 /// hash of the token.
 #[async_trait::async_trait]
@@ -484,6 +574,21 @@ pub trait RefreshTokenStore: Send + Sync {
         from_generation: i32,
         next: &RefreshTokenHash,
         asked: &RefreshAsk,
+        at: Timestamp,
+    ) -> Result<bool, DomainError>;
+
+    /// Records a use of the family at `at`, without moving it, only if it
+    /// is still active and at `generation`: a refresh of a family that is
+    /// kept. Returns whether it did.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn touch(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        family: RefreshFamilyId,
+        generation: i32,
         at: Timestamp,
     ) -> Result<bool, DomainError>;
 
@@ -814,6 +919,99 @@ pub trait CertificateCheck: Send + Sync {
         withdrawn: &[String],
         now: Timestamp,
     ) -> bool;
+
+    /// The subject and the subject alternative names of `certificate`, in
+    /// DER, that a client's subject value is matched against; `None` when
+    /// it does not read as a certificate.
+    fn details(
+        &self,
+        certificate: &[u8],
+    ) -> Option<crate::domain::client_certificate::CertificateDetails>;
+
+    /// Whether `certificate`, in DER, has a path to one of `authorities`,
+    /// each an authority's certificate in DER, at `now`, through any of
+    /// `chain`, for a TLS client. Anything that does not read is `false`.
+    fn issued_by(
+        &self,
+        certificate: &[u8],
+        chain: &[Vec<u8>],
+        authorities: &[Vec<u8>],
+        now: Timestamp,
+    ) -> bool;
+
+    /// Whether `certificate`, in DER, is within its validity at `now` and
+    /// holds the public key of `jwk`, a JSON Web Key: the same curve and
+    /// point, or the same modulus and exponent.
+    fn holds_key(&self, certificate: &[u8], jwk: &str, now: Timestamp) -> bool;
+
+    /// Reads `certificate`, in DER, as an authority an administrator
+    /// gives: exactly one certificate, with the basic constraint of an
+    /// authority, usable as the anchor of a path.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_certificate_authority_invalid`, with the
+    /// reason.
+    fn authority(
+        &self,
+        certificate: &[u8],
+    ) -> Result<crate::domain::client_certificate::AuthorityCertificate, DomainError>;
+}
+
+/// Stores a tenant's authorities for client certificates.
+#[async_trait::async_trait]
+pub trait ClientCertificateAuthorityStore: Send + Sync {
+    /// Holds the tenant's authorities against another addition until the
+    /// unit of work ends, so that two at once cannot pass the bound.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn lock(&self, uow: &mut dyn UnitOfWork) -> Result<(), DomainError>;
+
+    /// Stores a new authority.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_certificate_authority_taken` for a
+    /// certificate the tenant has, or an error if storage fails.
+    async fn insert(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        authority: &crate::domain::client_certificate::ClientCertificateAuthority,
+    ) -> Result<(), DomainError>;
+
+    /// The tenant's authorities, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn list(
+        &self,
+        uow: &mut dyn UnitOfWork,
+    ) -> Result<Vec<crate::domain::client_certificate::ClientCertificateAuthority>, DomainError>;
+
+    /// One authority of the tenant.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn get(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: crate::domain::client_certificate::ClientCertificateAuthorityId,
+    ) -> Result<Option<crate::domain::client_certificate::ClientCertificateAuthority>, DomainError>;
+
+    /// Removes one authority of the tenant; whether there was one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn delete(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: crate::domain::client_certificate::ClientCertificateAuthorityId,
+    ) -> Result<bool, DomainError>;
 }
 
 /// Stores the client registration settings of a tenant: none, or one.

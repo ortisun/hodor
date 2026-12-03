@@ -1,0 +1,30 @@
+# What applications do with Hodor: the context of the applications guide.
+# Shown in docs/guide/applications/README.md. The numbers are the steps of the
+# numbered list under the diagram.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+applications: Your applications {
+  class: outside-area
+  grid-columns: 1
+  grid-gap: 28
+  web: Web applications {class: actor; icon: ../../site/diagrams/icons/web-application.svg}
+  browser: Single-page applications {class: actor; icon: ../../site/diagrams/icons/single-page-application.svg}
+  mobile: Mobile applications {class: actor; icon: ../../site/diagrams/icons/mobile-application.svg}
+  service: Services {class: actor; icon: ../../site/diagrams/icons/backend-service.svg}
+}
+
+hodor: Hodor, at the tenant's address {
+  class: hodor-area
+  server: "Authorization server\nand OpenID Provider" {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+}
+
+interfaces: Your interfaces {
+  class: outside-area
+  api: Resource servers {class: actor; icon: ../../site/diagrams/icons/resource-server.svg}
+}
+
+applications -> hodor: ① {class: step}
+applications -> interfaces: ② {class: step}
+interfaces -> hodor: ③ {class: step}

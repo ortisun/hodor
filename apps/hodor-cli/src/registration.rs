@@ -1,5 +1,5 @@
-//! The commands for client registration: the settings of a tenant and its
-//! initial access tokens.
+//! The commands for client registration: the settings of a tenant, its
+//! initial access tokens, and the issuers of software statements it trusts.
 //!
 //! Specified in `docs/architecture/contexts/oauth.md`, "Client
 //! registration". The values are given as the administration interface
@@ -8,16 +8,18 @@
 
 use crate::{caller, existing};
 use clap::Subcommand;
-use hodor_adapters_crypto::{OsRandom, Sha256Digest};
+use hodor_adapters_crypto::{AwsLcVerifier, OsRandom, Sha256Digest};
+use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy};
 use hodor_adapters_postgres::{
     Database, PgApplicationStore, PgClientRegistrationStore, PgInitialAccessTokenStore,
-    PgTenantDirectory, PgTenantRepository,
+    PgSoftwareStatementIssuerStore, PgTenantDirectory, PgTenantRepository,
 };
 use hodor_kernel::{DomainError, SystemClock, TenantContext};
 use hodor_oauth::api::{
     ApplicationId, ClientRegistrationPorts, ClientRegistrationService, InitialAccessToken,
-    InitialAccessTokenId, NewInitialAccessToken, RegistrationPolicy, RegistrationSettings,
-    RegistrationWay,
+    InitialAccessTokenId, IssuerKeys, NewInitialAccessToken, NewSoftwareStatementIssuer,
+    RegistrationPolicy, RegistrationSettings, RegistrationWay, SoftwareStatementIssuer,
+    SoftwareStatementIssuerId, SoftwareStatementPorts,
 };
 use hodor_tenant::api::TenantService;
 use std::sync::Arc;
@@ -73,6 +75,10 @@ pub(crate) enum RegistrationCommand {
         /// any host unless given.
         #[arg(long = "host")]
         hosts: Vec<String>,
+        /// Let a confidential client that registers itself go without
+        /// PKCE. A public client always uses it.
+        #[arg(long)]
+        confidential_clients_without_pkce: bool,
     },
     /// Turn client registration off, keeping the settings and the tokens.
     Off {
@@ -84,6 +90,52 @@ pub(crate) enum RegistrationCommand {
     Token {
         #[command(subcommand)]
         command: TokenCommand,
+    },
+    /// Name, list and remove the issuers of software statements the
+    /// tenant trusts.
+    Issuer {
+        #[command(subcommand)]
+        command: IssuerCommand,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum IssuerCommand {
+    /// Name an issuer of software statements, with its keys or its key
+    /// set address.
+    Add {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+        /// The `iss` its statements hold, compared exactly.
+        #[arg(long)]
+        issuer: String,
+        /// For administrators.
+        #[arg(long)]
+        name: String,
+        /// A public key of the issuer, as a JSON Web Key with a `kid`. Once
+        /// per key, 1 to 5; never with `--jwks-uri`.
+        #[arg(long = "key")]
+        keys: Vec<String>,
+        /// The address where the issuer publishes its keys; never with
+        /// `--key`.
+        #[arg(long)]
+        jwks_uri: Option<String>,
+    },
+    /// List the issuers the tenant trusts, newest first.
+    List {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+    },
+    /// Remove an issuer: its statements are refused from then on.
+    Remove {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+        /// The issuer's identifier.
+        #[arg(long)]
+        id: String,
     },
 }
 
@@ -194,7 +246,25 @@ fn described(settings: &RegistrationSettings) -> String {
             joined(hosts.iter().map(String::as_str).collect())
         ),
     });
+    lines.push(format!(
+        "pkce {}",
+        if policy.confidential_clients_without_pkce {
+            "public-clients-only"
+        } else {
+            "every-client"
+        }
+    ));
     lines.join("\n")
+}
+
+/// One line of `issuer list`.
+fn issuer_line(issuer: &SoftwareStatementIssuer) -> String {
+    let state = issuer.snapshot();
+    let keys = match &state.keys {
+        IssuerKeys::Kept(keys) => format!("keys {}", keys.len()),
+        IssuerKeys::Address(address) => format!("jwks-uri {address}"),
+    };
+    format!("{} {} {keys} {}", state.id, state.issuer, state.name)
 }
 
 /// One line of `token list`.
@@ -221,6 +291,7 @@ fn policy_of(
     methods: Vec<String>,
     subject_types: Vec<String>,
     hosts: Vec<String>,
+    confidential_clients_without_pkce: bool,
 ) -> Result<RegistrationPolicy, DomainError> {
     let mut document = serde_json::Map::new();
     for (name, values) in [
@@ -235,6 +306,10 @@ fn policy_of(
             document.insert(name.to_owned(), serde_json::json!(values));
         }
     }
+    document.insert(
+        "confidential_clients_without_pkce".to_owned(),
+        serde_json::json!(confidential_clients_without_pkce),
+    );
     RegistrationPolicy::from_json(&serde_json::Value::Object(document))
 }
 
@@ -242,6 +317,7 @@ fn policy_of(
 pub(crate) async fn run(
     database: &Database,
     command: RegistrationCommand,
+    development_hosts: &[String],
 ) -> Result<String, DomainError> {
     let tenant = match &command {
         RegistrationCommand::Show { tenant }
@@ -252,6 +328,12 @@ pub(crate) async fn run(
                 TokenCommand::Add { tenant, .. }
                 | TokenCommand::List { tenant }
                 | TokenCommand::Revoke { tenant, .. },
+        }
+        | RegistrationCommand::Issuer {
+            command:
+                IssuerCommand::Add { tenant, .. }
+                | IssuerCommand::List { tenant }
+                | IssuerCommand::Remove { tenant, .. },
         } => tenant.clone(),
     };
     let tenants = TenantService::new(
@@ -271,6 +353,22 @@ pub(crate) async fn run(
         digest: Arc::new(Sha256Digest),
         random: Arc::new(OsRandom),
         clock: Arc::new(SystemClock),
+    })
+    // An issuer's key set address is checked by the guarded outbound
+    // client, with the development exception the server has; nothing is
+    // fetched here.
+    .with_software_statements(SoftwareStatementPorts {
+        issuers: Arc::new(PgSoftwareStatementIssuerStore),
+        verifier: Arc::new(AwsLcVerifier),
+        key_sets: None,
+        destinations: Some(Arc::new(GuardedHttpClient::new(OutboundPolicy {
+            development_hosts: development_hosts
+                .iter()
+                .map(|host| host.trim().to_owned())
+                .filter(|host| !host.is_empty())
+                .collect(),
+            ..OutboundPolicy::default()
+        })?)),
     });
 
     match command {
@@ -287,6 +385,7 @@ pub(crate) async fn run(
             methods,
             subject_types,
             hosts,
+            confidential_clients_without_pkce,
             ..
         } => {
             let application_id = application.parse::<ApplicationId>().map_err(|_| {
@@ -309,6 +408,7 @@ pub(crate) async fn run(
                 methods,
                 subject_types,
                 hosts,
+                confidential_clients_without_pkce,
             )?;
             let in_force = service
                 .replace(
@@ -390,6 +490,51 @@ pub(crate) async fn run(
             })?;
             service.revoke_token(&context, id, caller()).await?;
             Ok(format!("revoked {id}"))
+        }
+        RegistrationCommand::Issuer {
+            command:
+                IssuerCommand::Add {
+                    issuer,
+                    name,
+                    keys,
+                    jwks_uri,
+                    ..
+                },
+        } => {
+            let issuer = service
+                .add_issuer(
+                    &context,
+                    NewSoftwareStatementIssuer {
+                        issuer,
+                        name,
+                        keys,
+                        jwks_uri,
+                    },
+                    caller(),
+                )
+                .await?;
+            Ok(format!("issuer {}", issuer.id()))
+        }
+        RegistrationCommand::Issuer {
+            command: IssuerCommand::List { .. },
+        } => Ok(service
+            .issuers(&context)
+            .await?
+            .iter()
+            .map(issuer_line)
+            .collect::<Vec<_>>()
+            .join("\n")),
+        RegistrationCommand::Issuer {
+            command: IssuerCommand::Remove { id, .. },
+        } => {
+            let id = id.parse::<SoftwareStatementIssuerId>().map_err(|_| {
+                DomainError::not_found(
+                    "oauth.software_statement_issuer_not_found",
+                    "there is no such issuer of software statements",
+                )
+            })?;
+            service.remove_issuer(&context, id, caller()).await?;
+            Ok(format!("removed {id}"))
         }
     }
 }

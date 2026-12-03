@@ -4,22 +4,15 @@
 
 It is a binary of its own, in an image of its own, written with the Kubernetes client for Rust. It runs in each cluster whose meshes renew through Hodor, which need not be where Hodor runs, and holds no decision of its own: Hodor checks every request, as it does one an administrator sends, and records each signature with the issuer's service account as the actor. Why it is built this way is in [Decision 0030](../decisions/0030-optional-certificate-authority.md#how-a-mesh-gets-its-intermediate) and [Decision 0074](../decisions/0074-hodor-cert-manager-issuer.md).
 
-```mermaid
-sequenceDiagram
-    participant Certificate as cert-manager
-    participant Approver as Approver
-    participant Issuer as hodor-cert-manager-issuer
-    participant Hodor
-    Certificate->>Certificate: a Certificate is due: a new key and a CertificateRequest
-    Approver->>Certificate: Approved
-    Issuer->>Issuer: its kind, approved, not denied, an authority?
-    Issuer->>Hodor: POST /t/acme/oauth2/token, client credentials, by its key or its mesh identity
-    Hodor-->>Issuer: an access token for urn:hodor:certificate-authority
-    Issuer->>Hodor: POST /t/acme/api/v1/admin/certificate-authority/intermediates
-    Hodor-->>Issuer: the intermediate and the chain, or a refusal with its code
-    Issuer->>Certificate: status.certificate and status.ca, Ready; or Ready False with Hodor's reason
-    Certificate->>Certificate: tls.crt, tls.key and ca.crt in the Secret
-```
+![How hodor-cert-manager-issuer has an intermediate signed: in the Kubernetes cluster of the mesh, cert-manager makes a CertificateRequest and an approver approves it; hodor-cert-manager-issuer reads it, gets an access token from Hodor's token endpoint, sends the request to Hodor's certificate authority, writes the answer back into the CertificateRequest, and cert-manager writes the Secret with tls.crt, tls.key and ca.crt](../images/diagrams/cert-manager-issuer-signing.svg)
+
+1. A `Certificate` is due: cert-manager makes a new key and a `CertificateRequest`.
+2. An approver marks the `CertificateRequest` approved.
+3. `hodor-cert-manager-issuer` reads the `CertificateRequest` and checks it: its kind, approved, not denied, and asking for an authority.
+4. The issuer calls `POST /t/acme/oauth2/token` with client credentials, proving who it is with its key or its mesh identity, and gets an access token for `urn:hodor:certificate-authority`.
+5. The issuer calls `POST /t/acme/api/v1/admin/certificate-authority/intermediates`. Hodor answers with the intermediate and the chain, or with a refusal and its code.
+6. The issuer writes `status.certificate` and `status.ca` into the `CertificateRequest` and marks it `Ready`; or marks it `Ready` `False` with Hodor's reason.
+7. cert-manager writes `tls.crt`, `tls.key` and `ca.crt` into the `Secret`.
 
 ## Its kinds
 
@@ -108,7 +101,7 @@ To make a key and the JSON Web Key Hodor keeps for it:
 
 ```bash
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out issuer-key.pem
-docker run --rm --volume "$PWD:/keys:ro" ghcr.io/ortisun/hodor-cert-manager-issuer:0.4.0 \
+docker run --rm --volume "$PWD:/keys:ro" ghcr.io/ortisun/hodor-cert-manager-issuer:0.5.0 \
   jwk --key /keys/issuer-key.pem --key-id issuer-2026
 kubectl create secret generic hodor-cert-manager-issuer-key --namespace cert-manager --from-file=key.pem=issuer-key.pem
 ```
@@ -192,7 +185,7 @@ It reads no Secret, and cannot create, change or approve a request. Each change 
 The image is `ghcr.io/ortisun/hodor-cert-manager-issuer:<version>`, published and signed with each release beside Hodor's own ([what a release publishes](../security/supply-chain.md#what-a-release-publishes)). It holds the one binary, distroless, as a user that is not root. To build it:
 
 ```bash
-docker build --file deploy/docker/cert-manager-issuer.Dockerfile --tag registry.example.com/hodor-cert-manager-issuer:0.4.0 .
+docker build --file deploy/docker/cert-manager-issuer.Dockerfile --tag registry.example.com/hodor-cert-manager-issuer:0.5.0 .
 ```
 
 The chart installs it with `certManagerIssuer.enabled`, beside Hodor, or alone with `certManagerIssuer.only` in a cluster where Hodor does not run: the two kinds, a Deployment, its own Kubernetes service account, the ClusterRole above and its binding, and a ConfigMap with the configuration file written from the values. cert-manager must be installed first, with the feature gate of [what it signs](#what-it-signs). [Installing on Kubernetes](install-on-kubernetes.md#cert-managers-issuer) lists the values.

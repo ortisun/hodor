@@ -4,12 +4,15 @@
 use crate::domain::application::ApplicationId;
 use crate::domain::authorization::GrantId;
 use crate::domain::backchannel::LogoutDeliveryId;
+use crate::domain::backchannel_authentication::BackchannelRequestId;
 use crate::domain::claim_mapper::ClaimMapperId;
 use crate::domain::client::ClientId;
+use crate::domain::client_certificate::ClientCertificateAuthorityId;
 use crate::domain::initial_access_token::InitialAccessTokenId;
 use crate::domain::refresh::RefreshFamilyId;
 use crate::domain::resource_server::ResourceServerId;
 use crate::domain::secret::ClientSecretId;
+use crate::domain::software_statement::SoftwareStatementIssuerId;
 use hodor_kernel::{DomainEvent, Timestamp, UserId};
 use hodor_session::api::SessionId;
 use serde::Serialize;
@@ -74,6 +77,23 @@ pub enum OauthEvent {
         /// The client.
         client_id: ClientId,
     },
+    /// A client was marked for access tokens through the browser, or the
+    /// scopes of its mark changed.
+    ClientBrowserAccessTokensMarked {
+        /// The client.
+        client_id: ClientId,
+        /// Its application.
+        application_id: ApplicationId,
+        /// The scopes of the mark, beyond those of OpenID Connect.
+        scopes: Vec<String>,
+    },
+    /// A client's mark for access tokens through the browser was removed.
+    ClientBrowserAccessTokensUnmarked {
+        /// The client.
+        client_id: ClientId,
+        /// Its application.
+        application_id: ApplicationId,
+    },
     /// A client got a new secret.
     ClientSecretIssued {
         /// The client.
@@ -105,6 +125,24 @@ pub enum OauthEvent {
         /// The `kid` of the key.
         key_id: String,
     },
+    /// An authority for client certificates was added to the tenant.
+    ClientCertificateAuthorityAdded {
+        /// The authority.
+        authority_id: ClientCertificateAuthorityId,
+        /// Its name.
+        name: String,
+        /// The SHA-256 of its certificate, in lowercase hexadecimal.
+        fingerprint: String,
+    },
+    /// An authority for client certificates was removed from the tenant.
+    ClientCertificateAuthorityRemoved {
+        /// The authority.
+        authority_id: ClientCertificateAuthorityId,
+        /// Its name.
+        name: String,
+        /// The SHA-256 of its certificate, in lowercase hexadecimal.
+        fingerprint: String,
+    },
     /// A resource server was registered.
     ResourceServerCreated {
         /// The resource server.
@@ -122,6 +160,16 @@ pub enum OauthEvent {
     /// An authorization code was issued. Never carries the code or its
     /// hash.
     AuthorizationCodeIssued {
+        /// The client it was issued to.
+        client_id: ClientId,
+        /// The grant it was issued under.
+        grant_id: GrantId,
+        /// The person who signed in.
+        user_id: UserId,
+    },
+    /// An ID token was issued through the browser, by the authorization
+    /// endpoint. Never the token.
+    IdTokenIssued {
         /// The client it was issued to.
         client_id: ClientId,
         /// The grant it was issued under.
@@ -165,6 +213,21 @@ pub enum OauthEvent {
     },
     /// An access token was issued. Never carries the token.
     AccessTokenIssued {
+        /// The client it was issued to.
+        client_id: ClientId,
+        /// The grant it was issued under.
+        grant_id: GrantId,
+        /// The person it speaks for.
+        user_id: UserId,
+        /// The token's `jti`.
+        token_id: String,
+        /// When it expires.
+        #[serde(with = "time::serde::rfc3339")]
+        expires_at: Timestamp,
+    },
+    /// An access token was issued through the browser, by the
+    /// authorization endpoint, to a marked client. Never carries the token.
+    BrowserAccessTokenIssued {
         /// The client it was issued to.
         client_id: ClientId,
         /// The grant it was issued under.
@@ -327,6 +390,61 @@ pub enum OauthEvent {
         /// How many registrations it has allowed, this one included.
         registrations: u32,
     },
+    /// A client registered itself at the registration endpoint. Never
+    /// carries its secret or the address it registered from.
+    ClientRegistered {
+        /// The client.
+        client_id: ClientId,
+        /// Its application, the tenant's application of registered clients.
+        application_id: ApplicationId,
+        /// The way that allowed it: `initial_access_token`,
+        /// `software_statement` or `open`.
+        way: &'static str,
+        /// The initial access token that allowed it, if one did.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        token_id: Option<InitialAccessTokenId>,
+        /// The issuer of the software statement it came with, if one was
+        /// accepted. The statement itself is not kept.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        issuer_id: Option<SoftwareStatementIssuerId>,
+    },
+    /// A tenant named an issuer of software statements it trusts.
+    SoftwareStatementIssuerAdded {
+        /// The issuer's identifier.
+        issuer_id: SoftwareStatementIssuerId,
+        /// The `iss` its statements hold.
+        issuer: String,
+        /// Its name.
+        name: String,
+        /// How many keys it was given; none when it has an address.
+        keys: usize,
+        /// Its key set address, if its keys are there.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        jwks_uri: Option<String>,
+    },
+    /// A tenant stopped trusting an issuer of software statements.
+    SoftwareStatementIssuerRemoved {
+        /// The issuer's identifier.
+        issuer_id: SoftwareStatementIssuerId,
+        /// The `iss` its statements held.
+        issuer: String,
+    },
+    /// A registered client changed its registration with its registration
+    /// access token, which was replaced. Never carries a token.
+    RegisteredClientChanged {
+        /// The client.
+        client_id: ClientId,
+        /// Its application.
+        application_id: ApplicationId,
+    },
+    /// A registered client removed its registration, and was deleted with
+    /// everything that named it.
+    RegisteredClientRemoved {
+        /// The client, which no longer exists.
+        client_id: ClientId,
+        /// The application it belonged to.
+        application_id: ApplicationId,
+    },
     /// A logout token was not delivered: every attempt failed, or its
     /// client could no longer be sent to. Never carries the address or the
     /// token.
@@ -339,6 +457,40 @@ pub enum OauthEvent {
         session_id: SessionId,
         /// How many attempts were made.
         attempts: u32,
+    },
+    /// A client asked, through the backchannel, for a person's sign-in.
+    /// Never carries the hint, the binding message or `auth_req_id`.
+    BackchannelAuthenticationRequested {
+        /// The request.
+        request_id: BackchannelRequestId,
+        /// The client that asked.
+        client_id: ClientId,
+        /// The person the hint named.
+        user_id: UserId,
+        /// When the request expires.
+        expires_at: Timestamp,
+    },
+    /// The person approved a backchannel authentication request.
+    BackchannelAuthenticationApproved {
+        /// The request.
+        request_id: BackchannelRequestId,
+        /// The client that asked.
+        client_id: ClientId,
+        /// The person.
+        user_id: UserId,
+        /// Where the answer came from: `account_page` or `device_service`.
+        through: &'static str,
+    },
+    /// The person denied a backchannel authentication request.
+    BackchannelAuthenticationDenied {
+        /// The request.
+        request_id: BackchannelRequestId,
+        /// The client that asked.
+        client_id: ClientId,
+        /// The person.
+        user_id: UserId,
+        /// Where the answer came from: `account_page` or `device_service`.
+        through: &'static str,
     },
 }
 
@@ -353,18 +505,32 @@ impl DomainEvent for OauthEvent {
             Self::ClientChanged { .. } => "oauth.client_changed",
             Self::ClientEnabled { .. } => "oauth.client_enabled",
             Self::ClientDisabled { .. } => "oauth.client_disabled",
+            Self::ClientBrowserAccessTokensMarked { .. } => {
+                "oauth.client_browser_access_tokens_marked"
+            }
+            Self::ClientBrowserAccessTokensUnmarked { .. } => {
+                "oauth.client_browser_access_tokens_unmarked"
+            }
             Self::ClientSecretIssued { .. } => "oauth.client_secret_issued",
             Self::ClientSecretRevoked { .. } => "oauth.client_secret_revoked",
             Self::ClientKeyAdded { .. } => "oauth.client_key_added",
             Self::ClientKeyRemoved { .. } => "oauth.client_key_removed",
+            Self::ClientCertificateAuthorityAdded { .. } => {
+                "oauth.client_certificate_authority_added"
+            }
+            Self::ClientCertificateAuthorityRemoved { .. } => {
+                "oauth.client_certificate_authority_removed"
+            }
             Self::ResourceServerCreated { .. } => "oauth.resource_server_created",
             Self::ResourceServerChanged { .. } => "oauth.resource_server_changed",
             Self::AuthorizationCodeIssued { .. } => "oauth.authorization_code_issued",
+            Self::IdTokenIssued { .. } => "oauth.id_token_issued",
             Self::GrantRevoked { .. } => "oauth.grant_revoked",
             Self::ConsentGiven { .. } => "oauth.consent_given",
             Self::ConsentRefused { .. } => "oauth.consent_refused",
             Self::ConsentWithdrawn { .. } => "oauth.consent_withdrawn",
             Self::AccessTokenIssued { .. } => "oauth.access_token_issued",
+            Self::BrowserAccessTokenIssued { .. } => "oauth.browser_access_token_issued",
             Self::ClientAccessTokenIssued { .. } => "oauth.client_access_token_issued",
             Self::RefreshTokenFamilyStarted { .. } => "oauth.refresh_token_family_started",
             Self::RefreshTokenRotated { .. } => "oauth.refresh_token_rotated",
@@ -379,6 +545,22 @@ impl DomainEvent for OauthEvent {
             Self::InitialAccessTokenIssued { .. } => "oauth.initial_access_token_issued",
             Self::InitialAccessTokenRevoked { .. } => "oauth.initial_access_token_revoked",
             Self::InitialAccessTokenUsed { .. } => "oauth.initial_access_token_used",
+            Self::ClientRegistered { .. } => "oauth.client_registered",
+            Self::RegisteredClientChanged { .. } => "oauth.registered_client_changed",
+            Self::RegisteredClientRemoved { .. } => "oauth.registered_client_removed",
+            Self::SoftwareStatementIssuerAdded { .. } => "oauth.software_statement_issuer_added",
+            Self::SoftwareStatementIssuerRemoved { .. } => {
+                "oauth.software_statement_issuer_removed"
+            }
+            Self::BackchannelAuthenticationRequested { .. } => {
+                "oauth.backchannel_authentication_requested"
+            }
+            Self::BackchannelAuthenticationApproved { .. } => {
+                "oauth.backchannel_authentication_approved"
+            }
+            Self::BackchannelAuthenticationDenied { .. } => {
+                "oauth.backchannel_authentication_denied"
+            }
         }
     }
 }

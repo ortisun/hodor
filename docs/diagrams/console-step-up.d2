@@ -1,0 +1,27 @@
+# How the admin console asks for a fresh authentication before a level 3
+# action, here the rotation of a signing key. Shown in docs/design/control-plane.md.
+...@../../site/diagrams/style.d2
+
+# Replies are dashed.
+shape: sequence_diagram
+
+administrator: Administrator {class: box}
+console: Admin console {class: box}
+backend: Backend-for-frontend {class: box}
+adminApi: Admin API {class: box}
+audit: Audit {class: box}
+
+administrator -> console: "Rotate signing key (level 3)" {class: flow}
+console -> administrator: "Confirmation dialog, type the key set name" {class: flow}
+administrator -> console: Confirms {class: flow}
+console -> backend: "POST /keys/{set}:rotate" {class: flow}
+backend -> adminApi: "Request with the administrator's access token" {class: flow}
+adminApi -> backend: "401 step_up_required (acr, max_age)" {class: flow; style.stroke-dash: 4}
+backend -> console: Step-up required {class: flow; style.stroke-dash: 4}
+console -> administrator: "Inline step-up prompt (passkey)" {class: flow}
+administrator -> console: Completes step-up {class: flow}
+console -> backend: Retry with the fresh authentication {class: flow}
+backend -> adminApi: Request with refreshed token {class: flow}
+adminApi -> audit: Record the rotation with actor and request identifier {class: flow}
+adminApi -> console: 202 Accepted {class: flow; style.stroke-dash: 4}
+console -> administrator: Toast linking to the audit record {class: flow}

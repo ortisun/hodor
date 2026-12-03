@@ -13,8 +13,8 @@ use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::sealing::testing::FakeSecretBox;
 use hodor_kernel::uow::testing::InMemoryUnitOfWorkFactory;
 use hodor_kernel::{
-    Caller, Clock as _, CorrelationId, PublicKey, SignatureAlgorithm, SignatureVerifier,
-    TenantContext, TenantId, Timestamp, UnitOfWorkFactory as _, UserId,
+    Caller, Clock as _, CorrelationId, DomainError, PublicKey, SignatureAlgorithm,
+    SignatureVerifier, TenantContext, TenantId, Timestamp, UnitOfWorkFactory as _, UserId,
 };
 use hodor_keys::api::{
     CheckedSource, KeyAlgorithm, KeyService, RotationPolicy, TrustBundle, TrustDomain,
@@ -25,10 +25,11 @@ use hodor_keys::testing::{
 };
 use hodor_oauth::api::{
     ApplicationId, ApplicationPorts, ApplicationService, ApplicationSettings, AuthenticationMethod,
-    AuthorizationCodePorts, AuthorizationCodeService, CertificateCheck, CertificateNames, ClientId,
-    ClientSettings, ClientType, CreateClient, CreateResourceServer, ForwardedIdentity, GrantType,
-    IssuedTokens, Issuer, LinkerdIdentity, ResourceServerSettings, ScopeDefinition, SpiffeId,
-    TokenError, TokenPorts, TokenQuery, TokenRequest, TokenService,
+    AuthorityCertificate, AuthorizationCodePorts, AuthorizationCodeService, CertificateCheck,
+    CertificateDetails, CertificateNames, ClientId, ClientSettings, ClientType, CreateClient,
+    CreateResourceServer, ForwardedIdentity, GrantType, IssuedTokens, Issuer, LinkerdIdentity,
+    ResourceServerSettings, ScopeDefinition, SpiffeId, TokenError, TokenPorts, TokenQuery,
+    TokenRequest, TokenService, authority_invalid,
 };
 use hodor_oauth::testing::{
     DistinctRandom, FakeVerifier, InMemoryAccessTokenRecords, InMemoryAuthorizationCodes,
@@ -103,6 +104,30 @@ impl CertificateCheck for FakeCertificates {
                 .expect("base64");
             der.strip_prefix(&[0x30]) == Some(issuer.as_bytes())
         })
+    }
+
+    // Clients that are not workloads are tested against real certificates,
+    // in the cryptography adapter and the server's tests.
+    fn details(&self, _certificate: &[u8]) -> Option<CertificateDetails> {
+        None
+    }
+
+    fn issued_by(
+        &self,
+        _certificate: &[u8],
+        _chain: &[Vec<u8>],
+        _authorities: &[Vec<u8>],
+        _now: Timestamp,
+    ) -> bool {
+        false
+    }
+
+    fn holds_key(&self, _certificate: &[u8], _jwk: &str, _now: Timestamp) -> bool {
+        false
+    }
+
+    fn authority(&self, _certificate: &[u8]) -> Result<AuthorityCertificate, DomainError> {
+        Err(authority_invalid("the fake reads no authority"))
     }
 }
 

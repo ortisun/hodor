@@ -4,7 +4,9 @@
 use super::*;
 use crate::domain::application::{Application, ApplicationSettings};
 use crate::domain::authorization::{AuthorizationRefusal, AuthorizationRequest, check_request};
-use crate::domain::client::{AuthenticationMethod, ClientSettings, ClientType, GrantType};
+use crate::domain::client::{
+    AuthenticationMethod, ClientSettings, ClientType, EncryptionChoice, GrantType,
+};
 use crate::domain::key::ClientKey;
 use crate::domain::resource_server::{
     Audience, ResourceServer, ResourceServerSettings, ScopeDefinition,
@@ -32,6 +34,7 @@ fn objects(keys: &[ClientKey]) -> RequestObjectCheck<'_> {
         now: now(),
         keys,
         verifier: &FakeVerifier,
+        encryption: ObjectEncryption::Clear,
     }
 }
 
@@ -336,18 +339,14 @@ fn what_is_accepted_depends_on_the_client_s_algorithm() {
         .is_ok()
     };
 
-    // None chosen: any of the three, never unsigned.
+    // None chosen: any of the three, or unsigned, as OpenID Connect
+    // Registration lets a client that names no algorithm use any the
+    // provider offers (Decision 0091).
     let open = setting(None);
     assert!(accepted(&open, &es256(&open)));
     assert!(accepted(&open, &rs256(&open)));
     assert!(accepted(&open, &ps256(&open)));
-    assert_eq!(
-        refused_with(&open, &none(&open)),
-        (
-            "invalid_request_object",
-            "this client's request objects must be signed"
-        )
-    );
+    assert!(accepted(&open, &none(&open)));
 
     // One chosen: only that one.
     let strict = setting(Some(RequestObjectAlgorithm::Ps256));
@@ -362,8 +361,11 @@ fn what_is_accepted_depends_on_the_client_s_algorithm() {
         );
     }
     assert_eq!(
-        refused_with(&strict, &none(&strict)).0,
-        "invalid_request_object",
+        refused_with(&strict, &none(&strict)),
+        (
+            "invalid_request_object",
+            "this client's request objects must be signed"
+        ),
         "a client that names an algorithm is never sent an unsigned object"
     );
 
@@ -574,10 +576,15 @@ fn parameters_outside_that_contradict_the_object_are_refused() {
         &setting.keys.ec,
         &claims(&setting.client),
     );
-    let cases: [Contradiction<'_>; 4] = [
+    let cases: [Contradiction<'_>; 5] = [
         (
             "another response type",
             &[("response_type", "token")],
+            "response_type outside the request object is not the one inside",
+        ),
+        (
+            "a response type of more words",
+            &[("response_type", "code id_token")],
             "response_type outside the request object is not the one inside",
         ),
         (
@@ -709,7 +716,8 @@ fn the_parameters_of_an_object_are_read_as_text() {
 
 #[test]
 fn a_refused_object_is_answered_only_at_one_of_the_client_s_addresses() {
-    let setting = setting(None);
+    // A client that signs its objects, so that an unsigned one is refused.
+    let setting = setting(Some(RequestObjectAlgorithm::Es256));
     let mut inside = claims(&setting.client);
     inside["redirect_uri"] = json!(OTHER_REDIRECT);
     let bad = unsigned(&inside);
@@ -863,6 +871,7 @@ fn an_object_for_an_unknown_client_is_never_checked() {
         ),
         Err(AuthorizationRefusal::Redirect(
             crate::domain::authorization::AuthorizationError {
+                client_id: other.id(),
                 redirect_uri: REDIRECT.to_owned(),
                 error: "invalid_request_object",
                 description: "the request object's signature does not verify",
@@ -870,5 +879,109 @@ fn an_object_for_an_unknown_client_is_never_checked() {
                 mode: crate::domain::response::ResponseMode::Query,
             }
         ))
+    );
+}
+
+#[test]
+fn a_signed_object_asks_for_an_access_token_for_a_marked_client_alone() {
+    let mut setting = setting(None);
+    let mut object_claims = claims(&setting.client);
+    object_claims["response_type"] = json!("code id_token token");
+    let object = signed(
+        SignatureAlgorithm::Es256,
+        "ec",
+        &setting.keys.ec,
+        &object_claims,
+    );
+    // Repeated outside in another order of its words, as the same type.
+    let parameters = outside(
+        &setting.client,
+        &object,
+        &[("response_type", "token code id_token")],
+    );
+    let (error, _, _, _) = redirected(check(&setting, &parameters));
+    assert_eq!(error, "unauthorized_client", "not marked");
+
+    let mut settings = setting.client.snapshot().settings.clone();
+    settings.response_types = vec![
+        crate::domain::response::ResponseType::Code,
+        crate::domain::response::ResponseType::CodeIdTokenToken,
+    ];
+    settings.browser_access_tokens = Some(
+        crate::domain::browser_access::BrowserAccessTokens::asked(vec!["read".to_owned()]),
+    );
+    setting.client.change(settings, now()).expect("marked");
+    let request = check(&setting, &parameters).expect("accepted");
+    assert_eq!(
+        request.response_type,
+        crate::domain::response::ResponseType::CodeIdTokenToken
+    );
+    assert_eq!(
+        request.response_mode,
+        crate::domain::response::ResponseMode::Fragment
+    );
+    assert_eq!(request.scopes, ["openid", "read"]);
+}
+
+#[test]
+fn how_an_object_arrived_is_checked_against_what_the_client_chose() {
+    let mut setting = setting(None);
+    let object = signed(
+        SignatureAlgorithm::Es256,
+        "ec",
+        &setting.keys.ec,
+        &claims(&setting.client),
+    );
+    let parameters = outside(&setting.client, &object, &[("redirect_uri", REDIRECT)]);
+    let keys = setting.client.snapshot().keys.clone();
+    let with = |client: &Client, encryption: ObjectEncryption| {
+        check_request(
+            &parameters,
+            Some(client),
+            Some(&setting.application),
+            &setting.servers,
+            RequestObjectCheck {
+                encryption,
+                ..objects(&keys)
+            },
+            false,
+        )
+    };
+    let ecdh = EncryptionChoice {
+        key_management: hodor_kernel::KeyManagement::EcdhEs,
+        content: hodor_kernel::ContentEncryption::A256Gcm,
+    };
+    // A client that chose nothing sends either way.
+    assert!(with(&setting.client, ObjectEncryption::Clear).is_ok());
+    assert!(with(&setting.client, ObjectEncryption::Encrypted(ecdh)).is_ok());
+    let (error, description, _, _) =
+        redirected(with(&setting.client, ObjectEncryption::Undecryptable));
+    assert_eq!(
+        (error, description),
+        (
+            "invalid_request_object",
+            "the request object does not decrypt"
+        )
+    );
+
+    // A client that chose an algorithm sends nothing else.
+    let mut settings = setting.client.snapshot().settings.clone();
+    settings.request_object_encryption = Some(ecdh);
+    setting.client.change(settings, now()).expect("changed");
+    assert!(with(&setting.client, ObjectEncryption::Encrypted(ecdh)).is_ok());
+    let (_, description, _, _) = redirected(with(&setting.client, ObjectEncryption::Clear));
+    assert_eq!(
+        description,
+        "this client's request objects must be encrypted"
+    );
+    let other = EncryptionChoice {
+        content: hodor_kernel::ContentEncryption::A128CbcHs256,
+        ..ecdh
+    };
+    let (_, description, _, _) =
+        redirected(with(&setting.client, ObjectEncryption::Encrypted(other)));
+    assert_eq!(
+        description,
+        "the request object is not encrypted with the client's algorithms"
     );
 }

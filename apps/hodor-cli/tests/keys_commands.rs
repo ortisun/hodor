@@ -109,6 +109,54 @@ async fn an_operator_rotates_lists_and_revokes_a_tenants_signing_keys() {
 }
 
 #[tokio::test]
+async fn an_operator_rotates_and_lists_a_tenants_encryption_keys() {
+    let database = TestDatabase::start().await;
+    let tool = Tool {
+        database: &database,
+        keys: Some(format!("test:{}", SecretKeys::generate(&OsRandom).expose())),
+    };
+    let created = tool.run(&["tenant", "create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{created:?}");
+
+    let rsa = tool.run(&[
+        "keys",
+        "rotate",
+        "--tenant",
+        "acme",
+        "--algorithm",
+        "rsa-oaep-256",
+    ]);
+    assert!(rsa.status.success(), "{rsa:?}");
+    assert!(
+        text(&rsa.stdout).contains(" RSA-OAEP-256 active created "),
+        "{rsa:?}"
+    );
+    let point = tool.run(&[
+        "keys",
+        "rotate",
+        "--tenant",
+        "acme",
+        "--algorithm",
+        "ecdh-es",
+    ]);
+    assert!(point.status.success(), "{point:?}");
+    assert!(
+        text(&point.stdout).contains(" ECDH-ES active created "),
+        "{point:?}"
+    );
+
+    let listed_enc = tool.run(&["keys", "list", "--tenant", "acme", "--key-set", "enc"]);
+    assert!(listed_enc.status.success(), "{listed_enc:?}");
+    assert_eq!(listed(&listed_enc).len(), 2);
+    let listed_sig = tool.run(&["keys", "list", "--tenant", "acme"]);
+    assert_eq!(
+        text(&listed_sig.stdout),
+        "",
+        "an encryption key is not a signing key"
+    );
+}
+
+#[tokio::test]
 async fn what_the_keys_commands_refuse_is_said_with_its_code() {
     let database = TestDatabase::start().await;
     let with = Tool {

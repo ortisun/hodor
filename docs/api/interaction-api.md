@@ -307,7 +307,7 @@ Only then is the answer used: the person is signed in, or the reason it was refu
 
 When an application asks for more than the session has, the [authorization endpoint](../architecture/contexts/oauth.md#assurance-and-step-up) starts a [step-up](../architecture/contexts/authentication.md#step-up) itself: it gives the browser the sign-in cookie of the step-up and sends it to the sign-in page. The page finds the step-up with `GET /interaction/sign-in`, as it finds any sign-in in progress, and shows the step it names: the WebAuthn step, the code of the application, or the password when only the identifier is still known. The steps are submitted to the same routes as any sign-in.
 
-Nothing starts a step-up through this interface: `POST /interaction/sign-in` always starts a new sign-in, from the first step, and replaces the cookie of a step-up in progress. When a step-up completes, the answer is the answer of a completed sign-in: the session cookie carries the session's new token, and `continue` names the authorization endpoint's resume address.
+Allowing a [backchannel authentication request](#backchannel-authentication-requests) with a session that is not enough starts a step-up the same way, and sends the browser to `/account/sign-in?continue=account`. Nothing else starts a step-up through this interface: `POST /interaction/sign-in` always starts a new sign-in, from the first step, and replaces the cookie of a step-up in progress. When a step-up completes, the answer is the answer of a completed sign-in: the session cookie carries the session's new token, and `continue` names the authorization endpoint's resume address when the browser holds a pending authorization request; otherwise the page goes to the account page.
 
 ## How a sign-in is tied to one browser
 
@@ -364,6 +364,8 @@ When a sign-in completes, the response sets the session cookie and the browser i
 
 The cookie holds nothing but the token. Whether the session is still valid is decided on the server every time, never by the cookie's age.
 
+**The browser state.** In a tenant that turns [session management](../architecture/contexts/oauth.md#session-management) on, the browser also keeps the cookie `__Secure-hodor_browser_state`, which the authorization endpoint writes and a script may read ([the browser state](../architecture/contexts/oauth.md#the-browser-state)). It is not the session and holds nothing of its token. A completed sign-in, `DELETE /interaction/session` and ending the current session from the list of sessions tell the browser to forget it, when the request carried it, so that the applications that watch the session see it change.
+
 On a host that serves several tenants by path, cookies are separated by `Path`, which is a convenience and not a security boundary between tenants; see [multi-tenancy](../architecture/multi-tenancy.md#shared-host-caveat). On a tenant's own host the cookies use the stricter `__Host-` prefix. That variant comes with custom domains in Phase 3.
 
 ### Routes for a signed-in person
@@ -411,9 +413,25 @@ Answers who is signed in:
 
 `DELETE /interaction/session` ends the session this browser holds and removes the session cookie. The answer is `204`.
 
+When a client the person signed in to with the session has a [front-channel logout address](../architecture/contexts/oauth.md#front-channel-logout), the answer also sets the cookie `__Secure-hodor_signed_out`, which names the frames the server made and kept for the signed-out page; when none has, the answer tells the browser to forget that cookie. The pages then ask [`GET /interaction/signed-out`](#the-frames-of-a-sign-out) for the frames, and go to `/account/signed-out`, which loads them and goes on, only when there are some ([the hosted pages](../architecture/hosted-pages.md#the-pages)).
+
 The session is ended on the server, not merely forgotten by the browser: a copy of the token made earlier stops working at the same moment. The next request with it gets `401`.
 
 Signing out ends one session. The person's sessions in other browsers continue.
+
+### The frames of a sign-out
+
+`GET /interaction/signed-out` answers, for the signed-out page, the addresses it loads in its frames:
+
+```json
+{
+  "frames": [
+    "https://payroll.example.com/frontchannel-logout?iss=https%3A%2F%2Fid.example.com%2Ft%2Facme&sid=0193f1c9-…"
+  ]
+}
+```
+
+They are the ones the server kept when the session ended, read by the handle in the cookie `__Secure-hodor_signed_out` ([kept on the server](../architecture/contexts/oauth.md#kept-on-the-server)). The answer is `200` with an empty list when there is no cookie, or when its handle is unknown, expired, of another tenant or not a handle: the person has signed out by then, so this route needs no session and changes nothing. It carries `Cache-Control: no-store`. The browser never sends an address to it.
 
 ### Listing sessions
 
@@ -439,7 +457,7 @@ Signing out ends one session. The person's sessions in other browsers continue.
 
 ### Ending other sessions
 
-`DELETE /interaction/sessions/{session_id}` ends one session of the person: `204`. A session that is not theirs, does not exist or has already ended is answered with `404` and `session.not_found`, all three in the same way, so that one person cannot learn about another's sessions. Ending the current session this way is the same as signing out, and removes the cookie.
+`DELETE /interaction/sessions/{session_id}` ends one session of the person: `204`. A session that is not theirs, does not exist or has already ended is answered with `404` and `session.not_found`, all three in the same way, so that one person cannot learn about another's sessions. Ending the current session this way is the same as signing out: it removes the cookie and makes the frames of front-channel logout, as `DELETE /interaction/session` does. Ending another session makes none: that session's browser is not here to load them.
 
 `DELETE /interaction/sessions` ends every session of the person except the current one: `200` with `{ "ended": 2 }`.
 
@@ -634,13 +652,15 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
     { "scope": "invoices:read", "kind": "resource", "description": "Read your invoices", "resource_server": "Invoices" }
   ],
   "offline_access": false,
+  "registered": false,
   "csrf_token": "5b1e…"
 }
 ```
 
 - `kind` `openid` is a scope of OpenID Connect, which the page words in the person's language by its name;
 - `kind` `resource` is a scope of a resource server, with the description and the resource server's name as the tenant's administrator wrote them;
-- `offline_access` says the application asks to keep access when the person is not there. It is not repeated in `scopes`.
+- `offline_access` says the application asks to keep access when the person is not there. It is not repeated in `scopes`;
+- `registered` says the client [registered itself](../architecture/contexts/oauth.md#a-registered-client). `application` is then the client's own `client_name`, which no administrator checked, and the answer carries what the client named of [the addresses a person is shown](../architecture/contexts/oauth.md#addresses-a-person-is-shown), `client_uri`, `logo_uri`, `policy_uri` and `tos_uri`, each left out when it has none. A client an administrator made carries none of them, and `application` is its application's name.
 
 Without the cookie, with a request that does not wait for consent, that is another browser's, another session's or already answered, the answer is `404` with `oauth.consent_request_not_found`, in the same way for every reason.
 
@@ -656,7 +676,7 @@ The page goes there, and the authorization endpoint answers the application: wit
 
 ### The person's consents
 
-`GET /interaction/consents` lists the consents of the person that stand and have not expired, the most recently given first:
+`GET /interaction/consents` lists the consents of the person that stand and have not expired, the most recently given first, each `application` the application's name, or a registered client's own name:
 
 ```json
 {
@@ -667,12 +687,75 @@ The page goes there, and the authorization endpoint answers the application: wit
       "scopes": ["openid", "email", "invoices:read"],
       "given_at": "2026-11-20T14:03:11Z",
       "expires_at": "2027-11-20T14:03:11Z"
+    },
+    {
+      "client_id": "0193f1d0-7c2e-…",
+      "application": "Partner portal",
+      "scopes": ["openid", "profile"],
+      "given_at": "2026-11-18T09:40:02Z",
+      "expires_at": "2027-11-18T09:40:02Z",
+      "sign_in_uri": "https://portal.partner.example/start?iss=https%3A%2F%2Fid.example.com%2Ft%2Facme"
     }
   ]
 }
 ```
 
+`sign_in_uri` is there only for a client that named a [login initiation address](../architecture/contexts/oauth.md#the-login-initiation-address): the address with `iss`, the tenant's issuer, added to its query, where the page links to start a sign-in at the client ([Decision 0084](../decisions/0084-managing-a-registration.md)). It is always an HTTPS address, and carries nothing of the person.
+
 `DELETE /interaction/consents/{client_id}` withdraws the person's consent for that client and revokes the grants made under it: `204`. A consent the person does not have, of another person, or already withdrawn, is `404` with `oauth.consent_not_found`, all alike, so that a person learns nothing about another's.
+
+## Backchannel authentication requests
+
+When an application asks, through the backchannel, for a person's approval of a sign-in, the request waits for the person ([approving and denying](../architecture/contexts/oauth.md#approving-and-denying)). These routes are what the account page uses to show the requests and answer them. Issue-155.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /interaction/backchannel-requests` | The requests waiting for the person signed in |
+| `POST /interaction/backchannel-requests/{request_id}` | The person's answer to one |
+
+Each needs a valid session cookie, and is answered `401` with `session.not_authenticated` without one. The answer needs the session's CSRF token in `X-CSRF-Token`, and passes the origin check, as [for a signed-in person](#protection-for-these-requests).
+
+### The waiting requests
+
+`GET /interaction/backchannel-requests` lists the requests that name the person signed in, pending and not expired, newest first:
+
+```json
+{
+  "requests": [
+    {
+      "id": "0193f3a1-…",
+      "application": "Call centre",
+      "scopes": [
+        { "scope": "openid", "kind": "openid" },
+        { "scope": "invoices:read", "kind": "resource", "description": "Read your invoices", "resource_server": "Invoices" }
+      ],
+      "offline_access": false,
+      "binding_message": "Call 4471",
+      "expires_at": "2026-12-03T14:05:00Z"
+    }
+  ]
+}
+```
+
+`application` and `scopes` are written as [the consent page's](#what-the-request-asks-for) are, `offline_access` apart; `binding_message` is left out when the request has none. Only the person's own requests are listed, and only those of the tenant of the address.
+
+### The answer
+
+`POST /interaction/backchannel-requests/{request_id}` with `{ "decision": "allow" }` or `{ "decision": "deny" }`. The answer is `200`, with one of:
+
+| Answer | When |
+|---|---|
+| `{ "status": "denied" }` | The person denied: the client's next poll gets `access_denied` |
+| `{ "status": "approved" }` | The person allowed, and the session reaches [the level of the approval](../architecture/contexts/oauth.md#the-level-of-an-approval): the client's next poll gets the tokens |
+| `{ "status": "step_up", "continue": "/t/acme/account/sign-in?continue=account" }` | The person allowed, and the session does not reach the level: a [step-up](#a-step-up) was started, and the answer sets its sign-in cookie. The page goes to `continue`, where the person gives what the session lacks, and comes back to the account page, where the request still waits to be allowed again |
+
+| Situation | Status | Code |
+|---|---|---|
+| A request that is not pending, has expired, names another person, is of another tenant or does not exist, alike | `409` | `oauth.backchannel_request_not_waiting` |
+| The person allowed, and cannot reach the level with the factors they have | `403` | `oauth.backchannel_assurance_unreachable` |
+| A body that is not one of the two | `422` | `request.body_invalid` |
+
+Nothing is answered for the person before a button is pressed, and an answer is recorded once: `oauth.backchannel_authentication_approved` or `…_denied`, with `through` `account_page` and the person as the actor.
 
 ## Registering and recovering a password
 

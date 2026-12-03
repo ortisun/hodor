@@ -44,11 +44,11 @@ From 0.3.0, every release publishes its image, `ghcr.io/ortisun/hodor:<version>`
 For an earlier version, or for a checkout of `develop`, build the image and push it to your registry. Replace `registry.example.com` with your registry, here and in the steps that follow:
 
 ```bash
-docker build --file deploy/docker/Dockerfile --tag registry.example.com/hodor:0.4.0 .
+docker build --file deploy/docker/Dockerfile --tag registry.example.com/hodor:0.5.0 .
 ```
 
 ```bash
-docker push registry.example.com/hodor:0.4.0
+docker push registry.example.com/hodor:0.5.0
 ```
 
 ## 2. Prepare the database
@@ -78,7 +78,7 @@ kubectl create namespace hodor
 Make the key that keeps the secrets of identity providers encrypted. It is written after an identifier of your choice, as `identifier:key`; [secrets at rest](../security/secrets-at-rest.md#root-keys) explains the format and how to change the key later:
 
 ```bash
-docker run --rm --entrypoint /usr/local/bin/hodor-cli registry.example.com/hodor:0.4.0 secrets generate-key
+docker run --rm --entrypoint /usr/local/bin/hodor-cli registry.example.com/hodor:0.5.0 secrets generate-key
 ```
 
 Then create the Secret, with your own addresses, passwords and key in place of the examples:
@@ -124,7 +124,7 @@ ingress:
 From 0.3.0, install the published chart of the version you want:
 
 ```bash
-helm install hodor oci://ghcr.io/ortisun/charts/hodor --version 0.4.0 --namespace hodor --values hodor-values.yaml --wait
+helm install hodor oci://ghcr.io/ortisun/charts/hodor --version 0.5.0 --namespace hodor --values hodor-values.yaml --wait
 ```
 
 For an earlier version, or a checkout of `develop`, install the chart from the checkout:
@@ -176,6 +176,7 @@ kubectl exec --namespace hodor deployment/hodor-server -- /usr/local/bin/hodor-c
 | `networkPolicy.enabled` | `false` | See [network policy](#network-policy) |
 | `trustedProxies`, `forwardedHeader` | Empty; `x-forwarded-for` | The address ranges of the ingress controller and of any load balancer in front of it, and the header they write, or `none`. See [the address of each client](#the-address-of-each-client) |
 | `clientIdentityHeader` | Empty | The header a trusted proxy writes the caller's identity into: `client-cert`, `x-forwarded-client-cert` or `l5d-client-id`. See [the identity of a workload](#the-identity-of-a-workload) |
+| `mtlsPublicUrl` | Empty | The second address, where the web server in front asks for client certificates, as `HODOR_MTLS_PUBLIC_URL`. See [clients of mutual TLS](#clients-of-mutual-tls) |
 | `keyProvider.signingKeys` | `local` | Where new signing keys are made: `local`, or `openbao`, which needs `keyProvider.openbao.enabled`. See [keys in OpenBao](keys-in-openbao.md) |
 | `keyProvider.openbao.enabled`, `address`, `transitMount` | `false`; none; `hodor-transit` | Whether the servers and workers use OpenBao, its address, and Hodor's Transit mount. Keep it enabled while a key made there may sign |
 | `keyProvider.openbao.authMethod` | `kubernetes` | `kubernetes`: the pods present a token of the release's service account made for the audience `keyProvider.openbao.tokenAudience` alone, mounted for that purpose, under the role `kubernetesRole`. `approle`: the identifiers in the Secret |
@@ -357,6 +358,10 @@ clientIdentityHeader: x-forwarded-client-cert
 
 [The demonstration of Milestone 10](quick-start.md#the-demonstration-of-milestone-10) installs the chart this way on a kind cluster with Istio and SPIRE, and checks it: Istio's sidecar does connect to Hodor from `127.0.0.6`, takes away an `X-Forwarded-Client-Cert` sent by a caller outside the mesh, and forwards the names and the `Hash` of the certificate of a caller inside it. Its settings are in `deploy/demo/workload-identity/hodor-values.yaml`.
 
+### Clients of mutual TLS
+
+Clients that prove who they are with a certificate of their own, `tls_client_auth` with a subject value or `self_signed_tls_client_auth`, need the ingress controller to ask for client certificates at a second name and forward them, as [the installation with Docker](install-with-docker.md#clients-of-mutual-tls) says of any web server: a second host in `mtlsPublicUrl`, client certificates asked for and not checked there, the certificate forwarded in `Client-Cert`, the header removed at the first name, `clientIdentityHeader: client-cert`, and the controller's range in `trustedProxies`. The chart's Ingress serves the first name only; the second needs an Ingress of its own, with the annotations of its controller.
+
 ### Envoy's external authorization
 
 With `extAuthz.enabled`, the chart installs [`hodor-ext-authz`](hodor-ext-authz.md), which lets the proxies of a service mesh ask Hodor's decisions. It runs from its own image, `ghcr.io/ortisun/hodor-ext-authz`, as a Kubernetes service account of its own, `<release>-ext-authz`, so that its mesh identity is its own: in Istio, `spiffe://<trust domain>/ns/<namespace>/sa/<release>-ext-authz`. Its configuration file is written from the values into a ConfigMap, and a change of the values restarts its pods.
@@ -365,8 +370,7 @@ With `extAuthz.enabled`, the chart installs [`hodor-ext-authz`](hodor-ext-authz.
 extAuthz:
   enabled: true
   tenant: acme
-  token:
-    header: x-hodor-token-claims
+  token: bearer
   applications:
     - destination: spiffe://cluster.local/ns/shop/sa/orders
       clientId: 0193f1c2-6a1d-7c55-b0c8-6b1f2c9d4e01
@@ -386,7 +390,7 @@ extAuthz:
 | `extAuthz.hodorUrl` | The release's Service, `http://<release>.<namespace>.svc.cluster.local:8080` | Where it reaches Hodor |
 | `extAuthz.issuer` | `publicUrl` followed by `/t/<tenant>` | The tenant's issuer, which `iss` must name |
 | `extAuthz.timeoutMilliseconds` | `1000` | How long one call to Hodor may take before the request is denied |
-| `extAuthz.token` | Empty | Where the checked token's claims are: `metadata` with `namespace` and `key`, or `header`. Empty: the subject is always the caller's identity |
+| `extAuthz.token` | Empty | `bearer`: the bearer token is read, its signature checked against the tenant's key set, which it reads at `hodorUrl`, and its claims name the subject. `metadata` with `namespace` and `key`, or `header`, written before, mean the same with one more rule each ([the subject](hodor-ext-authz.md#the-subject)). Empty: the subject is always the caller's identity |
 | `extAuthz.applications` | Empty | One entry per protected application: `destination`, `clientId`, `audience`, the audience of its resource server, and `routes`, each route with `methods`, `path`, `resourceType` and `action`, as [the configuration](hodor-ext-authz.md#configuration) says |
 | `extAuthz.serviceAccount.name`, `extAuthz.serviceAccount.annotations` | `<release>-ext-authz` | Its Kubernetes service account. `extAuthz.serviceAccount.create: false` uses one that exists |
 | `extAuthz.service.port` | `9191` | The gRPC port of its Service, which the mesh's provider names |
@@ -449,7 +453,7 @@ With `networkPolicy.enabled` and `networkPolicy.egress.enabled`, its pod may als
 2. Upgrade the release with the same values, and the chart of the new version. The published chart:
 
 ```bash
-helm upgrade hodor oci://ghcr.io/ortisun/charts/hodor --version 0.4.0 --namespace hodor --values hodor-values.yaml --wait
+helm upgrade hodor oci://ghcr.io/ortisun/charts/hodor --version 0.5.0 --namespace hodor --values hodor-values.yaml --wait
 ```
 
 Or the chart of a checkout at the new version:
@@ -485,11 +489,11 @@ kind create cluster --name hodor
 ```
 
 ```bash
-docker build --file deploy/docker/Dockerfile --tag hodor:0.4.0 .
+docker build --file deploy/docker/Dockerfile --tag hodor:0.5.0 .
 ```
 
 ```bash
-kind load docker-image hodor:0.4.0 --name hodor
+kind load docker-image hodor:0.5.0 --name hodor
 ```
 
 Create the namespace and the stand-ins, and wait for the database:

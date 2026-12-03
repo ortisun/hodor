@@ -37,6 +37,12 @@ const SECURITY_HEADERS: &[(HeaderName, &str)] = &[
     ),
 ];
 
+/// Marks a response that may be framed by other sites: it is sent
+/// without `X-Frame-Options`, and its own content security policy says who
+/// may frame it. Only the `check_session_iframe` is.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MayBeFramed;
+
 /// The network address a request came from.
 ///
 /// This is the address of the connection, or the address a trusted proxy
@@ -167,11 +173,15 @@ pub(crate) async fn request_context(
         .await;
     span.record("http.status", response.status().as_u16());
 
+    let may_be_framed = response.extensions().get::<MayBeFramed>().is_some();
     let headers = response.headers_mut();
     if let Ok(value) = HeaderValue::from_str(&request_id.to_string()) {
         headers.insert(X_REQUEST_ID, value);
     }
     for (name, value) in SECURITY_HEADERS {
+        if may_be_framed && name == header::X_FRAME_OPTIONS {
+            continue;
+        }
         if !headers.contains_key(name) {
             headers.insert(name.clone(), HeaderValue::from_static(value));
         }

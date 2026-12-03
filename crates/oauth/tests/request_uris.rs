@@ -230,8 +230,13 @@ async fn check(
         .expect("storage")
 }
 
-fn refused(error: &'static str, description: &'static str) -> AuthorizationRefusal {
+fn refused(
+    client_id: ClientId,
+    error: &'static str,
+    description: &'static str,
+) -> AuthorizationRefusal {
     AuthorizationRefusal::Redirect(AuthorizationError {
+        client_id,
         redirect_uri: REDIRECT.to_owned(),
         error,
         description,
@@ -278,8 +283,7 @@ async fn a_request_object_at_a_registered_address_is_fetched_and_is_the_request(
         asked[0].headers
     );
 
-    // Without a fragment it is read without a hash, and it is fetched
-    // again: nothing is kept.
+    // Without a fragment it is fetched again: nothing is kept.
     check(
         &world.service,
         &tenant,
@@ -313,6 +317,7 @@ async fn an_address_the_client_did_not_register_is_never_fetched() {
         assert_eq!(
             answer,
             Err(refused(
+                client,
                 "invalid_request_uri",
                 "the request_uri is not at an address the client registered"
             )),
@@ -361,6 +366,7 @@ async fn a_refused_address_is_answered_in_the_response_mode_named_beside_it() {
     assert_eq!(
         answer,
         Err(AuthorizationRefusal::Redirect(AuthorizationError {
+            client_id: client,
             redirect_uri: REDIRECT.to_owned(),
             error: "invalid_request_uri",
             description: "the request_uri is not at an address the client registered",
@@ -400,6 +406,7 @@ async fn nothing_is_fetched_for_a_request_that_is_refused_anyway() {
     assert_eq!(
         answer,
         Err(refused(
+            client,
             "invalid_request",
             "request and request_uri cannot be given together"
         ))
@@ -415,6 +422,7 @@ async fn nothing_is_fetched_for_a_request_that_is_refused_anyway() {
     assert_eq!(
         answer,
         Err(refused(
+            pushes,
             "invalid_request",
             "this client must push its authorization requests"
         ))
@@ -435,6 +443,7 @@ async fn nothing_is_fetched_for_a_request_that_is_refused_anyway() {
     assert_eq!(
         answer,
         Err(refused(
+            client,
             "invalid_request",
             "this client must push its authorization requests"
         ))
@@ -512,6 +521,7 @@ async fn an_address_that_leads_to_a_private_network_is_refused() {
         assert_eq!(
             answer,
             Err(refused(
+                client,
                 "invalid_request_uri",
                 "the request_uri could not be fetched"
             )),
@@ -538,6 +548,7 @@ async fn an_address_that_leads_to_a_private_network_is_refused() {
     assert_eq!(
         answer,
         Err(refused(
+            client,
             "invalid_request_uri",
             "the request_uri could not be fetched"
         ))
@@ -545,7 +556,7 @@ async fn an_address_that_leads_to_a_private_network_is_refused() {
 }
 
 #[tokio::test]
-async fn content_whose_hash_differs_from_the_fragment_is_refused() {
+async fn the_fragment_of_an_address_is_never_read() {
     let world = world();
     let tenant = TenantContext::assume(TenantId::generate());
     let (client, key) = signing_client(&world.applications, &tenant, 3, &[REGISTERED], false)
@@ -554,30 +565,26 @@ async fn content_whose_hash_differs_from_the_fragment_is_refused() {
     let object = signed(&key, &claims(&world, client));
     let address = format!("{REGISTERED}one");
     world.addresses.serve(&address, &object);
+    // A client may write the hash of the content after `#`, or any value
+    // that tells a provider keeping what it fetched that the content
+    // changed, as the conformance suite does; Hodor keeps nothing, so
+    // neither is read (Decision 0091).
     let changed = signed(&key, &json!({"iss": client.to_string(), "scope": "openid"}));
-    for fragment in [hash_of(&changed), String::new(), "AAAA".to_owned()] {
-        let answer = check(
+    for fragment in [
+        hash_of(&object),
+        hash_of(&changed),
+        String::new(),
+        "AAAA".to_owned(),
+    ] {
+        check(
             &world.service,
             &tenant,
             &by_reference(client, &format!("{address}#{fragment}"), &[]),
         )
-        .await;
-        assert_eq!(
-            answer,
-            Err(refused(
-                "invalid_request_uri",
-                "the content of the request_uri does not have the hash after #"
-            )),
-            "{fragment}"
-        );
+        .await
+        .expect(&fragment);
     }
-    check(
-        &world.service,
-        &tenant,
-        &by_reference(client, &format!("{address}#{}", hash_of(&object)), &[]),
-    )
-    .await
-    .expect("the right hash");
+    assert_eq!(world.addresses.fetched(), vec![address; 4]);
 }
 
 #[tokio::test]
@@ -637,7 +644,7 @@ async fn an_address_is_read_within_its_bounds_and_never_followed() {
                 &by_reference(client, &address, &[])
             )
             .await,
-            Err(refused("invalid_request_uri", description)),
+            Err(refused(client, "invalid_request_uri", description)),
             "{path}"
         );
     }
@@ -678,6 +685,7 @@ async fn what_was_fetched_is_checked_as_a_request_object() {
     assert_eq!(
         answer,
         Err(refused(
+            client,
             "invalid_request_object",
             "the request object's signature does not verify"
         ))
@@ -699,6 +707,7 @@ async fn what_was_fetched_is_checked_as_a_request_object() {
     assert_eq!(
         answer,
         Err(refused(
+            client,
             "invalid_request",
             "scope outside the request object is not the one inside"
         ))
@@ -721,6 +730,7 @@ async fn without_an_outbound_client_an_address_is_not_supported() {
     assert_eq!(
         answer,
         Err(refused(
+            client,
             "request_uri_not_supported",
             "references at a client's address are not supported"
         ))

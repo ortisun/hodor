@@ -23,38 +23,11 @@ Rules:
 
 ## C4 Level 1: Context
 
-```mermaid
-flowchart TB
-    user["End user"]
-    admin["Tenant administrator"]
-    operator["Platform operator"]
-    app["Client applications<br/>Web, single-page application, mobile, backend"]
-    workload["Workloads and artificial intelligence agents"]
+![The context of Hodor: on the left, who uses it (a person, a tenant administrator, a platform operator) and what asks it (applications, workloads and agents, SCIM clients); in the middle, Hodor, the identity provider, authorization server and policy decision point; on the right, what it calls (social and enterprise identity providers and directories, Open Policy Agent, key management services, email and text messages, webhooks and security event systems)](../images/diagrams/system-context.svg)
 
-    hodor["HODOR<br/>identity provider, OAuth 2.x authorization server, OpenID Connect OpenID Provider,<br/>federation broker, policy decision point and policy administration point"]
-
-    social["Social identity providers<br/>Google, Microsoft, GitHub, Apple"]
-    enterprise["Enterprise identity providers<br/>Entra ID, Okta, Active Directory Federation Services, LDAP and Active Directory"]
-    policyAgent["Open Policy Agent"]
-    keyService["External key management service<br/>Amazon Web Services, Google Cloud, Azure, Vault"]
-    notify["Email and SMS"]
-    eventSink["security event management system and webhooks"]
-    scim["SCIM clients<br/>human resources systems, upstream identity providers"]
-
-    user -->|"sign-in, multi-factor authentication, account"| hodor
-    admin -->|"configures"| hodor
-    operator -->|"operates"| hodor
-    app -->|"OAuth, OpenID Connect, SAML, authorization API"| hodor
-    workload -->|"client credentials, token exchange"| hodor
-    scim -->|"SCIM 2.0"| hodor
-
-    hodor -->|"OpenID Connect, OAuth 2.0"| social
-    hodor -->|"OpenID Connect, SAML, LDAPS"| enterprise
-    hodor -->|"decisions, bundles, logs"| policyAgent
-    hodor -->|"sign, wrap keys"| keyService
-    hodor -->|"SMTP, API"| notify
-    hodor -->|"audit events"| eventSink
-```
+1. People use Hodor directly: a person signs in, uses multi-factor authentication and manages the account; a tenant administrator configures the tenant; a platform operator runs and upgrades Hodor.
+2. Programs ask Hodor: applications through OAuth, OpenID Connect, SAML and the Authorization API (web, single-page, mobile and backend applications); workloads and artificial intelligence agents through client credentials and token exchange; SCIM clients, such as human resources systems and upstream identity providers, through SCIM 2.0.
+3. Hodor calls out: social identity providers (Google, Microsoft, GitHub, Apple) through OpenID Connect and OAuth 2.0; enterprise identity providers and directories (Entra ID, Okta, Active Directory Federation Services, LDAP and Active Directory) through OpenID Connect, SAML and LDAP over TLS; Open Policy Agent for decisions, bundles and logs; an external key management service (Amazon Web Services, Google Cloud, Azure, Vault) to sign and wrap keys; email and text message providers through SMTP and their interfaces; webhooks and security event management systems with audit events.
 
 ## C4 Level 2: Containers
 

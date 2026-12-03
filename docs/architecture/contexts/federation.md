@@ -343,24 +343,7 @@ In each, the address to register at the provider is the provider's callback addr
 
 Signing in through a provider is an [alternative](authentication.md#alternatives) of the tenant's sign-in flow, named `external`: one step that establishes who is signing in and proves it. It ends in the same Hodor session as a password does.
 
-```mermaid
-sequenceDiagram
-    participant Browser
-    participant Hodor
-    participant Provider
-    Browser->>Hodor: start a sign-in
-    Browser->>Hodor: choose a provider
-    Hodor->>Hodor: keep a pending authorization, for this sign-in only
-    Hodor-->>Browser: the address at the provider
-    Browser->>Provider: go there, sign in
-    Provider-->>Browser: back to Hodor's page, with a code and the state
-    Browser->>Hodor: finish, with the code and the state
-    Hodor->>Hodor: take the pending authorization, once
-    Hodor->>Provider: exchange the code
-    Provider-->>Hodor: the ID token
-    Hodor->>Hodor: check the token, find or create the user
-    Hodor-->>Browser: signed in, or "that did not work"
-```
+![Signing in through a provider, between the browser, Hodor and the identity provider: the browser starts a sign-in and chooses a provider; Hodor keeps a pending authorization for this sign-in only and answers with the address at the provider; the browser goes there and signs in; the provider sends the browser back to Hodor's page with a code and the state; the browser finishes with them; Hodor takes the pending authorization, once, exchanges the code at the provider for the ID token, checks the token and finds or creates the user; Hodor answers signed in, or that it did not work](../../images/diagrams/federation-sign-in.svg)
 
 ### The pending authorization
 

@@ -6,14 +6,14 @@
 //! These handlers read the caller's token, build the question and write the
 //! answer; deciding is the authorization context's.
 
-use crate::bearer::{bearer, not_cached, refused};
+use crate::bearer::{challenge_for, credentials, not_cached, reached, with_dpop_nonce};
 use crate::problem::Problem;
 use crate::request::current_request_id;
 use crate::tenant::TenantSlug;
 use axum::body::Bytes;
-use axum::extract::State;
-use axum::http::StatusCode;
+use axum::extract::{OriginalUri, State};
 use axum::http::header::{self, HeaderMap, HeaderValue};
+use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -256,33 +256,71 @@ fn issuer(public_url: &str, slug: &str) -> String {
     format!("{}/t/{slug}", public_url.trim_end_matches('/'))
 }
 
+/// The answer to a refused token, with the `DPoP` challenge for a token
+/// presented as `DPoP`, and the current nonce when its proof carried none
+/// in force.
+async fn refused_at(
+    state: &AuthorizationApiState,
+    tenant: &TenantContext,
+    dpop: bool,
+    refusal: BearerRefusal,
+    scope: &str,
+) -> Box<Response> {
+    let (status, challenge) = challenge_for(dpop, refusal, scope, SURFACE);
+    let mut response = status.into_response();
+    if let Ok(value) = HeaderValue::from_str(&challenge) {
+        response
+            .headers_mut()
+            .insert(header::WWW_AUTHENTICATE, value);
+    }
+    let mut response = not_cached(response);
+    if refusal == BearerRefusal::UseDpopNonce {
+        let nonce = state
+            .access
+            .dpop_nonce(tenant)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::error!(%error, "the current DPoP nonce could not be made");
+                None
+            });
+        response = with_dpop_nonce(response, nonce);
+    }
+    Box::new(response)
+}
+
+/// What a request to a route is: its method and the address it reached.
+type Reached<'a> = (&'a Method, &'a OriginalUri);
+
 /// The caller of a route that needs `scope`, or the response refusing it.
 /// A bound token must come with the certificate a trusted proxy
-/// `forwarded`.
+/// `forwarded`, or as `DPoP` with a proof of its key made for the request
+/// `reached`. An API key is a bearer token only.
 async fn asker(
     state: &AuthorizationApiState,
     tenant: &TenantContext,
     slug: &str,
+    (method, uri): Reached<'_>,
     headers: &HeaderMap,
     forwarded: Option<&Extension<ForwardedIdentity>>,
     scope: &str,
 ) -> Result<Asker, Box<Response>> {
-    let Ok(token) = bearer(headers) else {
-        return Err(Box::new(refused(
-            BearerRefusal::InvalidToken("the Authorization header is not a bearer token"),
-            scope,
-            SURFACE,
-        )));
+    let presented = match credentials(headers) {
+        Ok(presented) => presented,
+        Err((refusal, dpop)) => return Err(refused_at(state, tenant, dpop, refusal, scope).await),
     };
-    let found = match token {
-        Some(key) if looks_like_api_key(key) => by_key(&state.keys, tenant, key).await,
-        _ => state
+    let address = reached(&state.public_url, uri.path());
+    let found = match presented.token {
+        Some(key) if !presented.dpop && looks_like_api_key(key) => {
+            by_key(&state.keys, tenant, key).await
+        }
+        token => state
             .access
-            .caller(
+            .caller_presented(
                 tenant,
                 &issuer(&state.public_url, slug),
                 AUTHORIZATION_API_AUDIENCE,
                 token,
+                presented.presentation(method.as_str(), &address),
                 forwarded.map(|Extension(found)| found),
             )
             .await
@@ -290,15 +328,20 @@ async fn asker(
     };
     let caller = match found {
         Ok(Ok(caller)) => caller,
-        Ok(Err(refusal)) => return Err(Box::new(refused(refusal, scope, SURFACE))),
+        Ok(Err(refusal)) => {
+            return Err(refused_at(state, tenant, presented.dpop, refusal, scope).await);
+        }
         Err(error) => return Err(Box::new(not_cached(Problem::from(error).into_response()))),
     };
     if !caller.scopes.iter().any(|held| held == scope) {
-        return Err(Box::new(refused(
+        return Err(refused_at(
+            state,
+            tenant,
+            presented.dpop,
             BearerRefusal::InsufficientScope,
             scope,
-            SURFACE,
-        )));
+        )
+        .await);
     }
     let Some(server) = &caller.resource_server else {
         return Err(Box::new(not_cached(
@@ -465,6 +508,7 @@ async fn evaluate(
     Extension(tenant): Extension<TenantContext>,
     Extension(TenantSlug(slug)): Extension<TenantSlug>,
     forwarded: Option<Extension<ForwardedIdentity>>,
+    (method, uri): (Method, OriginalUri),
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
@@ -472,6 +516,7 @@ async fn evaluate(
         &state,
         &tenant,
         &slug,
+        (&method, &uri),
         &headers,
         forwarded.as_ref(),
         EVALUATE_SCOPE,
@@ -497,6 +542,7 @@ async fn batch(
     Extension(tenant): Extension<TenantContext>,
     Extension(TenantSlug(slug)): Extension<TenantSlug>,
     forwarded: Option<Extension<ForwardedIdentity>>,
+    (method, uri): (Method, OriginalUri),
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
@@ -504,6 +550,7 @@ async fn batch(
         &state,
         &tenant,
         &slug,
+        (&method, &uri),
         &headers,
         forwarded.as_ref(),
         EVALUATE_SCOPE,
@@ -577,6 +624,7 @@ async fn simulate(
     Extension(tenant): Extension<TenantContext>,
     Extension(TenantSlug(slug)): Extension<TenantSlug>,
     forwarded: Option<Extension<ForwardedIdentity>>,
+    (method, uri): (Method, OriginalUri),
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
@@ -584,6 +632,7 @@ async fn simulate(
         &state,
         &tenant,
         &slug,
+        (&method, &uri),
         &headers,
         forwarded.as_ref(),
         SIMULATE_SCOPE,

@@ -9,6 +9,7 @@ These are the rules everyone working on Hodor follows, people and coding agents 
 - **Before changing code, change the document.** A new feature, a changed behavior, a new rule or a reversed decision starts as an edit to the page that specifies it. The implementation is then written to match.
 - **If the code and the document disagree, one of them is a bug.** Decide which, fix the document first if it is the one that is wrong, then fix the code.
 - **A decision that constrains the design gets a decision record** in [`docs/decisions/`](../decisions/README.md). Changing your mind means a new decision record that supersedes the old one.
+- **Every change of a specification and every feature updates the documentation**, in the same pull request, in the pages that own the subject: the guide a reader follows, the architecture page, the reference (administration interface, settings, commands, events), the diagrams, the threat model, [progress](../product/progress.md) and the changelog. The check "Documentation updated" fails a pull request that changes `crates/`, `apps/`, `migrations/`, `frontend/` or `deploy/` without changing `docs/` or the changelog. A change that a reader cannot see, such as a refactor with the same behavior, a test or a dependency update, carries the label `documentation: unchanged` instead, which says so on the record.
 - **Everything lives in `docs/`**: specifications, architecture, diagrams, protocols, operations, conventions and progress. Pull request descriptions and commit messages explain a change; they are not where knowledge is kept.
 
 In practice a piece of work is two steps, in this order:
@@ -23,7 +24,8 @@ The documentation is written for a person who is new to the project and has no o
 - Plain, direct prose. Say what the thing is before explaining how it works.
 - One topic per page, and one place for each fact. Link instead of repeating.
 - Tables for things that are compared or enumerated; prose for reasoning.
-- Diagrams are Mermaid, kept in the page next to the text they illustrate.
+- Pages are shaped like the guides of Amazon Web Services: for each capability, what it is, how it works, its concepts, getting started, one page per task, its security, its limits, its monitoring and its troubleshooting. The skill [`.claude/skills/hodor-documentation`](https://github.com/ortisun/hodor/tree/develop/.claude/skills/hodor-documentation) gives the shape of each page and its template.
+- Diagrams are drawn with D2 from a source in `docs/diagrams/`, in the project's style and icons, and shown as the picture in `docs/images/diagrams/` next to the text they illustrate; steps are numbered on the picture and explained in a numbered list under it. A new diagram is never Mermaid, and a page that is edited loses its Mermaid diagrams. How to draw one is in [the documentation site](documentation-site.md#diagrams).
 - Define a term where it first appears. The shared vocabulary is in the [domain model](../architecture/domain-model.md#ubiquitous-language).
 - English throughout.
 - No status that goes stale silently: progress is recorded in [one place](../product/progress.md) and updated with every merge.
@@ -142,6 +144,7 @@ Branching follows Gitflow.
 - **0.3.0 holds four parts.** They are what a deployment behind a load balancer needs; groups, organizations and SCIM; workloads, agents and webhooks; and what 0.2.0 left out ([Decision 0027](../decisions/0027-what-0.3.0-holds.md)). What the next versions hold is the owner's choice, recorded in the roadmap before the work starts.
 - **0.4.0 holds three parts.** Workloads that prove who they are with the certificates their service mesh gave them; Hodor in a service mesh, Linkerd included; and an optional certificate authority per tenant ([Decision 0028](../decisions/0028-what-0.4.0-holds.md)).
 - **0.5.0 holds every OpenID Connect certification profile, and 0.6.0 FAPI and client-initiated backchannel authentication.** 0.5.0 is request objects and pushed requests, every response type and mode, dynamic client registration, and logout and session state through the browser, with every OpenID Connect and logout plan passing; 0.6.0 is the FAPI 2.0 Security Profile with DPoP, FAPI 2.0 Message Signing and FAPI 1.0 Advanced, and client-initiated backchannel authentication ([Decision 0044](../decisions/0044-what-0.5.0-and-0.6.0-hold.md)). Each is followed by the owner's request for certification, which [how certification is obtained](../operations/certification.md) describes.
+- **0.7.0, 0.8.0, 0.9.0 and 1.0.0 hold the rest of the roadmap.** 0.7.0 makes Hodor ready for real accounts, 0.8.0 completes the ways to sign in, 0.9.0 holds enterprises and governance, and 1.0.0 the ecosystem and production readiness; 0.7.0 to 0.9.0 are pre-releases, release candidates of 1.0.0 are cut for the penetration test and the review of SAML, and 1.0.0 is the first version that is not a pre-release, released only when every rule of [Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md#the-release-rules) holds.
 - **One version for everything that ships.** It is the `version` of the Cargo workspace, which every crate and application takes, the version of the container image, and the `version` and `appVersion` of the Helm chart; continuous integration fails when the chart and the workspace differ. The page applications are built into the image and carry no version of their own.
 - **The changelog is `CHANGELOG.md`**, in the form of [Keep a Changelog](https://keepachangelog.com/): one section per version, newest first, with what was added, changed, fixed and removed, in words a person running Hodor understands. What is built and not yet released is under *Unreleased*, at the top; a pull request that changes what a person running Hodor sees adds its line there. Cutting a release turns *Unreleased* into the section of its version.
 - **A release says what it is not ready for.** When it cannot hold real accounts, its section of the changelog and its notes say what stands in the way, from the [progress](../product/progress.md) page, and it is published as a pre-release.
@@ -159,7 +162,7 @@ A release is cut in these steps:
 
 A change is done when:
 
-1. The documentation describes it, and was updated before the code.
+1. The documentation describes it, and was updated before the code: every page that owns the subject, its diagrams drawn again (`python3 site/diagrams/render.py --check` passes), and the check "Documentation updated" is green.
 2. The business rules have tests, and the tests pass.
 3. `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check` and `cargo machete` pass, and so do the checks of [the supply chain](../security/supply-chain.md) when a workflow or a `package-lock.json` changed.
 4. The dependency rules in [crates.md](../architecture/crates.md) hold (checked by the architecture test).

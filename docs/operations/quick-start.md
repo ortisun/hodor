@@ -19,7 +19,7 @@ The stack uses the ports 8080, 9090, 8025, 8428, 9400, 9500 and 10428 on `localh
 
 ## 0. Get the code
 
-The branch `main` holds the latest release, 0.4.0, whose [changelog](https://github.com/ortisun/hodor/blob/main/CHANGELOG.md#040---2026-11-27) says what it holds and what it is not ready for; the work towards the next one happens on `develop`. Clone the release and run every command of this page from the root of the checkout:
+The branch `main` holds the latest release, 0.5.0, whose [changelog](https://github.com/ortisun/hodor/blob/main/CHANGELOG.md#050---2026-12-03) says what it holds and what it is not ready for; the work towards the next one happens on `develop`. Clone the release and run every command of this page from the root of the checkout:
 
 ```bash
 git clone https://github.com/ortisun/hodor.git
@@ -383,8 +383,8 @@ It needs Docker, kind, `kubectl`, Helm and OpenSSL besides Python 3, and about 3
 | Orders in Hodor | The Authorization API; Orders' resource server, `https://orders.example.com`, whose role `reader` may read an order; a service account for `hodor-ext-authz` and its client bound to the adapter's identity in the mesh, `spiffe_x509` or `linkerd_identity`; the service accounts of `web` and `stranger`, each with a client bound to its identity, `web`'s holding `reader`; and Orders' own client for people |
 | Two people | Ana and Bruno register through the link Hodor mails to the stand-in's mailbox, and sign in; Ana is given `reader` |
 | `hodor-ext-authz`, beside Hodor and in the mesh with it | The chart again, with `extAuthz` for the tenant: Orders' entry names its destination, its client, its audience and the route `GET /orders/{id}`. Its pods get their proxy from `mesh.provider` |
-| Orders protected | With Istio, a `RequestAuthentication` at the ingress gateway that writes the token's claims, one at Orders for the tenant's issuer and audience, and an `AuthorizationPolicy` of action `CUSTOM` naming `hodor-ext-authz`, as the guide writes them: a sidecar asks external authorization before it checks a token. With Linkerd, Envoy Gateway's `SecurityPolicy` that checks the token, its key set inline, and asks `hodor-ext-authz` |
-| Through the gateway | From `visitor-a`, `GET /orders/42` at `orders.example.com` through the gateway, with Ana's access token, is let through; with Bruno's, `403`. With no token, `403` from Istio, whose check names the gateway's identity, which Hodor knows as nobody, and `401` from Envoy Gateway. A token of a second tenant for the same audience, `401`. Behind Envoy Gateway, the caller sends the claims of its token in `x-hodor-token-claims`, and Ana's token with Bruno's claims beside it is `403` |
+| Orders protected | With Istio, a `RequestAuthentication` at the ingress gateway that checks the token and forwards it, one at Orders for the tenant's issuer and audience, and an `AuthorizationPolicy` of action `CUSTOM` naming `hodor-ext-authz`, as the guide writes them: a sidecar asks external authorization before it checks a token, and `hodor-ext-authz`, with `token: bearer`, checks the token's signature itself. With Linkerd, Envoy Gateway's `SecurityPolicy` that checks the token, its key set inline, and asks `hodor-ext-authz` |
+| Through the gateway | From `visitor-a`, `GET /orders/42` at `orders.example.com` through the gateway, with Ana's access token, is let through; with Bruno's, `403`. With no token, `403` from Istio, whose check names the gateway's identity, which Hodor knows as nobody, and `401` from Envoy Gateway. A token of a second tenant for the same audience, `401`. The caller sends nothing but its token |
 | Both decisions in Hodor's record | `GET /decisions` holds Ana's `allow` and Bruno's `deny`, reading order 42 on Orders' resource server |
 | Hodor stopped | With the server scaled to nothing, Ana's request is `403`: `hodor-ext-authz` denies when Hodor cannot answer. The server is started again |
 | Two clients behind the gateway, limited apart | `visitor-a` fails passwords through the gateway, each for another identifier, until its address is locked out after about fifty; Ana's own password is then refused from `visitor-a` and signs her in from `visitor-b`, and Hodor knows that session by `visitor-b`'s own address |
@@ -458,7 +458,7 @@ python3 deploy/demo/requests_and_claims.py
 | Two applications that sign their requests | Through the administration interface, Billing and Payroll, each of the tenant's own, each with a client that proves who it is with `private_key_jwt`, signs its request objects with `ES256`, keeps them under an address of its own at the stack's receiver, and has a P-256 key the script makes |
 | A request object, signed | Billing sends Ana's browser with its request as a request object signed with its key, asking through `claims` for her names, her number and her address in the ID token. It gets a code at once, redeems it with an assertion signed by the same key, and the ID token, checked against the tenant's key set, holds each claim under its own name |
 | A pushed request | Billing pushes its request, proving who it is with its key, and gets a reference that lives 60 seconds. The browser brought with the reference alone gets a code, whose ID token carries the pushed `nonce`; brought again, the reference is `invalid_request_uri` |
-| A request object at the application's own address | Billing keeps a signed object at its address at the receiver, and sends the browser with that address and the SHA-256 of the object after `#`. Hodor fetches it once and it is the request. An address under Payroll's, which Billing did not register, is `invalid_request_uri` and never fetched; Billing's own address with the hash of other content is `invalid_request_uri` |
+| A request object at the application's own address | Billing keeps a signed object at its address at the receiver, and sends the browser with that address and the SHA-256 of the object after `#`. Hodor fetches it once, without what follows `#`, and it is the request. An address under Payroll's, which Billing did not register, is `invalid_request_uri` and never fetched. Billing then keeps new content at the same address and names it with a fragment that is not its hash, as a version: Hodor reads no fragment and keeps nothing it fetched ([Decision 0091](../decisions/0091-registered-keys-without-a-kid-and-request-object-addresses-with-a-hash.md)), so it fetches the address again and the new content is the request |
 | What must be refused, refused | Billing's request signed by Payroll's key is `invalid_request_object`. A reference Payroll pushed, brought for Billing, and a reference the second tenant's own application pushed there, brought to the first tenant for Billing, are each `invalid_request_uri`. Each is answered at Billing's redirect address, never with a code |
 | A claim of a scope she did not agree to | Travel, an application of another company, asks for the scope `openid` alone and, through `claims`, for her email address as essential, in the ID token and at UserInfo. The consent page asks about `openid` alone; she agrees, and neither the ID token nor UserInfo holds her address |
 | An essential `acr` steps her up | Ana sets up an authenticator application. Billing asks, in a signed request object, for `acr` as essential with the multi-factor level: the session of her password is not enough, only the application's code is asked for, and the ID token says `urn:hodor:acr:mfa` with `pwd`, `otp` and `mfa` |
@@ -469,6 +469,80 @@ The applications are played by the script, as in [the demonstration of Milestone
 The OpenID conformance suite's Basic plan, the last part of the milestone's demonstration script, is run by [the conformance job](conformance.md) rather than here: every test of the Basic and Config plans passes, but three that keep a screenshot for review ([expected results](conformance.md#expected-results)), and none is skipped.
 
 It ends with `The demonstration of Milestone 13 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 9 and before that of Milestone 6, whose second worker removes the delivered messages this one reads. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_WEBHOOK_RECEIVER_URL` where the receiver is, `http://localhost:9600` unless given.
+
+## The demonstration of Milestone 14
+
+[Milestone 14](../product/epics.md#milestone-14-answers-through-the-browser) lets a client get its answer in any response type and response mode of OpenID Connect: an ID token through the browser, alone or with a code, in the fragment or posted as a form; an access token through the browser only when an administrator marked the client for it; and UserInfo signed when a client asks. Its demonstration plays an administrator, four applications and a person, against the development stack:
+
+```bash
+python3 deploy/demo/answers_through_the_browser.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants, their administrators, and a person | Two tenants, each with a signing key and a first administrator made with the command-line tool; Ana Lima in the first, choosing a password through a recovery link |
+| What discovery says the browser may carry | Every response type, the four that return an access token among them; the query, the fragment and `form_post`; the implicit grant beside the code; UserInfo signed with any of `ES256`, `RS256`, `PS256` and `EdDSA` |
+| An ID token alone, for a single-page application | Through the administration interface, Travel, a public client answered with `id_token` alone. Ana's browser comes back with an ID token and the state in the fragment, no code and no access token; the ID token, checked against the tenant's key set, holds her name, as no access token came with it to ask UserInfo. Asked for in the query, an ID token is refused with `invalid_request` |
+| A code and an ID token together | Billing, a confidential client of `code id_token`, gets both in the fragment: the ID token's `c_hash` is the hash of the code beside it, and its `s_hash` that of the request's state. The code redeems at the token endpoint, and its ID token names the same person |
+| An access token through the browser, for a marked client only | Notes, not marked, asks for `id_token token` and is answered `unauthorized_client`; the administrator cannot give it the type without the mark (`oauth.client_response_types_invalid`). The administrator marks it, with no scope beyond those of OpenID Connect, and Hodor keeps who did and when; the security posture shows the finding `client_marked_for_browser_access_tokens`. Asked again, Notes gets an access token in the fragment that lives five minutes at most, never a refresh token, and an ID token whose `at_hash` is the token's; the token reads UserInfo. With the mark removed, the finding is gone and the type is refused again |
+| An answer posted by Hodor's page of `form_post` | Billing asks for `code id_token` with `response_mode=form_post`. Hodor answers with a page of its own, never kept in a cache, sending no `Referer`, whose policy loads nothing, lets nobody frame it and runs only its own script by its hash; its one form posts to Billing's address the code, the ID token, the issuer and the state, and nothing else. The posted code redeems |
+| UserInfo, signed | Billing asks for its UserInfo signed with `ES256`. UserInfo answers `application/jwt`, checked against the tenant's key set, with the tenant as its issuer, Billing as its audience and Ana by her name |
+| Nothing of these answers is anything at another tenant | The second tenant's key set names no key of Travel's ID token, and the access token Notes got through the browser and that of the signed UserInfo are refused at its UserInfo |
+
+The applications are played by the script, as in [the demonstration of Milestone 4](#the-demonstration-of-milestone-4): they register redirect addresses nobody listens on, and read where the browser is sent, in the fragment, or in the form Hodor's page would post.
+
+The OpenID conformance suite's Implicit, Hybrid and three Form Post plans, the last part of the milestone's demonstration script, are run by [the conformance job](conformance.md) rather than here, with every plan: every test passes, but three that keep a screenshot for review in each plan ([expected results](conformance.md#expected-results)).
+
+It ends with `The demonstration of Milestone 14 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 13 and before that of Milestone 6, whose second worker removes the delivered messages this one reads. The variables of [the first demonstration](#the-demonstration) tell it where the stack is.
+
+## The demonstration of Milestone 15
+
+[Milestone 15](../product/epics.md#milestone-15-clients-that-register-themselves) lets a client register itself in a tenant that allows it, within the tenant's policy, and manage its registration afterwards; a client's keys may also be at its own address. Its demonstration plays an administrator and four applications against the development stack:
+
+```bash
+python3 deploy/demo/clients_that_register_themselves.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants and their administrators | Two tenants, each with a signing key and a first administrator made with the command-line tool |
+| A tenant that has not turned registration on | Discovery names no registration endpoint, and the endpoint answers `404`, as an address that does not exist |
+| The administrator turns registration on | Through the administration interface, for an application that is not first party, by initial access token or software statement, under the default policy: the code grant alone, a secret or keys, and PKCE for every client that registers itself. Discovery now names the endpoint. An initial access token good for one registration, shown once |
+| An application registers, reads its registration, changes it and removes itself | Registered with the token: a secret and a registration access token, shown once; the administrator sees a registered client that uses PKCE. At its `registration_client_uri`, with its token, it reads its registration back, changes its name, which replaces the token so that the old one is refused with `invalid_token`, and removes itself; the administrator finds it no more. The same initial access token is refused for a second registration with `invalid_token` |
+| A software statement of an issuer the tenant trusts, and one of another | The administrator names a directory with its key. A registration with a statement the directory signed is accepted, and what the statement says takes the place of what the body says; one of an issuer the tenant does not name is refused with `unapproved_software_statement`, and one in the directory's name signed by another key with `invalid_software_statement` |
+| An application whose keys are at its own address | Payroll registers with `private_key_jwt` and a `jwks_uri` on the stack's receiver of webhooks, and gets no secret. An assertion signed with its key is accepted at the introspection endpoint; Payroll publishes a new key in place of the old one there, and its next assertion, signed with the new key, is accepted once Hodor fetches the set again, which it does for a key it does not know at most once a minute; one signed with the retired key is refused |
+| A grant the policy does not allow | A registration that names `client_credentials` is refused with `invalid_client_metadata`, and spends nothing of its token: the same registration without it is accepted |
+| Nothing of one tenant's registrations is anything at another | The first tenant's initial access token is refused at the second tenant's registration endpoint with `invalid_token`; the second tenant's administrator finds no client of the first, and no issuer the first named |
+
+The applications are played by the script: they register redirect addresses nobody listens on, and sign with P-256 keys made in the script, as in [the demonstration of Milestone 13](#the-demonstration-of-milestone-13).
+
+The OpenID conformance suite's Dynamic plan, with `code`, `id_token` and `code id_token`, and its 3rd Party-Init plan, the last part of the milestone's demonstration script, are run by [the conformance job](conformance.md) rather than here: the Dynamic plan with `code` on every pull request, the others with every plan ([expected results](conformance.md#expected-results)).
+
+It ends with `The demonstration of Milestone 15 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 14. The variables of [the first demonstration](#the-demonstration) tell it where the stack is.
+
+## The demonstration of Milestone 16
+
+[Milestone 16](../product/epics.md#milestone-16-sign-out-and-session-state-through-the-browser-and-the-openid-connect-certification) tells applications through the browser that a session ended: front-channel logout loads each application's address in a frame of Hodor's signed-out page, and session management lets an application watch the session from a frame of its own. Its demonstration plays an administrator, three applications and a person against the development stack:
+
+```bash
+python3 deploy/demo/sign_out_through_the_browser.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants, their administrators, and a person | Two tenants, each with a signing key and a first administrator made with the command-line tool; Ana Lima in the first, choosing a password through a recovery link |
+| The administrator turns session management on | Discovery names no `check_session_iframe` and the iframe answers `404` until the administrator turns the tenant's session management policy on through the administration interface; then discovery names it, and says `frontchannel_logout_supported` and `frontchannel_logout_session_supported` |
+| Three applications | Through the administration interface: Travel, with a front-channel logout address on its own site that wants `iss` and `sid`; Notes, which watches the session; Payroll, told through the back channel at the stack's receiver of webhooks |
+| Ana signs in to all three | Each gets a code and an ID token with the session's `sid`. Notes' answer carries `session_state`, which the script computes as Notes' iframe would, from Notes' identifier, its origin, the browser state the browser holds and the salt: the iframe answers `unchanged`. Hodor's iframe says Notes' origin is Notes', and another origin is not |
+| She signs out at Notes | Notes sends her to the end-session endpoint with its ID token as the hint. The session ends at once, and Hodor sends the browser to its signed-out page, whose policy lets it frame Travel's site and no other. The page is given one frame: Travel's address with the tenant as `iss` and the `sid` of Travel's ID token, and none for Notes or Payroll, which named no such address. The browser state is gone from the browser, so Notes' iframe answers `changed`. Payroll receives a logout token through the back channel |
+| An administrator ends her next session | Ana signs in again to all three; her administrator ends the session from the administration interface. Payroll receives a logout token for it; the browser is given no frame, as Hodor never saw it; Notes' iframe still answers `unchanged`, since nothing reached the browser, until Notes asks Hodor with `prompt=none` and is answered `login_required` with a new `session_state` |
+| Nothing of one tenant's sign-outs is anything at another | The second tenant, whose session management is off, names no iframe and answers `404` there, and its signed-out route gives the browser no frame of the first tenant's |
+
+The applications are played by the script, as in [the demonstration of Milestone 4](#the-demonstration-of-milestone-4): they register redirect addresses nobody listens on, and read where the browser is sent. The frames and the iframe are what Hodor's pages would do in a browser, done by the script from what Hodor gives them; the pages themselves are tested by the frontend's tests and by the conformance plans.
+
+The rest of the milestone's demonstration script is run elsewhere. The OpenID conformance suite's Front-Channel and Session plans, with the RP-Initiated and Back-Channel plans, each in every response type, run in [the conformance job](conformance.md) with every plan, every night and on a pull request labelled `conformance: full` ([expected results](conformance.md#expected-results)). The certification script, `make` then `retire`, runs against Hodor in the job `Certification deployment against Hodor` ([how it is tested](certification-deployment.md#how-it-is-tested)).
+
+It ends with `The demonstration of Milestone 16 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 15. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_WEBHOOK_RECEIVER_URL` where the receiver is, `http://localhost:9600` unless given.
 
 ## Stop
 

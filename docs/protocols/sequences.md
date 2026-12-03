@@ -79,6 +79,11 @@ sequenceDiagram
     alt response_mode=form_post
         Server-->>Browser: 200 a page of Hodor's that posts code, state and iss to redirect_uri
         Browser->>Client: POST redirect_uri with code, state, iss
+    else response_mode=jwt, query.jwt, fragment.jwt or form_post.jwt
+        OAuth->>Keys: Sign(iss, aud = client_id, exp in 5 minutes, code, state) with the client's authorization_signed_response_alg
+        Server-->>Browser: redirect_uri with response=JWT, in the query, the fragment or a posted form
+        Browser->>Client: response
+        Client->>Client: check the signature against the key set, iss, aud and exp, then read code and state
     else the query, by default
         Server-->>Browser: 302 redirect_uri?code&state&iss
         Browser->>Client: code, state, iss
@@ -136,6 +141,12 @@ sequenceDiagram
     Browser->>Server: GET /t/acme/oauth2/logout
     Server->>OAuth: validate hint and registered post_logout_redirect_uri
     Server->>Server: revoke SsoSession, enqueue back-channel logout
+    alt a client of the session has a frontchannel_logout_uri
+        Server->>Server: keep the frames, each with iss and the sid that client knows
+        Server-->>Browser: 302 /t/acme/account/signed-out?continue=logout
+        Browser->>RelyingParty: GET frontchannel_logout_uri?iss&sid, in a hidden frame
+        Browser->>Server: GET /t/acme/oauth2/logout/finish, after the frames or five seconds
+    end
     Server-->>Browser: 302 post_logout_redirect_uri?state
     Server->>RelyingParty: POST backchannel_logout_uri {logout_token} from the worker
 ```

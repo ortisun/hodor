@@ -7,6 +7,7 @@
 use crate::application::ports::{
     ApplicationStore, ClientRegistrationStore, InitialAccessTokenStore,
 };
+use crate::domain::client_metadata::software_statement_unapproved;
 use crate::domain::event::OauthEvent;
 use crate::domain::initial_access_token::{
     InitialAccessToken, InitialAccessTokenHash, InitialAccessTokenId, InitialAccessTokenValue,
@@ -15,12 +16,17 @@ use crate::domain::initial_access_token::{
 use crate::domain::registration::{
     ClientRegistration, RegistrationSettings, RegistrationWay, application_invalid,
 };
+use crate::domain::software_statement::SoftwareStatementIssuerId;
 use hodor_kernel::{
     Caller, Clock, Digest, DomainError, ErrorKind, EventEnvelope, EventMetadata, RandomSource,
     TenantContext, Timestamp, UnitOfWork, UnitOfWorkFactory,
 };
 use std::fmt;
 use std::sync::Arc;
+
+mod statements;
+
+pub use statements::{SoftwareStatementIssuerStore, SoftwareStatementPorts};
 
 fn token_not_found() -> DomainError {
     DomainError::not_found(
@@ -94,6 +100,8 @@ impl RegistrationInForce {
 pub enum AllowedBy {
     /// By this initial access token, which it spent one registration of.
     InitialAccessToken(InitialAccessTokenId),
+    /// By a software statement of this issuer, which the tenant trusts.
+    SoftwareStatement(SoftwareStatementIssuerId),
     /// By nobody: the tenant allows open registration.
     Open,
 }
@@ -112,6 +120,7 @@ pub struct Admission {
 #[derive(Clone)]
 pub struct ClientRegistrationService {
     ports: ClientRegistrationPorts,
+    statements: Option<SoftwareStatementPorts>,
 }
 
 impl fmt::Debug for ClientRegistrationService {
@@ -125,7 +134,20 @@ impl ClientRegistrationService {
     /// Wires the use cases to their ports.
     #[must_use]
     pub const fn new(ports: ClientRegistrationPorts) -> Self {
-        Self { ports }
+        Self {
+            ports,
+            statements: None,
+        }
+    }
+
+    /// Reads software statements with `statements`: the issuers the
+    /// tenants trust, and how their statements are checked. Without it, no
+    /// issuer can be named, and every statement is refused as one of an
+    /// issuer the tenant does not trust.
+    #[must_use]
+    pub fn with_software_statements(mut self, statements: SoftwareStatementPorts) -> Self {
+        self.statements = Some(statements);
+        self
     }
 
     /// The time now, by the clock the use cases read, for saying where a
@@ -339,6 +361,128 @@ impl ClientRegistrationService {
         self.ports.tokens.list(uow.as_mut()).await
     }
 
+    /// The settings in force, with their row locked until the unit of work
+    /// ends: what the registration endpoint takes first in the unit of work
+    /// that stores a registration, so that its bounds are counted while no
+    /// other registration of the tenant is stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn lock_settings(
+        &self,
+        uow: &mut dyn UnitOfWork,
+    ) -> Result<RegistrationSettings, DomainError> {
+        Ok(RegistrationInForce::of(self.ports.registrations.lock(uow).await?.as_ref()).settings)
+    }
+
+    /// The settings in force, for managing a registration: whatever way
+    /// allowed it, a registration is read, changed or removed only while
+    /// registration is on in the tenant. See
+    /// `docs/architecture/contexts/oauth.md`, "The registration access
+    /// token".
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_registration_off`, a `NotFound` error, while
+    /// registration is off.
+    pub async fn may_manage(
+        &self,
+        uow: &mut dyn UnitOfWork,
+    ) -> Result<RegistrationSettings, DomainError> {
+        let settings =
+            RegistrationInForce::of(self.ports.registrations.get(uow).await?.as_ref()).settings;
+        if settings.enabled {
+            Ok(settings)
+        } else {
+            Err(registration_off())
+        }
+    }
+
+    /// Decides whether a registration may go ahead without spending
+    /// anything: the token found and good, a software statement where the
+    /// tenant accepts them, its check left to the caller, or open
+    /// registration.
+    async fn decide(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        presented: Option<&str>,
+        with_statement: bool,
+    ) -> Result<(RegistrationSettings, Option<InitialAccessToken>), DomainError> {
+        let settings =
+            RegistrationInForce::of(self.ports.registrations.get(uow).await?.as_ref()).settings;
+        if !settings.enabled {
+            return Err(registration_off());
+        }
+        if with_statement && !settings.allows(RegistrationWay::SoftwareStatement) {
+            return Err(software_statement_unapproved());
+        }
+        let Some(presented) = presented else {
+            if with_statement || settings.allows(RegistrationWay::Open) {
+                return Ok((settings, None));
+            }
+            return Err(DomainError::new(
+                ErrorKind::Unauthenticated,
+                "oauth.initial_access_token_required",
+                "this tenant's registration needs an initial access token",
+            ));
+        };
+        if !settings.allows(RegistrationWay::InitialAccessToken) {
+            return Err(token_invalid());
+        }
+        let hash = InitialAccessTokenHash::of_presented(presented, self.ports.digest.as_ref())
+            .ok_or_else(token_invalid)?;
+        let token = self
+            .ports
+            .tokens
+            .lock_by_hash(uow, &hash)
+            .await?
+            .ok_or_else(token_invalid)?;
+        if !token.is_active(self.ports.clock.now()) {
+            return Err(token_invalid());
+        }
+        Ok((settings, Some(token)))
+    }
+
+    /// Whether a registration would be admitted, spending nothing and
+    /// recording nothing: what the registration endpoint asks before it
+    /// calls any address a registration names, in a unit of work it never
+    /// commits. Answers the settings in force.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::admit`].
+    pub async fn may_register(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        presented: Option<&str>,
+    ) -> Result<RegistrationSettings, DomainError> {
+        self.decide(uow, presented, false)
+            .await
+            .map(|(settings, _)| settings)
+    }
+
+    /// As [`Self::may_register`], for a request that may carry a software
+    /// statement: a statement is read only where the tenant accepts them,
+    /// and a request without a token that carries one is admitted pending
+    /// its check, which [`Self::issuer_of`] and [`Self::check_statement`]
+    /// make.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::admit`], and `oauth.software_statement_unapproved` for a
+    /// statement where the tenant does not accept them.
+    pub async fn may_register_with(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        presented: Option<&str>,
+        with_statement: bool,
+    ) -> Result<RegistrationSettings, DomainError> {
+        self.decide(uow, presented, with_statement)
+            .await
+            .map(|(settings, _)| settings)
+    }
+
     /// Whether a registration may go ahead, for the registration endpoint,
     /// inside the unit of work in which it registers the client, so that a
     /// registration refused afterwards spends nothing. `presented` is the
@@ -359,35 +503,35 @@ impl ClientRegistrationService {
         presented: Option<&str>,
         caller: Caller,
     ) -> Result<Admission, DomainError> {
-        let settings =
-            RegistrationInForce::of(self.ports.registrations.get(uow).await?.as_ref()).settings;
-        if !settings.enabled {
-            return Err(registration_off());
+        self.admit_with(uow, presented, None, caller).await
+    }
+
+    /// As [`Self::admit`], for a registration whose software statement,
+    /// of `statement`'s issuer, was checked: the issuer must still be one
+    /// the tenant names, and the tenant must still accept statements. A
+    /// registration without a token is then allowed by the statement.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::admit`], and `oauth.software_statement_unapproved` when
+    /// the tenant no longer accepts statements or names the issuer.
+    pub async fn admit_with(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        presented: Option<&str>,
+        statement: Option<SoftwareStatementIssuerId>,
+        caller: Caller,
+    ) -> Result<Admission, DomainError> {
+        let (settings, token) = self.decide(uow, presented, statement.is_some()).await?;
+        if let Some(issuer) = statement {
+            self.still_trusted(uow, issuer).await?;
         }
-        let Some(presented) = presented else {
-            if settings.allows(RegistrationWay::Open) {
-                return Ok(Admission {
-                    settings,
-                    allowed_by: AllowedBy::Open,
-                });
-            }
-            return Err(DomainError::new(
-                ErrorKind::Unauthenticated,
-                "oauth.initial_access_token_required",
-                "this tenant's registration needs an initial access token",
-            ));
+        let Some(mut token) = token else {
+            return Ok(Admission {
+                settings,
+                allowed_by: statement.map_or(AllowedBy::Open, AllowedBy::SoftwareStatement),
+            });
         };
-        if !settings.allows(RegistrationWay::InitialAccessToken) {
-            return Err(token_invalid());
-        }
-        let hash = InitialAccessTokenHash::of_presented(presented, self.ports.digest.as_ref())
-            .ok_or_else(token_invalid)?;
-        let mut token = self
-            .ports
-            .tokens
-            .lock_by_hash(uow, &hash)
-            .await?
-            .ok_or_else(token_invalid)?;
         let event = token.spend(self.ports.clock.now())?;
         self.ports.tokens.record_use(uow, &token).await?;
         self.record(uow, caller, &event)?;

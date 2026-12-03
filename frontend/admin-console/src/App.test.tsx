@@ -510,6 +510,14 @@ describe("the applications", () => {
       within(dialog).getByLabelText(en.postLogoutRedirectUrisLabel),
       "https://billing.example.com/signed-out",
     );
+    expect(within(dialog).getByText(en.frontchannelLogoutUriHint)).toBeTruthy();
+    await user.type(
+      within(dialog).getByLabelText(en.frontchannelLogoutUriLabel),
+      "https://billing.example.com/frontchannel-logout",
+    );
+    await user.click(within(dialog).getByRole("switch", { name: en.frontchannelLogoutSessionRequiredLabel }));
+    expect(within(dialog).getByText(en.introspectionAlgorithmHint)).toBeTruthy();
+    await user.click(within(dialog).getByRole("radio", { name: "PS256" }));
     await user.click(within(dialog).getByRole("button", { name: en.addClient }));
 
     const shown = await screen.findByTestId("shown-once");
@@ -521,8 +529,11 @@ describe("the applications", () => {
       grant_types: ["authorization_code"],
       redirect_uris: ["https://billing.example.com/callback"],
       post_logout_redirect_uris: ["https://billing.example.com/signed-out"],
+      frontchannel_logout_uri: "https://billing.example.com/frontchannel-logout",
+      frontchannel_logout_session_required: true,
       allowed_scopes: ["openid"],
       tls_client_certificate_bound_access_tokens: false,
+      introspection_signed_response_alg: "PS256",
     });
     await user.click(screen.getByRole("button", { name: en.secretKept }));
     await waitFor(() => expect(go).toHaveBeenCalledWith({ name: "client", id: WEB }));
@@ -539,9 +550,16 @@ describe("the applications", () => {
     await user.click(await screen.findByRole("button", { name: en.addClient }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(en.methodLabel)).toBeTruthy();
+    // A confidential client is offered backchannel authentication; a
+    // public one is not.
+    const backchannel = en.grants["urn:openid:params:grant-type:ciba"] ?? "";
+    expect(within(dialog).getAllByText(backchannel).length).toBeGreaterThan(0);
     await user.click(within(dialog).getByRole("radio", { name: en.clientTypes["public"] ?? "" }));
     expect(within(dialog).queryByText(en.methodLabel)).toBeNull();
     expect(within(dialog).queryByText(en.grants["client_credentials"] ?? "")).toBeNull();
+    // A public client may not introspect: no algorithm to choose.
+    expect(within(dialog).queryByText(en.introspectionAlgorithmLabel)).toBeNull();
+    expect(within(dialog).queryByText(backchannel)).toBeNull();
   });
 
   it("are disabled only with the name typed in full", async () => {
@@ -711,10 +729,13 @@ describe("the page of a client", () => {
       grant_types: ["client_credentials"],
       redirect_uris: [],
       post_logout_redirect_uris: [],
+      frontchannel_logout_uri: null,
+      frontchannel_logout_session_required: false,
       allowed_scopes: ["openid"],
       principal: EXPORT,
       spiffe_id: SPIFFE_ID,
       tls_client_certificate_bound_access_tokens: false,
+      introspection_signed_response_alg: "ES256",
     });
   });
 
@@ -765,10 +786,13 @@ describe("the page of a client", () => {
       grant_types: ["client_credentials"],
       redirect_uris: [],
       post_logout_redirect_uris: [],
+      frontchannel_logout_uri: null,
+      frontchannel_logout_session_required: false,
       allowed_scopes: ["openid"],
       principal: EXPORT,
       linkerd_identity: LINKERD,
       tls_client_certificate_bound_access_tokens: true,
+      introspection_signed_response_alg: "ES256",
     });
   });
 });

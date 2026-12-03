@@ -1,0 +1,20 @@
+# How a person who has no second factor sets one up during a sign-in, message
+# by message. Shown in docs/architecture/contexts/authentication.md, section
+# "Enrolling a second factor during a sign-in".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+person: Person {class: [actor; participant]; icon: ../../site/diagrams/icons/person.svg}
+browser: Browser {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+hodor: Hodor {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+
+person -> browser: "proves the first factor" {class: flow}
+browser -> hodor: "the password,\nwithin the sign-in" {class: flow}
+hodor -> browser: "pending, the enrollment step" {class: reply}
+person -> browser: "chooses an authenticator\napplication, a security\nkey or a passkey" {class: flow}
+browser -> hodor: "begin, with the kind chosen" {class: flow}
+hodor -> browser: "the secret and its address\nfor a QR code, or the\noptions for the key" {class: reply}
+person -> browser: "types the code the\napplication shows,\nor uses the key" {class: flow}
+browser -> hodor: "finish, within the sign-in" {class: flow}
+hodor -> browser: "completed, with the\nrecovery codes, once" {class: reply}

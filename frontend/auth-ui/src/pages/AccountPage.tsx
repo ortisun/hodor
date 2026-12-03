@@ -1,27 +1,36 @@
+import { Link } from "@astryxdesign/core/Link";
 import { VStack } from "@astryxdesign/core/VStack";
 import { useEffect, useState } from "react";
-import type { Failure, GivenConsent, Session } from "../client";
+import type { BackchannelRequest, Failure, GivenConsent, Session } from "../client";
 import { describe } from "../messages";
 import { Frame } from "../parts/Frame";
 import { Notice } from "../parts/Notice";
 import { Action } from "../parts/Submit";
 import { PageLink, Ways, Words } from "../parts/Words";
 import type { Messages } from "../messages";
-import { asFailure, type PageProps } from "./shared";
+import { asFailure, type PageProps, wordsFor } from "./shared";
 
-/** Where a signed-in person lands: who they are to the server, their second factors, and the way out. */
-export function AccountPage({ tenant, client, text, go, path }: PageProps) {
+/** What the person last did with a backchannel request, to say so. */
+type Answered = { application: string; decision: "approved" | "denied" };
+
+/**
+ * Where a signed-in person lands: who they are to the server, the sign-ins
+ * waiting for their answer, the applications they let in, and the way out.
+ */
+export function AccountPage({ tenant, client, text, go, leave, path }: PageProps) {
   const [session, setSession] = useState<Session | null>(null);
   const [consents, setConsents] = useState<GivenConsent[]>([]);
+  const [requests, setRequests] = useState<BackchannelRequest[]>([]);
+  const [answered, setAnswered] = useState<Answered | null>(null);
   const [withdrawn, setWithdrawn] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
 
   useEffect(() => {
     let current = true;
-    const load = async (): Promise<[Session, GivenConsent[]] | null> => {
+    const load = async (): Promise<[Session, GivenConsent[], BackchannelRequest[]] | null> => {
       const found = await client.session();
-      return found === null ? null : [found, await client.consents()];
+      return found === null ? null : [found, await client.consents(), await client.backchannelRequests()];
     };
     load().then(
       (found) => {
@@ -33,6 +42,7 @@ export function AccountPage({ tenant, client, text, go, path }: PageProps) {
         } else {
           setSession(found[0]);
           setConsents(found[1]);
+          setRequests(found[2]);
         }
       },
       (thrown: unknown) => {
@@ -54,7 +64,15 @@ export function AccountPage({ tenant, client, text, go, path }: PageProps) {
     setFailure(null);
     try {
       await client.signOut();
-      go("sign-in", "signed-out");
+      // When the server kept frames for this sign-out, the applications of
+      // the session are told through the browser first, and that page then
+      // goes on to the sign-in page; otherwise the person goes there at once.
+      const frames = await client.signedOutFrames().catch((): string[] => []);
+      if (frames.length > 0) {
+        leave(`/t/${tenant}/account/signed-out`);
+      } else {
+        go("sign-in", "signed-out");
+      }
     } catch (thrown) {
       const failed = asFailure(thrown);
       if (failed.status === 401) {
@@ -85,6 +103,34 @@ export function AccountPage({ tenant, client, text, go, path }: PageProps) {
     }
   }
 
+  async function answer(request: BackchannelRequest, decision: "allow" | "deny") {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    setFailure(null);
+    setAnswered(null);
+    try {
+      const reply = await client.answerBackchannelRequest(request.id, decision);
+      if (reply.status === "step_up") {
+        // The session must reach more first; the sign-in page comes back
+        // here, where the request still waits to be approved again.
+        leave(reply.continueTo);
+        return;
+      }
+      setRequests((listed) => listed.filter((other) => other.id !== request.id));
+      setAnswered({ application: request.application, decision: reply.status });
+    } catch (thrown) {
+      const failed = asFailure(thrown);
+      if (failed.code === "oauth.backchannel_request_not_waiting") {
+        setRequests((listed) => listed.filter((other) => other.id !== request.id));
+      }
+      setFailure(failed);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const since =
     session === null
       ? null
@@ -98,6 +144,13 @@ export function AccountPage({ tenant, client, text, go, path }: PageProps) {
       {since !== null ? (
         <>
           <Words>{text.signedInSince(since)}</Words>
+          <BackchannelRequests
+            requests={requests}
+            answered={answered}
+            busy={busy}
+            text={text}
+            answer={(request, decision) => void answer(request, decision)}
+          />
           <Consents
             consents={consents}
             withdrawn={withdrawn}
@@ -129,7 +182,11 @@ interface ConsentsProps {
   withdraw: (consent: GivenConsent) => void;
 }
 
-/** The applications the person let into their account, each with a way to withdraw it. */
+/**
+ * The applications the person let into their account, each with a way to
+ * withdraw it, and a link that starts a sign-in at one that offers it: the
+ * address the server gave, opened in a new tab without a referrer.
+ */
 function Consents({ consents, withdrawn, busy, text, withdraw }: ConsentsProps) {
   const until = (moment: string) =>
     new Intl.DateTimeFormat(text.locale, { dateStyle: "long" }).format(new Date(moment));
@@ -145,6 +202,11 @@ function Consents({ consents, withdrawn, busy, text, withdraw }: ConsentsProps) 
             <li key={consent.clientId}>
               <VStack gap={2}>
                 <Words>{text.givenConsent(consent.application, until(consent.expiresAt))}</Words>
+                {consent.signInUri === null ? null : (
+                  <Link href={consent.signInUri} hasUnderline isExternalLink newTabLabel={text.opensInNewTab}>
+                    {text.signInAt(consent.application)}
+                  </Link>
+                )}
                 <Action
                   label={text.withdrawConsent(consent.application)}
                   variant="ghost"
@@ -156,6 +218,70 @@ function Consents({ consents, withdrawn, busy, text, withdraw }: ConsentsProps) 
           ))}
         </ul>
       )}
+    </VStack>
+  );
+}
+
+interface BackchannelRequestsProps {
+  requests: BackchannelRequest[];
+  answered: Answered | null;
+  busy: boolean;
+  text: Messages;
+  answer: (request: BackchannelRequest, decision: "allow" | "deny") => void;
+}
+
+/**
+ * The sign-ins applications asked for through the backchannel, each with
+ * what it asks, the message it shows, and "Approve" and "Deny". Shown only
+ * when one waits or the person just answered one.
+ */
+function BackchannelRequests({ requests, answered, busy, text, answer }: BackchannelRequestsProps) {
+  if (requests.length === 0 && answered === null) {
+    return null;
+  }
+  const until = (moment: string) =>
+    new Intl.DateTimeFormat(text.locale, { timeStyle: "short" }).format(new Date(moment));
+  return (
+    <VStack as="section" gap={3} aria-label={text.backchannelRequestsTitle}>
+      <Words>{text.backchannelRequestsTitle}</Words>
+      {answered !== null ? (
+        <Notice kind="success">
+          {answered.decision === "approved"
+            ? text.backchannelApproved(answered.application)
+            : text.backchannelDenied(answered.application)}
+        </Notice>
+      ) : null}
+      <ul className="auth-consent-scopes">
+        {requests.map((request) => (
+          <li key={request.id}>
+            <VStack gap={2}>
+              <Words>{text.backchannelRequest(request.application, until(request.expiresAt))}</Words>
+              {request.bindingMessage === null ? null : (
+                <Words>
+                  {text.backchannelBindingMessage} <strong>{request.bindingMessage}</strong>
+                </Words>
+              )}
+              <ul>
+                {request.scopes.map((scope) => (
+                  <li key={scope.scope}>{wordsFor(scope, text)}</li>
+                ))}
+                {request.offlineAccess ? <li>{text.consentOffline}</li> : null}
+              </ul>
+              <Action
+                label={text.backchannelApprove(request.application)}
+                busy={busy}
+                onClick={() => answer(request, "allow")}
+              />
+              <Action
+                label={text.backchannelDeny(request.application)}
+                variant="ghost"
+                busy={busy}
+                onClick={() => answer(request, "deny")}
+              />
+            </VStack>
+          </li>
+        ))}
+      </ul>
     </VStack>
   );
 }

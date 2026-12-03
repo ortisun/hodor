@@ -5,8 +5,12 @@
 //! forwarded by a proxy".
 
 use hodor_adapters_crypto::X509CertificateCheck;
-use hodor_adapters_crypto::testing::certificates::{Leaf, TestAuthority, not_an_authority_element};
-use hodor_oauth::api::{CertificateCheck, CertificateNames};
+use hodor_adapters_crypto::testing::certificates::{
+    Leaf, TestAuthority, not_an_authority_element, self_signed,
+};
+use hodor_oauth::api::{
+    CertificateCheck, CertificateDetails, CertificateNames, CertificateSubject, SubjectKind,
+};
 use serde_json::Value;
 use time::{Duration, OffsetDateTime};
 
@@ -212,4 +216,141 @@ fn too_long_a_chain_or_a_certificate_that_does_not_read_is_refused() {
         .collect();
     assert!(!chains(&leaf, &long, &element));
     assert!(!chains(b"not a certificate", &[], &element));
+}
+
+/// What a company's server presents: a certificate with a subject and
+/// alternative names of every kind.
+fn company_leaf() -> Leaf {
+    Leaf {
+        subject: vec![
+            ("C".to_owned(), "GB".to_owned()),
+            ("O".to_owned(), "Example Corp".to_owned()),
+            ("CN".to_owned(), "billing".to_owned()),
+        ],
+        uris: vec!["https://example.com/clients/billing".to_owned()],
+        dns_names: vec!["billing.example.com".to_owned()],
+        ip_addresses: vec![
+            "192.0.2.7".parse().expect("ip"),
+            "2001:db8::1".parse().expect("ip"),
+        ],
+        emails: vec!["billing@example.com".to_owned()],
+        ..Leaf::default()
+    }
+}
+
+#[test]
+fn the_details_of_a_certificate_are_its_subject_and_every_alternative_name() {
+    let authority = TestAuthority::root("Example Corp");
+    let details = X509CertificateCheck
+        .details(&authority.issue(&company_leaf()))
+        .expect("details");
+    assert_eq!(
+        details,
+        CertificateDetails {
+            subject: vec![
+                vec![("2.5.4.6".to_owned(), "GB".to_owned())],
+                vec![("2.5.4.10".to_owned(), "Example Corp".to_owned())],
+                vec![("2.5.4.3".to_owned(), "billing".to_owned())],
+            ],
+            dns_names: vec!["billing.example.com".to_owned()],
+            uris: vec!["https://example.com/clients/billing".to_owned()],
+            ip_addresses: vec![
+                "192.0.2.7".parse().expect("ip"),
+                "2001:db8::1".parse().expect("ip"),
+            ],
+            emails: vec!["billing@example.com".to_owned()],
+        }
+    );
+    for (kind, value) in [
+        (SubjectKind::SubjectDn, "CN=billing, O=Example Corp, C=GB"),
+        (SubjectKind::SanDns, "billing.example.com"),
+        (SubjectKind::SanUri, "https://example.com/clients/billing"),
+        (SubjectKind::SanIp, "2001:0db8::0001"),
+        (SubjectKind::SanEmail, "billing@EXAMPLE.com"),
+    ] {
+        let subject = CertificateSubject::parse(kind, value).expect("a subject");
+        assert!(subject.matches(&details), "{value}");
+    }
+    assert_eq!(X509CertificateCheck.details(b"not a certificate"), None);
+}
+
+#[test]
+fn a_certificate_is_issued_by_an_authority_given_in_der_and_by_no_other() {
+    let company = TestAuthority::root("Example Corp");
+    let issuing = company.intermediate("Example Corp issuing");
+    let other = TestAuthority::root("Other Corp");
+    let leaf = issuing.issue(&company_leaf());
+    let now = OffsetDateTime::now_utc();
+    assert!(X509CertificateCheck.issued_by(&leaf, &[issuing.der()], &[company.der()], now));
+    assert!(X509CertificateCheck.issued_by(&leaf, &[], &[issuing.der()], now));
+    assert!(
+        !X509CertificateCheck.issued_by(&leaf, &[], &[company.der()], now),
+        "no chain"
+    );
+    assert!(!X509CertificateCheck.issued_by(&leaf, &[issuing.der()], &[other.der()], now));
+    assert!(!X509CertificateCheck.issued_by(&leaf, &[issuing.der()], &[], now));
+    let expired = issuing.issue(&Leaf {
+        expired: true,
+        ..company_leaf()
+    });
+    assert!(!X509CertificateCheck.issued_by(&expired, &[], &[issuing.der()], now));
+    let is_authority = issuing.issue(&Leaf {
+        authority: true,
+        ..company_leaf()
+    });
+    assert!(!X509CertificateCheck.issued_by(&is_authority, &[], &[issuing.der()], now));
+    // A certificate that signs itself is no authority's, whatever chain
+    // comes with it.
+    let (own, _) = self_signed(&company_leaf(), "billing");
+    assert!(!X509CertificateCheck.issued_by(&own, &[issuing.der()], &[company.der()], now));
+}
+
+#[test]
+fn a_self_signed_certificate_holds_its_own_key_and_no_other() {
+    let (certificate, jwk) = self_signed(&company_leaf(), "billing");
+    let (_, other) = self_signed(&company_leaf(), "other");
+    let now = OffsetDateTime::now_utc();
+    assert!(X509CertificateCheck.holds_key(&certificate, &jwk.to_string(), now));
+    assert!(!X509CertificateCheck.holds_key(&certificate, &other.to_string(), now));
+    assert!(
+        !X509CertificateCheck.holds_key(
+            &certificate,
+            &jwk.to_string(),
+            now + Duration::days(365 * 3000)
+        ),
+        "outside its validity"
+    );
+    let (expired, expired_key) = self_signed(
+        &Leaf {
+            expired: true,
+            ..company_leaf()
+        },
+        "billing",
+    );
+    assert!(!X509CertificateCheck.holds_key(&expired, &expired_key.to_string(), now));
+    assert!(!X509CertificateCheck.holds_key(b"not a certificate", &jwk.to_string(), now));
+    assert!(!X509CertificateCheck.holds_key(&certificate, "not a key", now));
+}
+
+#[test]
+fn an_authority_is_read_with_its_names_validity_and_fingerprint() {
+    let company = TestAuthority::root("Example Corp");
+    let read = X509CertificateCheck
+        .authority(&company.der())
+        .expect("an authority");
+    assert_eq!(read.der, company.der());
+    assert_eq!(read.subject, "CN=Example Corp");
+    assert_eq!(read.issuer, "CN=Example Corp");
+    assert!(read.not_before < read.not_after);
+    assert_eq!(read.fingerprint.len(), 64);
+    let leaf = company.issue(&company_leaf());
+    for refused in [leaf, b"not a certificate".to_vec()] {
+        assert_eq!(
+            X509CertificateCheck
+                .authority(&refused)
+                .expect_err("not an authority")
+                .code(),
+            "oauth.client_certificate_authority_invalid"
+        );
+    }
 }

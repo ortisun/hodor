@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 mod support;
-use support::{Server, start_server_with};
+use support::{DpopKey, Server, start_server_with};
 
 /// A root key for tests only, written here in the clear.
 const ROOT_KEY: &str = "test:gV8TjmTiZoYOlhsN4OdTTiWMwWa1t/o5RPNGCdbBNro=";
@@ -649,6 +649,142 @@ async fn the_issuers_client_signs_with_its_mesh_identity_alone() {
             &[("client-cert", certificate)],
         )
         .await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+}
+
+/// What a request to sign with a key-bound token is answered: its status,
+/// its body and the nonce of its `DPoP-Nonce` header.
+async fn sign_as_dpop(
+    world: &World,
+    token: &str,
+    proof: Option<String>,
+    body: &Value,
+) -> (StatusCode, Value, Option<String>) {
+    let mut request = Client::new()
+        .post(format!(
+            "{}/t/acme/api/v1/admin/certificate-authority/intermediates",
+            world.server.base
+        ))
+        .header("authorization", format!("DPoP {token}"))
+        .json(body);
+    if let Some(proof) = proof {
+        request = request.header("dpop", proof);
+    }
+    let response = request.send().await.expect("response");
+    let status = response.status();
+    let nonce = response
+        .headers()
+        .get("dpop-nonce")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    (status, response.json().await.unwrap_or(Value::Null), nonce)
+}
+
+#[tokio::test]
+async fn a_signing_token_bound_to_a_key_signs_as_dpop_with_a_proof_of_it() {
+    let world = world().await;
+    let signer = world.service_account(true).await;
+    let client = world
+        .client(json!({ "principal": signer, "allowed_scopes": [SIGN] }))
+        .await;
+    let key = DpopKey::generate();
+    // The addresses a proof names are built from the public address.
+    let token_endpoint = "http://localhost:8080/t/acme/oauth2/token";
+    let signing = "http://localhost:8080/t/acme/api/v1/admin/certificate-authority/intermediates";
+    let basic = STANDARD.encode(format!(
+        "{}:{}",
+        client["id"].as_str().expect("id"),
+        client["client_secret"].as_str().expect("a secret")
+    ));
+    let bound_token = |nonce: Option<String>| {
+        let (world, basic, key) = (&world, basic.clone(), &key);
+        async move {
+            let response = Client::new()
+                .post(format!("{}/t/acme/oauth2/token", world.server.base))
+                .header("authorization", format!("Basic {basic}"))
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header(
+                    "dpop",
+                    key.proof_with_nonce("POST", token_endpoint, None, nonce.as_deref()),
+                )
+                .body(format!(
+                    "grant_type=client_credentials&resource={}&scope={}",
+                    form_urlencoded::byte_serialize(AUDIENCE.as_bytes()).collect::<String>(),
+                    form_urlencoded::byte_serialize(SIGN.as_bytes()).collect::<String>(),
+                ))
+                .send()
+                .await
+                .expect("response");
+            let status = response.status();
+            let answer: Value = response.json().await.unwrap_or(Value::Null);
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            assert_eq!(answer["token_type"], "DPoP");
+            answer["access_token"].as_str().expect("a token").to_owned()
+        }
+    };
+    let request = || {
+        let mesh = MeshIntermediate::new(&MeshRequest::authority("istio-ca"));
+        json!({ "certificate_signing_request": mesh.request(), "lifetime_days": 2 })
+    };
+
+    let token = bound_token(None).await;
+    let (status, answer, _) = sign_as_dpop(
+        &world,
+        &token,
+        Some(key.proof("POST", signing, Some(&token))),
+        &request(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    // Without a proof, with another key's, for another address, or as a
+    // bearer token, it is refused.
+    let thief = DpopKey::generate();
+    for proof in [
+        None,
+        Some(thief.proof("POST", signing, Some(&token))),
+        Some(key.proof("POST", token_endpoint, Some(&token))),
+    ] {
+        let (status, answer, _) = sign_as_dpop(&world, &token, proof, &request()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{answer}");
+        assert_eq!(answer["code"], "admin.not_authenticated", "{answer}");
+    }
+    let (status, answer) = world
+        .admin_with(
+            &token,
+            Method::POST,
+            "/certificate-authority/intermediates",
+            Some(request()),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{answer}");
+
+    // In a tenant that asks for nonces, a proof without one is refused
+    // with the nonce to use.
+    world
+        .admin(
+            Method::PUT,
+            "/dpop",
+            Some(json!({ "nonces_required": true })),
+        )
+        .await;
+    let (status, answer, nonce) = sign_as_dpop(
+        &world,
+        &token,
+        Some(key.proof("POST", signing, Some(&token))),
+        &request(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{answer}");
+    assert_eq!(answer["code"], "admin.not_authenticated", "{answer}");
+    let nonce = nonce.expect("the nonce to use");
+    let (status, answer, _) = sign_as_dpop(
+        &world,
+        &token,
+        Some(key.proof_with_nonce("POST", signing, Some(&token), Some(&nonce))),
+        &request(),
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED, "{answer}");
 }
 

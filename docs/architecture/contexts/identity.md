@@ -20,20 +20,7 @@ A user belongs to exactly one tenant. The same person in two tenants is two user
 
 ## Lifecycle
 
-```mermaid
-stateDiagram-v2
-    [*] --> Pending: create
-    [*] --> Active: create, already confirmed
-    Pending --> Active: activate
-    Active --> Suspended: suspend
-    Suspended --> Active: reactivate
-    Pending --> Deactivated: deactivate
-    Active --> Deactivated: deactivate
-    Suspended --> Deactivated: deactivate
-    Deactivated --> Active: restore
-    Deactivated --> Deleted: mark deleted
-    Deleted --> [*]
-```
+![The lifecycle of a user: create makes it Pending, or Active when it is already confirmed; activate makes a Pending user Active; suspend makes it Suspended and reactivate makes it Active again; deactivate makes a Pending, Active or Suspended user Deactivated; restore makes a Deactivated user Active; mark deleted makes it Deleted, where its lifecycle ends](../../images/diagrams/identity-user-states.svg)
 
 | Status | May sign in | Meaning |
 |---|---|---|
@@ -162,14 +149,7 @@ A **group** gathers users of a tenant under one name, such as `finance` or `on-c
 
 A group can be a member of another group. Its members are then members of the other group too, through it.
 
-```mermaid
-flowchart LR
-    ana["Ana"] --> payables["payables"]
-    bruno["Bruno"] --> receivables["receivables"]
-    payables --> finance["finance"]
-    receivables --> finance
-    carla["Carla"] --> finance
-```
+![Groups inside groups: Ana is a member of payables, Bruno is a member of receivables, and payables, receivables and Carla are members of finance](../../images/diagrams/identity-group-nesting.svg)
 
 Here Ana, Bruno and Carla are all in `finance`: Carla directly, Ana through `payables` and Bruno through `receivables`. The groups a user is in, directly or through other groups, are the user's **effective groups**.
 
@@ -217,13 +197,7 @@ An organization is divided into **units**, which can be divided again: a company
 | Name | As a group's name. Unique among the units that share a parent, without regard to case |
 | Kind | `unit` or `department`. A department is a unit like any other; the kind only says what the organization calls it |
 
-```mermaid
-flowchart TB
-    acme["Acme (organization)"] --> sales["Sales (unit)"]
-    acme --> engineering["Engineering (unit)"]
-    engineering --> platform["Platform (department)"]
-    engineering --> mobile["Mobile (department)"]
-```
+![The units of an organization: Acme, the organization, is divided into the units Sales and Engineering, and Engineering into the departments Platform and Mobile](../../images/diagrams/identity-organization-units.svg)
 
 Rules of the tree:
 
@@ -291,15 +265,7 @@ A workload proves who it is as a [client of the client credentials grant](oauth.
 
 A workload uses three of a user's statuses:
 
-```mermaid
-stateDiagram-v2
-    [*] --> Active: create
-    Active --> Disabled: disable
-    Disabled --> Active: enable
-    Active --> Deleted: delete
-    Disabled --> Deleted: delete
-    Deleted --> [*]
-```
+![The lifecycle of a workload: create makes it Active; disable makes it Disabled and enable makes it Active again; delete makes an Active or a Disabled workload Deleted, where its lifecycle ends](../../images/diagrams/identity-workload-states.svg)
 
 | Status | As a user | Its tokens |
 |---|---|---|

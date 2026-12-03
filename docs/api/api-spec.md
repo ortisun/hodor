@@ -62,12 +62,11 @@ The header lists the addresses the request passed through, the client first and 
 
 The addresses at the start of the list were written by whoever sent the request, so they are never believed on their own. A client that writes a false address at the start of its header is still known by the address its first trusted proxy saw.
 
-```mermaid
-flowchart LR
-    Client["Client 203.0.113.7"] -->|"X-Forwarded-For: 198.51.100.1 (forged)"| Edge["Load balancer 10.0.0.5"]
-    Edge -->|"X-Forwarded-For: 198.51.100.1, 203.0.113.7"| WebServer["Web server 10.0.1.9"]
-    WebServer -->|"X-Forwarded-For: 198.51.100.1, 203.0.113.7, 10.0.0.5"| Hodor["Hodor"]
-```
+![A request that passes two trusted proxies: the client at 203.0.113.7 sends it to the load balancer at 10.0.0.5, which passes it to the web server at 10.0.1.9, which passes it to Hodor. The load balancer and the web server are trusted proxies, in the range 10.0.0.0/16](../images/diagrams/forwarded-address-through-proxies.svg)
+
+1. The client, at 203.0.113.7, sends `X-Forwarded-For: 198.51.100.1`, an address it forged.
+2. The load balancer, at 10.0.0.5, adds the address it received the request from: `X-Forwarded-For: 198.51.100.1, 203.0.113.7`.
+3. The web server, at 10.0.1.9, adds the load balancer's address: `X-Forwarded-For: 198.51.100.1, 203.0.113.7, 10.0.0.5`.
 
 With `HODOR_TRUSTED_PROXIES=10.0.0.0/16`, Hodor sees a connection from 10.0.1.9, which is trusted. It reads the list from the end, passes over 10.0.0.5, which is trusted, and takes 203.0.113.7. The forged 198.51.100.1 is never reached.
 
@@ -118,13 +117,12 @@ Each is read by the rule of a client's identity, and matched exactly: no prefix,
 
 Every workload that reaches Hodor without a gateway, to get a token with its own identity for instance, is then known by the proxy's address, and they share one limit. The counter `hodor.http.forwarded_address.ignored` counts, by `reason`, `not_a_gateway` or `no_identity`, the requests whose forwarded header was there and was ignored for that reason.
 
-```mermaid
-flowchart LR
-    Person["Person 203.0.113.7"] --> Gateway["Ingress gateway"]
-    Gateway -->|"X-Forwarded-For: 203.0.113.7<br/>mutual TLS as the gateway"| Sidecar["Hodor's sidecar 127.0.0.6"]
-    Workload["Workload shop/web"] -->|"X-Forwarded-For: 198.51.100.1 (forged)<br/>mutual TLS as shop/web"| Sidecar
-    Sidecar -->|"X-Forwarded-Client-Cert: …;URI=(the caller)"| Hodor["Hodor"]
-```
+![Two callers of Hodor in a service mesh: a person at 203.0.113.7 reaches the ingress gateway, which passes the request to Hodor's sidecar at 127.0.0.6; the workload shop/web reaches the same sidecar directly; the sidecar passes both requests to Hodor in Hodor's pod](../images/diagrams/forwarded-address-in-a-mesh.svg)
+
+1. A person, at 203.0.113.7, sends a request to the ingress gateway.
+2. The gateway passes it to Hodor's sidecar, at 127.0.0.6, over mutual TLS as the gateway, with `X-Forwarded-For: 203.0.113.7`.
+3. The workload `shop/web` sends a request to the sidecar over mutual TLS as `shop/web`, with `X-Forwarded-For: 198.51.100.1`, an address it forged.
+4. The sidecar passes each request to Hodor with `X-Forwarded-Client-Cert: …;URI=` followed by the identity of the caller, the gateway or the workload.
 
 With `HODOR_TRUSTED_PROXIES=127.0.0.6`, `HODOR_CLIENT_IDENTITY_HEADER=x-forwarded-client-cert` and `HODOR_GATEWAY_IDENTITIES=spiffe://cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account`, the person is known as 203.0.113.7, and the workload as 127.0.0.6, whatever it wrote.
 
@@ -134,7 +132,7 @@ A load balancer in front of the gateway is named in `HODOR_TRUSTED_PROXIES` by i
 
 ### The caller's identity from a proxy
 
-A workload in a service mesh proves who it is to the proxy in front of Hodor, over mutual TLS. The proxy ends that connection and can forward what it learned in a header. Hodor reads that header to authenticate a client with `tls_client_auth`, `spiffe_x509` or `linkerd_identity` ([the OAuth context](../architecture/contexts/oauth.md#an-identity-forwarded-by-a-proxy), [Decision 0056](../decisions/0056-forwarded-client-identity.md)).
+A workload in a service mesh proves who it is to the proxy in front of Hodor, over mutual TLS. The proxy ends that connection and can forward what it learned in a header. Hodor reads that header to authenticate a client with `tls_client_auth`, `spiffe_x509` or `linkerd_identity` ([the OAuth context](../architecture/contexts/oauth.md#an-identity-forwarded-by-a-proxy), [Decision 0056](../decisions/0056-forwarded-client-identity.md)). A client that is not a workload, such as a company's server, presents its certificate to the web server in front of Hodor the same way, for `tls_client_auth` with a subject value or `self_signed_tls_client_auth` ([the certificate of a client of mutual TLS](../architecture/contexts/oauth.md#the-certificate-of-a-client-of-mutual-tls)).
 
 The operator names the one header Hodor reads in `HODOR_CLIENT_IDENTITY_HEADER`:
 
@@ -153,11 +151,10 @@ The rules:
 - **What cannot be read is no identity.** A nearest element that does not read, a certificate larger than 16 kibibytes, or a chain of more than 10 certificates, leaves the request with no forwarded identity, and the client is then refused if its method needs one. A certificate that is not one is refused when it is checked. The counter `hodor.http.forwarded_identity.unreadable` counts such headers by `header`.
 - **The identity is found once**, as the request arrives, with the client address. The token, revocation and introspection endpoints use it to authenticate a client; the token endpoint, UserInfo, the Authorization API and the SCIM server use the certificate's thumbprint to issue and to check [certificate-bound access tokens](../architecture/contexts/oauth.md#certificate-bound-access-tokens).
 
-```mermaid
-flowchart LR
-    Workload["Workload with its certificate"] -->|"mutual TLS"| Sidecar["Hodor's sidecar 127.0.0.6"]
-    Sidecar -->|"X-Forwarded-Client-Cert: (forged element), By=…;URI=spiffe://cluster.local/ns/shop/sa/web"| Hodor["Hodor"]
-```
+![A workload with its certificate connects to Hodor's sidecar at 127.0.0.6, which passes the request to Hodor in Hodor's pod](../images/diagrams/forwarded-client-identity.svg)
+
+1. The workload connects to Hodor's sidecar, at 127.0.0.6, over mutual TLS, with its certificate.
+2. The sidecar passes the request to Hodor with `X-Forwarded-Client-Cert: (forged element), By=…;URI=spiffe://cluster.local/ns/shop/sa/web`: an element the caller forged, then the element the sidecar added, with the workload's identity.
 
 With `HODOR_TRUSTED_PROXIES=127.0.0.6`, `HODOR_FORWARDED_HEADER=none` and `HODOR_CLIENT_IDENTITY_HEADER=x-forwarded-client-cert`, Hodor reads the last element, which the sidecar wrote, and never the forged one before it. It reads no forwarded address: a sidecar passes `X-Forwarded-For` as the caller wrote it, so every caller is known by the sidecar's address ([Threat-Mesh-08](../security/threat-model.md#service-meshes-and-certificates)). To read the forwarded address of the ingress gateway alone, name the gateway's identity instead of `none`: [behind the proxy of a service mesh](#behind-the-proxy-of-a-service-mesh).
 
@@ -168,6 +165,16 @@ With `HODOR_TRUSTED_PROXIES=127.0.0.6`, `HODOR_FORWARDED_HEADER=none` and `HODOR
 The server refuses to start with another value. It also says, when it starts, which header it reads and from which proxies; a header named with no trusted proxy is never read, and the server says so.
 
 Name the proxy that ends the caller's mutual TLS and removes or replaces the header a caller sends, and nothing else: Linkerd's proxy removes any `l5d-client-id` a caller sent; Envoy does the same for `X-Forwarded-Client-Cert` with `forward_client_cert_details` set to `SANITIZE_SET`, and adds its element after the caller's with `APPEND_FORWARD`, which Istio's sidecars use. A proxy that passes the header through unchanged must not be named.
+
+### Endpoints for mutual TLS at a second address
+
+A browser asked for a client certificate may show a person a choice they cannot make sense of. The web server in front of Hodor can ask for certificates at a second address only, where clients of mutual TLS call, and Hodor names that address in discovery as `mtls_endpoint_aliases` (RFC 8705, section 5; [the endpoints for mutual TLS](../architecture/contexts/oauth.md#the-endpoints-for-mutual-tls)).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HODOR_MTLS_PUBLIC_URL` | empty | The second address, written as `HODOR_PUBLIC_URL` is: `https://`, a host and a port, no path. Empty: discovery names no alias |
+
+The server refuses to start with a value that is not such an address, or with the address of `HODOR_PUBLIC_URL`. Hodor does not tell the two addresses apart: the web server asks for a certificate at the second, forwards it in the header `HODOR_CLIENT_IDENTITY_HEADER` names, and removes that header at the first. [The installation with Docker](../operations/install-with-docker.md#clients-of-mutual-tls) shows a web server set so.
 
 ## OAuth 2.x and OpenID Connect
 
@@ -182,17 +189,19 @@ The paths are relative to the tenant, `https://{host}/t/{slug}`, whose issuer is
 | `GET, POST /oauth2/authorize` | Authorization endpoint, with [request objects](../architecture/contexts/oauth.md#request-objects) by value and [at a client's address](../architecture/contexts/oauth.md#request-objects-at-a-clients-address), answering in the [response modes](../architecture/contexts/oauth.md#response-modes) `query` and `form_post` | RFC 6749, OpenID Connect Core, RFC 9101, OAuth 2.0 Form Post Response Mode |
 | `GET /oauth2/authorize/resume` | Where the hosted pages send the browser after a sign-in, to go on with the pending authorization request ([the OAuth context](../architecture/contexts/oauth.md#signing-in-and-coming-back)) | — |
 | `POST /oauth2/par` | Pushed authorization requests (built: [pushed authorization requests](../architecture/contexts/oauth.md#pushed-authorization-requests)); the authorization endpoint takes their references as `request_uri` | RFC 9126 |
-| `POST /oauth2/token` | Token endpoint: `authorization_code`, `refresh_token` and `client_credentials` (built: [the token endpoint](../architecture/contexts/oauth.md#token-endpoint-and-client-authentication)), `urn:ietf:params:oauth:grant-type:device_code`, `…:token-exchange`, `…:jwt-bearer` | RFC 6749, 8628, 8693, 7523 |
+| `POST /oauth2/bc-authorize` | Backchannel authentication requests, in poll mode, only while the tenant offers it (built: [client-initiated backchannel authentication](../architecture/contexts/oauth.md#client-initiated-backchannel-authentication)) | OpenID Connect Client-Initiated Backchannel Authentication Flow - Core 1.0 |
+| `POST /oauth2/token` | Token endpoint: `authorization_code`, `refresh_token` and `client_credentials` (built: [the token endpoint](../architecture/contexts/oauth.md#token-endpoint-and-client-authentication)), `urn:ietf:params:oauth:grant-type:device_code`, `…:token-exchange`, `…:jwt-bearer`, and `urn:openid:params:grant-type:ciba` (built in poll mode: [polling the token endpoint](../architecture/contexts/oauth.md#polling-the-token-endpoint)) | RFC 6749, 8628, 8693, 7523; OpenID Connect Client-Initiated Backchannel Authentication |
 | `POST /oauth2/revoke` | Revocation (built: [revocation](../architecture/contexts/oauth.md#revocation)) | RFC 7009 |
 | `POST /oauth2/introspect` | Introspection (built: [introspection](../architecture/contexts/oauth.md#introspection)) | RFC 7662 |
-| `GET, POST /oauth2/userinfo` | UserInfo, in JSON or [signed](../architecture/contexts/oauth.md#signed-userinfo-answers) as the client chose (built: [UserInfo](../architecture/contexts/oauth.md#userinfo)) | OpenID Connect Core |
+| `GET, POST /oauth2/userinfo` | UserInfo, in JSON, [signed](../architecture/contexts/oauth.md#signed-userinfo-answers) or [encrypted](../architecture/contexts/oauth.md#encrypted-answers) as the client chose (built: [UserInfo](../architecture/contexts/oauth.md#userinfo)) | OpenID Connect Core |
 | `POST /oauth2/device_authorization` | Device authorization | RFC 8628 |
 | `GET /oauth2/device` | User code entry page | RFC 8628 |
 | `GET, POST /oauth2/logout` | Logout initiated by the relying party (built: [logout](../architecture/contexts/oauth.md#logout-initiated-by-the-relying-party)) | OpenID Connect RP-Initiated Logout |
 | `GET /oauth2/logout/finish` | Where a logout that asked the person ends ([finishing](../architecture/contexts/oauth.md#finishing)) | — |
-| `POST /oauth2/register`, `GET, PUT, DELETE /oauth2/register/{client_id}` | Dynamic client registration and management | RFC 7591, 7592 |
+| `POST /oauth2/register` | Dynamic client registration, only while the tenant turns it on (built: [the registration endpoint](../architecture/contexts/oauth.md#the-registration-endpoint)) | RFC 7591, OpenID Connect Dynamic Client Registration |
+| `GET, PUT, DELETE /oauth2/register/{client_id}` | Managing a registration with its registration access token (built: [managing a registration](../architecture/contexts/oauth.md#managing-a-registration)) | RFC 7592 |
 
-Advertised in metadata and enforced: `response_types_supported: ["code"]`, `code_challenge_methods_supported: ["S256"]`, `authorization_response_iss_parameter_supported: true`, `id_token_signing_alg_values_supported` and `userinfo_signing_alg_values_supported`: `["ES256", "RS256", "PS256", "EdDSA"]`, `request_parameter_supported: true`, `request_uri_parameter_supported: true`, `require_request_uri_registration: true`, `request_object_signing_alg_values_supported: ["ES256", "RS256", "PS256", "none"]`, `pushed_authorization_request_endpoint`, and `require_pushed_authorization_requests` as the tenant sets it.
+Advertised in metadata and enforced: `response_types_supported: ["code", "id_token", "code id_token", "none", "token", "id_token token", "code token", "code id_token token"]`, each allowed per client and the last four only for a client an administrator marks ([the mark for access tokens through the browser](../architecture/contexts/oauth.md#the-mark-for-access-tokens-through-the-browser)), with `response_modes_supported: ["query", "fragment", "form_post"]` ([response types and modes](../architecture/contexts/oauth.md#response-types-and-modes)), `code_challenge_methods_supported: ["S256"]`, `authorization_response_iss_parameter_supported: true`, `id_token_signing_alg_values_supported` and `userinfo_signing_alg_values_supported`: `["ES256", "RS256", "PS256", "EdDSA"]`, `request_parameter_supported: true`, `request_uri_parameter_supported: true`, `require_request_uri_registration: true`, `request_object_signing_alg_values_supported: ["ES256", "RS256", "PS256", "none"]`, `id_token_encryption_alg_values_supported` and `userinfo_encryption_alg_values_supported`: `["RSA-OAEP", "RSA-OAEP-256", "ECDH-ES", "ECDH-ES+A128KW", "ECDH-ES+A256KW"]`, `request_object_encryption_alg_values_supported: ["RSA-OAEP-256", "ECDH-ES"]`, the three `*_encryption_enc_values_supported`: `["A128CBC-HS256", "A256CBC-HS512", "A128GCM", "A256GCM"]` ([encrypted answers](../architecture/contexts/oauth.md#encrypted-answers), [encrypted request objects](../architecture/contexts/oauth.md#encrypted-request-objects)), `pushed_authorization_request_endpoint`, and `require_pushed_authorization_requests` as the tenant sets it.
 
 ## Interaction API
 
@@ -248,7 +257,7 @@ Standard collection and item routes (`GET` list, `POST`, `GET`, `PATCH`, `DELETE
 | Keys | `/admin/keys/{set}` | `POST /keys/{set}:rotate`, `POST /keys/{set}/versions/{kid}:revoke` (built: [the administration interface](admin-api.md#keys)) |
 | Sessions | `/admin/sessions` | `DELETE`, `POST /sessions:revoke-all` |
 | Audit | `/admin/audit-records` (read-only) | `POST /audit-records:export` |
-| Security posture | `/admin/posture` (read-only summary), `/admin/posture/findings`, `/findings/{id}/acceptances` | `POST /posture:evaluate`; an acceptance carries a reason and an expiry ([control plane](../design/control-plane.md#security-posture)) |
+| Security posture | `/admin/posture` (read-only summary), `/admin/posture/findings`, `/findings/{id}/acceptances` | `POST /posture:evaluate`; an acceptance carries a reason and an expiry ([control plane](../design/control-plane.md#security-posture)). `GET /posture/findings` is built, with its first check ([the security posture](admin-api.md#the-security-posture)) |
 | Integrations | `/admin/webhooks`, `/admin/plugins` | `POST /webhooks/{id}:test`. SCIM has no resource of its own here: a tenant opens it by registering a resource server ([who may call](../architecture/contexts/provisioning.md#who-may-call)) |
 
 Custom actions use the `:verb` suffix so that they never collide with resource identifiers.

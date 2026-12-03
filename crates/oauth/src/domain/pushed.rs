@@ -8,14 +8,15 @@
 
 use crate::domain::application::Application;
 use crate::domain::authorization::{
-    AuthorizationError, AuthorizationParameters, AuthorizationRefusal, AuthorizationRequest, Given,
-    MAX_OPAQUE_LENGTH, PendingAuthorizationId, TOKEN_LENGTH, check_request, is_base64url,
-    is_printable, random_token,
+    Arrival, AuthorizationError, AuthorizationParameters, AuthorizationRefusal,
+    AuthorizationRequest, Given, MAX_OPAQUE_LENGTH, PendingAuthorizationId, TOKEN_LENGTH,
+    check_arrived, is_base64url, is_printable, random_token,
 };
 use crate::domain::client::Client;
+use crate::domain::profile::SecurityProfile;
 use crate::domain::request_object::RequestObjectCheck;
 use crate::domain::resource_server::ResourceServer;
-use crate::domain::response::error_mode;
+use crate::domain::response::{error_mode, same_response_type};
 use crate::domain::token::{BasicCredentials, PresentedClient, TokenError, presented_client};
 use hodor_kernel::{Digest, RandomSource, Secret, Timestamp};
 use std::collections::BTreeSet;
@@ -59,12 +60,17 @@ impl Default for PushedRequestPolicy {
 }
 
 impl PushedRequestPolicy {
-    /// Whether `client` must push its requests: when it says so, or when
-    /// its tenant does.
+    /// Whether `client` must push its requests: when it says so, when its
+    /// security profile does, or when its tenant does.
     #[must_use]
     pub fn requires(&self, client: Option<&Client>) -> bool {
         self.required
-            || client.is_some_and(|client| client.snapshot().settings.require_pushed_requests)
+            || client.is_some_and(|client| {
+                client.snapshot().settings.require_pushed_requests
+                    || client
+                        .security_profile()
+                        .is_some_and(SecurityProfile::requires_pushed_requests)
+            })
     }
 }
 
@@ -208,6 +214,7 @@ pub(crate) fn refused_reference(
         .filter(|uri| client.accepts_redirect_uri(uri))
     {
         Some(redirect_uri) => AuthorizationRefusal::Redirect(AuthorizationError {
+            client_id: client.id(),
             redirect_uri: redirect_uri.to_owned(),
             error,
             description,
@@ -280,17 +287,24 @@ pub fn check_reference(
         ));
     }
     let request = pushed.request;
-    let contradicted = |description: &'static str| {
+    let refused = |error: &'static str, description: &'static str| {
         AuthorizationRefusal::Redirect(AuthorizationError {
+            client_id: request.client_id,
             redirect_uri: request.redirect_uri.clone(),
-            error: "invalid_request",
+            error,
             description,
             state: request.state.clone(),
             mode: request.response_mode,
         })
     };
+    let contradicted = |description: &'static str| refused("invalid_request", description);
+    // The client may have been changed since it pushed the request.
+    if let Some(rule) = client.profile_breach() {
+        return Err(refused("unauthorized_client", rule));
+    }
     match outside.given("response_type") {
-        Given::Absent | Given::Once("code") => {}
+        Given::Absent => {}
+        Given::Once(given) if same_response_type(given, request.response_type.as_str()) => {}
         Given::Once(_) | Given::Repeated => {
             return Err(contradicted(
                 "response_type outside is not the pushed request's",
@@ -321,6 +335,9 @@ pub struct PushedRequest {
     pub client: PresentedClient,
     /// The authorization request it pushes.
     pub parameters: AuthorizationParameters,
+    /// The DPoP proof of the request's `DPoP` header, unchecked: its key
+    /// binds the code the request gives.
+    pub proof: Option<String>,
 }
 
 impl PushedRequest {
@@ -356,7 +373,11 @@ impl PushedRequest {
                 .into_iter()
                 .filter(|(name, _)| !AUTHENTICATION_PARAMETERS.contains(&name.as_str())),
         );
-        Ok(Self { client, parameters })
+        Ok(Self {
+            client,
+            parameters,
+            proof: None,
+        })
     }
 }
 
@@ -386,6 +407,16 @@ pub fn pushed_lifetime(policy: &PushedRequestPolicy) -> Duration {
         .clamp(SHORTEST_PUSHED_LIFETIME, LONGEST_PUSHED_LIFETIME)
 }
 
+/// The life a pushed request of `client` is given: the tenant's, within
+/// the bounds, and shorter when the client's security profile asks for it.
+#[must_use]
+pub fn client_pushed_lifetime(policy: &PushedRequestPolicy, client: &Client) -> Duration {
+    let lifetime = pushed_lifetime(policy);
+    client
+        .security_profile()
+        .map_or(lifetime, |profile| profile.pushed_lifetime(lifetime))
+}
+
 /// Checks a request `client` pushed, the client that proved who it is, of
 /// `application`, against the tenant's `servers`: every check of the
 /// authorization endpoint, a request object first, answered as the pushed
@@ -411,13 +442,17 @@ pub fn check_pushed_request(
         ));
     }
     let parameters = parameters.naming(client.id());
-    check_request(
+    check_arrived(
         &parameters,
         Some(client),
         Some(application),
         servers,
         objects,
-        false,
+        Arrival {
+            pushed_only: false,
+            pushed: true,
+            object: false,
+        },
     )
     .map_err(|refusal| match refusal {
         AuthorizationRefusal::NotRedirectable("oauth.authorization_client_unknown") => {

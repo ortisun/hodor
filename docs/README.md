@@ -4,6 +4,14 @@ This directory holds the *First Assignment* (section 28 of the specification): t
 
 Start with the [critical review](architecture/critical-review.md): it lists where this design departs from the original specification and why.
 
+## User guide
+
+The user guide explains Hodor to the people who use it, one capability at a time. It starts with [what Hodor is](guide/README.md) and [how Hodor works](guide/how-hodor-works.md).
+
+| Guide | Pages |
+|---|---|
+| [Applications](guide/applications/README.md): applications that sign people in with OAuth 2.0 and OpenID Connect | [How it works](guide/applications/how-it-works.md), [concepts](guide/applications/concepts.md), [getting started](guide/applications/getting-started.md), [register a client](guide/applications/register-a-client.md), [rotate a client's secret](guide/applications/rotate-a-client-secret.md), [security](guide/applications/security.md), [quotas](guide/applications/quotas.md), [troubleshooting](guide/applications/troubleshooting.md) |
+
 ## Deliverable map
 
 | # | Deliverable | Document |
@@ -50,6 +58,9 @@ Start with the [critical review](architecture/critical-review.md): it lists wher
 | — | cert-manager's issuer: `hodor-cert-manager-issuer`, which keeps the meshes' intermediates signed by the tenant's certificate authority | [operations/hodor-cert-manager-issuer.md](operations/hodor-cert-manager-issuer.md) |
 | — | Quick-start: from a clean checkout to a tenant people sign in to, and the demonstration of Milestone 1 | [operations/quick-start.md](operations/quick-start.md) |
 | — | OpenID conformance: the OpenID Foundation's suite run against Hodor on every pull request, and the results it is expected to give | [operations/conformance.md](operations/conformance.md) |
+| — | How certification is obtained: what the OpenID Foundation asks, what it costs, and what only the owner can do | [operations/certification.md](operations/certification.md) |
+| — | The certification deployment: the runbook of `deploy/certification/`, from the deployment to retiring what was made | [operations/certification-deployment.md](operations/certification-deployment.md) |
+| — | The Certification of Conformance, drafted for 0.5.0: the fields of each profile, for the owner to complete and sign | [operations/certification-of-conformance.md](operations/certification-of-conformance.md) |
 | — | Examples: a tenant and its first administrator, signing in through identity providers, calling the administration interface | [examples/](examples/README.md) |
 | 27 | Decision records | [decisions/](decisions/README.md) |
 | 28 | Product Roadmap | [product/roadmap.md](product/roadmap.md) |
@@ -69,7 +80,7 @@ Start with the [critical review](architecture/critical-review.md): it lists wher
 | [development/conventions.md](development/conventions.md) | The rules: documentation first, how docs are written and organized, commits, branches, pull requests, definition of done |
 | [development/local-setup.md](development/local-setup.md) | How to build, run the checks and start Hodor locally; configuration reference |
 | [development/test-environments.md](development/test-environments.md) | Two seeded test environments on one machine: the stack in Docker, and Hodor installed by its chart on a Kubernetes cluster in Docker |
-| [development/documentation-site.md](development/documentation-site.md) | How these pages become the site at <https://ortisun.github.io/hodor/>, how to see it locally, and how it is published |
+| [development/documentation-site.md](development/documentation-site.md) | How these pages become the site at <https://ortisun.github.io/hodor/>, how to see it locally, how it is published, and how the diagrams are drawn |
 | [product/progress.md](product/progress.md) | What has been built so far, known gaps, and where the implementation departs from the design |
 
 ## Conventions

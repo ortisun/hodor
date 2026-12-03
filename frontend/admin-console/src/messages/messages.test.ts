@@ -54,6 +54,8 @@ group("describe", () => {
       "oauth.client_linkerd_identity_taken",
       "oauth.client_certificate_bound_access_tokens_invalid",
       "oauth.client_principal_invalid",
+      "oauth.client_introspection_algorithm_invalid",
+      "oauth.client_security_profile_unkept",
     ];
     for (const language of LANGUAGES) {
       for (const code of codes) {

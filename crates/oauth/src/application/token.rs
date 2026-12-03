@@ -3,31 +3,45 @@
 //! tokens.
 
 use crate::application::authorization::AuthorizationCodeService;
+use crate::application::backchannel_authentication::BackchannelPorts;
 use crate::application::claim_mapper::{ClaimMapping, MappedToken};
-use crate::application::client_keys::{ClientKeySets, keys_of};
+use crate::application::client_keys::{ClientKeySets, encrypted_to_client, keys_of};
+use crate::application::dpop::{DpopProofs, PROOFS_NOT_CHECKED, ProofRequest};
 use crate::application::pairwise::{PairwiseSubjects, session_for, subject_for};
 use crate::application::ports::{
-    AccessTokenRecordStore, ApplicationStore, CertificateCheck, ClientAssertionStore, ClientStore,
-    GrantStore, PersonMemberships, PersonStanding, RefreshTokenStore, ResourceServerStore,
+    AccessTokenRecordStore, ApplicationStore, CertificateCheck, ClientAssertionStore,
+    ClientCertificateAuthorityStore, ClientStore, GrantStore, PersonMemberships, PersonStanding,
+    RefreshTokenStore, ResourceServerStore,
+};
+use crate::domain::authorization::{
+    AuthorizationCode, AuthorizationRequest, Grant, SignedInPerson, still_answerable,
 };
 use crate::domain::authorization::{CodePresentation, GrantStatus};
-use crate::domain::binding::{CONFIRMATION_CLAIM, CertificateThumbprint};
+use crate::domain::binding::{Binding, CONFIRMATION_CLAIM, CertificateThumbprint, Presented};
+use crate::domain::browser_access::{browser_access_token_lifetime, browser_access_token_scopes};
 use crate::domain::claim_mapper::{ClaimTarget, add_mapped_claims};
 use crate::domain::claims_parameter::add_asked_claims;
 use crate::domain::client::{
     AuthenticationMethod, Client, ClientId, ClientType, GrantType, TokenPolicy,
 };
+use crate::domain::dpop::KeyThumbprint;
 use crate::domain::event::OauthEvent;
 use crate::domain::forwarded::presented_thumbprint;
 use crate::domain::introspection::AccessTokenRecord;
 use crate::domain::openid::{
-    IdTokenNames, PersonClaims, asks_for_openid, id_token_claims, id_token_header,
+    IdTokenHashes, IdTokenNames, PersonClaims, SignInFacts, asks_for_openid, claims_of_scopes,
+    id_token_claims, id_token_claims_for, id_token_header, left_half_hash,
 };
+use crate::domain::profile::SecurityProfile;
 use crate::domain::refresh::{
     DEFAULT_RETRY_WINDOW, FAMILY_SECRET_PURPOSE, FamilySecret, LONGEST_RETRY_WINDOW,
     RefreshDecision, RefreshFamily, RefreshRefusal, RefreshTokenHash,
 };
 use crate::domain::resource_server::{GROUPS_SCOPE, OPENID_SCOPES};
+use crate::domain::response::ResponseType;
+use crate::domain::signed_response::{
+    signed_answer_algorithm, signed_answer_claims, signed_answer_header,
+};
 use crate::domain::spiffe::{CheckedSvid, check_svid};
 use crate::domain::token::{
     AssertionAudience, GrantRequest, PresentedClient, TokenError, TokenRequest, TokenSubject,
@@ -151,6 +165,26 @@ impl fmt::Debug for IssuedTokens {
     }
 }
 
+/// The access token the authorization endpoint answers a marked client
+/// with, through the browser.
+pub struct BrowserAccessToken {
+    /// The token.
+    pub access_token: Secret<String>,
+    /// How many seconds it lives: five minutes at most.
+    pub expires_in: i64,
+    /// Its scopes, separated by spaces.
+    pub scope: String,
+}
+
+impl fmt::Debug for BrowserAccessToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BrowserAccessToken")
+            .field("expires_in", &self.expires_in)
+            .field("scope", &self.scope)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Where a tenant's tokens come from: its issuer, and the address of its
 /// token endpoint.
 #[derive(Debug, Clone, Copy)]
@@ -177,7 +211,43 @@ pub struct TokenService {
     pub(crate) pairwise: Option<PairwiseSubjects>,
     pub(crate) trust_domains: Option<TrustDomainService>,
     pub(crate) certificates: Option<Arc<dyn CertificateCheck>>,
-    client_keys: Option<ClientKeySets>,
+    pub(crate) client_keys: Option<ClientKeySets>,
+    pub(crate) dpop: Option<DpopProofs>,
+    pub(crate) client_certificate_authorities: Option<Arc<dyn ClientCertificateAuthorityStore>>,
+    endpoint_aliases: Option<EndpointAliases>,
+    pub(crate) backchannel: Option<BackchannelPorts>,
+    pub(crate) encryption: Option<Arc<dyn hodor_kernel::JsonWebEncryption>>,
+}
+
+/// The second public address the web server in front asks for client
+/// certificates at, and the first, whose endpoints it names again: see
+/// `docs/architecture/contexts/oauth.md`, "The endpoints for mutual TLS".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndpointAliases {
+    public: String,
+    mutual_tls: String,
+}
+
+impl EndpointAliases {
+    /// The aliases of addresses under `public` at `mutual_tls`, each a
+    /// scheme, a host and a port without a path.
+    #[must_use]
+    pub fn new(public: &str, mutual_tls: &str) -> Self {
+        Self {
+            public: public.trim_end_matches('/').to_owned(),
+            mutual_tls: mutual_tls.trim_end_matches('/').to_owned(),
+        }
+    }
+
+    /// The address at the second public address of `address`, one under
+    /// the first; `None` for any other.
+    #[must_use]
+    pub fn alias_of(&self, address: &str) -> Option<String> {
+        address
+            .strip_prefix(&self.public)
+            .filter(|rest| rest.starts_with('/'))
+            .map(|rest| format!("{}{rest}", self.mutual_tls))
+    }
 }
 
 impl fmt::Debug for TokenService {
@@ -220,7 +290,21 @@ impl TokenService {
             trust_domains: None,
             client_keys: None,
             certificates: None,
+            dpop: None,
+            client_certificate_authorities: None,
+            endpoint_aliases: None,
+            backchannel: None,
+            encryption: None,
         }
+    }
+
+    /// Encrypts the ID tokens of a client that asks for them encrypted to
+    /// a key of its own with `encryption`. Without it, such a client is
+    /// answered `server_error`, never an ID token unencrypted.
+    #[must_use]
+    pub fn with_encryption(mut self, encryption: Arc<dyn hodor_kernel::JsonWebEncryption>) -> Self {
+        self.encryption = Some(encryption);
+        self
     }
 
     /// Checks the certificates trusted proxies forward for clients of
@@ -244,6 +328,27 @@ impl TokenService {
         self
     }
 
+    /// Checks the certificates of clients of `tls_client_auth` with a
+    /// subject value against the tenant's authorities in `authorities`.
+    /// Without it, every such client is refused.
+    #[must_use]
+    pub fn with_client_certificate_authorities(
+        mut self,
+        authorities: Arc<dyn ClientCertificateAuthorityStore>,
+    ) -> Self {
+        self.client_certificate_authorities = Some(authorities);
+        self
+    }
+
+    /// Accepts, as the audience of a client assertion, the token endpoint
+    /// and the endpoint the assertion was sent to at the second public
+    /// address of `aliases` too.
+    #[must_use]
+    pub fn with_endpoint_aliases(mut self, aliases: EndpointAliases) -> Self {
+        self.endpoint_aliases = Some(aliases);
+        self
+    }
+
     /// Checks the assertions of a client with a key set address against
     /// the keys there, fetched and kept by `sets`. Without it, such a
     /// client has no keys, and its assertions are refused.
@@ -260,6 +365,60 @@ impl TokenService {
     pub fn with_pairwise_subjects(mut self, pairwise: PairwiseSubjects) -> Self {
         self.pairwise = Some(pairwise);
         self
+    }
+
+    /// Checks the DPoP proofs of token and pushed requests through
+    /// `proofs`, binding what they give to the proof's key. Without it,
+    /// every request with a proof is refused with `invalid_dpop_proof`.
+    #[must_use]
+    pub fn with_dpop_proofs(mut self, proofs: DpopProofs) -> Self {
+        self.dpop = Some(proofs);
+        self
+    }
+
+    /// The key a request's DPoP proof, made for `address` with `POST`,
+    /// proves, once the proof passed and was remembered; `None` without a
+    /// proof.
+    pub(crate) async fn proved_key(
+        &self,
+        tenant: &TenantContext,
+        proof: Option<&str>,
+        address: &str,
+    ) -> Result<Result<Option<KeyThumbprint>, TokenError>, DomainError> {
+        let Some(proof) = proof else {
+            return Ok(Ok(None));
+        };
+        let Some(proofs) = &self.dpop else {
+            return Ok(Err(TokenError::invalid_dpop_proof(PROOFS_NOT_CHECKED)));
+        };
+        Ok(proofs
+            .check(
+                tenant,
+                proof,
+                ProofRequest {
+                    method: "POST",
+                    address,
+                    access_token: None,
+                },
+            )
+            .await?
+            .map(Some)
+            .map_err(TokenError::of_proof))
+    }
+
+    /// The nonce a request refused with `use_dpop_nonce` is answered
+    /// with, in the `DPoP-Nonce` header: the current one, when `tenant`
+    /// asks for nonces.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the tenant's settings or its pairwise secret
+    /// cannot be read.
+    pub async fn dpop_nonce(&self, tenant: &TenantContext) -> Result<Option<String>, DomainError> {
+        match &self.dpop {
+            Some(proofs) => proofs.current_nonce(tenant).await,
+            None => Ok(None),
+        }
     }
 
     /// The same, with another retry window for refresh tokens.
@@ -303,7 +462,7 @@ impl TokenService {
         // must be one, before anything is redeemed or used.
         let presented =
             presented_thumbprint(request.forwarded.as_ref(), self.ports.digest.as_ref());
-        let bound = if client.snapshot().settings.certificate_bound_access_tokens {
+        let certificate = if client.snapshot().settings.certificate_bound_access_tokens {
             let Some(presented) = presented else {
                 return Ok(Err(TokenError::invalid_request(
                     "the client's tokens are bound to its certificate, and the request came \
@@ -314,6 +473,21 @@ impl TokenService {
         } else {
             None
         };
+        // The key of the request's proof, which binds whatever it is given,
+        // and which a client that asks for DPoP-bound tokens must send.
+        let key = match self
+            .proved_key(tenant, request.proof.as_deref(), issuer.token_endpoint)
+            .await?
+        {
+            Ok(key) => key,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        if key.is_none() && client.snapshot().settings.dpop_bound_access_tokens {
+            return Ok(Err(TokenError::invalid_request(
+                "the client's tokens are bound to a key, and the request came with no proof",
+            )));
+        }
+        let bound = Binding { certificate, key };
         match request.grant {
             GrantRequest::AuthorizationCode {
                 code,
@@ -357,6 +531,17 @@ impl TokenService {
                     &client,
                     scope.as_deref(),
                     resource.as_deref(),
+                    bound,
+                    correlation_id,
+                )
+                .await
+            }
+            GrantRequest::Backchannel { auth_req_id } => {
+                self.poll_backchannel(
+                    tenant,
+                    issuer,
+                    &client,
+                    auth_req_id.expose(),
                     bound,
                     correlation_id,
                 )
@@ -457,10 +642,22 @@ impl TokenService {
                 debug_assert_eq!(registered, AuthenticationMethod::None);
             }
             PresentedClient::Assertion { assertion, .. } => {
+                let aliases: Vec<String> = self
+                    .endpoint_aliases
+                    .iter()
+                    .flat_map(|aliases| {
+                        [
+                            aliases.alias_of(issuer.token_endpoint),
+                            aliases.alias_of(endpoint),
+                        ]
+                    })
+                    .flatten()
+                    .collect();
                 let audience = AssertionAudience {
                     issuer: issuer.issuer,
                     token_endpoint: issuer.token_endpoint,
                     endpoint,
+                    aliases: &aliases,
                 };
                 // Nothing is held in the database while a key set address
                 // is fetched.
@@ -525,6 +722,12 @@ impl TokenService {
                 uow.commit().await?;
             }
         }
+        // Once it has proved who it is: a client that no longer keeps its
+        // security profile, saved under an older rule or changed in
+        // storage, gets nothing.
+        if let Some(rule) = client.profile_breach() {
+            return Ok(Err(TokenError::unauthorized_client(rule)));
+        }
         Ok(Ok(client))
     }
 
@@ -567,14 +770,15 @@ impl TokenService {
     }
 
     /// Signs an access token about `subject` for `client`, bound to the
-    /// certificate of `bound` if any, with the claims its mappers add.
+    /// certificate and the key of `bound` if any, with the claims its
+    /// mappers add.
     async fn sign(
         &self,
         tenant: &TenantContext,
         issuer: Issuer<'_>,
         client: &Client,
         subject: &TokenSubject,
-        bound: Option<CertificateThumbprint>,
+        bound: Binding,
         mapped: &Map<String, Value>,
     ) -> Result<Result<SignedAccessToken, TokenError>, DomainError> {
         let lifetime = client.snapshot().settings.token_policy.access_token;
@@ -583,7 +787,8 @@ impl TokenService {
     }
 
     /// Signs an access token about `subject` for `client`, living
-    /// `lifetime`, bound to the certificate of `bound` if any, with the
+    /// `lifetime`, bound to the certificate and the key of `bound` if any,
+    /// with the
     /// claims its mappers add after Hodor's own.
     #[allow(
         clippy::too_many_arguments,
@@ -596,7 +801,7 @@ impl TokenService {
         client: &Client,
         subject: &TokenSubject,
         lifetime: time::Duration,
-        bound: Option<CertificateThumbprint>,
+        bound: Binding,
         mapped: &Map<String, Value>,
     ) -> Result<Result<SignedAccessToken, TokenError>, DomainError> {
         if lifetime > TokenPolicy::LONGEST_SIGNED_LIFETIME {
@@ -614,8 +819,10 @@ impl TokenService {
             now,
             self.ports.random.as_ref(),
         );
-        if let (Some(bound), Some(object)) = (bound, claims.claims.as_object_mut()) {
-            object.insert(CONFIRMATION_CLAIM.to_owned(), bound.confirmation());
+        if let (Some(confirmation), Some(object)) =
+            (bound.confirmation(), claims.claims.as_object_mut())
+        {
+            object.insert(CONFIRMATION_CLAIM.to_owned(), confirmation);
         }
         add_mapped_claims(&mut claims.claims, mapped);
         let algorithm = KeyAlgorithm::DEFAULT_SIGNING;
@@ -665,8 +872,7 @@ impl TokenService {
             )));
         }
         let session = session_for(self.pairwise.as_ref(), tenant, client, code.session_id).await?;
-        let id_token_algorithm = client.snapshot().settings.id_token_algorithm;
-        let mut claims = id_token_claims(
+        let claims = id_token_claims(
             issuer.issuer,
             code,
             IdTokenNames {
@@ -678,34 +884,381 @@ impl TokenService {
             lifetime,
             self.ports.clock.now(),
             access_token,
-            id_token_algorithm,
+            client.snapshot().settings.id_token_algorithm,
             self.ports.digest.as_ref(),
         );
+        self.finish_id_token(tenant, client, claims, code.user_id, asked, mapped)
+            .await
+    }
+
+    /// Adds to `claims` the person's claims of `asked` and then those the
+    /// client's mappers add, and signs them with the client's ID token
+    /// algorithm; then, for a client that asks for it, encrypts the signed
+    /// token to a key of the client's.
+    async fn finish_id_token(
+        &self,
+        tenant: &TenantContext,
+        client: &Client,
+        mut claims: Value,
+        user: UserId,
+        asked: &[String],
+        mapped: &Map<String, Value>,
+    ) -> Result<Result<Secret<String>, TokenError>, DomainError> {
         if !asked.is_empty() {
-            let person = PersonClaims::from_attributes(
-                self.ports.mapping.person(tenant, code.user_id).await?,
-            );
+            let person =
+                PersonClaims::from_attributes(self.ports.mapping.person(tenant, user).await?);
             add_asked_claims(&mut claims, asked, &person, mapped);
         }
         add_mapped_claims(&mut claims, mapped);
-        let algorithm = id_token_algorithm.key_algorithm();
+        let algorithm = client
+            .snapshot()
+            .settings
+            .id_token_algorithm
+            .key_algorithm();
         let signed = self
             .signed(tenant, algorithm, |key_id| {
                 let header = id_token_header(algorithm.as_str(), &key_id.to_string());
                 signing_input(&header, &claims).into_bytes()
             })
             .await?;
-        Ok(match signed {
-            Some((message, signature)) => Ok(Secret::from(compact(&message, &signature.bytes))),
-            None => Err(TokenError::server_error(
+        let Some((message, signature)) = signed else {
+            return Ok(Err(TokenError::server_error(
                 "the tenant has no active signing key",
-            )),
-        })
+            )));
+        };
+        let token = compact(&message, &signature.bytes);
+        let Some(choice) = client.snapshot().settings.id_token_encryption else {
+            return Ok(Ok(Secret::from(token)));
+        };
+        Ok(encrypted_to_client(
+            self.encryption.as_deref(),
+            self.client_keys.as_ref(),
+            tenant,
+            client,
+            choice,
+            token.as_bytes(),
+            Some("JWT"),
+        )
+        .await
+        .map(Secret::from)
+        .ok_or_else(|| {
+            TokenError::server_error("the ID token cannot be encrypted to a key of the client")
+        }))
+    }
+
+    /// Signs the access token that comes through the browser with the
+    /// answer to `request`, a request for a type that returns one, made by
+    /// `person` under `grant`, for a client still marked for it: the
+    /// access token of a code, with the request's scopes but
+    /// `offline_access`, living five minutes at most and never bound to a
+    /// certificate. It is recorded in the register of access tokens with
+    /// its grant, and with `oauth.browser_access_token_issued`. Specified
+    /// in `docs/architecture/contexts/oauth.md`, "The access token through
+    /// the browser".
+    ///
+    /// # Errors
+    ///
+    /// The outer error is a failure of storage or of signing; the inner
+    /// one a refusal: `unauthorized_client` or `invalid_scope` when the
+    /// client lost its mark, the type or a scope since the request was
+    /// checked, `server_error` when the client is gone or nothing can
+    /// sign.
+    pub async fn browser_access_token(
+        &self,
+        tenant: &TenantContext,
+        issuer: &str,
+        request: &AuthorizationRequest,
+        grant: &Grant,
+        person: &SignedInPerson,
+        correlation_id: CorrelationId,
+    ) -> Result<Result<BrowserAccessToken, TokenError>, DomainError> {
+        let mut uow = self.ports.units_of_work.begin(tenant).await?;
+        let client = self
+            .ports
+            .clients
+            .get(uow.as_mut(), grant.client_id)
+            .await?;
+        drop(uow);
+        let Some(client) = client else {
+            return Ok(Err(TokenError::server_error("the client is gone")));
+        };
+        if !request.response_type.returns_access_token() {
+            return Ok(Err(TokenError::server_error(
+                "the response type returns no access token",
+            )));
+        }
+        if let Some(refused) = still_answerable(&client, request) {
+            return Ok(Err(TokenError {
+                error: refused.error,
+                description: refused.description,
+                reason: "the client's mark changed since the request was checked",
+            }));
+        }
+        let scopes = browser_access_token_scopes(&grant.scopes);
+        let lifetime =
+            browser_access_token_lifetime(client.snapshot().settings.token_policy.access_token);
+        let known_as = subject_for(self.pairwise.as_ref(), tenant, &client, person.user_id).await?;
+        let subject = TokenSubject {
+            subject: known_as,
+            groups: self.groups_for(tenant, person.user_id, &scopes).await?,
+            scopes,
+            audiences: grant.audiences.clone(),
+            signed_in_at: Some(person.signed_in_at),
+            acr: person.acr.clone(),
+            methods: person.methods.clone(),
+            organization: grant.organization,
+            principal_kind: None,
+            act: None,
+            amr: None,
+        };
+        let mapped = self
+            .ports
+            .mapping
+            .read(
+                tenant,
+                MappedToken {
+                    client_id: client.id(),
+                    user_id: person.user_id,
+                    scopes: &subject.scopes,
+                    organization: grant.organization,
+                },
+                &[ClaimTarget::AccessToken],
+            )
+            .await?
+            .of(ClaimTarget::AccessToken);
+        let token_endpoint = format!("{issuer}/oauth2/token");
+        let signed = match self
+            .sign_living(
+                tenant,
+                Issuer {
+                    issuer,
+                    token_endpoint: &token_endpoint,
+                },
+                &client,
+                &subject,
+                lifetime,
+                Binding::NONE,
+                &mapped,
+            )
+            .await?
+        {
+            Ok(signed) => signed,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let caller = Caller {
+            actor: Actor::User(person.user_id),
+            correlation_id,
+        };
+        let mut uow = self.ports.units_of_work.begin(tenant).await?;
+        self.ports
+            .access_tokens
+            .record(
+                uow.as_mut(),
+                &AccessTokenRecord::issued(
+                    signed.token_id.clone(),
+                    client.id(),
+                    Some(grant.id),
+                    None,
+                    signed.expires_at,
+                ),
+            )
+            .await?;
+        let event = OauthEvent::BrowserAccessTokenIssued {
+            client_id: client.id(),
+            grant_id: grant.id,
+            user_id: person.user_id,
+            token_id: signed.token_id.clone(),
+            expires_at: signed.expires_at,
+        };
+        self.record(uow.as_mut(), tenant, caller, &event)?;
+        uow.commit().await?;
+        Ok(Ok(BrowserAccessToken {
+            access_token: Secret::from(signed.token),
+            expires_in: signed.lifetime.whole_seconds(),
+            scope: subject.scopes.join(" "),
+        }))
+    }
+
+    /// Signs the ID token that comes through the browser with the answer
+    /// to `request`, a request for a type that returns one, made by
+    /// `person` under `grant`: with `nonce`, `c_hash` of `code` when one
+    /// comes with it, `at_hash` of `access_token` when one does, and
+    /// `s_hash` of the request's `state`. With
+    /// `id_token`, which issues no access token, it holds the person's
+    /// claims of the request's scopes; with either, those `grant` gives the
+    /// ID token through the `claims` parameter, then those the client's
+    /// mappers add. Specified in `docs/architecture/contexts/oauth.md`,
+    /// "The ID token through the browser".
+    ///
+    /// # Errors
+    ///
+    /// The outer error is a failure of storage or of signing; the inner
+    /// one a refusal, `server_error` when the client is gone or nothing
+    /// can sign.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each is one part of the ID token; grouping them would only rename them"
+    )]
+    pub async fn browser_id_token(
+        &self,
+        tenant: &TenantContext,
+        issuer: &str,
+        request: &AuthorizationRequest,
+        grant: &Grant,
+        person: &SignedInPerson,
+        code: Option<&str>,
+        access_token: Option<&str>,
+    ) -> Result<Result<Secret<String>, TokenError>, DomainError> {
+        let mut uow = self.ports.units_of_work.begin(tenant).await?;
+        let client = self
+            .ports
+            .clients
+            .get(uow.as_mut(), grant.client_id)
+            .await?;
+        drop(uow);
+        let Some(client) = client else {
+            return Ok(Err(TokenError::server_error("the client is gone")));
+        };
+        let lifetime = client.snapshot().settings.token_policy.id_token;
+        if lifetime > TokenPolicy::LONGEST_SIGNED_LIFETIME {
+            return Ok(Err(TokenError::server_error(
+                "the ID token would outlive the rotation overlap",
+            )));
+        }
+        let subject = subject_for(self.pairwise.as_ref(), tenant, &client, person.user_id).await?;
+        let session =
+            session_for(self.pairwise.as_ref(), tenant, &client, person.session_id).await?;
+        let digest = self.ports.digest.as_ref();
+        // The hashes are of the client's algorithm, as `at_hash` is.
+        let algorithm = client.snapshot().settings.id_token_algorithm;
+        let claims = id_token_claims_for(
+            issuer,
+            SignInFacts {
+                signed_in_at: person.signed_in_at,
+                nonce: request.nonce.as_deref(),
+                acr: person.acr.as_deref(),
+                methods: &person.methods,
+            },
+            IdTokenNames {
+                subject: &subject,
+                session: &session,
+            },
+            grant.organization,
+            client.id(),
+            lifetime,
+            self.ports.clock.now(),
+            &IdTokenHashes {
+                at_hash: access_token.map(|token| left_half_hash(token, algorithm, digest)),
+                c_hash: code.map(|code| left_half_hash(code, algorithm, digest)),
+                s_hash: request
+                    .state
+                    .as_deref()
+                    .map(|state| left_half_hash(state, algorithm, digest)),
+            },
+        );
+        // No access token comes with `id_token`: the claims of its scopes
+        // are in the ID token, there being no UserInfo to read them at.
+        let mut asked = if request.response_type == ResponseType::IdToken {
+            claims_of_scopes(&request.scopes)
+        } else {
+            Vec::new()
+        };
+        for name in &grant.claims.id_token {
+            if !asked.contains(name) {
+                asked.push(name.clone());
+            }
+        }
+        let mapped = self
+            .ports
+            .mapping
+            .read(
+                tenant,
+                MappedToken {
+                    client_id: client.id(),
+                    user_id: person.user_id,
+                    scopes: &request.scopes,
+                    organization: grant.organization,
+                },
+                &[ClaimTarget::IdToken],
+            )
+            .await?
+            .of(ClaimTarget::IdToken);
+        self.finish_id_token(tenant, &client, claims, person.user_id, &asked, &mapped)
+            .await
+    }
+
+    /// Signs the answer of the authorization endpoint to `client_id`,
+    /// `parameters` as they would go to its redirect address, as one JSON
+    /// Web Token: the claims of the answer with `iss`, `aud` and `exp`,
+    /// signed with the tenant's active key of the client's authorization
+    /// response algorithm, read in `tenant`. Specified in
+    /// `docs/architecture/contexts/oauth.md`, "Signed answers".
+    ///
+    /// For a client that chose `authorization_encrypted_response_alg`, the
+    /// signed token is then encrypted to a key of the client's, `cty`
+    /// `JWT`, as JARM says, and is the answer.
+    ///
+    /// # Errors
+    ///
+    /// The outer error is a failure of storage or of signing; the inner
+    /// one the reason, for Hodor's logs, that nothing may be sent: the
+    /// client is gone, its security profile does not accept its algorithm,
+    /// the tenant has no key to sign with, or no key of the client fits
+    /// its encryption. An unsigned answer, or one only signed in place of
+    /// encrypted, is never sent in its place.
+    pub async fn signed_authorization_response(
+        &self,
+        tenant: &TenantContext,
+        issuer: &str,
+        client_id: ClientId,
+        parameters: &[(&str, &str)],
+    ) -> Result<Result<String, &'static str>, DomainError> {
+        let mut uow = self.ports.units_of_work.begin(tenant).await?;
+        let client = self.ports.clients.get(uow.as_mut(), client_id).await?;
+        drop(uow);
+        let Some(client) = client else {
+            return Ok(Err("the client is gone"));
+        };
+        let algorithm = match signed_answer_algorithm(&client) {
+            Ok(algorithm) => algorithm,
+            Err(reason) => return Ok(Err(reason)),
+        };
+        let claims = signed_answer_claims(
+            issuer,
+            &client_id.to_string(),
+            parameters,
+            self.ports.clock.now(),
+        );
+        let signed = self
+            .signed(tenant, algorithm.key_algorithm(), |key_id| {
+                let header = signed_answer_header(algorithm, &key_id.to_string());
+                signing_input(&header, &claims).into_bytes()
+            })
+            .await?;
+        let Some((message, signature)) = signed else {
+            return Ok(Err("the tenant has no key to sign the answer with"));
+        };
+        let token = compact(&message, &signature.bytes);
+        let Some(choice) = client.snapshot().settings.authorization_encryption else {
+            return Ok(Ok(token));
+        };
+        Ok(encrypted_to_client(
+            self.encryption.as_deref(),
+            self.client_keys.as_ref(),
+            tenant,
+            &client,
+            choice,
+            token.as_bytes(),
+            Some("JWT"),
+        )
+        .await
+        .ok_or("no key of the client fits the encryption of its answers"))
     }
 
     /// Signs `message` with the tenant's active key of `algorithm`, as
-    /// [`signed_with_active_key`] does.
-    async fn signed<F>(
+    /// [`signed_with_active_key`] does: the signing of JWT Secured
+    /// Authorization Response Mode and of RFC 9701 alike.
+    pub(crate) async fn signed<F>(
         &self,
         tenant: &TenantContext,
         algorithm: KeyAlgorithm,
@@ -746,7 +1299,7 @@ impl TokenService {
         code: &str,
         redirect_uri: &str,
         verifier: Option<&str>,
-        bound: Option<CertificateThumbprint>,
+        bound: Binding,
         correlation_id: CorrelationId,
     ) -> Result<Result<IssuedTokens, TokenError>, DomainError> {
         let settings = &client.snapshot().settings;
@@ -769,6 +1322,7 @@ impl TokenService {
                     client_id: client.id(),
                     redirect_uri: Some(redirect_uri),
                     verifier,
+                    key: bound.key.as_ref(),
                 },
                 anonymous,
             )
@@ -790,12 +1344,42 @@ impl TokenService {
             return Ok(Err(TokenError::invalid_grant("the grant was revoked")));
         };
         drop(uow);
+        self.issue_for_code(
+            tenant,
+            issuer,
+            client,
+            &redeemed,
+            &grant,
+            bound,
+            correlation_id,
+        )
+        .await
+    }
 
+    /// Issues the tokens of `redeemed`, a code redeemed under `grant`, or
+    /// what an approved backchannel authentication request stands for: an
+    /// access token, an ID token when the scopes hold `openid`, and a
+    /// refresh token for a client allowed one.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each is one part of what is issued; grouping them would only rename them"
+    )]
+    pub(crate) async fn issue_for_code(
+        &self,
+        tenant: &TenantContext,
+        issuer: Issuer<'_>,
+        client: &Client,
+        redeemed: &AuthorizationCode,
+        grant: &Grant,
+        bound: Binding,
+        correlation_id: CorrelationId,
+    ) -> Result<Result<IssuedTokens, TokenError>, DomainError> {
+        let settings = &client.snapshot().settings;
         // The person as the client knows them: pairwise for a pairwise
         // client, in the access token as in the ID token.
         let known_as =
             subject_for(self.pairwise.as_ref(), tenant, client, redeemed.user_id).await?;
-        let mut subject = TokenSubject::of_code(&redeemed);
+        let mut subject = TokenSubject::of_code(redeemed);
         subject.subject.clone_from(&known_as);
         subject.organization = grant.organization;
         subject.groups = self
@@ -836,7 +1420,7 @@ impl TokenService {
                     tenant,
                     issuer,
                     client,
-                    &redeemed,
+                    redeemed,
                     grant.organization,
                     &signed.token,
                     &known_as,
@@ -861,7 +1445,7 @@ impl TokenService {
                 .seal(tenant, FAMILY_SECRET_PURPOSE, secret.as_secret())
                 .await?;
             let (family, first) = RefreshFamily::start(
-                &redeemed,
+                redeemed,
                 &settings.token_policy,
                 sealed,
                 self.ports.clock.now(),
@@ -869,9 +1453,15 @@ impl TokenService {
                 self.ports.digest.as_ref(),
             );
             // A public client's refresh tokens are bound to its certificate
-            // too (RFC 8705, section 4); a confidential client's are bound
-            // to its authentication already.
-            let family = if client.client_type() == ClientType::Public {
+            // and its key too (RFC 8705, section 4, and RFC 9449, section
+            // 5); a confidential client's are bound to its authentication
+            // already, but for one held to a security profile whose refresh
+            // tokens are not rotated (Decision 0092).
+            let family = if client.client_type() == ClientType::Public
+                || client
+                    .security_profile()
+                    .is_some_and(SecurityProfile::keeps_refresh_tokens)
+            {
                 family.bound_to(bound)
             } else {
                 family
@@ -918,7 +1508,7 @@ impl TokenService {
 
         Ok(Ok(IssuedTokens {
             access_token: Secret::from(signed.token),
-            token_type: "Bearer",
+            token_type: bound.token_type(),
             expires_in: signed.lifetime.whole_seconds(),
             scope: redeemed.scopes.join(" "),
             refresh_token: family.map(|(_, first)| first.into_secret()),
@@ -965,7 +1555,7 @@ impl TokenService {
         client: ClientId,
         scope: Option<&str>,
         resource: Option<&str>,
-        presented: Option<&CertificateThumbprint>,
+        presented: Presented<'_>,
         caller: Caller,
     ) -> Result<Result<(RefreshFamily, RefreshDecision), TokenError>, DomainError> {
         let mut uow = self.ports.units_of_work.begin(tenant).await?;
@@ -976,10 +1566,15 @@ impl TokenService {
             )));
         };
         // Before anything else, so that whoever holds the token without the
-        // certificate can neither use the family nor end it.
-        if !family.accepts_certificate(presented) {
+        // certificate or the key can neither use the family nor end it.
+        if !family.accepts_certificate(presented.certificate) {
             return Ok(Err(TokenError::invalid_grant(
                 "the refresh token is bound to a certificate the request did not come with",
+            )));
+        }
+        if !family.accepts_key(presented.key) {
+            return Ok(Err(TokenError::invalid_grant(
+                "the refresh token is bound to a key the request proved nothing of",
             )));
         }
         let now = self.ports.clock.now();
@@ -1085,7 +1680,7 @@ impl TokenService {
         scope: Option<&str>,
         resource: Option<&str>,
         certificate: Option<CertificateThumbprint>,
-        bound: Option<CertificateThumbprint>,
+        bound: Binding,
         correlation_id: CorrelationId,
     ) -> Result<Result<IssuedTokens, TokenError>, DomainError> {
         if !client
@@ -1116,7 +1711,10 @@ impl TokenService {
                     client.id(),
                     scope,
                     resource,
-                    certificate.as_ref(),
+                    Presented {
+                        certificate: certificate.as_ref(),
+                        key: bound.key.as_ref(),
+                    },
                     anonymous,
                 )
                 .await?
@@ -1140,7 +1738,31 @@ impl TokenService {
                 correlation_id,
             };
             let mut uow = self.ports.units_of_work.begin(tenant).await?;
+            // A bound family of a client held to a security profile that
+            // keeps refresh tokens is kept: the refresh answers the
+            // presented token again (Decision 0092).
+            let kept = client
+                .security_profile()
+                .is_some_and(SecurityProfile::keeps_refresh_tokens)
+                && family.is_bound();
             let asked = match decision {
+                RefreshDecision::Move(asked) if kept => {
+                    let touched = self
+                        .ports
+                        .refresh_tokens
+                        .touch(
+                            uow.as_mut(),
+                            family.id,
+                            family.generation,
+                            self.ports.clock.now(),
+                        )
+                        .await?;
+                    if !touched {
+                        // The family moved or ended meanwhile: look again.
+                        continue;
+                    }
+                    asked
+                }
                 RefreshDecision::Move(asked) => {
                     let moved = self
                         .ports
@@ -1259,10 +1881,14 @@ impl TokenService {
             uow.commit().await?;
             return Ok(Ok(IssuedTokens {
                 access_token: Secret::from(signed.token),
-                token_type: "Bearer",
+                token_type: bound.token_type(),
                 expires_in: signed.lifetime.whole_seconds(),
                 scope: subject.scopes.join(" "),
-                refresh_token: Some(next.into_secret()),
+                refresh_token: Some(if kept {
+                    presented.clone()
+                } else {
+                    next.into_secret()
+                }),
                 id_token: None,
                 issued_token_type: None,
             }));
@@ -1285,7 +1911,7 @@ impl TokenService {
         client: &Client,
         scope: Option<&str>,
         resource: Option<&str>,
-        bound: Option<CertificateThumbprint>,
+        bound: Binding,
         correlation_id: CorrelationId,
     ) -> Result<Result<IssuedTokens, TokenError>, DomainError> {
         let settings = &client.snapshot().settings;
@@ -1425,7 +2051,7 @@ impl TokenService {
         uow.commit().await?;
         Ok(Ok(IssuedTokens {
             access_token: Secret::from(signed.token),
-            token_type: "Bearer",
+            token_type: bound.token_type(),
             expires_in: signed.lifetime.whole_seconds(),
             scope: subject.scopes.join(" "),
             refresh_token: None,

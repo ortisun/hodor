@@ -33,9 +33,24 @@ impl TokenService {
             Ok(client) => client,
             Err(refusal) => return Ok(Err(refusal)),
         };
+        // The proof is made for this endpoint; its key binds the code.
+        let proved = match self
+            .proved_key(tenant, request.proof.as_deref(), endpoint)
+            .await?
+        {
+            Ok(proved) => proved,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
         self.ports
             .codes
-            .push(tenant, issuer.issuer, &client, request.parameters, policy)
+            .push(
+                tenant,
+                issuer.issuer,
+                &client,
+                request.parameters,
+                proved,
+                policy,
+            )
             .await
     }
 }

@@ -128,11 +128,12 @@ async fn the_database_refuses_a_built_in_assignment_that_breaks_its_rules() {
             .await
         }
     };
-    assert!(
-        insert("user", "tenant_auditor", "", "", false)
-            .await
-            .is_ok()
-    );
+    for role in Role::ALL {
+        assert!(
+            insert("user", role.as_str(), "", "", false).await.is_ok(),
+            "{role:?}"
+        );
+    }
     for refused in [
         insert("user", "owner", "", "", false).await,
         insert("client", "tenant_auditor", "", "", false).await,

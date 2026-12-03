@@ -107,7 +107,7 @@ fn tenant() -> TenantContext {
 }
 
 #[tokio::test]
-async fn signing_keys_are_made_by_one_provider_and_data_keys_by_the_other() {
+async fn signing_keys_are_made_by_one_provider_and_data_and_encryption_keys_by_the_other() {
     let (vault, local) = (Named::new("vault_like"), Named::new("local_like"));
     let providers = KeyProviders::new(vault.clone(), local.clone());
     let tenant = tenant();
@@ -127,6 +127,13 @@ async fn signing_keys_are_made_by_one_provider_and_data_keys_by_the_other() {
         );
     }
     assert_eq!(providers.name_for(KeyAlgorithm::A256Gcm), "local_like");
+    // Encryption keys are made where data keys are, whatever makes the
+    // signing keys.
+    for algorithm in KeyAlgorithm::ENCRYPTION {
+        assert_eq!(providers.name_for(algorithm), "local_like");
+        let version = made_by(&providers, &tenant, algorithm).await;
+        assert_eq!(version.snapshot().provider, "local_like");
+    }
     let data = made_by(&providers, &tenant, KeyAlgorithm::A256Gcm).await;
     assert_eq!(data.snapshot().provider, "local_like");
     let secret = Secret::new(b"s".to_vec());

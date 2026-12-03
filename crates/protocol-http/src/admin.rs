@@ -45,8 +45,9 @@ use hodor_keys::api::{KeyAlgorithm, KeyService, KeyUse, KeyVersion, KeyVersionId
 use hodor_oauth::api::{ApplicationService, ClientId, ConsentActor, ConsentService};
 use hodor_session::api::{Session, SessionId, SessionService};
 use hodor_tenant::api::{
-    AssuranceLevel, AssuranceLevels, AssuranceRequirement, Deprovisioning, EmailSignInPolicy,
-    PushedRequestPolicy, TenantService,
+    AssuranceLevel, AssuranceLevels, AssuranceRequirement, BackchannelAuthenticationPolicy,
+    Deprovisioning, DpopPolicy, EmailSignInPolicy, PushedRequestPolicy, SessionManagementPolicy,
+    TenantService,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -58,11 +59,13 @@ mod applications;
 mod authorization;
 mod certificate_authority;
 mod claim_mappers;
+mod client_certificate_authorities;
 mod client_registration;
 mod decisions;
 mod factors;
 mod groups;
 mod organizations;
+mod posture;
 mod trust_domains;
 mod webhooks;
 mod workloads;
@@ -115,6 +118,7 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         Permission::SessionsRevoke,
     ),
     ("GET", "/audit-records", Permission::AuditRead),
+    ("GET", "/posture/findings", Permission::AuditRead),
     (
         "GET",
         "/identity-providers",
@@ -329,6 +333,46 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/client-registration/initial-access-tokens/{token_id}",
         Permission::ApplicationsWrite,
     ),
+    (
+        "GET",
+        "/client-registration/software-statement-issuers",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "POST",
+        "/client-registration/software-statement-issuers",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "GET",
+        "/client-registration/software-statement-issuers/{issuer_id}",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "DELETE",
+        "/client-registration/software-statement-issuers/{issuer_id}",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "GET",
+        "/client-certificate-authorities",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "POST",
+        "/client-certificate-authorities",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "GET",
+        "/client-certificate-authorities/{authority_id}",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "DELETE",
+        "/client-certificate-authorities/{authority_id}",
+        Permission::ApplicationsWrite,
+    ),
     ("GET", "/resource-servers", Permission::ApplicationsRead),
     ("POST", "/resource-servers", Permission::ApplicationsWrite),
     (
@@ -354,6 +398,35 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "PUT",
         "/pushed-authorization-requests",
         Permission::ApplicationsWrite,
+    ),
+    ("GET", "/dpop", Permission::ApplicationsRead),
+    ("PUT", "/dpop", Permission::ApplicationsWrite),
+    ("GET", "/session-management", Permission::ApplicationsRead),
+    ("PUT", "/session-management", Permission::ApplicationsWrite),
+    (
+        "GET",
+        "/backchannel-authentication",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "PUT",
+        "/backchannel-authentication",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "GET",
+        "/users/{user_id}/backchannel-authentication-requests",
+        Permission::BackchannelAuthenticationAnswer,
+    ),
+    (
+        "POST",
+        "/backchannel-authentication-requests/{request_id}:approve",
+        Permission::BackchannelAuthenticationAnswer,
+    ),
+    (
+        "POST",
+        "/backchannel-authentication-requests/{request_id}:deny",
+        Permission::BackchannelAuthenticationAnswer,
     ),
     ("GET", "/assurance-levels", Permission::AssuranceLevelsRead),
     ("PUT", "/assurance-levels", Permission::AssuranceLevelsWrite),
@@ -709,6 +782,8 @@ pub struct AdminState {
     /// Client registration: the tenant's settings and initial access
     /// tokens.
     pub client_registration: hodor_oauth::api::ClientRegistrationService,
+    /// The tenant's authorities for client certificates.
+    pub client_certificate_authorities: hodor_oauth::api::ClientCertificateAuthorityService,
     /// The tenant, for its assurance levels.
     pub tenants: TenantService,
     /// The users' second factors, which an administrator sees and removes.
@@ -741,6 +816,9 @@ pub struct AdminState {
     pub webhooks: Option<hodor_webhooks::api::WebhookService>,
     /// The API keys of service accounts and agents.
     pub api_keys: ApiKeyService,
+    /// The answers to backchannel authentication requests, which the
+    /// tenant's authentication device service reports.
+    pub backchannel_answers: hodor_oauth::api::BackchannelAnswers,
 }
 
 /// What the console interface needs on top of the administration
@@ -804,6 +882,14 @@ fn shared_routes() -> Router<Shared> {
         .route("/users/{user}/sessions", get(list_user_sessions))
         .route("/users/{user}/consents", get(list_user_consents))
         .route(
+            "/users/{user}/backchannel-authentication-requests",
+            get(list_backchannel_requests),
+        )
+        .route(
+            "/backchannel-authentication-requests/{request}",
+            axum::routing::post(answer_backchannel_request),
+        )
+        .route(
             "/users/{user}/consents/{client}",
             delete(withdraw_user_consent),
         )
@@ -850,15 +936,26 @@ fn shared_routes() -> Router<Shared> {
             "/pushed-authorization-requests",
             get(read_pushed_requests).put(set_pushed_requests),
         )
+        .route("/dpop", get(read_dpop).put(set_dpop))
+        .route(
+            "/session-management",
+            get(read_session_management).put(set_session_management),
+        )
+        .route(
+            "/backchannel-authentication",
+            get(read_backchannel_authentication).put(set_backchannel_authentication),
+        )
         .merge(applications::routes())
         .merge(claim_mappers::routes())
         .merge(client_registration::routes())
+        .merge(client_certificate_authorities::routes())
         .merge(factors::routes())
         .merge(decisions::routes())
         .merge(authorization::routes())
         .merge(access_lists::routes())
         .merge(groups::routes())
         .merge(organizations::routes())
+        .merge(posture::routes())
         .merge(workloads::routes())
         .merge(webhooks::routes())
         .merge(trust_domains::routes())
@@ -1138,6 +1235,215 @@ async fn set_pushed_requests(
                 .map_err(failed)?;
             Ok(Json(PushedRequestsBody::from(
                 changed.snapshot().settings.pushed_requests,
+            ))
+            .into_response())
+        }
+        .await,
+    )
+}
+
+/// The tenant's DPoP policy, as the interface writes it: the field, always.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DpopBody {
+    nonces_required: bool,
+}
+
+async fn read_dpop(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        async {
+            authorize(&state, &tenant, &headers, "GET", "/dpop").await?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            Ok(Json(DpopBody {
+                nonces_required: found.snapshot().settings.dpop.nonces_required,
+            })
+            .into_response())
+        }
+        .await,
+    )
+}
+
+async fn set_dpop(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(&state, &tenant, &headers, "PUT", "/dpop").await?;
+            let asked: DpopBody = body(&bytes)?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            let mut settings = found.snapshot().settings.clone();
+            settings.dpop = DpopPolicy {
+                nonces_required: asked.nonces_required,
+            };
+            let changed = state
+                .tenants
+                .change_settings(&tenant, settings, caller)
+                .await
+                .map_err(failed)?;
+            Ok(Json(DpopBody {
+                nonces_required: changed.snapshot().settings.dpop.nonces_required,
+            })
+            .into_response())
+        }
+        .await,
+    )
+}
+
+/// The tenant's session management policy, as the interface writes it: the
+/// field, always.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionManagementBody {
+    enabled: bool,
+}
+
+async fn read_session_management(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        async {
+            authorize(&state, &tenant, &headers, "GET", "/session-management").await?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            Ok(Json(SessionManagementBody {
+                enabled: found.snapshot().settings.session_management.enabled,
+            })
+            .into_response())
+        }
+        .await,
+    )
+}
+
+async fn set_session_management(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(&state, &tenant, &headers, "PUT", "/session-management").await?;
+            let asked: SessionManagementBody = body(&bytes)?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            let mut settings = found.snapshot().settings.clone();
+            settings.session_management = SessionManagementPolicy {
+                enabled: asked.enabled,
+            };
+            let changed = state
+                .tenants
+                .change_settings(&tenant, settings, caller)
+                .await
+                .map_err(failed)?;
+            Ok(Json(SessionManagementBody {
+                enabled: changed.snapshot().settings.session_management.enabled,
+            })
+            .into_response())
+        }
+        .await,
+    )
+}
+
+/// The tenant's backchannel authentication policy, as the interface writes
+/// it: every field, always. The three of Issue-155 take their defaults when
+/// a change leaves them out.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BackchannelAuthenticationBody {
+    enabled: bool,
+    lifetime_seconds: u16,
+    interval_seconds: u16,
+    #[serde(default = "multi_factor")]
+    approval_assurance: AssuranceRequirement,
+    #[serde(default)]
+    email: bool,
+    #[serde(default)]
+    device_service_assurance: Option<AssuranceRequirement>,
+}
+
+const fn multi_factor() -> AssuranceRequirement {
+    AssuranceRequirement::MultiFactor
+}
+
+impl From<&BackchannelAuthenticationPolicy> for BackchannelAuthenticationBody {
+    fn from(policy: &BackchannelAuthenticationPolicy) -> Self {
+        Self {
+            enabled: policy.enabled,
+            lifetime_seconds: policy.lifetime_seconds,
+            interval_seconds: policy.interval_seconds,
+            approval_assurance: policy.approval_assurance,
+            email: policy.email,
+            device_service_assurance: policy.device_service_assurance,
+        }
+    }
+}
+
+async fn read_backchannel_authentication(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        async {
+            authorize(
+                &state,
+                &tenant,
+                &headers,
+                "GET",
+                "/backchannel-authentication",
+            )
+            .await?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            Ok(Json(BackchannelAuthenticationBody::from(
+                &found.snapshot().settings.backchannel_authentication,
+            ))
+            .into_response())
+        }
+        .await,
+    )
+}
+
+async fn set_backchannel_authentication(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(
+                &state,
+                &tenant,
+                &headers,
+                "PUT",
+                "/backchannel-authentication",
+            )
+            .await?;
+            let asked: BackchannelAuthenticationBody = body(&bytes)?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            let mut settings = found.snapshot().settings.clone();
+            settings.backchannel_authentication = BackchannelAuthenticationPolicy {
+                enabled: asked.enabled,
+                lifetime_seconds: asked.lifetime_seconds,
+                interval_seconds: asked.interval_seconds,
+                approval_assurance: asked.approval_assurance,
+                email: asked.email,
+                device_service_assurance: asked.device_service_assurance,
+            };
+            let changed = state
+                .tenants
+                .change_settings(&tenant, settings, caller)
+                .await
+                .map_err(failed)?;
+            Ok(Json(BackchannelAuthenticationBody::from(
+                &changed.snapshot().settings.backchannel_authentication,
             ))
             .into_response())
         }
@@ -1669,6 +1975,201 @@ async fn me(
                 csrf_token: person.csrf_token,
             })
             .into_response())
+        }
+        .await,
+    )
+}
+
+/// A backchannel authentication request as the authentication device
+/// service reads it: never the hint or `auth_req_id`.
+#[derive(Debug, Serialize)]
+struct BackchannelRequestBody {
+    id: String,
+    client_id: String,
+    application: String,
+    user_id: String,
+    scopes: Vec<String>,
+    binding_message: Option<String>,
+    acr_values: Option<String>,
+    status: &'static str,
+    expires_at: String,
+}
+
+fn backchannel_request_body(
+    request: &hodor_oauth::api::BackchannelRequest,
+    application: String,
+) -> BackchannelRequestBody {
+    let snapshot = request.snapshot();
+    BackchannelRequestBody {
+        id: snapshot.id.to_string(),
+        client_id: snapshot.client_id.to_string(),
+        application,
+        user_id: snapshot.user_id.to_string(),
+        scopes: snapshot.scopes.clone(),
+        binding_message: snapshot.binding_message.clone(),
+        acr_values: snapshot.acr_values.clone(),
+        status: snapshot.status.as_str(),
+        expires_at: written(snapshot.expires_at),
+    }
+}
+
+/// `GET /users/{user_id}/backchannel-authentication-requests`: the requests
+/// waiting for the person. A user who is not of the tenant has none.
+async fn list_backchannel_requests(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+) -> Response {
+    respond(
+        async {
+            authorize(
+                &state,
+                &tenant,
+                &headers,
+                "GET",
+                "/users/{user_id}/backchannel-authentication-requests",
+            )
+            .await?;
+            let id: UserId = parameter(&parameters, "user").ok_or_else(user_not_found)?;
+            let waiting = state
+                .backchannel_answers
+                .listed(&tenant, id)
+                .await
+                .map_err(failed)?;
+            Ok(Json(PageBody {
+                items: waiting
+                    .into_iter()
+                    .map(|waiting| backchannel_request_body(&waiting.request, waiting.application))
+                    .collect(),
+                next_cursor: None,
+            })
+            .into_response())
+        }
+        .await,
+    )
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BackchannelApprovalBody {
+    user_id: UserId,
+    assurance: AssuranceRequirement,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BackchannelDenialBody {
+    user_id: UserId,
+}
+
+/// `POST /backchannel-authentication-requests/{request_id}:approve` and
+/// `:deny`: the answer an authentication device service reports. The
+/// action is part of the last segment of the path.
+async fn answer_backchannel_request(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+    bytes: Bytes,
+) -> Response {
+    use hodor_oauth::api::{
+        AnswerChannel, BackchannelRequestId, Vouched, backchannel_request_not_waiting,
+    };
+    respond(
+        async {
+            let segment: String = parameter(&parameters, "request").unwrap_or_default();
+            let (id, approving, operation) = if let Some(id) = segment.strip_suffix(":approve") {
+                (
+                    id,
+                    true,
+                    "/backchannel-authentication-requests/{request_id}:approve",
+                )
+            } else if let Some(id) = segment.strip_suffix(":deny") {
+                (
+                    id,
+                    false,
+                    "/backchannel-authentication-requests/{request_id}:deny",
+                )
+            } else {
+                // Checked like the others before it is answered, so that
+                // a caller without a token learns nothing about paths.
+                authorize(
+                    &state,
+                    &tenant,
+                    &headers,
+                    "POST",
+                    "/backchannel-authentication-requests/{request_id}:approve",
+                )
+                .await?;
+                return Err(problem(
+                    StatusCode::NOT_FOUND,
+                    "route.not_found",
+                    "there is no such action on a backchannel authentication request",
+                ));
+            };
+            let caller = authorize(&state, &tenant, &headers, "POST", operation).await?;
+            // An identifier that is not one names no request: answered as
+            // one that is not waiting.
+            let id: BackchannelRequestId = id
+                .parse()
+                .map_err(|_| failed(backchannel_request_not_waiting()))?;
+            let answers = &state.backchannel_answers;
+            if !approving {
+                let denial: BackchannelDenialBody = body(&bytes)?;
+                let shown = answers
+                    .waiting_one(&tenant, denial.user_id, id)
+                    .await
+                    .map_err(failed)?
+                    .ok_or_else(|| failed(backchannel_request_not_waiting()))?;
+                let denied = answers
+                    .deny(
+                        &tenant,
+                        id,
+                        denial.user_id,
+                        AnswerChannel::DeviceService,
+                        caller,
+                    )
+                    .await
+                    .map_err(failed)?;
+                return Ok(
+                    Json(backchannel_request_body(&denied, shown.application)).into_response()
+                );
+            }
+            let approval: BackchannelApprovalBody = body(&bytes)?;
+            let shown = answers
+                .waiting_one(&tenant, approval.user_id, id)
+                .await
+                .map_err(failed)?
+                .ok_or_else(|| failed(backchannel_request_not_waiting()))?;
+            let settings = state
+                .tenants
+                .get(&tenant)
+                .await
+                .map_err(failed)?
+                .snapshot()
+                .settings
+                .clone();
+            let claimed = crate::authorize::assurance_for(approval.assurance);
+            let demand = crate::backchannel_requests::approval_demand(&settings);
+            let approved = answers
+                .approve_vouched(
+                    &tenant,
+                    id,
+                    Vouched {
+                        user: approval.user_id,
+                        claimed,
+                        bound: crate::backchannel_requests::device_service_bound(
+                            &settings.backchannel_authentication,
+                        ),
+                        acr: crate::backchannel_requests::acr_of(&settings, Some(claimed)),
+                    },
+                    &demand,
+                    caller,
+                )
+                .await
+                .map_err(failed)?;
+            Ok(Json(backchannel_request_body(&approved, shown.application)).into_response())
         }
         .await,
     )
@@ -2443,7 +2944,7 @@ fn key_set_not_found() -> Box<Response> {
     problem(
         StatusCode::NOT_FOUND,
         "keys.key_set_not_found",
-        "there is no such key set: it is sig or data",
+        "there is no such key set: it is sig, enc or data",
     )
 }
 
@@ -2455,10 +2956,11 @@ fn key_version_not_found() -> Box<Response> {
     )
 }
 
-/// The key set named by the path: `sig` or `data`.
+/// The key set named by the path: `sig`, `enc` or `data`.
 fn key_use(name: &str) -> Result<KeyUse, Box<Response>> {
     match name {
         "sig" => Ok(KeyUse::Signing),
+        "enc" => Ok(KeyUse::Encryption),
         "data" => Ok(KeyUse::Data),
         _ => Err(key_set_not_found()),
     }
@@ -2562,27 +3064,40 @@ async fn key_set_action(
                     "there is no such action on a key set",
                 ));
             };
-            if key_use(name)? != KeyUse::Signing {
-                return Err(problem(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "keys.rotation_not_offered",
-                    "only the signing key set is rotated by hand",
-                ));
-            }
+            let key_use = key_use(name)?;
+            let (default, unsuitable) = match key_use {
+                KeyUse::Signing => (
+                    KeyAlgorithm::DEFAULT_SIGNING,
+                    "the algorithm does not sign: ES256, RS256, PS256 or EdDSA",
+                ),
+                KeyUse::Encryption => (
+                    KeyAlgorithm::RsaOaep256,
+                    "the algorithm does not decrypt: RSA-OAEP-256 or ECDH-ES",
+                ),
+                KeyUse::Data => {
+                    return Err(problem(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "keys.rotation_not_offered",
+                        "only the signing and encryption key sets are rotated by hand",
+                    ));
+                }
+            };
             let asked: RotateBody = if bytes.is_empty() {
                 RotateBody::default()
             } else {
                 body(&bytes)?
             };
             let algorithm = match asked.algorithm.as_deref() {
-                None => KeyAlgorithm::DEFAULT_SIGNING,
-                Some(name) => KeyAlgorithm::from_name(name).ok_or_else(|| {
-                    problem(
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        "keys.algorithm_unsuitable",
-                        "the algorithm does not sign: ES256, RS256, PS256 or EdDSA",
-                    )
-                })?,
+                None => default,
+                Some(name) => KeyAlgorithm::from_name(name)
+                    .filter(|algorithm| algorithm.key_use() == key_use)
+                    .ok_or_else(|| {
+                        problem(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            "keys.algorithm_unsuitable",
+                            unsuitable,
+                        )
+                    })?,
             };
             let version = keys
                 .rotate_now(&tenant, algorithm, &state.key_rotation, caller)

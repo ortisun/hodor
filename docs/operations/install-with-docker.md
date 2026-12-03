@@ -8,20 +8,7 @@ The files are in `deploy/install/docker/`. They share nothing with the developme
 
 ## What is installed
 
-```mermaid
-flowchart LR
-    internet["Internet"] -->|"443, 80"| https["https<br/>certificate, HTTPS"]
-    subgraph machine["One machine, one Compose project"]
-        https -->|"8080"| server["server<br/>hodor-server"]
-        worker["worker<br/>hodor-worker"]
-        migrate["migrate, system-tenant<br/>run once at every start"]
-        postgres[("postgres<br/>volume postgres-data")]
-        server --> postgres
-        worker --> postgres
-        migrate --> postgres
-    end
-    worker -->|"SMTP"| mail["Your mail server"]
-```
+![What the Docker installation runs: requests from the internet reach the service https on ports 443 and 80, which holds the certificate and passes them on port 8080 to server, hodor-server. On the same machine, in one Compose project, worker, hodor-worker, and migrate and system-tenant, which run once at every start, use the database postgres, whose data is in the volume postgres-data. Outside the machine, worker sends mail to your mail server over SMTP](../images/diagrams/docker-installation.svg)
 
 | Service | What it does | Runs |
 |---|---|---|
@@ -54,7 +41,7 @@ From 0.3.0, every release publishes its image, `ghcr.io/ortisun/hodor:<version>`
 For an earlier version, or for a checkout of `develop`, build the image instead:
 
 ```bash
-docker build --file deploy/docker/Dockerfile --tag hodor:0.4.0 .
+docker build --file deploy/docker/Dockerfile --tag hodor:0.5.0 .
 ```
 
 The first build takes several minutes. The image holds the three programs, the hosted pages and the admin console.
@@ -90,7 +77,7 @@ openssl rand -hex 24
 Make the key with the image you built, and write it after an identifier of your choice, such as `2026-11:` followed by what is printed:
 
 ```bash
-docker run --rm --entrypoint /usr/local/bin/hodor-cli hodor:0.4.0 secrets generate-key
+docker run --rm --entrypoint /usr/local/bin/hodor-cli hodor:0.5.0 secrets generate-key
 ```
 
 Keep a copy of the key outside the machine. What it encrypted cannot be read without it; [secrets at rest](../security/secrets-at-rest.md#root-keys) explains the format and how to change the key later.
@@ -159,6 +146,18 @@ Change it when that is not true:
 
 - If you publish the server's port beyond this machine, set `HODOR_TRUSTED_PROXIES` to the addresses of your web servers alone.
 - If a load balancer sits in front of the web server, add its range too. Your web server must then keep the header it receives instead of replacing it.
+
+### Clients of mutual TLS
+
+Clients that prove who they are with a certificate, `tls_client_auth` or `self_signed_tls_client_auth`, and those whose tokens are bound to their certificate, as the FAPI profiles ask, need a web server that asks for client certificates and passes them on ([the certificate of a client of mutual TLS](../architecture/contexts/oauth.md#the-certificate-of-a-client-of-mutual-tls)). The web server of the profile `https` does not; use a web server of your own, as the previous sections say, set as follows. `deploy/certification/Caddyfile` is one, for Caddy.
+
+- **A second name**, such as `mtls.login.example.com`, where the web server asks for client certificates, and nowhere else: a browser asked for one may show a person a choice they cannot make sense of. Set `HODOR_MTLS_PUBLIC_URL` to it, `https://` and the name, and Hodor names its token, pushed request, revocation, introspection and UserInfo endpoints there in discovery ([the endpoints for mutual TLS](../architecture/contexts/oauth.md#the-endpoints-for-mutual-tls)).
+- **At the second name, the web server asks for a certificate without checking it**, since Hodor checks it against the tenant's authorities or the client's keys: Caddy's `client_auth` with `mode request`, nginx's `ssl_verify_client optional_no_ca`. It passes it on in `Client-Cert` as RFC 9440 writes it, the DER encoding in base64 between colons, replacing anything a client sent under that name, and removes `Client-Cert-Chain` unless it fills it.
+- **At the first name, it removes `Client-Cert` and `Client-Cert-Chain`**, so that no client can name a certificate there.
+- **Hodor reads the header**: `HODOR_CLIENT_IDENTITY_HEADER=client-cert`, and the web server's address in `HODOR_TRUSTED_PROXIES` ([the caller's identity from a proxy](../api/api-spec.md#the-callers-identity-from-a-proxy)).
+- **TLS 1.2 and 1.3 only**, and on 1.2 only the cipher suites the FAPI profiles name: `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` and `TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384` with an RSA certificate, which FAPI 1.0 Advanced needs; FAPI 2.0 also allows those of ECDSA that RFC 9325 recommends. Hodor does not check what the web server negotiates: the OpenID Foundation's suite does ([Decision 0052](../decisions/0052-security-profiles.md#what-the-web-server-in-front-must-do)).
+
+Caddy writes the certificate as `Client-Cert` wants it with `{http.request.tls.client.certificate_der_base64}`, which is why the certification deployment uses it. nginx has no variable that holds the certificate's DER encoding in base64, only the certificate in PEM (`$ssl_client_escaped_cert`), so it needs a script of its own, `njs` for example, to write the header. Envoy writes `X-Forwarded-Client-Cert` instead, which Hodor reads with `HODOR_CLIENT_IDENTITY_HEADER=x-forwarded-client-cert` when Envoy is set to forward the certificate itself, `Cert`, and not only its names.
 
 ## Day to day
 

@@ -18,7 +18,12 @@ import { Ladder } from "../parts/Confirm";
 import { asFailure } from "../parts/Loaded";
 import { scopesOf } from "./ProviderForm";
 
-const GRANTS = ["authorization_code", "refresh_token", "client_credentials"] as const;
+const BACKCHANNEL_GRANT = "urn:openid:params:grant-type:ciba";
+const GRANTS = ["authorization_code", "refresh_token", "client_credentials", BACKCHANNEL_GRANT] as const;
+/** The grants a public client is never offered: it proves nothing of itself. */
+const CONFIDENTIAL_GRANTS: readonly string[] = ["client_credentials", BACKCHANNEL_GRANT];
+/** How Hodor may sign a client's introspection answers; the first unless chosen. */
+const INTROSPECTION_ALGORITHMS = ["ES256", "RS256", "PS256", "EdDSA"] as const;
 const CONFIDENTIAL_METHODS = [
   "client_secret_basic",
   "client_secret_post",
@@ -83,6 +88,8 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
   const [grants, setGrants] = useState<string[]>(current?.grantTypes ?? ["authorization_code"]);
   const [redirects, setRedirects] = useState((current?.redirectUris ?? []).join("\n"));
   const [afterLogout, setAfterLogout] = useState((current?.postLogoutRedirectUris ?? []).join("\n"));
+  const [frontchannel, setFrontchannel] = useState(current?.frontchannelLogoutUri ?? "");
+  const [frontchannelSession, setFrontchannelSession] = useState(current?.frontchannelLogoutSessionRequired ?? false);
   const [scopes, setScopes] = useState((current?.allowedScopes ?? ["openid"]).join(" "));
   const [principal, setPrincipal] = useState(current?.principal ?? "");
   const [chosenIdentity, setChosenIdentity] = useState<IdentityKind>(
@@ -91,6 +98,7 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
   const [spiffeId, setSpiffeId] = useState(current?.spiffeId ?? "");
   const [linkerdIdentity, setLinkerdIdentity] = useState(current?.linkerdIdentity ?? "");
   const [bound, setBound] = useState(current?.certificateBoundAccessTokens ?? false);
+  const [introspection, setIntrospection] = useState(current?.introspectionAlgorithm ?? "ES256");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [notPrincipal, setNotPrincipal] = useState(false);
@@ -101,7 +109,7 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
   // A client of a Linkerd identity has no certificate to bind its tokens to.
   const mayBind = chosenMethod !== "linkerd_identity";
   const offered = GRANTS.filter((grant) =>
-    ofWorkload ? grant === "client_credentials" : !(isPublic && grant === "client_credentials"),
+    ofWorkload ? grant === "client_credentials" : !(isPublic && CONFIDENTIAL_GRANTS.includes(grant)),
   );
   const chosenGrants = offered.filter((grant) => grants.includes(grant));
   const filled =
@@ -139,11 +147,15 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
         grantTypes: chosenGrants,
         redirectUris: ofWorkload ? [] : linesOf(redirects),
         postLogoutRedirectUris: ofWorkload ? [] : linesOf(afterLogout),
+        frontchannelLogoutUri: ofWorkload || frontchannel.trim() === "" ? null : frontchannel,
+        frontchannelLogoutSessionRequired: frontchannelSession,
         allowedScopes: scopesOf(scopes),
         principal: ofWorkload ? principal : null,
         spiffeId: identity === "spiffe" ? spiffeId : null,
         linkerdIdentity: identity === "linkerd" ? linkerdIdentity : null,
         certificateBoundAccessTokens: mayBind && bound,
+        // A public client may not introspect: it sends none.
+        introspectionAlgorithm: isPublic ? null : introspection,
       });
     } catch (thrown) {
       setFailure(asFailure(thrown));
@@ -273,6 +285,23 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
                 rows={2}
                 width="100%"
               />
+              <TextInput
+                label={text.frontchannelLogoutUriLabel}
+                description={text.frontchannelLogoutUriHint}
+                value={frontchannel}
+                onChange={setFrontchannel}
+                autoComplete="off"
+                autoCapitalize="none"
+                hasSpellCheck={false}
+                width="100%"
+              />
+              {frontchannel.trim() === "" ? null : (
+                <Switch
+                  label={text.frontchannelLogoutSessionRequiredLabel}
+                  value={frontchannelSession}
+                  onChange={setFrontchannelSession}
+                />
+              )}
             </>
           )}
           <TextInput
@@ -285,6 +314,23 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
             hasSpellCheck={false}
             width="100%"
           />
+          {isPublic ? null : (
+            <VStack gap={1}>
+              <Text>{text.introspectionAlgorithmLabel}</Text>
+              <SegmentedControl
+                label={text.introspectionAlgorithmLabel}
+                value={introspection}
+                onChange={setIntrospection}
+              >
+                {INTROSPECTION_ALGORITHMS.map((algorithm) => (
+                  <SegmentedControlItem key={algorithm} value={algorithm} label={algorithm} />
+                ))}
+              </SegmentedControl>
+              <Text type="supporting" color="secondary">
+                {text.introspectionAlgorithmHint}
+              </Text>
+            </VStack>
+          )}
           {mayBind ? (
             <VStack gap={1}>
               <Switch label={text.certificateBoundLabel} value={bound} onChange={setBound} />

@@ -6,11 +6,14 @@ use crate::uow::{connection, database_error};
 use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
 use hodor_oauth::api::{
     Application, ApplicationId, ApplicationSettings, ApplicationSnapshot, ApplicationStore,
-    Audience, AuthenticationMethod, Client, ClientId, ClientKey, ClientSecret, ClientSecretHash,
-    ClientSecretId, ClientSettings, ClientSnapshot, ClientStore, ClientType, ExchangeRule,
-    GrantType, IdTokenAlgorithm, LinkerdIdentity, RequestObjectAlgorithm, ResourceServer,
+    ApplicationType, Audience, AuthenticationMethod, BackchannelDeliveryMode,
+    BackchannelSigningAlgorithm, BrowserAccessTokens, CertificateSubject, Client, ClientId,
+    ClientKey, ClientSecret, ClientSecretHash, ClientSecretId, ClientSettings, ClientSnapshot,
+    ClientStore, ClientType, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm,
+    LinkerdIdentity, RegistrationAccessTokenHash, RequestObjectAlgorithm, ResourceServer,
     ResourceServerId, ResourceServerSettings, ResourceServerSnapshot, ResourceServerStore,
-    ScopeDefinition, SpiffeId, Status, SubjectType, TokenPolicy, WorkloadIdentity,
+    ResponseType, ScopeDefinition, SecurityProfile, SelfRegistration, SpiffeId, Status,
+    SubjectKind, SubjectType, TokenPolicy, WorkloadIdentity,
 };
 use sqlx::PgConnection;
 use sqlx::Row as _;
@@ -282,7 +285,56 @@ const CLIENT_COLUMNS: &str = "id, application_id, name, client_type, authenticat
      sector_identifier_uri, spiffe_id, linkerd_identity, request_object_signing_alg, \
      certificate_bound_access_tokens, default_max_age, default_acr_values, require_auth_time, \
      userinfo_signed_response_alg, require_pushed_authorization_requests, \
-     request_uris, jwks_uri";
+     request_uris, jwks_uri, response_types, application_type, client_uri, logo_uri, policy_uri, \
+     tos_uri, registered, registered_from, \
+     frontchannel_logout_uri, frontchannel_logout_session_required, browser_access_tokens, \
+     initiate_login_uri, registration_token_hash, dpop_bound_access_tokens, security_profile, certificate_subject_kind, certificate_subject, \
+     authorization_signed_response_alg, introspection_signed_response_alg, \
+     backchannel_token_delivery_mode, backchannel_authentication_request_signing_alg, \
+     id_token_encrypted_response_alg, id_token_encrypted_response_enc, \
+     userinfo_encrypted_response_alg, userinfo_encrypted_response_enc, \
+     request_object_encryption_alg, request_object_encryption_enc, \
+     authorization_encrypted_response_alg, authorization_encrypted_response_enc, \
+     introspection_encrypted_response_alg, introspection_encrypted_response_enc";
+
+/// A client's subject value, from its two columns.
+fn subject_of(row: &PgRow) -> Result<Option<CertificateSubject>, DomainError> {
+    let kind: Option<String> = row.try_get("certificate_subject_kind").map_err(get)?;
+    let value: Option<String> = row.try_get("certificate_subject").map_err(get)?;
+    match (kind, value) {
+        (None, None) => Ok(None),
+        (Some(kind), Some(value)) => SubjectKind::parse(&kind)
+            .and_then(|kind| CertificateSubject::parse(kind, &value))
+            .map(Some)
+            .map_err(|_| corrupted("subject value")),
+        _ => Err(corrupted("subject value")),
+    }
+}
+
+/// The encryption a client chose, as its two columns `{prefix}_alg` and
+/// `{prefix}_enc` hold it.
+fn encryption_of(row: &PgRow, prefix: &str) -> Result<Option<EncryptionChoice>, DomainError> {
+    let algorithm: Option<String> = row
+        .try_get(format!("{prefix}_alg").as_str())
+        .map_err(|error| database_error(&error))?;
+    let content: Option<String> = row
+        .try_get(format!("{prefix}_enc").as_str())
+        .map_err(|error| database_error(&error))?;
+    EncryptionChoice::parse(prefix, algorithm.as_deref(), content.as_deref())
+        .map_err(|_| corrupted("encryption"))
+}
+
+/// The two columns of an encryption a client chose.
+fn encryption_columns(
+    choice: Option<EncryptionChoice>,
+) -> (Option<&'static str>, Option<&'static str>) {
+    choice.map_or((None, None), |choice| {
+        (
+            Some(choice.key_management.as_str()),
+            Some(choice.content.as_str()),
+        )
+    })
+}
 
 /// A client's default max age, as the column holds it.
 fn default_max_age_of(settings: &ClientSettings) -> Result<Option<i32>, DomainError> {
@@ -301,6 +353,7 @@ async fn load_client(
     let client_type: String = row.try_get("client_type").map_err(get)?;
     let method: String = row.try_get("authentication_method").map_err(get)?;
     let grants: Vec<String> = row.try_get("grant_types").map_err(get)?;
+    let response_types: Vec<String> = row.try_get("response_types").map_err(get)?;
     let status: String = row.try_get("status").map_err(get)?;
     let duration = |column: &str| -> Result<Duration, DomainError> {
         let value: i32 = row.try_get(column).map_err(get)?;
@@ -330,7 +383,7 @@ async fn load_client(
     })
     .collect::<Result<Vec<_>, DomainError>>()?;
     let keys = sqlx::query(
-        "SELECT jwk, added_at FROM oauth.client_key
+        "SELECT key_id, jwk, added_at FROM oauth.client_key
          WHERE tenant_id = $1 AND client_id = $2 ORDER BY position",
     )
     .bind(tenant)
@@ -342,9 +395,11 @@ async fn load_client(
     .map(|key| {
         let jwk: serde_json::Value = key.try_get("jwk").map_err(get)?;
         let added_at: Timestamp = key.try_get("added_at").map_err(get)?;
+        let key_id: String = key.try_get("key_id").map_err(get)?;
         // Read through the same rules it was stored under, which also
-        // writes it in its one form.
-        ClientKey::parse(&jwk.to_string(), added_at).map_err(|_| corrupted("client key"))
+        // writes it in its one form; a key a client registered without a
+        // `kid` is kept by its thumbprint (Decision 0091).
+        ClientKey::stored(key_id, &jwk.to_string(), added_at).map_err(|_| corrupted("client key"))
     })
     .collect::<Result<Vec<_>, DomainError>>()?;
     Ok(Client::from_snapshot(ClientSnapshot {
@@ -358,6 +413,10 @@ async fn load_client(
             grant_types: grants
                 .iter()
                 .map(|grant| GrantType::parse(grant).map_err(|_| corrupted("grant type")))
+                .collect::<Result<_, _>>()?,
+            response_types: response_types
+                .iter()
+                .map(|kind| ResponseType::parse(kind).map_err(|_| corrupted("response type")))
                 .collect::<Result<_, _>>()?,
             redirect_uris: row.try_get("redirect_uris").map_err(get)?,
             post_logout_redirect_uris: row.try_get("post_logout_redirect_uris").map_err(get)?,
@@ -376,6 +435,16 @@ async fn load_client(
                         .map_err(|_| corrupted("UserInfo algorithm"))
                 })
                 .transpose()?,
+            authorization_algorithm: IdTokenAlgorithm::parse_for_authorization(
+                &row.try_get::<String, _>("authorization_signed_response_alg")
+                    .map_err(get)?,
+            )
+            .map_err(|_| corrupted("authorization response algorithm"))?,
+            introspection_algorithm: IdTokenAlgorithm::parse_for_introspection(
+                &row.try_get::<String, _>("introspection_signed_response_alg")
+                    .map_err(get)?,
+            )
+            .map_err(|_| corrupted("introspection algorithm"))?,
             request_object_algorithm: row
                 .try_get::<Option<String>, _>("request_object_signing_alg")
                 .map_err(get)?
@@ -384,13 +453,38 @@ async fn load_client(
                         .map_err(|_| corrupted("request object algorithm"))
                 })
                 .transpose()?,
+            id_token_encryption: encryption_of(row, "id_token_encrypted_response")?,
+            userinfo_encryption: encryption_of(row, "userinfo_encrypted_response")?,
+            request_object_encryption: encryption_of(row, "request_object_encryption")?,
+            authorization_encryption: encryption_of(row, "authorization_encrypted_response")?,
+            introspection_encryption: encryption_of(row, "introspection_encrypted_response")?,
             require_pushed_requests: row
                 .try_get("require_pushed_authorization_requests")
                 .map_err(get)?,
+            backchannel_delivery_mode: row
+                .try_get::<Option<String>, _>("backchannel_token_delivery_mode")
+                .map_err(get)?
+                .map(|name| {
+                    BackchannelDeliveryMode::parse(&name)
+                        .map_err(|_| corrupted("backchannel token delivery mode"))
+                })
+                .transpose()?,
+            backchannel_signing_algorithm: row
+                .try_get::<Option<String>, _>("backchannel_authentication_request_signing_alg")
+                .map_err(get)?
+                .map(|name| {
+                    BackchannelSigningAlgorithm::parse(&name)
+                        .map_err(|_| corrupted("backchannel authentication request algorithm"))
+                })
+                .transpose()?,
             request_uris: row.try_get("request_uris").map_err(get)?,
             backchannel_logout_uri: row.try_get("backchannel_logout_uri").map_err(get)?,
             backchannel_logout_session_required: row
                 .try_get("backchannel_logout_session_required")
+                .map_err(get)?,
+            frontchannel_logout_uri: row.try_get("frontchannel_logout_uri").map_err(get)?,
+            frontchannel_logout_session_required: row
+                .try_get("frontchannel_logout_session_required")
                 .map_err(get)?,
             subject_type: SubjectType::parse(
                 &row.try_get::<String, _>("subject_type").map_err(get)?,
@@ -432,9 +526,38 @@ async fn load_client(
                     LinkerdIdentity::parse(&text).map_err(|_| corrupted("Linkerd identity"))
                 })
                 .transpose()?,
+            certificate_subject: subject_of(row)?,
             certificate_bound_access_tokens: row
                 .try_get("certificate_bound_access_tokens")
                 .map_err(get)?,
+            dpop_bound_access_tokens: row.try_get("dpop_bound_access_tokens").map_err(get)?,
+            security_profile: row
+                .try_get::<Option<String>, _>("security_profile")
+                .map_err(get)?
+                .map(|name| {
+                    SecurityProfile::parse(&name).map_err(|_| corrupted("security profile"))
+                })
+                .transpose()?,
+            application_type: row
+                .try_get::<Option<String>, _>("application_type")
+                .map_err(get)?
+                .map(|name| {
+                    ApplicationType::parse(&name).map_err(|_| corrupted("application type"))
+                })
+                .transpose()?,
+            client_uri: row.try_get("client_uri").map_err(get)?,
+            logo_uri: row.try_get("logo_uri").map_err(get)?,
+            policy_uri: row.try_get("policy_uri").map_err(get)?,
+            tos_uri: row.try_get("tos_uri").map_err(get)?,
+            browser_access_tokens: row
+                .try_get::<Option<serde_json::Value>, _>("browser_access_tokens")
+                .map_err(get)?
+                .map(|mark| {
+                    BrowserAccessTokens::from_json(&mark)
+                        .map_err(|_| corrupted("mark for access tokens through the browser"))
+                })
+                .transpose()?,
+            initiate_login_uri: row.try_get("initiate_login_uri").map_err(get)?,
         },
         secrets,
         keys,
@@ -442,7 +565,45 @@ async fn load_client(
         created_at: row.try_get("created_at").map_err(get)?,
         updated_at: row.try_get("updated_at").map_err(get)?,
         version: stored_version(row)?,
+        self_registration: self_registration_of(row)?,
     }))
+}
+
+/// What a client that registered itself keeps of it, if it did.
+fn self_registration_of(row: &PgRow) -> Result<Option<SelfRegistration>, DomainError> {
+    if !row.try_get::<bool, _>("registered").map_err(get)? {
+        return Ok(None);
+    }
+    let address_hash = row
+        .try_get::<Option<Vec<u8>>, _>("registered_from")
+        .map_err(get)?
+        .map(|hash| {
+            <[u8; 32]>::try_from(hash).map_err(|_| corrupted("registered address is not 32 bytes"))
+        })
+        .transpose()?;
+    let token_hash = row
+        .try_get::<Option<Vec<u8>>, _>("registration_token_hash")
+        .map_err(get)?
+        .map(|hash| {
+            <[u8; 32]>::try_from(hash)
+                .map(RegistrationAccessTokenHash::from_stored)
+                .map_err(|_| corrupted("registration access token hash is not 32 bytes"))
+        })
+        .transpose()?;
+    Ok(Some(SelfRegistration {
+        address_hash,
+        token_hash,
+    }))
+}
+
+/// The hash of a registered client's registration access token, as the
+/// column holds it.
+fn token_hash_of(client: &Client) -> Option<Vec<u8>> {
+    client
+        .snapshot()
+        .self_registration
+        .and_then(|registered| registered.token_hash)
+        .map(|hash| hash.as_bytes().to_vec())
 }
 
 /// Writes the secrets and keys of a client, which has none stored.
@@ -489,6 +650,22 @@ async fn insert_parts(
     Ok(())
 }
 
+fn response_type_names(settings: &ClientSettings) -> Vec<&'static str> {
+    settings
+        .response_types
+        .iter()
+        .map(|kind| kind.as_str())
+        .collect()
+}
+
+/// The mark for access tokens through the browser, as its column holds it.
+fn mark_of(settings: &ClientSettings) -> Option<serde_json::Value> {
+    settings
+        .browser_access_tokens
+        .as_ref()
+        .map(BrowserAccessTokens::to_json)
+}
+
 fn grant_names(settings: &ClientSettings) -> Vec<&'static str> {
     settings
         .grant_types
@@ -517,10 +694,26 @@ impl ClientStore for PgClientStore {
                   spiffe_id, linkerd_identity, request_object_signing_alg,
                   certificate_bound_access_tokens, default_max_age, default_acr_values,
                   require_auth_time, userinfo_signed_response_alg,
-                  require_pushed_authorization_requests, request_uris, jwks_uri, version)
+                  require_pushed_authorization_requests, request_uris, jwks_uri, response_types,
+                  application_type, client_uri, logo_uri, policy_uri, tos_uri, registered,
+                  registered_from, frontchannel_logout_uri, frontchannel_logout_session_required,
+                  browser_access_tokens, initiate_login_uri, registration_token_hash,
+                  dpop_bound_access_tokens, security_profile,
+                  certificate_subject_kind, certificate_subject,
+                  authorization_signed_response_alg, introspection_signed_response_alg,
+                  backchannel_token_delivery_mode, backchannel_authentication_request_signing_alg,
+                  id_token_encrypted_response_alg, id_token_encrypted_response_enc,
+                  userinfo_encrypted_response_alg, userinfo_encrypted_response_enc,
+                  request_object_encryption_alg, request_object_encryption_enc,
+                  authorization_encrypted_response_alg, authorization_encrypted_response_enc,
+                  introspection_encrypted_response_alg, introspection_encrypted_response_enc,
+                  version)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
                      $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
-                     $29, $30, $31, $32, $33, $34, $35, $36, $37, 0)",
+                     $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42,
+                     $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56,
+                     $57, $58, $59, $60, $61, $62, $63, $64, $65, $66,
+                     $67, $68, 0)",
         )
         .bind(tenant)
         .bind(state.id.as_uuid())
@@ -568,6 +761,60 @@ impl ClientStore for PgClientStore {
         .bind(settings.require_pushed_requests)
         .bind(&settings.request_uris)
         .bind(settings.jwks_uri.as_deref())
+        .bind(response_type_names(settings))
+        .bind(settings.application_type.map(ApplicationType::as_str))
+        .bind(settings.client_uri.as_deref())
+        .bind(settings.logo_uri.as_deref())
+        .bind(settings.policy_uri.as_deref())
+        .bind(settings.tos_uri.as_deref())
+        .bind(state.self_registration.is_some())
+        .bind(
+            state
+                .self_registration
+                .and_then(|registered| registered.address_hash)
+                .map(|hash| hash.to_vec()),
+        )
+        .bind(settings.frontchannel_logout_uri.as_deref())
+        .bind(settings.frontchannel_logout_session_required)
+        .bind(mark_of(settings))
+        .bind(settings.initiate_login_uri.as_deref())
+        .bind(token_hash_of(client))
+        .bind(settings.dpop_bound_access_tokens)
+        .bind(settings.security_profile.map(SecurityProfile::as_str))
+        .bind(
+            settings
+                .certificate_subject
+                .as_ref()
+                .map(|subject| subject.kind().as_str()),
+        )
+        .bind(
+            settings
+                .certificate_subject
+                .as_ref()
+                .map(CertificateSubject::value),
+        )
+        .bind(settings.authorization_algorithm.as_str())
+        .bind(settings.introspection_algorithm.as_str())
+        .bind(
+            settings
+                .backchannel_delivery_mode
+                .map(BackchannelDeliveryMode::as_str),
+        )
+        .bind(
+            settings
+                .backchannel_signing_algorithm
+                .map(BackchannelSigningAlgorithm::as_str),
+        )
+        .bind(encryption_columns(settings.id_token_encryption).0)
+        .bind(encryption_columns(settings.id_token_encryption).1)
+        .bind(encryption_columns(settings.userinfo_encryption).0)
+        .bind(encryption_columns(settings.userinfo_encryption).1)
+        .bind(encryption_columns(settings.request_object_encryption).0)
+        .bind(encryption_columns(settings.request_object_encryption).1)
+        .bind(encryption_columns(settings.authorization_encryption).0)
+        .bind(encryption_columns(settings.authorization_encryption).1)
+        .bind(encryption_columns(settings.introspection_encryption).0)
+        .bind(encryption_columns(settings.introspection_encryption).1)
         .execute(&mut *connection)
         .await;
         match inserted {
@@ -607,6 +854,25 @@ impl ClientStore for PgClientStore {
                  userinfo_signed_response_alg = $32,
                  require_pushed_authorization_requests = $33, request_uris = $34,
                  jwks_uri = $35,
+                 response_types = $36,
+                 application_type = $37, client_uri = $38, logo_uri = $39, policy_uri = $40,
+                 tos_uri = $41,
+                 frontchannel_logout_uri = $42, frontchannel_logout_session_required = $43,
+                 browser_access_tokens = $44,
+                 initiate_login_uri = $45, registration_token_hash = $46,
+                 dpop_bound_access_tokens = $47, security_profile = $48,
+                 certificate_subject_kind = $49, certificate_subject = $50,
+                 authorization_signed_response_alg = $51,
+                 introspection_signed_response_alg = $52,
+                 backchannel_token_delivery_mode = $53,
+                 backchannel_authentication_request_signing_alg = $54,
+                 id_token_encrypted_response_alg = $55, id_token_encrypted_response_enc = $56,
+                 userinfo_encrypted_response_alg = $57, userinfo_encrypted_response_enc = $58,
+                 request_object_encryption_alg = $59, request_object_encryption_enc = $60,
+                 authorization_encrypted_response_alg = $61,
+                 authorization_encrypted_response_enc = $62,
+                 introspection_encrypted_response_alg = $63,
+                 introspection_encrypted_response_enc = $64,
                  version = version + 1
              WHERE tenant_id = $1 AND id = $2 AND version = $17",
         )
@@ -654,6 +920,53 @@ impl ClientStore for PgClientStore {
         .bind(settings.require_pushed_requests)
         .bind(&settings.request_uris)
         .bind(settings.jwks_uri.as_deref())
+        .bind(response_type_names(settings))
+        .bind(settings.application_type.map(ApplicationType::as_str))
+        .bind(settings.client_uri.as_deref())
+        .bind(settings.logo_uri.as_deref())
+        .bind(settings.policy_uri.as_deref())
+        .bind(settings.tos_uri.as_deref())
+        .bind(settings.frontchannel_logout_uri.as_deref())
+        .bind(settings.frontchannel_logout_session_required)
+        .bind(mark_of(settings))
+        .bind(settings.initiate_login_uri.as_deref())
+        .bind(token_hash_of(client))
+        .bind(settings.dpop_bound_access_tokens)
+        .bind(settings.security_profile.map(SecurityProfile::as_str))
+        .bind(
+            settings
+                .certificate_subject
+                .as_ref()
+                .map(|subject| subject.kind().as_str()),
+        )
+        .bind(
+            settings
+                .certificate_subject
+                .as_ref()
+                .map(CertificateSubject::value),
+        )
+        .bind(settings.authorization_algorithm.as_str())
+        .bind(settings.introspection_algorithm.as_str())
+        .bind(
+            settings
+                .backchannel_delivery_mode
+                .map(BackchannelDeliveryMode::as_str),
+        )
+        .bind(
+            settings
+                .backchannel_signing_algorithm
+                .map(BackchannelSigningAlgorithm::as_str),
+        )
+        .bind(encryption_columns(settings.id_token_encryption).0)
+        .bind(encryption_columns(settings.id_token_encryption).1)
+        .bind(encryption_columns(settings.userinfo_encryption).0)
+        .bind(encryption_columns(settings.userinfo_encryption).1)
+        .bind(encryption_columns(settings.request_object_encryption).0)
+        .bind(encryption_columns(settings.request_object_encryption).1)
+        .bind(encryption_columns(settings.authorization_encryption).0)
+        .bind(encryption_columns(settings.authorization_encryption).1)
+        .bind(encryption_columns(settings.introspection_encryption).0)
+        .bind(encryption_columns(settings.introspection_encryption).1)
         .execute(&mut *connection)
         .await
         .map_err(get)?;
@@ -723,6 +1036,27 @@ impl ClientStore for PgClientStore {
         Ok(clients)
     }
 
+    async fn marked_for_browser_access_tokens(
+        &self,
+        uow: &mut dyn UnitOfWork,
+    ) -> Result<Vec<Client>, DomainError> {
+        let tenant = uow.tenant().tenant_id().as_uuid();
+        let connection = connection(uow)?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {CLIENT_COLUMNS} FROM oauth.client
+             WHERE tenant_id = $1 AND browser_access_tokens IS NOT NULL ORDER BY created_at, id"
+        )))
+        .bind(tenant)
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(get)?;
+        let mut clients = Vec::with_capacity(rows.len());
+        for row in &rows {
+            clients.push(load_client(connection, tenant, row).await?);
+        }
+        Ok(clients)
+    }
+
     async fn list_for_application(
         &self,
         uow: &mut dyn UnitOfWork,
@@ -744,6 +1078,83 @@ impl ClientStore for PgClientStore {
             clients.push(load_client(connection, tenant, row).await?);
         }
         Ok(clients)
+    }
+
+    async fn count_for_application(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application_id: ApplicationId,
+    ) -> Result<usize, DomainError> {
+        let tenant = uow.tenant().tenant_id().as_uuid();
+        let connection = connection(uow)?;
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM oauth.client WHERE tenant_id = $1 AND application_id = $2",
+        )
+        .bind(tenant)
+        .bind(application_id.as_uuid())
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(get)?;
+        usize::try_from(count).map_err(|_| corrupted("client count"))
+    }
+
+    async fn count_registered_since(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        address_hash: Option<&[u8; 32]>,
+        since: Timestamp,
+    ) -> Result<usize, DomainError> {
+        let tenant = uow.tenant().tenant_id().as_uuid();
+        let connection = connection(uow)?;
+        // `IS NOT DISTINCT FROM`: registrations from addresses that were
+        // not known are counted together.
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM oauth.client
+             WHERE tenant_id = $1 AND registered
+               AND registered_from IS NOT DISTINCT FROM $2 AND created_at >= $3",
+        )
+        .bind(tenant)
+        .bind(address_hash.map(|hash| hash.to_vec()))
+        .bind(since)
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(get)?;
+        usize::try_from(count).map_err(|_| corrupted("registration count"))
+    }
+
+    async fn lock(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: ClientId,
+    ) -> Result<Option<Client>, DomainError> {
+        let tenant = uow.tenant().tenant_id().as_uuid();
+        let connection = connection(uow)?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {CLIENT_COLUMNS} FROM oauth.client WHERE tenant_id = $1 AND id = $2 FOR UPDATE"
+        )))
+        .bind(tenant)
+        .bind(id.as_uuid())
+        .fetch_optional(&mut *connection)
+        .await
+        .map_err(get)?;
+        match row {
+            Some(row) => Ok(Some(load_client(connection, tenant, &row).await?)),
+            None => Ok(None),
+        }
+    }
+
+    async fn delete(&self, uow: &mut dyn UnitOfWork, id: ClientId) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id().as_uuid();
+        let connection = connection(uow)?;
+        // Every table that names the client references it with
+        // `ON DELETE CASCADE`, so its rows go with it.
+        let deleted = sqlx::query("DELETE FROM oauth.client WHERE tenant_id = $1 AND id = $2")
+            .bind(tenant)
+            .bind(id.as_uuid())
+            .execute(&mut *connection)
+            .await
+            .map_err(get)?;
+        Ok(deleted.rows_affected() == 1)
     }
 }
 

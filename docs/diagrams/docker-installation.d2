@@ -1,0 +1,32 @@
+# What the Docker installation runs on one machine, and what reaches it.
+# Shown in docs/operations/install-with-docker.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+internet: Internet {class: actor; icon: ../../site/diagrams/icons/cloud.svg}
+
+machine: One machine, one Compose project {
+  class: cluster-area
+
+  https: "https\ncertificate, HTTPS" {class: actor; icon: ../../site/diagrams/icons/proxy.svg}
+
+  hodor: Hodor {
+    class: hodor-area
+    server: "server\nhodor-server" {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+    worker: "worker\nhodor-worker" {class: hodor; icon: ../../site/diagrams/icons/hodor-worker.svg}
+    migrate: "migrate, system-tenant\nrun once at every start" {class: hodor; icon: ../../site/diagrams/icons/hodor-cli.svg}
+  }
+
+  postgres: "postgres\nvolume postgres-data" {class: actor; icon: ../../site/diagrams/icons/postgresql.svg; label.near: outside-right-center}
+}
+
+outside: Outside the machine {
+  class: outside-area
+  mail: Your mail server {class: actor; icon: ../../site/diagrams/icons/email.svg}
+}
+
+internet -> machine.https: "443, 80" {class: flow}
+machine.https -> machine.hodor.server: "8080" {class: flow}
+machine.hodor -> machine.postgres {class: flow}
+machine.hodor.worker -> outside.mail: SMTP {class: flow}

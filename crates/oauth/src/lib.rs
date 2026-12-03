@@ -5,8 +5,8 @@
 //! tokens on their behalf, the resource servers those tokens are for, and
 //! the authorization endpoint's requests, grants and codes, and the token
 //! endpoint with the access tokens it issues, the OpenID Provider, logout
-//! initiated by the relying party, and back-channel logout. It does not
-//! sign anyone in.
+//! initiated by the relying party, and back-channel and front-channel
+//! logout. It does not sign anyone in.
 //!
 //! The specification is `docs/architecture/contexts/oauth.md`; this crate
 //! follows it.
@@ -19,7 +19,8 @@ pub mod testing;
 /// What other crates may use from this context.
 pub mod api {
     pub use crate::application::authorization::{
-        AuthorizationCodePorts, AuthorizationCodeService, RedeemedCode, ResumedRequest,
+        AuthorizationAnswer, AuthorizationCodePorts, AuthorizationCodeService, RedeemedCode,
+        ResumedRequest,
     };
     pub use crate::application::backchannel::fan_out::BackChannelLogoutFanOut;
     pub use crate::application::backchannel::ports::{
@@ -29,36 +30,56 @@ pub mod api {
         BackChannelLogoutSender, LogoutDeliverySettings, LogoutLease, LogoutOutcome,
         LogoutSenderPorts,
     };
+    pub use crate::application::backchannel_authentication::{
+        Approver, BackchannelAnswer, BackchannelAnswerPorts, BackchannelAnswers, BackchannelBounds,
+        BackchannelNotice, BackchannelNotices, BackchannelPorts, BackchannelRequestStore,
+        HintedPersons, Vouched, WaitingCount, WaitingRequest,
+    };
     pub use crate::application::claim_mapper::{
         ClaimMapperPorts, ClaimMapperService, ClaimMapping, MappedClaims, MappedToken,
     };
+    pub use crate::application::client_certificate_authority::{
+        ClientCertificateAuthorityPorts, ClientCertificateAuthorityService,
+    };
     pub use crate::application::client_keys::{ClientKeySets, MAX_KEPT_KEY_SETS};
     pub use crate::application::consent::{
-        AskedScope, ConsentPorts, ConsentQuestion, ConsentService, ListedConsent,
+        AskedScope, ConsentPorts, ConsentQuestion, ConsentService, ListedConsent, SelfDescription,
     };
-    pub use crate::application::introspection::{AccessTokenRegister, WorkloadTokens};
+    pub use crate::application::dpop::{DpopNonces, DpopProofPorts, DpopProofs, ProofRequest};
+    pub use crate::application::frontchannel::{
+        FrontChannelLogoutPorts, FrontChannelLogoutService, FrontChannelLogoutStore,
+    };
+    pub use crate::application::introspection::{
+        AccessTokenRegister, IntrospectionAnswer, WorkloadTokens,
+    };
     pub use crate::application::logout::{LogoutPorts, LogoutRefusal, LogoutService};
     pub use crate::application::pairwise::{PairwisePorts, PairwiseSubjects};
     pub use crate::application::ports::{
         AccessTokenRecordStore, ApplicationStore, AuthorizationCodeStore,
         AuthorizationRequestStore, CertificateCheck, ClaimMapperStore, ClientAssertionStore,
-        ClientRegistrationStore, ClientStore, ConsentStore, GrantStore, InitialAccessTokenStore,
-        PairwiseSecretStore, PersonClaimSources, PersonMemberships, PersonStanding,
-        RefreshTokenStore, ResourceServerStore,
+        ClientCertificateAuthorityStore, ClientRegistrationStore, ClientStore, ConsentStore,
+        DpopNoncePolicy, DpopProofStore, GrantStore, InitialAccessTokenStore, PairwiseSecretStore,
+        PersonClaimSources, PersonMemberships, PersonStanding, RefreshTokenStore,
+        ResourceServerStore,
     };
     pub use crate::application::registration::{
         Admission, AllowedBy, ClientRegistrationPorts, ClientRegistrationService,
-        RegistrationInForce,
+        RegistrationInForce, SoftwareStatementIssuerStore, SoftwareStatementPorts,
     };
     pub use crate::application::resource_access::{
         ResourceAccessPorts, ResourceAccessService, ResourceCaller,
     };
     pub use crate::application::service::{
-        ApplicationPorts, ApplicationService, ClientWithApplication, CreateClient,
-        CreateResourceServer, RotateSecret,
+        ApplicationPorts, ApplicationService, ChangeRegistration, ChangedRegistration,
+        ClientWithApplication, CreateClient, CreateResourceServer, MOST_REGISTRATIONS_PER_ADDRESS,
+        ManageRegistration, REGISTRATION_WINDOW, RegisterClient, RegisteredClient, RotateSecret,
     };
-    pub use crate::application::token::{IssuedTokens, Issuer, TokenPorts, TokenService};
-    pub use crate::application::userinfo::{UserInfoAnswer, UserInfoPorts, UserInfoService};
+    pub use crate::application::token::{
+        BrowserAccessToken, EndpointAliases, IssuedTokens, Issuer, TokenPorts, TokenService,
+    };
+    pub use crate::application::userinfo::{
+        DpopPresentation, UserInfoAnswer, UserInfoPorts, UserInfoService,
+    };
     pub use crate::domain::application::{
         Application, ApplicationId, ApplicationSettings, ApplicationSnapshot, MAX_APPLICATIONS,
         Status,
@@ -68,7 +89,7 @@ pub mod api {
         AuthorizationRequest, BrowserSecret, CODE_LIFETIME, CodeHash, CodePresentation,
         CodeRefusal, CodeValue, Grant, GrantId, GrantStatus, MAX_RESOURCES, PENDING_LIFETIME,
         PendingAuthorization, PendingAuthorizationId, Proof, SessionDecision, SignedInPerson,
-        check_request, s256_challenge,
+        check_request, s256_challenge, still_answerable,
     };
     pub use crate::domain::backchannel::{
         BACKCHANNEL_LOGOUT_EVENT, LOGOUT_TOKEN_LIFETIME, LOGOUT_TOKEN_TYPE, LogoutDelivery,
@@ -76,9 +97,25 @@ pub mod api {
         LogoutTokenSubject, MAX_BACKCHANNEL_LOGOUT_URI_LENGTH, MAX_LOGOUT_ERROR_LENGTH,
         SESSION_REVOKED, check_backchannel_logout_uri, logout_token_claims, logout_token_header,
     };
+    pub use crate::domain::backchannel_authentication::{
+        AnswerChannel, Approval, ApprovingSignIn, AuthRequestHash, AuthRequestId, BackchannelForm,
+        BackchannelRequest, BackchannelRequestId, BackchannelRequestSnapshot, BackchannelStatus,
+        CheckedSignedRequest, Hint, HintTokenRefusal, LONGEST_INTERVAL, LONGEST_REQUEST_LIFETIME,
+        MAX_ACR_VALUES_LENGTH, MAX_BINDING_MESSAGE_LENGTH, MAX_LOGIN_HINT_LENGTH,
+        MAX_SIGNED_REQUEST_BYTES, MAX_SIGNED_REQUEST_ID_LENGTH, MOST_WAITING_FOR_A_PERSON,
+        MOST_WAITING_OF_A_CLIENT, NewBackchannelRequest, PollAnswer, ReadBackchannelRequest,
+        SIGNED_REQUEST_MARK_PREFIX, SLOW_DOWN_STEP, SignedRequestCheck, assurance_unmet,
+        check_signed_request, demanded_assurance, hint_token_issuer, hint_token_subject,
+        not_waiting as backchannel_request_not_waiting, read_backchannel_request, request_lifetime,
+        too_many_waiting, unknown_request as unknown_backchannel_request, vouched_sign_in,
+    };
     pub use crate::domain::binding::{
-        CERTIFICATE_THUMBPRINT_MEMBER, CONFIRMATION_CLAIM, CertificateThumbprint,
-        check_confirmation,
+        Binding, CERTIFICATE_THUMBPRINT_MEMBER, CONFIRMATION_CLAIM, CertificateThumbprint,
+        Presented, check_binding, check_confirmation,
+    };
+    pub use crate::domain::browser_access::{
+        BrowserAccessTokens, LONGEST_BROWSER_ACCESS_TOKEN_LIFETIME, OPENID_CONNECT_SCOPES,
+        browser_access_token_lifetime, browser_access_token_scopes,
     };
     pub use crate::domain::claim_mapper::{
         ClaimMapper, ClaimMapperId, ClaimMapperSettings, ClaimMapperSnapshot, ClaimSource,
@@ -91,14 +128,32 @@ pub mod api {
         add_asked_claims, read_claims,
     };
     pub use crate::domain::client::{
-        AuthenticationMethod, Client, ClientId, ClientSettings, ClientSnapshot, ClientType,
-        ExchangeRule, GrantType, IdTokenAlgorithm, MAX_CLIENTS, MAX_EXCHANGE_RULES,
-        MAX_REDIRECT_URIS, MAX_SCOPES, RequestObjectAlgorithm, TOKEN_EXCHANGE_GRANT, TokenPolicy,
+        ApplicationType, AuthenticationMethod, BackchannelDeliveryMode,
+        BackchannelSigningAlgorithm, CIBA_GRANT, Client, ClientId, ClientSettings, ClientSnapshot,
+        ClientType, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm, MAX_CLIENTS,
+        MAX_EXCHANGE_RULES, MAX_REDIRECT_URIS, MAX_SCOPES, RequestObjectAlgorithm,
+        SelfRegistration, TOKEN_EXCHANGE_GRANT, TokenPolicy,
+    };
+    pub use crate::domain::client_certificate::{
+        Attribute, AuthorityCertificate, CertificateDetails, CertificateSubject,
+        ClientCertificateAuthority, ClientCertificateAuthorityId, MAX_AUTHORITY_CERTIFICATE_BYTES,
+        MAX_AUTHORITY_NAME_LENGTH, MAX_CLIENT_CERTIFICATE_AUTHORITIES, SubjectKind,
+        authority_invalid, certificate_der, pem_of,
+    };
+    pub use crate::domain::client_metadata::{
+        ClientMetadata, DEFAULT_REGISTERED_CLIENT_NAME, Management, read_change,
+        read_client_metadata, registration_answer,
     };
     pub use crate::domain::consent::{
         Consent, ConsentAction, ConsentActor, ConsentAnswer, ConsentHistoryEntry, ConsentWait,
         DEFAULT_CONSENT_LIFETIME, LONGEST_CONSENT_LIFETIME, SHORTEST_CONSENT_LIFETIME,
         consented_scopes, must_ask,
+    };
+    pub use crate::domain::dpop::{
+        CheckedProof, DPOP_HEADER, KEY_THUMBPRINT_MEMBER, KeyThumbprint, MAX_NONCE_LENGTH,
+        MAX_PROOF_BYTES, MAX_PROOF_ID_LENGTH, NONCE_HEADER, NONCE_WINDOW, PROOF_ALGORITHMS,
+        PROOF_WINDOW, ProofExpectation, ProofRefusal, check_proof, nonce_window,
+        proof_access_token_hash,
     };
     pub use crate::domain::event::OauthEvent;
     pub use crate::domain::exchange::{
@@ -107,8 +162,13 @@ pub mod api {
     pub use crate::domain::forwarded::{
         CertificateNames, ForwardedIdentity, LinkerdIdentity, MAX_FORWARDED_CERTIFICATE_BYTES,
         MAX_FORWARDED_CHAIN, MAX_LINKERD_IDENTITY_LENGTH, WorkloadIdentity,
-        advertise_certificate_bound_tokens, advertise_forwarded_methods, names_match,
-        presented_thumbprint,
+        advertise_certificate_bound_tokens, advertise_forwarded_methods,
+        advertise_mtls_endpoint_aliases, names_match, presented_thumbprint,
+    };
+    pub use crate::domain::frontchannel::{
+        FRAMES_LIFETIME, FRAMES_WAIT, FrontChannelLogout, FrontChannelLogoutId, HandleHash,
+        MAX_FRONTCHANNEL_LOGOUT_URI_LENGTH, SignedOutHandle, check_frontchannel_logout_uri,
+        frame_address, frame_sources,
     };
     pub use crate::domain::initial_access_token::{
         DEFAULT_INITIAL_ACCESS_TOKEN_LIFETIME, INITIAL_ACCESS_TOKEN_PREFIX, InitialAccessToken,
@@ -118,8 +178,9 @@ pub mod api {
         SHORTEST_INITIAL_ACCESS_TOKEN_LIFETIME, looks_like_initial_access_token,
     };
     pub use crate::domain::introspection::{
-        AccessTokenRecord, ActiveRefreshToken, REVOKED_BY_CLIENT, TokenQuery, TokenTypeHint,
-        active_access_token, active_refresh_token, inactive,
+        AccessTokenRecord, ActiveRefreshToken, REVOKED_BY_CLIENT, SIGNED_INTROSPECTION_MEDIA_TYPE,
+        SIGNED_INTROSPECTION_TYPE, TokenQuery, TokenTypeHint, active_access_token,
+        active_refresh_token, asks_for_signed_answer, inactive, signed_introspection_claims,
     };
     pub use crate::domain::key::{ClientKey, MAX_KEYS};
     pub use crate::domain::key_set::{
@@ -132,23 +193,31 @@ pub mod api {
         refusal as logout_refusal,
     };
     pub use crate::domain::openid::{
-        BearerRefusal, CheckedAccessToken, IdTokenNames, OPENID_SCOPE, PERSON_CLAIMS, PersonClaims,
-        PublishedKey, ReadAccessToken, UI_LOCALES, access_token_hash, asks_for_openid,
-        authentication_methods, check_access_token, discovery_document, id_token_claims,
-        is_multi_factor, person_claim, read_access_token, scope_of_claim, userinfo_claims,
-        userinfo_claims_with,
+        BearerRefusal, CheckedAccessToken, IMPLICIT_GRANT, IdTokenHashes, IdTokenNames,
+        OPENID_SCOPE, PERSON_CLAIMS, PersonClaims, PublishedKey, ReadAccessToken, SignInFacts,
+        UI_LOCALES, access_token_hash, asks_for_openid, authentication_methods, check_access_token,
+        check_presented_access_token, claims_of_scopes, discovery_document, id_token_claims,
+        id_token_claims_for, is_multi_factor, left_half_hash, person_claim, read_access_token,
+        scope_of_claim, userinfo_claims, userinfo_claims_with,
     };
-    pub use crate::domain::openid::{prompt_values_supported, with_registration};
+    pub use crate::domain::openid::{
+        prompt_values_supported, with_backchannel_authentication, with_check_session_iframe,
+        with_registration, with_registration_endpoint,
+    };
     pub use crate::domain::pairwise::{
         HmacSha256, MAX_SECTOR_DOCUMENT_BYTES, MAX_SECTOR_IDENTIFIER_URI_LENGTH,
         PAIRWISE_SECRET_BYTES, PAIRWISE_SECRET_PURPOSE, PairwiseSecret, SECTOR_DOCUMENT_TIME_LIMIT,
         SubjectType, check_sector_document, check_sector_identifier_uri, host_of, sector_of,
     };
+    pub use crate::domain::profile::{
+        LONGEST_PROFILE_PUSHED_LIFETIME, LONGEST_REQUEST_OBJECT_SPAN, RequestShape,
+        SecurityProfile, profile_unkept,
+    };
     pub use crate::domain::pushed::{
         DEFAULT_PUSHED_LIFETIME, LONGEST_PUSHED_LIFETIME, MAX_PUSHED_PER_CLIENT, PushedAnswer,
         PushedAuthorization, PushedRequest, PushedRequestPolicy, REFERENCE_PREFIX, Reference,
         ReferenceHash, RequestReference, SHORTEST_PUSHED_LIFETIME, check_pushed_request,
-        check_reference, pushed_lifetime,
+        check_reference, client_pushed_lifetime, pushed_lifetime,
     };
     pub use crate::domain::refresh::{
         DEFAULT_RETRY_WINDOW, FAMILY_SECRET_PURPOSE, FamilySecret, FamilyStatus,
@@ -159,10 +228,15 @@ pub mod api {
         ClientRegistration, ClientRegistrationSnapshot, DEFAULT_MOST_REGISTERED_CLIENTS,
         MAX_POLICY_HOSTS, MAX_POLICY_SCOPES, MOST_REGISTERED_CLIENTS, REGISTERABLE_METHODS,
         RegistrationPolicy, RegistrationRequest, RegistrationSettings, RegistrationWay,
-        check_registration, is_policy_host, ways_from_stored,
+        check_redirect_hosts, check_registration, is_policy_host, ways_from_stored,
+    };
+    pub use crate::domain::registration_token::{
+        REGISTRATION_ACCESS_TOKEN_PREFIX, RegistrationAccessTokenHash,
+        RegistrationAccessTokenValue, looks_like_registration_access_token,
     };
     pub use crate::domain::request_object::{
-        MAX_REQUEST_OBJECT_BYTES, RequestObjectCheck, RequestObjectRefusal, check_request_object,
+        MAX_REQUEST_OBJECT_BYTES, ObjectEncryption, RequestObjectCheck, RequestObjectRefusal,
+        check_request_object,
     };
     pub use crate::domain::request_uri::{
         AddressToFetch, FetchRefusal, MAX_REQUEST_URI_LENGTH, MAX_REQUEST_URIS,
@@ -173,9 +247,25 @@ pub mod api {
         Audience, OPENID_SCOPES, ResourceServer, ResourceServerId, ResourceServerSettings,
         ResourceServerSnapshot, ScopeDefinition,
     };
-    pub use crate::domain::response::{ResponseMode, ResponseType, error_mode};
+    pub use crate::domain::response::{
+        ReadResponseType, ResponseMode, ResponseType, error_mode, response_types_kept,
+    };
     pub use crate::domain::secret::{
         ClientSecret, ClientSecretHash, ClientSecretId, ClientSecretValue,
+    };
+    pub use crate::domain::session_management::{
+        BROWSER_STATE_BYTES, BrowserState, BrowserStateAnswer, BrowserStateCookie,
+        SESSION_STATE_SALT_BYTES, browser_state_for, is_client_origin, origin_of, session_state,
+        session_state_with,
+    };
+    pub use crate::domain::signed_response::{
+        SIGNED_ANSWER_LIFETIME, SIGNED_ANSWER_PARAMETER, signed_answer_algorithm,
+    };
+    pub use crate::domain::software_statement::{
+        IssuerKeys, MAX_ISSUER_LENGTH, MAX_SOFTWARE_STATEMENT_BYTES,
+        MAX_SOFTWARE_STATEMENT_ISSUERS, NewSoftwareStatementIssuer, SoftwareStatementIssuer,
+        SoftwareStatementIssuerId, SoftwareStatementIssuerSnapshot, check_software_statement,
+        statement_issuer, with_statement,
     };
     pub use crate::domain::spiffe::{
         CheckedSvid, MAX_SPIFFE_ID_LENGTH, SPIFFE_ASSERTION_TYPE,

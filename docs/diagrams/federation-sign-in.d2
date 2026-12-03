@@ -1,0 +1,23 @@
+# How a person signs in through an outside identity provider, message by
+# message. Shown in docs/architecture/contexts/federation.md, section
+# "Signing in through a provider".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+browser: Browser {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+hodor: Hodor {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+provider: Identity provider {class: [actor; participant]; icon: ../../site/diagrams/icons/identity-provider.svg}
+
+browser -> hodor: "start a sign-in" {class: flow}
+browser -> hodor: "choose a provider" {class: flow}
+hodor."keep a pending authorization,\nfor this sign-in only" {class: note}
+hodor -> browser: "the address at the provider" {class: reply}
+browser -> provider: "go there, sign in" {class: flow}
+provider -> browser: "back to Hodor's page,\nwith a code and the state" {class: reply}
+browser -> hodor: "finish, with the code and the state" {class: flow}
+hodor."take the pending\nauthorization, once" {class: note}
+hodor -> provider: "exchange the code" {class: flow}
+provider -> hodor: "the ID token" {class: reply}
+hodor."check the token,\nfind or create the user" {class: note}
+hodor -> browser: "signed in, or \"that did not work\"" {class: reply}

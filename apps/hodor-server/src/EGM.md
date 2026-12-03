@@ -51,11 +51,23 @@ Routers, as assembled in `run`:
 - `/interaction` nests `hodor_protocol_http::interaction_routes` with the
   `InteractionState` built by `interaction`, merged with
   `hodor_protocol_http::consent_routes`, whose `ConsentState` shares the
-  `ConsentService` and `SessionService` of the authorization endpoint.
+  `ConsentService` and `SessionService` of the authorization endpoint, and
+  takes `HODOR_PUBLIC_URL` for the issuer a sign-in link carries.
   That endpoint's `AuthorizationCodeService` checks an `id_token_hint`
   with `with_id_token_hints` when `keys` built a `KeyService`, and compares
   a pairwise client's hint through `with_pairwise_subjects` when
   `HODOR_SECRET_KEYS` is set; without keys a hint is refused (Issue-125).
+  With the same `KeyService` it decrypts encrypted request objects, given
+  `with_encryption` with `AwsLcEncryption`; without keys such an object
+  does not decrypt (Issue-152, Decision 0096).
+- Front-channel logout, only when `keys` built a `KeyService` and
+  `HODOR_SECRET_KEYS` is set, as for the token and end-session endpoints:
+  a `FrontChannel` over the `FrontChannelLogoutService` of
+  `front_channel_logout` and `HODOR_PUBLIC_URL` is given to the
+  `InteractionState` (`front_channel`), to the `LogoutState` of `logout`
+  and to the hosted pages (`Pages::with_front_channel`). Without it no
+  client is told through the browser, and the signed-out page is sent with
+  the pages' own policy, which allows no frame.
 - `/api/v1/admin` nests `hodor_protocol_http::admin_routes` with the
   `AdminState` built by `administration`; its `trust_domains` is the
   `TrustDomainService` of `trust_domains`, over `PgTrustDomainStore`, whose
@@ -73,7 +85,33 @@ Routers, as assembled in `run`:
   `MAX_KEY_SET_BYTES` of an answer, given to the authorization endpoint's
   `AuthorizationCodeService` and to the `TokenService` of `token` with
   `with_client_key_sets`, so that both endpoints share the keys kept from
-  clients' addresses (Issue-136, Decision 0079).
+  clients' addresses (Issue-136, Decision 0079), and to the
+  `UserInfoService` of `userinfo`, given `with_encryption` with
+  `AwsLcEncryption`, so that UserInfo answers are encrypted to a client's
+  key kept or at its address. The `TokenService` of `token` is given
+  `with_encryption` with `AwsLcEncryption` too, for encrypted ID tokens.
+- `token` gives its `TokenService` backchannel authentication with
+  `with_backchannel_authentication`: `PgBackchannelRequestStore`,
+  `ServerStanding` as `HintedPersons` (`standing.rs`: the person a login
+  identifier names, through `IdentityService::find_by_login`, only if they
+  may sign in) and `PgSoftwareStatementIssuerStore` for a
+  `login_hint_token` (Issue-154, Decision 0095), and
+  `ServerBackchannelNotices` (`backchannel_notices.rs`) as
+  `BackchannelNotices`: the message `backchannel_authentication_request` to
+  the person's verified primary email address in the person's language,
+  with the tenant's name, the application's name, the expiry and a link to
+  `{public_url}/t/{slug}/account`, never the hint (Issue-155, Decision 0100).
+- `backchannel_answers` builds `BackchannelAnswers` over the PostgreSQL
+  stores, given to the administration interface and to
+  `backchannel_request_routes`, which is merged into `/interaction`.
+- `dpop_proofs` builds `DpopProofs` over `PgDpopProofStore`, the
+  `AwsLcVerifier`, SHA-256 and the system clock, with `with_nonces`:
+  `TenantDpopNonces`, the tenant's `dpop.nonces_required` read through the
+  `TenantService`, and the tenants' pairwise secrets when
+  `HODOR_SECRET_KEYS` is set. It is given to the `TokenService` of `token`,
+  the `UserInfoService` of `userinfo` and the `ResourceAccessService` of
+  `resource_access` with `with_dpop_proofs` (Issue-144, Decisions 0086 and
+  0090).
 - `/console/api` nests `hodor_protocol_http::console_routes`.
 - `/api/v1/authorization` nests `hodor_protocol_http::authorization_api_routes`
   with the `AuthorizationApiState` built by `authorization_api`, only when
@@ -129,7 +167,8 @@ Routers, as assembled in `run`:
   merged into the site routes, with `PgInstanceStore`, `PgBundleStore`,
   `PgInstanceStatusStore` and `PgUploadedDecisionStore`. The server never
   holds the key that signs bundles: it serves them as published.
-- Hosted pages and the console come from `Pages::load` and
+- Hosted pages and the console come from `Pages::load` (given
+  `with_front_channel` when there is a `FrontChannel`) and
   `Pages::load_console`, merged through `page_routes` and `asset_routes`.
 - The public router is `hodor_protocol_http::public_router`; the operations
   router is `hodor_protocol_http::ops_router(Health)`. Both are served with
@@ -173,9 +212,19 @@ Adapters implemented here:
   `claim_mapping` wires both with `PgClaimMapperStore` into the
   `ClaimMapping` of the token endpoint and of UserInfo; `administration`
   gives `AdminState.claim_mappers` its `ClaimMapperService`, and
-  `AdminState.client_registration` its `ClientRegistrationService` on
-  `PgClientRegistrationStore`, `PgInitialAccessTokenStore` and
-  `PgApplicationStore`.
+  `AdminState.client_registration` its `ClientRegistrationService` from
+  `client_registration` (on `PgClientRegistrationStore`,
+  `PgInitialAccessTokenStore` and `PgApplicationStore`). `registration`
+  builds the `RegistrationState` of the registration endpoint and of the
+  registration client addresses (Issue-134), merged into
+  the `/oauth2` routes whether or not keys are set: an `ApplicationService`
+  whose destinations and sector documents are guarded outbound clients
+  with the development exception, the same `ClientRegistrationService`,
+  `HODOR_PUBLIC_URL` and SHA-256; `software_statements` gives both
+  services their `SoftwareStatementPorts` (`PgSoftwareStatementIssuerStore`,
+  `AwsLcVerifier`, a guarded outbound client), the registration endpoint's
+  with the server's `ClientKeySets` for the keys at an issuer's address; `DiscoveryState.client_registration`
+  names the registration endpoint while a tenant's registration is on.
 
 Wiring functions: `interaction` (Argon2id hashing, identity, credential,
 WebAuthn with the relying party of `HODOR_PUBLIC_URL`, session, attempt
@@ -199,8 +248,12 @@ endpoint, with `PgRefreshTokenStore`, `ServerStanding`, the secret box,
 the retry window of `HODOR_REFRESH_RETRY_SECONDS`, `pairwise_subjects`, and
 the `TrustDomainService` of `trust_domains`, to check JWT-SVIDs),
 `pairwise_subjects` (`PairwiseSubjects` over `PgPairwiseSecretStore`, a
-secret box and `AwsLcHmacSha256`, given to the token endpoint and to
-`logout`, the end-session endpoint), `consents` (the
+secret box and `AwsLcHmacSha256`, given to the token endpoint, to
+`logout`, the end-session endpoint, and to `front_channel_logout`),
+`front_channel_logout` (the `FrontChannelLogoutService` over
+`PgSessionClients`, `PgClientStore`, `PgApplicationStore` and
+`PgFrontChannelLogoutStore`, with `Sha256Digest`, `OsRandom` and
+`SystemClock`), `consents` (the
 `ConsentService` over `PgConsentStore`, which the authorization endpoint,
 the consent routes and the administration interface use),
 `administration`,
@@ -218,7 +271,10 @@ and `run`.
   `SecretKeys::parse`.
 - The token endpoint is mounted only with both a key service and
   `HODOR_SECRET_KEYS`; a retry window outside 0 to 60 seconds aborts startup
-  (`token`).
+  (`token`). Its `TokenService` is also the authorization endpoint's
+  `id_tokens`, which signs the ID tokens that come through the browser;
+  without it, a request for a type that returns one is answered
+  `server_error`.
 - Every context that keeps secrets (federation, authenticator applications,
   refresh token families, pairwise secrets)
   gets the same kind of `TenantSecretBox`, built by `secret_box` with

@@ -1,0 +1,23 @@
+# The states of a sign-in in progress, an authentication transaction, and the
+# transitions between them. Shown in
+# docs/architecture/contexts/authentication.md, section "A sign-in in progress".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+start: "" {class: start}
+progress: In progress {class: box; width: 150}
+completed: Completed {class: box; width: 150}
+failed: Failed {class: box; width: 150}
+expired: Expired {class: box; width: 150}
+end: "" {class: end}
+
+start -> progress: "start" {class: flow}
+progress -> progress: "step satisfied,\nmore steps remain" {class: flow}
+progress -> progress: "step rejected,\nattempts remain" {class: flow}
+progress -> completed: "last step satisfied" {class: flow}
+progress -> failed: "too many rejections" {class: flow}
+progress -> expired: "ten minutes passed" {class: flow}
+completed -> end {class: flow}
+failed -> end {class: flow}
+expired -> end {class: flow}

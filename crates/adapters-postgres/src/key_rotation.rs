@@ -130,24 +130,24 @@ impl KeyRotationJob {
                      SELECT 1 FROM keys.key_version v
                      WHERE v.tenant_id = d.tenant_id AND v.key_use = 'sig'
                        AND v.algorithm = $1 AND v.state = 'active')
-                 -- A replaced version may retire.
+                 -- A replaced signing or encryption version may retire.
                  OR EXISTS (
                      SELECT 1 FROM keys.key_version v
-                     WHERE v.tenant_id = d.tenant_id AND v.key_use = 'sig'
+                     WHERE v.tenant_id = d.tenant_id AND v.key_use IN ('sig', 'enc')
                        AND v.state = 'retiring' AND v.retire_after <= $2)
                  -- An active version needs its successor made, or activated.
                  OR EXISTS (
                      SELECT 1 FROM keys.key_version a
-                     WHERE a.tenant_id = d.tenant_id AND a.key_use = 'sig'
+                     WHERE a.tenant_id = d.tenant_id AND a.key_use IN ('sig', 'enc')
                        AND a.state = 'active' AND a.activated_at <= $3
                        AND (
                            NOT EXISTS (
                                SELECT 1 FROM keys.key_version p
-                               WHERE p.tenant_id = a.tenant_id AND p.key_use = 'sig'
+                               WHERE p.tenant_id = a.tenant_id AND p.key_use = a.key_use
                                  AND p.algorithm = a.algorithm AND p.state = 'pending')
                            OR (a.activated_at <= $4 AND EXISTS (
                                SELECT 1 FROM keys.key_version p
-                               WHERE p.tenant_id = a.tenant_id AND p.key_use = 'sig'
+                               WHERE p.tenant_id = a.tenant_id AND p.key_use = a.key_use
                                  AND p.algorithm = a.algorithm AND p.state = 'pending'
                                  AND p.created_at <= $5))))
              )

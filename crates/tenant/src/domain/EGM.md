@@ -31,15 +31,31 @@ about. The domain is pure; time is passed in. All modules are `pub(crate)` in
 
 ### `settings.rs`
 
-- `TenantSettings { password, session, lockout, registration, authentication, groups, provisioning, pushed_requests }` with
+- `TenantSettings { password, session, lockout, registration, authentication, groups, provisioning, pushed_requests, dpop, session_management, backchannel_authentication }` with
   `validate()`; `Default`, `Serialize`, `Deserialize`. `authentication`,
-  `groups`, `provisioning` and `pushed_requests` are `#[serde(default)]`,
+  `groups`, `provisioning`, `pushed_requests`, `dpop`, `session_management` and
+  `backchannel_authentication` are `#[serde(default)]`,
   so settings stored before they existed still read.
 - `PushedRequestPolicy { lifetime_seconds: u16, required: bool }`, 60 and
   `false` by default, the life 10 to 600 (`SHORTEST_LIFETIME_SECONDS`,
   `LONGEST_LIFETIME_SECONDS`, else `tenant.settings_invalid`), with
   `lifetime()` as `time::Duration`: how long a pushed authorization request
   waits and whether every client must push.
+- `DpopPolicy { nonces_required: bool }`, `false` by default: whether
+  every DPoP proof sent to the tenant must carry a nonce (Decision 0090).
+- `SessionManagementPolicy { enabled: bool }`, `false` by default: whether
+  the tenant answers with `session_state`, keeps a browser state and serves
+  the `check_session_iframe` (Decision 0088).
+- `BackchannelAuthenticationPolicy { enabled: bool, lifetime_seconds: u16, interval_seconds: u16,
+  approval_assurance: AssuranceRequirement, email: bool, device_service_assurance:
+  Option<AssuranceRequirement> }`, off, 120, 5, `MultiFactor`, off and none by
+  default, the life 10 to 600 and the interval 5 to 60
+  (`SHORTEST_`/`LONGEST_LIFETIME_SECONDS`, `SHORTEST_`/`LONGEST_INTERVAL_SECONDS`,
+  else `tenant.settings_invalid`): whether the tenant offers client-initiated
+  backchannel authentication (Decision 0095); the least an approval must
+  reach, whether the person is told by email, and the most the tenant's
+  authentication device service may vouch for, none letting no service
+  approve (Decision 0100). The three later members are `#[serde(default)]`.
 - `ProvisioningPolicy { deprovisioning: Deprovisioning }`, where
   `Deprovisioning` is `Deactivate` (the default) or `Delete`, stored as
   `deactivate` and `delete`: what SCIM deprovisioning does.

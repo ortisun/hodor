@@ -17,11 +17,12 @@ use hodor_identity::api::UserKind;
 use hodor_kernel::{DomainError, ErrorKind, SystemClock, TenantContext, UserId};
 use hodor_oauth::api::{
     Application, ApplicationId, ApplicationPorts, ApplicationService, ApplicationSettings,
-    AuthenticationMethod, ClaimMapper, ClaimMapperId, ClaimMapperPorts, ClaimMapperService,
-    ClaimMapperSettings, ClaimSource, ClaimTarget, Client, ClientId, ClientSettings, ClientType,
-    CreateClient, CreateResourceServer, ExchangeRule, GrantType, IdTokenAlgorithm, LinkerdIdentity,
-    RequestObjectAlgorithm, ResourceServerSettings, RotateSecret, ScopeDefinition, SpiffeId,
-    Status, SubjectType,
+    AuthenticationMethod, BackchannelSigningAlgorithm, BrowserAccessTokens, CertificateSubject,
+    ClaimMapper, ClaimMapperId, ClaimMapperPorts, ClaimMapperService, ClaimMapperSettings,
+    ClaimSource, ClaimTarget, Client, ClientId, ClientSettings, ClientType, CreateClient,
+    CreateResourceServer, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm,
+    LinkerdIdentity, RequestObjectAlgorithm, ResourceServerSettings, ResponseType, RotateSecret,
+    ScopeDefinition, SecurityProfile, SpiffeId, Status, SubjectType,
 };
 use hodor_tenant::api::TenantService;
 use std::fmt::Write as _;
@@ -94,6 +95,14 @@ pub(crate) enum ClientCommand {
         /// A grant it may use; given once per grant.
         #[arg(long = "grant", required = true)]
         grants: Vec<String>,
+        /// A response type the authorization endpoint may answer it with:
+        /// `code`, `id_token`, `code id_token` or `none`, and with
+        /// `--browser-access-tokens` `token`, `id_token token`,
+        /// `code token` or `code id_token token`; given once per type.
+        /// `code` alone unless given, for a client with
+        /// `authorization_code`.
+        #[arg(long = "response-type")]
+        response_types: Vec<String>,
         /// A redirect address, compared by exact equality; given once per
         /// address.
         #[arg(long = "redirect-uri")]
@@ -125,6 +134,15 @@ pub(crate) enum ClientCommand {
         /// or `EdDSA`. Answered in JSON, unsigned, unless given.
         #[arg(long)]
         userinfo_signed_response_alg: Option<String>,
+        /// How the authorization endpoint's signed answers to it, in the
+        /// modes of JWT Secured Authorization Response Mode, are signed:
+        /// `ES256` unless given, or `RS256`, `PS256` or `EdDSA`.
+        #[arg(long)]
+        authorization_signed_response_alg: Option<String>,
+        /// How its introspection answers are signed when it asks for them
+        /// signed: `ES256` unless given, or `RS256`, `PS256` or `EdDSA`.
+        #[arg(long)]
+        introspection_signed_response_alg: Option<String>,
         /// How it signs its request objects: `ES256`, `RS256` or `PS256`,
         /// which accepts only that one, or `none`, which accepts only
         /// unsigned objects. Any of the three unless given.
@@ -149,6 +167,16 @@ pub(crate) enum ClientCommand {
         /// back-channel logout address.
         #[arg(long)]
         backchannel_logout_session_required: bool,
+        /// The address Hodor's signed-out page loads in a hidden frame
+        /// when a session the client signed a person in with ends in the
+        /// person's browser; on the scheme, host and port of one of its
+        /// redirect addresses. Hodor never calls it.
+        #[arg(long)]
+        frontchannel_logout_uri: Option<String>,
+        /// Record that it needs `iss` and `sid` in the address of its
+        /// frame; only with a front-channel logout address.
+        #[arg(long)]
+        frontchannel_logout_session_required: bool,
         /// How it knows a person: `public` unless given, or `pairwise`, by
         /// an identifier of its sector alone.
         #[arg(long)]
@@ -158,11 +186,48 @@ pub(crate) enum ClientCommand {
         /// Fetched now, as the server fetches it.
         #[arg(long)]
         sector_identifier_uri: Option<String>,
-        /// For a client using `private_key_jwt`: the address where it
-        /// publishes its keys itself, in place of keys added one by one.
-        /// Checked as the server checks it, and not fetched now.
+        /// For a confidential client: the address where it publishes its
+        /// keys itself, in place of keys added one by one. Checked as the
+        /// server checks it, and not fetched now.
         #[arg(long)]
         jwks_uri: Option<String>,
+        /// Has its ID tokens encrypted to a key at its `--jwks-uri` with
+        /// `RSA-OAEP`, `RSA-OAEP-256`, `ECDH-ES`, `ECDH-ES+A128KW` or
+        /// `ECDH-ES+A256KW`.
+        #[arg(long)]
+        id_token_encrypted_response_alg: Option<String>,
+        /// The content encryption of its ID tokens: `A128CBC-HS256` unless
+        /// given, `A256CBC-HS512`, `A128GCM` or `A256GCM`.
+        #[arg(long)]
+        id_token_encrypted_response_enc: Option<String>,
+        /// Has its UserInfo answers encrypted, as
+        /// `--id-token-encrypted-response-alg` does its ID tokens.
+        #[arg(long)]
+        userinfo_encrypted_response_alg: Option<String>,
+        /// The content encryption of its UserInfo answers.
+        #[arg(long)]
+        userinfo_encrypted_response_enc: Option<String>,
+        /// Has the authorization endpoint's signed answers (JARM) encrypted,
+        /// as `--id-token-encrypted-response-alg` does its ID tokens.
+        #[arg(long)]
+        authorization_encrypted_response_alg: Option<String>,
+        /// The content encryption of its signed authorization answers.
+        #[arg(long)]
+        authorization_encrypted_response_enc: Option<String>,
+        /// Has its signed introspection answers (RFC 9701) encrypted, as
+        /// `--id-token-encrypted-response-alg` does its ID tokens.
+        #[arg(long)]
+        introspection_encrypted_response_alg: Option<String>,
+        /// The content encryption of its signed introspection answers.
+        #[arg(long)]
+        introspection_encrypted_response_enc: Option<String>,
+        /// How it encrypts its request objects to the tenant: `RSA-OAEP-256`
+        /// or `ECDH-ES`; its objects are then refused unless so encrypted.
+        #[arg(long)]
+        request_object_encryption_alg: Option<String>,
+        /// The content encryption of its request objects.
+        #[arg(long)]
+        request_object_encryption_enc: Option<String>,
         /// The service account or agent it acts as; only with the
         /// `client_credentials` grant alone.
         #[arg(long)]
@@ -182,11 +247,56 @@ pub(crate) enum ClientCommand {
         /// `tls_client_auth`.
         #[arg(long)]
         linkerd_identity: Option<String>,
+        /// The distinguished name the certificate of a client using
+        /// `tls_client_auth` that is not a workload's must have, as RFC 4514
+        /// writes it; one of the five `--tls-client-auth-…` at most.
+        #[arg(long)]
+        tls_client_auth_subject_dn: Option<String>,
+        /// A DNS name its certificate must hold.
+        #[arg(long)]
+        tls_client_auth_san_dns: Option<String>,
+        /// A URI its certificate must hold.
+        #[arg(long)]
+        tls_client_auth_san_uri: Option<String>,
+        /// An IP address its certificate must hold.
+        #[arg(long)]
+        tls_client_auth_san_ip: Option<String>,
+        /// An email address its certificate must hold.
+        #[arg(long)]
+        tls_client_auth_san_email: Option<String>,
         /// Bind every access token of the client to the certificate its
         /// request comes with, and a public client's refresh tokens too:
         /// `tls_client_certificate_bound_access_tokens` of RFC 8705.
         #[arg(long)]
         bound_tokens: bool,
+        /// Require a DPoP proof with every token request of the client, so
+        /// that its access tokens are always bound to the proof's key:
+        /// `dpop_bound_access_tokens` of RFC 9449.
+        #[arg(long)]
+        dpop_bound_tokens: bool,
+        /// For a client with the grant `urn:openid:params:grant-type:ciba`:
+        /// the algorithm every one of its backchannel authentication
+        /// requests is signed with, `ES256`, `RS256` or `PS256`.
+        #[arg(long)]
+        backchannel_signing_alg: Option<String>,
+        /// Hold it to a security profile, whose rules it must keep when it
+        /// is saved and at every request: `fapi2_security`, the FAPI 2.0
+        /// Security Profile, or `fapi1_advanced`, FAPI 1.0 Advanced.
+        #[arg(long)]
+        security_profile: Option<String>,
+        /// Mark it for access tokens through the browser, which the
+        /// response types that return one need; recorded as set by Hodor
+        /// and shown on the tenant's security posture.
+        #[arg(long)]
+        browser_access_tokens: bool,
+        /// A scope the access token through the browser may carry beyond
+        /// those of OpenID Connect; given once per scope, only with
+        /// `--browser-access-tokens`.
+        #[arg(
+            long = "browser-access-token-scope",
+            requires = "browser_access_tokens"
+        )]
+        browser_access_token_scopes: Vec<String>,
     },
     /// List an application's clients.
     List {
@@ -498,6 +608,7 @@ pub(crate) async fn run_client(
             name,
             client_type: kind,
             grants,
+            response_types,
             redirect_uris,
             post_logout_redirect_uris,
             scopes,
@@ -506,19 +617,43 @@ pub(crate) async fn run_client(
             without_pkce,
             id_token_algorithm,
             userinfo_signed_response_alg,
+            authorization_signed_response_alg,
+            introspection_signed_response_alg,
             request_object_signing_alg,
             require_pushed_authorization_requests,
             request_uris,
             backchannel_logout_uri,
             backchannel_logout_session_required,
+            frontchannel_logout_uri,
+            frontchannel_logout_session_required,
             subject_type,
             sector_identifier_uri,
             jwks_uri,
+            id_token_encrypted_response_alg,
+            id_token_encrypted_response_enc,
+            userinfo_encrypted_response_alg,
+            userinfo_encrypted_response_enc,
+            authorization_encrypted_response_alg,
+            authorization_encrypted_response_enc,
+            introspection_encrypted_response_alg,
+            introspection_encrypted_response_enc,
+            request_object_encryption_alg,
+            request_object_encryption_enc,
             principal,
             exchange_rules,
             spiffe_id,
             linkerd_identity,
+            tls_client_auth_subject_dn,
+            tls_client_auth_san_dns,
+            tls_client_auth_san_uri,
+            tls_client_auth_san_ip,
+            tls_client_auth_san_email,
             bound_tokens,
+            dpop_bound_tokens,
+            backchannel_signing_alg,
+            security_profile,
+            browser_access_tokens,
+            browser_access_token_scopes,
         } => {
             let (tenant, service) = open(database, &tenant).await?;
             // The addresses are checked, and a sector identifier address
@@ -543,6 +678,12 @@ pub(crate) async fn run_client(
                 .map(|grant| GrantType::parse(grant))
                 .collect::<Result<Vec<_>, _>>()?;
             let mut settings = ClientSettings::new(&name, kind, grants, redirect_uris);
+            if !response_types.is_empty() {
+                settings.response_types = response_types
+                    .iter()
+                    .map(|kind| ResponseType::parse(kind))
+                    .collect::<Result<_, _>>()?;
+            }
             if let Some(method) = method {
                 settings.authentication_method = AuthenticationMethod::parse(&method)?;
             }
@@ -558,6 +699,14 @@ pub(crate) async fn run_client(
                 settings.userinfo_algorithm =
                     Some(IdTokenAlgorithm::parse_for_userinfo(&algorithm)?);
             }
+            if let Some(algorithm) = authorization_signed_response_alg {
+                settings.authorization_algorithm =
+                    IdTokenAlgorithm::parse_for_authorization(&algorithm)?;
+            }
+            if let Some(algorithm) = introspection_signed_response_alg {
+                settings.introspection_algorithm =
+                    IdTokenAlgorithm::parse_for_introspection(&algorithm)?;
+            }
             if let Some(algorithm) = request_object_signing_alg {
                 settings.request_object_algorithm =
                     Some(RequestObjectAlgorithm::parse(&algorithm)?);
@@ -568,17 +717,62 @@ pub(crate) async fn run_client(
                 .collect::<Result<_, _>>()?;
             settings.backchannel_logout_uri = backchannel_logout_uri;
             settings.backchannel_logout_session_required = backchannel_logout_session_required;
+            settings.frontchannel_logout_uri = frontchannel_logout_uri;
+            settings.frontchannel_logout_session_required = frontchannel_logout_session_required;
             if let Some(subject_type) = subject_type {
                 settings.subject_type = SubjectType::parse(&subject_type)?;
             }
             settings.sector_identifier_uri = sector_identifier_uri;
             settings.jwks_uri = jwks_uri;
+            settings.id_token_encryption = EncryptionChoice::parse(
+                "id_token_encrypted_response",
+                id_token_encrypted_response_alg.as_deref(),
+                id_token_encrypted_response_enc.as_deref(),
+            )?;
+            settings.userinfo_encryption = EncryptionChoice::parse(
+                "userinfo_encrypted_response",
+                userinfo_encrypted_response_alg.as_deref(),
+                userinfo_encrypted_response_enc.as_deref(),
+            )?;
+            settings.authorization_encryption = EncryptionChoice::parse(
+                "authorization_encrypted_response",
+                authorization_encrypted_response_alg.as_deref(),
+                authorization_encrypted_response_enc.as_deref(),
+            )?;
+            settings.introspection_encryption = EncryptionChoice::parse(
+                "introspection_encrypted_response",
+                introspection_encrypted_response_alg.as_deref(),
+                introspection_encrypted_response_enc.as_deref(),
+            )?;
+            settings.request_object_encryption = EncryptionChoice::parse(
+                "request_object_encryption",
+                request_object_encryption_alg.as_deref(),
+                request_object_encryption_enc.as_deref(),
+            )?;
             settings.spiffe_id = spiffe_id.as_deref().map(SpiffeId::parse).transpose()?;
             settings.linkerd_identity = linkerd_identity
                 .as_deref()
                 .map(LinkerdIdentity::parse)
                 .transpose()?;
+            settings.certificate_subject = CertificateSubject::from_members([
+                tls_client_auth_subject_dn.as_deref(),
+                tls_client_auth_san_dns.as_deref(),
+                tls_client_auth_san_uri.as_deref(),
+                tls_client_auth_san_ip.as_deref(),
+                tls_client_auth_san_email.as_deref(),
+            ])?;
             settings.certificate_bound_access_tokens = bound_tokens;
+            settings.dpop_bound_access_tokens = dpop_bound_tokens;
+            settings.backchannel_signing_algorithm = backchannel_signing_alg
+                .as_deref()
+                .map(BackchannelSigningAlgorithm::parse)
+                .transpose()?;
+            settings.security_profile = security_profile
+                .as_deref()
+                .map(SecurityProfile::parse)
+                .transpose()?;
+            settings.browser_access_tokens = browser_access_tokens
+                .then(|| BrowserAccessTokens::asked(browser_access_token_scopes));
             if let Some(principal) = principal {
                 // Only an agent acts on a person's behalf, and only a
                 // service account proves who it is with its identity.

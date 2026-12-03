@@ -1,9 +1,11 @@
 //! The published key set: a tenant's signing keys, for those who check
-//! the signatures of its tokens.
+//! the signatures of its tokens, and its encryption keys, for those who
+//! encrypt to it.
 //!
 //! Specified in `docs/architecture/contexts/keys.md`, "The published key
 //! set". The answer is a JSON Web Key Set (RFC 7517) with the pending,
-//! active and retiring signing versions, and nothing else of them.
+//! active and retiring signing versions and the active encryption
+//! versions, and nothing else of them.
 
 use crate::problem::Problem;
 use axum::extract::State;
@@ -14,7 +16,7 @@ use axum::{Extension, Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hodor_kernel::{Caller, PublicKey, TenantContext};
-use hodor_keys::api::{KeyService, KeyVersion, RotationPolicy};
+use hodor_keys::api::{KeyAlgorithm, KeyService, KeyUse, KeyVersion, RotationPolicy};
 use hodor_oauth::api::IdTokenAlgorithm;
 use serde::Serialize;
 
@@ -48,13 +50,16 @@ fn encoded(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// The key of a signing version, or nothing for a version without a public
-/// key, which a signing version always has.
+/// The key of a signing or an encryption version, or nothing for a version
+/// without a public key, which both always have.
 fn json_web_key(version: &KeyVersion) -> Option<JsonWebKey> {
     let key = JsonWebKey {
         kid: version.id().to_string(),
         kty: "",
-        key_use: "sig",
+        key_use: match version.key_use() {
+            KeyUse::Encryption => "enc",
+            KeyUse::Signing | KeyUse::Data => "sig",
+        },
         alg: version.algorithm().as_str(),
         crv: None,
         x: None,
@@ -101,10 +106,16 @@ async fn published(
     // The set names a key for every algorithm a token or an answer of the
     // tenant may be signed with, the four a client may choose, before the
     // first such token: a relying party that read the set of a tenant made
-    // a moment ago must find the key of the first token it gets.
-    for algorithm in IdTokenAlgorithm::ALL {
+    // a moment ago must find the key of the first token it gets. And a key
+    // of each encryption algorithm, so that a client finds one to encrypt
+    // to before it sends anything.
+    let algorithms = IdTokenAlgorithm::ALL
+        .into_iter()
+        .map(IdTokenAlgorithm::key_algorithm)
+        .chain(KeyAlgorithm::ENCRYPTION);
+    for algorithm in algorithms {
         if let Err(error) = keys
-            .ensure_active(&tenant, algorithm.key_algorithm(), Caller::system())
+            .ensure_active(&tenant, algorithm, Caller::system())
             .await
         {
             return Problem::from(error).into_response();

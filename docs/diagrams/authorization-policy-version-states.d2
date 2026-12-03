@@ -1,0 +1,23 @@
+# The states of a policy version, from drafted to tested, and the transitions
+# between them. Shown in docs/architecture/contexts/authorization.md, section
+# "States".
+...@../../site/diagrams/style.d2
+
+direction: down
+
+start: "" {class: start}
+draft: draft {class: box; width: 120}
+validating: validating {class: box; width: 120}
+validated: validated {class: box; width: 120}
+testing: testing {class: box; width: 120}
+tested: tested {class: box; width: 120}
+rejected: rejected {class: box; width: 120}
+
+start -> draft: "draft" {class: flow}
+draft -> validating: "validate" {class: flow}
+validating -> validated: "compiles" {class: flow}
+validating -> rejected: "does not compile" {class: flow}
+validated -> testing: "test" {class: flow}
+testing -> tested: "every test passes" {class: flow}
+testing -> rejected: "a test fails" {class: flow}
+tested -> tested: "publish,\nroll back to" {class: flow}

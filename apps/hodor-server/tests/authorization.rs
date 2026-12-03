@@ -296,6 +296,7 @@ async fn an_application_gets_a_code_after_the_person_signs_in() {
         client_id,
         redirect_uri: Some(REDIRECT),
         verifier: Some(VERIFIER),
+        key: None,
     };
     let redeemed = codes
         .redeem_code(&tenant, &code, presentation, Caller::system())
@@ -495,8 +496,10 @@ async fn errors_go_back_to_a_trusted_address_with_the_state_and_the_issuer() {
     let mut browser = Browser::not_following(&server);
 
     let cases = [
+        // An unknown type answers in the query; `token`, a type that
+        // returns an access token, would answer in the fragment.
         (
-            vec![("response_type", "token")],
+            vec![("response_type", "code code")],
             "unsupported_response_type",
         ),
         (vec![("code_challenge_method", "plain")], "invalid_request"),
@@ -788,6 +791,7 @@ async fn a_code_is_posted_by_a_page_of_hodor_s_own_and_nothing_else_is() {
                 client_id,
                 redirect_uri: Some(REDIRECT),
                 verifier: Some(VERIFIER),
+                key: None,
             },
             Caller::system(),
         )
@@ -826,9 +830,11 @@ async fn errors_are_posted_in_the_mode_asked_for_and_other_modes_are_refused() {
     // the issuer, and no code.
     let cases = [
         (
-            vec![("response_type", "token")],
+            vec![("response_type", "token token")],
             "unsupported_response_type",
         ),
+        // A type the client, which is not marked, did not register.
+        (vec![("response_type", "token")], "unauthorized_client"),
         (vec![("scope", "openid admin")], "invalid_scope"),
         (vec![("code_challenge_method", "plain")], "invalid_request"),
         (vec![("prompt", "none")], "login_required"),
@@ -888,7 +894,7 @@ async fn errors_are_posted_in_the_mode_asked_for_and_other_modes_are_refused() {
 
     // A mode Hodor does not offer is refused in the query, the default of
     // the type.
-    for mode in ["fragment", "jwt", "form_post.jwt", "anything"] {
+    for mode in ["JWT", "form_post.jwe", "anything"] {
         let answer = fetch(
             &mut browser,
             &server,
@@ -906,7 +912,7 @@ async fn errors_are_posted_in_the_mode_asked_for_and_other_modes_are_refused() {
         assert_eq!(back["error"], "invalid_request", "{mode}");
         assert_eq!(
             back["error_description"],
-            "the response modes are query and form_post"
+            "the response modes are query, fragment, form_post, query.jwt, fragment.jwt, form_post.jwt and jwt"
         );
         assert!(!back.contains_key("code"));
     }

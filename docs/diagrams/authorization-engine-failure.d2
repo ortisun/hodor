@@ -1,0 +1,18 @@
+# How a failure to evaluate a request is answered: indeterminate, unless the
+# binding lets the action fail open and the failure is recorded. Shown in
+# docs/architecture/contexts/authorization.md, section "Evaluating".
+...@../../site/diagrams/style.d2
+
+direction: down
+
+failure: "A failure" {class: box; width: 170}
+open: "Does this action\nfail open?" {class: box; width: 170}
+recorded: "Failure recorded\nin the audit log?" {class: box; width: 170}
+allow: "allow:\nfail_open" {class: box; width: 170}
+indeterminate: "indeterminate,\nwith the cause" {class: box; width: 170}
+
+failure -> open {class: flow}
+open -> recorded: "yes" {class: flow}
+open -> indeterminate: "no" {class: flow}
+recorded -> allow: "yes" {class: flow}
+recorded -> indeterminate: "no" {class: flow}

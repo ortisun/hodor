@@ -3,10 +3,12 @@
 //! endpoints, where it ends a token or asks about one.
 //!
 //! Specified in `docs/architecture/contexts/oauth.md`, "Token endpoint and
-//! client authentication" and "Revocation, introspection and metadata".
+//! client authentication", "Revocation, introspection and metadata" and
+//! "Client-initiated backchannel authentication", whose endpoint is here.
 //! These handlers translate between HTTP and the OAuth context; the rules
 //! are the context's.
 
+use crate::bearer::{dpop_proof, with_dpop_nonce};
 use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::State;
@@ -19,8 +21,10 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hodor_kernel::{CorrelationId, Secret, TenantContext};
 use hodor_oauth::api::{
-    BasicCredentials, ForwardedIdentity, IssuedTokens, Issuer, PushedAnswer, PushedRequest,
-    PushedRequestPolicy, TokenError, TokenQuery, TokenRequest, TokenService,
+    BackchannelAnswer, BackchannelBounds, BackchannelForm, BasicCredentials, ForwardedIdentity,
+    GrantRequest, IntrospectionAnswer, IssuedTokens, Issuer, PushedAnswer, PushedRequest,
+    PushedRequestPolicy, SIGNED_INTROSPECTION_MEDIA_TYPE, TokenError, TokenQuery, TokenRequest,
+    TokenService, asks_for_signed_answer,
 };
 use hodor_tenant::api::{TenantService, TenantSettings};
 use serde::Serialize;
@@ -49,6 +53,7 @@ pub fn token_routes(state: TokenState) -> Router {
     Router::new()
         .route("/token", post(token))
         .route("/par", post(push))
+        .route("/bc-authorize", post(backchannel_authenticate))
         .route("/revoke", post(revoke))
         .route("/introspect", post(introspect))
         .with_state(state)
@@ -70,6 +75,13 @@ struct TokenAnswer<'a> {
 }
 
 #[derive(Serialize)]
+struct BackchannelAuthenticationAnswer<'a> {
+    auth_req_id: &'a str,
+    expires_in: i64,
+    interval: i64,
+}
+
+#[derive(Serialize)]
 struct PushedRequestAnswer<'a> {
     request_uri: &'a str,
     expires_in: i64,
@@ -82,6 +94,17 @@ pub(crate) fn pushed_policy(settings: &TenantSettings) -> PushedRequestPolicy {
         lifetime: settings.pushed_requests.lifetime(),
         required: settings.pushed_requests.required,
     }
+}
+
+/// The tenant's backchannel authentication policy, as the OAuth context
+/// reads it, while the tenant offers it; `None` while it is off.
+pub(crate) fn backchannel_bounds(settings: &TenantSettings) -> Option<BackchannelBounds> {
+    let policy = &settings.backchannel_authentication;
+    policy.enabled.then(|| BackchannelBounds {
+        lifetime: time::Duration::seconds(i64::from(policy.lifetime_seconds)),
+        interval: time::Duration::seconds(i64::from(policy.interval_seconds)),
+        email: policy.email,
+    })
 }
 
 #[derive(Serialize)]
@@ -129,6 +152,28 @@ fn refused(error: TokenError, used_basic: bool, issuer: &str) -> Response {
             .insert(header::WWW_AUTHENTICATE, challenge);
     }
     not_cached(response)
+}
+
+/// The refusal of a request the use case answered: with the current
+/// nonce in the `DPoP-Nonce` header when its proof carried none in force.
+async fn refused_by(
+    state: &TokenState,
+    tenant: &TenantContext,
+    error: TokenError,
+    used_basic: bool,
+    issuer: &str,
+) -> Response {
+    let response = refused(error, used_basic, issuer);
+    if !error.is_use_dpop_nonce() {
+        return response;
+    }
+    match state.tokens.dpop_nonce(tenant).await {
+        Ok(nonce) => with_dpop_nonce(response, nonce),
+        Err(error) => {
+            tracing::error!(%error, "the current DPoP nonce could not be made");
+            response
+        }
+    }
 }
 
 fn answered(tokens: &IssuedTokens) -> Response {
@@ -271,10 +316,43 @@ async fn token(
         Ok(form) => form,
         Err((error, used_basic)) => return refused(error, used_basic, &issuer),
     };
+    let Ok(proof) = dpop_proof(&headers) else {
+        return refused(
+            TokenError::invalid_dpop_proof("the DPoP header is repeated, too large or not text"),
+            used_basic,
+            &issuer,
+        );
+    };
     let request = match TokenRequest::parse(basic, form_urlencoded::parse(&body).into_owned()) {
-        Ok(request) => request.with_forwarded(forwarded.map(|Extension(found)| found)),
+        Ok(request) => request
+            .with_forwarded(forwarded.map(|Extension(found)| found))
+            .with_proof(proof.map(str::to_owned)),
         Err(error) => return refused(error, used_basic, &issuer),
     };
+    // A tenant that does not offer backchannel authentication does not
+    // know its grant, before the client proves who it is.
+    if matches!(request.grant, GrantRequest::Backchannel { .. }) {
+        match state.tenants.get(&tenant).await {
+            Ok(found) if backchannel_bounds(&found.snapshot().settings).is_some() => {}
+            Ok(_) => {
+                return refused(
+                    TokenError::unsupported_grant_type(
+                        "the tenant does not offer backchannel authentication",
+                    ),
+                    used_basic,
+                    &issuer,
+                );
+            }
+            Err(error) => {
+                tracing::error!(%error, "the token endpoint could not read the tenant");
+                return refused(
+                    TokenError::server_error("the tenant could not be read"),
+                    used_basic,
+                    &issuer,
+                );
+            }
+        }
+    }
     let correlation_id = CorrelationId::generate();
     let answer = state
         .tokens
@@ -290,7 +368,7 @@ async fn token(
         .await;
     match answer {
         Ok(Ok(tokens)) => answered(&tokens),
-        Ok(Err(error)) => refused(error, used_basic, &issuer),
+        Ok(Err(error)) => refused_by(&state, &tenant, error, used_basic, &issuer).await,
         Err(error) => {
             tracing::error!(%error, "the token endpoint could not answer");
             refused(
@@ -330,11 +408,19 @@ async fn push(
         Ok(form) => form,
         Err((error, used_basic)) => return refused(error, used_basic, &issuer),
     };
+    let Ok(proof) = dpop_proof(&headers) else {
+        return refused(
+            TokenError::invalid_dpop_proof("the DPoP header is repeated, too large or not text"),
+            used_basic,
+            &issuer,
+        );
+    };
     let mut request = match PushedRequest::parse(basic, form_urlencoded::parse(&body).into_owned())
     {
         Ok(request) => request,
         Err(error) => return refused(error, used_basic, &issuer),
     };
+    request.proof = proof.map(str::to_owned);
     request.client = request
         .client
         .with_forwarded(forwarded.map(|Extension(found)| found));
@@ -364,9 +450,99 @@ async fn push(
         .await;
     match answer {
         Ok(Ok(answer)) => pushed(&answer),
-        Ok(Err(error)) => refused(error, used_basic, &issuer),
+        Ok(Err(error)) => refused_by(&state, &tenant, error, used_basic, &issuer).await,
         Err(error) => {
             tracing::error!(%error, "the pushed request endpoint could not answer");
+            refused(
+                TokenError::server_error("storage failed"),
+                used_basic,
+                &issuer,
+            )
+        }
+    }
+}
+
+fn backchannel_answered(answer: &BackchannelAnswer) -> Response {
+    not_cached(
+        Json(BackchannelAuthenticationAnswer {
+            auth_req_id: answer.auth_req_id.expose(),
+            expires_in: answer.expires_in,
+            interval: answer.interval,
+        })
+        .into_response(),
+    )
+}
+
+/// The backchannel authentication endpoint of Client-Initiated Backchannel
+/// Authentication: `404` while the tenant does not offer it.
+async fn backchannel_authenticate(
+    State(state): State<TokenState>,
+    Extension(tenant): Extension<TenantContext>,
+    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    forwarded: Option<Extension<ForwardedIdentity>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let issuer = issuer_of(&state.public_url, &slug);
+    let bounds = match state.tenants.get(&tenant).await {
+        Ok(found) => backchannel_bounds(&found.snapshot().settings),
+        Err(error) => {
+            tracing::error!(%error, "the backchannel authentication endpoint could not read the tenant");
+            return refused(
+                TokenError::server_error("the tenant could not be read"),
+                false,
+                &issuer,
+            );
+        }
+    };
+    let Some(bounds) = bounds else {
+        return crate::problem::Problem::new(
+            StatusCode::NOT_FOUND,
+            "route.not_found",
+            "the requested resource does not exist",
+        )
+        .into_response();
+    };
+    let token_endpoint = format!("{issuer}/oauth2/token");
+    let endpoint = format!("{issuer}/oauth2/bc-authorize");
+    let FormRequest { basic, used_basic } = match read_form(&headers) {
+        Ok(form) => form,
+        Err((error, used_basic)) => return refused(error, used_basic, &issuer),
+    };
+    let mut form = match BackchannelForm::parse(basic, form_urlencoded::parse(&body).into_owned()) {
+        Ok(form) => form,
+        Err(error) => return refused(error, used_basic, &issuer),
+    };
+    form.client = form
+        .client
+        .with_forwarded(forwarded.map(|Extension(found)| found));
+    let answer = state
+        .tokens
+        .backchannel_authenticate(
+            &tenant,
+            Issuer {
+                issuer: &issuer,
+                token_endpoint: &token_endpoint,
+            },
+            &endpoint,
+            form,
+            bounds,
+            CorrelationId::generate(),
+        )
+        .await;
+    match answer {
+        Ok(Ok(answer)) => backchannel_answered(&answer),
+        // At this endpoint, unlike at the token endpoint, `access_denied`
+        // is answered `403` (OpenID Connect Client-Initiated Backchannel
+        // Authentication Flow - Core 1.0, section 13).
+        Ok(Err(error)) if error.error == "access_denied" => {
+            let mut response = refused(error, used_basic, &issuer);
+            *response.status_mut() = StatusCode::FORBIDDEN;
+            response
+        }
+        Ok(Err(error)) => refused(error, used_basic, &issuer),
+        Err(error) => {
+            tracing::error!(%error, "the backchannel authentication endpoint could not answer");
             refused(
                 TokenError::server_error("storage failed"),
                 used_basic,
@@ -449,9 +625,10 @@ async fn introspect(
     query.client = query
         .client
         .with_forwarded(forwarded.map(|Extension(found)| found));
+    let signed = asks_for_signed_answer(accept_of(&headers).as_deref());
     let answer = state
         .tokens
-        .introspect(
+        .introspect_answer(
             &tenant,
             Issuer {
                 issuer: &issuer,
@@ -459,10 +636,21 @@ async fn introspect(
             },
             &endpoint,
             query,
+            signed,
         )
         .await;
     match answer {
-        Ok(Ok(answer)) => not_cached(Json(answer).into_response()),
+        Ok(Ok(IntrospectionAnswer::Json(answer))) => not_cached(Json(answer).into_response()),
+        Ok(Ok(IntrospectionAnswer::Signed(token))) => not_cached(
+            (
+                [(
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static(SIGNED_INTROSPECTION_MEDIA_TYPE),
+                )],
+                token,
+            )
+                .into_response(),
+        ),
         Ok(Err(error)) => refused(error, used_basic, &issuer),
         Err(error) => {
             tracing::error!(%error, "the introspection endpoint could not answer");
@@ -475,9 +663,34 @@ async fn introspect(
     }
 }
 
+/// Every `Accept` header of the request, joined as one list, as RFC 9110
+/// says a list given in several fields is read; a value that is not text is
+/// left out.
+fn accept_of(headers: &HeaderMap) -> Option<String> {
+    let values: Vec<&str> = headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect();
+    (!values.is_empty()).then(|| values.join(","))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_accept_header_is_read_as_one_list() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(accept_of(&headers), None);
+        headers.append(header::ACCEPT, HeaderValue::from_static("application/json"));
+        headers.append(
+            header::ACCEPT,
+            HeaderValue::from_static("application/token-introspection+jwt"),
+        );
+        let joined = accept_of(&headers).expect("both");
+        assert!(asks_for_signed_answer(Some(&joined)));
+    }
 
     #[test]
     fn basic_credentials_are_form_decoded() {

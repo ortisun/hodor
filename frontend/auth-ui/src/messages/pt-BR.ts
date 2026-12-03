@@ -109,8 +109,20 @@ export const ptBR: Messages = {
   givenConsentsNone: "Você não deixou nenhum aplicativo entrar na sua conta.",
   givenConsent: (application: string, until: string) => `${application}, até ${until}`,
   withdrawConsent: (application: string) => `Retirar ${application}`,
+  signInAt: (application: string) => `Entrar em ${application}`,
   consentWithdrawn: (application: string) =>
     `${application} não tem mais acesso. Ele vai pedir de novo se precisar.`,
+  backchannelRequestsTitle: "Entradas esperando por você",
+  backchannelRequest: (application: string, until: string) =>
+    `${application} pede que você entre nele. Você pode responder até ${until}.`,
+  backchannelBindingMessage: "Ele mostra esta mensagem:",
+  backchannelApprove: (application: string) => `Aprovar ${application}`,
+  backchannelDeny: (application: string) => `Recusar ${application}`,
+  backchannelApproved: (application: string) => `Você aprovou ${application}. Pode voltar para ele.`,
+  backchannelDenied: (application: string) => `Você recusou ${application}.`,
+  backchannelUnreachable:
+    "Este pedido precisa de uma entrada mais forte do que a sua conta consegue fazer. Adicione um segundo fator na página de segurança, ou recuse.",
+  backchannelGone: "Este pedido já foi respondido ou expirou.",
 
   consentTitle: (application: string) => `${application} quer acessar a sua conta`,
   consentLead: "Se você permitir, ele vai poder:",
@@ -125,6 +137,12 @@ export const ptBR: Messages = {
     resourceServer === "" ? description : `${description} (${resourceServer})`,
   consentAllow: "Permitir",
   consentDeny: "Negar",
+  consentSelfNamed:
+    "Este aplicativo escolheu sozinho este nome e esta imagem. Ninguém aqui verificou quem o mantém.",
+  consentHomePage: "A página do aplicativo",
+  consentPrivacyPolicy: "A política de privacidade do aplicativo",
+  consentTerms: "Os termos de uso do aplicativo",
+  opensInNewTab: "(abre em uma nova aba)",
   consentNothingTitle: "Nada para responder",
   consentNothing: "Nenhum aplicativo está esperando a sua resposta neste navegador.",
   goToAccount: "Ir para a sua conta",
@@ -132,6 +150,9 @@ export const ptBR: Messages = {
   signOutTitle: "Sair?",
   signOutQuestion: (tenant) => `Uma aplicação pediu para você sair de ${tenant}. Sair aqui também?`,
   staySignedIn: "Continuar conectado",
+  signedOutTitle: "Saindo",
+  signedOutTelling: "Avisando os aplicativos que você usou de que a sua sessão aqui terminou. Isso leva no máximo alguns segundos.",
+  signedOutFrameTitle: "Avisando um aplicativo de que você saiu",
   securityLink: "Segundos fatores e códigos de recuperação",
   profileLink: "Seu nome, endereços e telefone",
   profileTitle: "Seus dados",

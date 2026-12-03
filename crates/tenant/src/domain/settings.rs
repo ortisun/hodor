@@ -462,6 +462,103 @@ impl Default for PushedRequestPolicy {
     }
 }
 
+/// Whether every DPoP proof sent to the tenant must carry a nonce Hodor
+/// gave. Specified in `docs/architecture/contexts/tenant.md`, "DPoP
+/// policy", and Decision 0090.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct DpopPolicy {
+    /// Whether a proof without a nonce in force is refused with
+    /// `use_dpop_nonce`.
+    pub nonces_required: bool,
+}
+
+/// Whether the tenant offers session management to its clients' pages:
+/// `session_state`, the browser state and the `check_session_iframe`.
+/// Specified in `docs/architecture/contexts/tenant.md`, "Session
+/// management policy", and Decision 0088.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SessionManagementPolicy {
+    /// Whether session management is on. Off unless the tenant turns it
+    /// on.
+    pub enabled: bool,
+}
+
+/// Whether the tenant offers client-initiated backchannel authentication,
+/// how long a request lives at most and how long a client waits between
+/// two polls; the least an approval must reach, whether the person is
+/// sent a message, and the most an authentication device service may
+/// vouch for. Specified in `docs/architecture/contexts/tenant.md`,
+/// "Backchannel authentication policy", and Decisions 0095 and 0100.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackchannelAuthenticationPolicy {
+    /// Whether the tenant offers it. Off unless turned on.
+    pub enabled: bool,
+    /// The life of a request, and the most a client may ask for, in
+    /// seconds: 10 to 600.
+    pub lifetime_seconds: u16,
+    /// How long a client waits between two polls, in seconds: 5 to 60.
+    pub interval_seconds: u16,
+    /// The least an approval must reach, whatever the request asks.
+    /// Settings stored before it existed read as `multi_factor`.
+    #[serde(default = "BackchannelAuthenticationPolicy::default_approval_assurance")]
+    pub approval_assurance: AssuranceRequirement,
+    /// Whether the person a request names is sent a message by email when
+    /// it arrives. Off unless turned on.
+    #[serde(default)]
+    pub email: bool,
+    /// The most an authentication device service may vouch for when it
+    /// approves; `None`, the default, lets no service approve.
+    #[serde(default)]
+    pub device_service_assurance: Option<AssuranceRequirement>,
+}
+
+impl BackchannelAuthenticationPolicy {
+    /// The shortest life a tenant may give a request, in seconds.
+    pub const SHORTEST_LIFETIME_SECONDS: u16 = 10;
+    /// The longest, in seconds.
+    pub const LONGEST_LIFETIME_SECONDS: u16 = 600;
+    /// The shortest interval between two polls, in seconds.
+    pub const SHORTEST_INTERVAL_SECONDS: u16 = 5;
+    /// The longest, in seconds.
+    pub const LONGEST_INTERVAL_SECONDS: u16 = 60;
+
+    const fn default_approval_assurance() -> AssuranceRequirement {
+        AssuranceRequirement::MultiFactor
+    }
+
+    fn validate(&self) -> Result<(), DomainError> {
+        if !(Self::SHORTEST_LIFETIME_SECONDS..=Self::LONGEST_LIFETIME_SECONDS)
+            .contains(&self.lifetime_seconds)
+        {
+            return Err(invalid(
+                "the life of a backchannel authentication request must be between 10 and 600 \
+                 seconds",
+            ));
+        }
+        if !(Self::SHORTEST_INTERVAL_SECONDS..=Self::LONGEST_INTERVAL_SECONDS)
+            .contains(&self.interval_seconds)
+        {
+            return Err(invalid(
+                "the interval between two polls must be between 5 and 60 seconds",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Default for BackchannelAuthenticationPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            lifetime_seconds: 120,
+            interval_seconds: 5,
+            approval_assurance: Self::default_approval_assurance(),
+            email: false,
+            device_service_assurance: None,
+        }
+    }
+}
+
 /// All the policies of one tenant.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct TenantSettings {
@@ -490,6 +587,19 @@ pub struct TenantSettings {
     /// default.
     #[serde(default)]
     pub pushed_requests: PushedRequestPolicy,
+    /// Whether DPoP proofs must carry a nonce. Settings stored before this
+    /// policy existed read as the default.
+    #[serde(default)]
+    pub dpop: DpopPolicy,
+    /// Whether session management is on. Settings stored before this
+    /// policy existed read as the default.
+    #[serde(default)]
+    pub session_management: SessionManagementPolicy,
+    /// Whether backchannel authentication is offered, and its bounds.
+    /// Settings stored before this policy existed read as the default,
+    /// off.
+    #[serde(default)]
+    pub backchannel_authentication: BackchannelAuthenticationPolicy,
 }
 
 impl TenantSettings {
@@ -504,6 +614,7 @@ impl TenantSettings {
         self.lockout.validate()?;
         self.groups.validate()?;
         self.pushed_requests.validate()?;
+        self.backchannel_authentication.validate()?;
         self.authentication.assurance_levels.validate()
     }
 }
@@ -592,6 +703,125 @@ mod tests {
             settings.pushed_requests.lifetime_seconds = seconds;
             settings.validate().expect("valid");
         }
+    }
+
+    #[test]
+    fn backchannel_authentication_is_off_by_default_and_bounded() {
+        let mut settings = TenantSettings::default();
+        let policy = settings.backchannel_authentication;
+        assert!(!policy.enabled);
+        assert_eq!(policy.lifetime_seconds, 120);
+        assert_eq!(policy.interval_seconds, 5);
+        let mut stored = serde_json::to_value(&settings).expect("serializes");
+        stored
+            .as_object_mut()
+            .expect("an object")
+            .remove("backchannel_authentication");
+        let read: TenantSettings = serde_json::from_value(stored).expect("older settings read");
+        assert_eq!(
+            read.backchannel_authentication,
+            BackchannelAuthenticationPolicy::default(),
+            "settings stored before the policy read as the default, off"
+        );
+        for seconds in [0, 9, 601, u16::MAX] {
+            settings.backchannel_authentication.lifetime_seconds = seconds;
+            assert_eq!(
+                settings.validate().expect_err("refused").code(),
+                "tenant.settings_invalid",
+                "{seconds}"
+            );
+        }
+        settings.backchannel_authentication.lifetime_seconds = 600;
+        for seconds in [0, 4, 61] {
+            settings.backchannel_authentication.interval_seconds = seconds;
+            assert_eq!(
+                settings.validate().expect_err("refused").code(),
+                "tenant.settings_invalid",
+                "{seconds}"
+            );
+        }
+        for seconds in [5, 60] {
+            settings.backchannel_authentication.interval_seconds = seconds;
+            settings.validate().expect("valid");
+        }
+    }
+
+    #[test]
+    fn an_approval_asks_for_multi_factor_and_no_service_may_vouch_unless_set() {
+        let policy = BackchannelAuthenticationPolicy::default();
+        assert_eq!(policy.approval_assurance, AssuranceRequirement::MultiFactor);
+        assert!(!policy.email);
+        assert_eq!(policy.device_service_assurance, None);
+        // A policy stored by Issue-154, with its three settings alone, reads
+        // the three of Issue-155 as their defaults.
+        let older = serde_json::json!({
+            "enabled": true,
+            "lifetime_seconds": 300,
+            "interval_seconds": 10
+        });
+        let read: BackchannelAuthenticationPolicy =
+            serde_json::from_value(older).expect("older policy reads");
+        assert_eq!(
+            read,
+            BackchannelAuthenticationPolicy {
+                enabled: true,
+                lifetime_seconds: 300,
+                interval_seconds: 10,
+                ..BackchannelAuthenticationPolicy::default()
+            }
+        );
+        let set = BackchannelAuthenticationPolicy {
+            approval_assurance: AssuranceRequirement::PhishingResistant,
+            email: true,
+            device_service_assurance: Some(AssuranceRequirement::SingleFactor),
+            ..policy
+        };
+        let written = serde_json::to_value(set).expect("serializes");
+        assert_eq!(written["approval_assurance"], "phishing_resistant");
+        assert_eq!(written["device_service_assurance"], "single_factor");
+        assert_eq!(
+            serde_json::from_value::<BackchannelAuthenticationPolicy>(written).expect("reads"),
+            set
+        );
+    }
+
+    #[test]
+    fn nonces_are_not_required_unless_the_tenant_asks() {
+        let settings = TenantSettings::default();
+        assert!(!settings.dpop.nonces_required);
+        let mut stored = serde_json::to_value(&settings).expect("serializes");
+        assert_eq!(
+            stored["dpop"],
+            serde_json::json!({ "nonces_required": false })
+        );
+        stored.as_object_mut().expect("an object").remove("dpop");
+        let read: TenantSettings = serde_json::from_value(stored).expect("older settings read");
+        assert_eq!(
+            read.dpop,
+            DpopPolicy::default(),
+            "settings stored before the policy read as the default"
+        );
+    }
+
+    #[test]
+    fn session_management_is_off_unless_the_tenant_turns_it_on() {
+        let settings = TenantSettings::default();
+        assert!(!settings.session_management.enabled);
+        let mut stored = serde_json::to_value(&settings).expect("serializes");
+        assert_eq!(
+            stored["session_management"],
+            serde_json::json!({ "enabled": false })
+        );
+        stored
+            .as_object_mut()
+            .expect("an object")
+            .remove("session_management");
+        let read: TenantSettings = serde_json::from_value(stored).expect("older settings read");
+        assert_eq!(
+            read.session_management,
+            SessionManagementPolicy::default(),
+            "settings stored before the policy read as the default"
+        );
     }
 
     #[test]

@@ -23,11 +23,15 @@ pub enum Template {
     SignInCode,
     /// A person asked for a link to sign in with.
     SignInLink,
+    /// An application asked, through the backchannel, for the person's
+    /// approval of a sign-in. Never carries the hint, the binding message
+    /// or a credential.
+    BackchannelAuthenticationRequest,
 }
 
 impl Template {
     /// Every template.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::EmailVerification,
         Self::AlreadyRegistered,
         Self::PasswordRecovery,
@@ -35,6 +39,7 @@ impl Template {
         Self::OrganizationInvitation,
         Self::SignInCode,
         Self::SignInLink,
+        Self::BackchannelAuthenticationRequest,
     ];
 
     /// The name the template is stored and reported under.
@@ -48,6 +53,7 @@ impl Template {
             Self::OrganizationInvitation => "organization_invitation",
             Self::SignInCode => "sign_in_code",
             Self::SignInLink => "sign_in_link",
+            Self::BackchannelAuthenticationRequest => "backchannel_authentication_request",
         }
     }
 
@@ -79,6 +85,9 @@ impl Template {
             Self::AlreadyRegistered | Self::PasswordChanged => &["tenant_name"],
             Self::OrganizationInvitation => {
                 &["link", "tenant_name", "organization_name", "expires_at"]
+            }
+            Self::BackchannelAuthenticationRequest => {
+                &["link", "tenant_name", "application_name", "expires_at"]
             }
         }
     }
@@ -214,6 +223,30 @@ impl Template {
                  O link funciona uma única vez e deixa de funcionar em {expires_at}. Aberto em outro \
                  navegador, não faz ninguém entrar.\n\n\
                  Se não foi você, ignore esta mensagem e nada acontecerá.\n",
+            ),
+            (Self::BackchannelAuthenticationRequest, Language::English) => (
+                "{application_name} asks you to approve a sign-in at {tenant_name}",
+                "Hello,\n\n\
+                 {application_name} asked for your approval of a sign-in with your account at \
+                 {tenant_name}.\n\n\
+                 To see what it asks and approve or deny it, sign in to your account page as you \
+                 always do:\n\n\
+                 {link}\n\n\
+                 The request stops waiting on {expires_at}.\n\n\
+                 If you did not expect it, deny it there or ignore this message: \
+                 nothing is approved unless you approve it.\n",
+            ),
+            (Self::BackchannelAuthenticationRequest, Language::Portuguese) => (
+                "{application_name} pede que você aprove uma entrada em {tenant_name}",
+                "Olá,\n\n\
+                 {application_name} pediu sua aprovação para uma entrada com a sua conta em \
+                 {tenant_name}.\n\n\
+                 Para ver o que ele pede e aprovar ou recusar, entre na página da sua conta como \
+                 sempre faz:\n\n\
+                 {link}\n\n\
+                 O pedido deixa de esperar em {expires_at}.\n\n\
+                 Se você não esperava por ele, recuse-o lá ou ignore esta mensagem: \
+                 nada é aprovado sem que você aprove.\n",
             ),
         }
     }

@@ -6,8 +6,9 @@
 use crate::domain::authorization::{
     AuthorizationCode, GrantId, TOKEN_LENGTH, is_base64url, random_token, same_bytes,
 };
-use crate::domain::binding::CertificateThumbprint;
+use crate::domain::binding::{Binding, CertificateThumbprint};
 use crate::domain::client::{ClientId, TokenPolicy};
+use crate::domain::dpop::KeyThumbprint;
 use crate::domain::event::OauthEvent;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -237,6 +238,9 @@ pub struct RefreshFamily {
     /// The certificate a public client's family is bound to: every
     /// refresh must come with it.
     pub certificate: Option<CertificateThumbprint>,
+    /// The key a public client's family is bound to, by the proof that
+    /// redeemed its code: every refresh must come with a proof of it.
+    pub key: Option<KeyThumbprint>,
 }
 
 /// A token of a family, as stored.
@@ -351,15 +355,17 @@ impl RefreshFamily {
             revoked_at: None,
             revocation_reason: None,
             certificate: None,
+            key: None,
         };
         (family, first)
     }
 
-    /// The same family, bound to the certificate of `thumbprint`, or to
-    /// none.
+    /// The same family, bound to the certificate and the key of
+    /// `binding`, or to neither.
     #[must_use]
-    pub const fn bound_to(mut self, thumbprint: Option<CertificateThumbprint>) -> Self {
-        self.certificate = thumbprint;
+    pub const fn bound_to(mut self, binding: Binding) -> Self {
+        self.certificate = binding.certificate;
+        self.key = binding.key;
         self
     }
 
@@ -371,6 +377,20 @@ impl RefreshFamily {
         self.certificate
             .as_ref()
             .is_none_or(|bound| presented == Some(bound))
+    }
+
+    /// Whether it is bound to a certificate or a key.
+    #[must_use]
+    pub const fn is_bound(&self) -> bool {
+        self.certificate.is_some() || self.key.is_some()
+    }
+
+    /// Whether a refresh whose proof was of the key of `proved` may use
+    /// the family: any refresh of a family bound to no key, and only one
+    /// with a proof of the same key of a bound family.
+    #[must_use]
+    pub fn accepts_key(&self, proved: Option<&KeyThumbprint>) -> bool {
+        self.key.as_ref().is_none_or(|bound| proved == Some(bound))
     }
 
     /// The record of its first token.

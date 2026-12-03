@@ -4,7 +4,8 @@
 
 The use cases of applications, clients and resource servers, those of the
 authorization endpoint and of the token endpoint, those of back-channel
-logout, and the storage ports they need. Every use case runs in a unit of work bound to one
+and front-channel logout, and the storage ports they need. Every use case
+runs in a unit of work bound to one
 tenant and records its events in it.
 
 ## Interface
@@ -14,7 +15,7 @@ tenant and records its events in it.
 | Port | Methods |
 | --- | --- |
 | `ApplicationStore` | `insert`, `update` (version checked), `get`, `list` (oldest first) |
-| `ClientStore` | `insert` (`oauth.application_not_found` for an application the tenant does not have), `update` (version checked; replaces secrets and keys), `get`, `list_for_application` (oldest first), `bound_to` (the clients bound to a `WorkloadIdentity`, oldest first); `insert` and `update` refuse a client whose identity a client of another principal holds (`oauth.client_spiffe_id_taken`, `oauth.client_linkerd_identity_taken`, Decision 0058) |
+| `ClientStore` | `insert` (`oauth.application_not_found` for an application the tenant does not have), `update` (version checked; replaces secrets and keys), `get`, `list_for_application` (oldest first), `bound_to` (the clients bound to a `WorkloadIdentity`, oldest first), `count_for_application`, `count_registered_since(address_hash, since)` (registered clients of that address, or of unknown ones with `None`, made at `since` or later), `lock` (the client with its row locked in the unit of work), `delete` (the client with everything stored that names it; answers whether the tenant had it); `insert` and `update` refuse a client whose identity a client of another principal holds (`oauth.client_spiffe_id_taken`, `oauth.client_linkerd_identity_taken`, Decision 0058) |
 | `ResourceServerStore` | `insert` (`oauth.audience_taken`, `oauth.application_has_resource_server`, `oauth.application_not_found`), `update` (version checked; replaces the scopes), `get`, `find_by_audience` (exact), `find_by_application` (the application's one, if any), `list` (oldest first) |
 | `AuthorizationRequestStore` | `insert` (`oauth.client_not_found`), `get`, `remove` (answers whether this call removed it; never a pushed request), `answer` (records the answer of a request that waits for consent and has none; answers whether this call recorded it), `push(uow, pushed, keep)` (removes the oldest pushed requests of its client beyond `keep - 1`, then stores it; `oauth.client_not_found`), `take_pushed(uow, client, hash)` (removes and answers the pushed request of that client with that reference hash, only if this call removed it; an expired one too) |
 | `GrantStore` | `insert` (`oauth.client_not_found`), `get`, `update` (status and revocation; `oauth.grant_not_found`), `list_active_for(user, client)`, `list_active_of(user)` (every client, oldest first) |
@@ -22,8 +23,10 @@ tenant and records its events in it.
 | `AuthorizationCodeStore` | `insert` (`oauth.grant_not_found`), `find` (by hash), `redeem` (only if not redeemed; answers whether this call redeemed it) |
 | `ClientAssertionStore` | `remember(client, jti, expires_at)` (`oauth.client_not_found`; answers whether this call was the first) |
 | `ClaimMapperStore` | `lock_client` (locks the client's row in the unit of work; answers whether there is one), `insert` (`oauth.client_not_found`, `oauth.claim_mapper_name_taken`), `update` (version checked, `oauth.claim_mapper_modified_concurrently`), `delete` (answers whether there was one), `get(client, id)`, `list_for_client` (by claim name) |
+| `ClientCertificateAuthorityStore` | `lock` (a transaction-scoped advisory lock on the tenant's authorities), `insert` (`oauth.client_certificate_authority_taken` for a certificate the tenant has), `list` (oldest first), `get`, `delete` (answers whether there was one) |
 | `ClientRegistrationStore` | `get`, `lock` (the tenant's row locked in the unit of work), `insert` (`oauth.client_registration_modified_concurrently` for a second row, `oauth.client_registration_application_invalid` for an application not of the tenant), `update` (version checked) |
 | `InitialAccessTokenStore` | `insert`, `get(id)`, `lock_by_hash` (the token's row locked in the unit of work), `list` (newest first), `count_active(now)`, `record_use` (registrations and last use only), `revoke(id, at)` (answers whether this call revoked it) |
+| `SoftwareStatementIssuerStore` (`registration/statements.rs`) | `insert` (`oauth.software_statement_issuer_taken` for an `iss` the tenant names already), `get(id)`, `find(iss)` (compared exactly), `list` (newest first), `remove(id)` (answers whether there was one) |
 | `PersonClaimSources` | `attributes(tenant, user)` (none for an unknown user; the person's standard claims among them), `organization_name(tenant, organization)` |
 
 ### Service (`service.rs`)
@@ -36,11 +39,18 @@ clients, resource_servers, digest, random, clock })`:
   `set_application_status`, `application`, `applications`.
 - Clients: `create_client(CreateClient)` (the application must exist; at
   most 20 per application, `oauth.too_many_clients`; returns the first
-  secret once), `change_client`, `rotate_client_secret(RotateSecret)`,
+  secret once; made without keys, a client that asks for encrypted answers
+  must give a key set address, `Client::check_encryption_keys` refusing it
+  otherwise with `oauth.client_encryption_key_required`), `change_client`, `rotate_client_secret(RotateSecret)`,
   `revoke_client_secret`, `add_client_key` (the key as JSON),
   `remove_client_key`, `set_client_status`, `client`, `clients`,
   `service_account_of(tenant, &WorkloadIdentity)` (the principal of the
-  enabled clients bound to the identity, or `None`; Decision 0058).
+  enabled clients bound to the identity, or `None`; Decision 0058), and
+  `marked_clients(tenant)` (the clients marked for access tokens through
+  the browser, the one marked longest first, for the security posture).
+  `create_client` and `change_client` stamp the mark with the caller's
+  actor and the time (`BrowserAccessTokens::stamped`), keeping the record
+  of a mark whose scopes are the same (Decision 0083).
 - `with_destinations(check)` gives it the kernel's `DestinationCheck`: a
   client's back-channel logout address is checked through it when it is
   set by `create_client`, or new or changed by `change_client`, and the
@@ -52,7 +62,9 @@ clients, resource_servers, digest, random, clock })`:
   becoming `oauth.client_request_uri_forbidden`,
   `oauth.client_request_uri_unresolvable` and
   `oauth.client_request_uri_invalid`; without it, a client with any is
-  refused with `oauth.client_request_uri_forbidden`.
+  refused with `oauth.client_request_uri_forbidden`. A client's
+  front-channel logout address is not checked through it: Hodor never
+  calls that address, and its rules are all in `ClientSettings::checked`.
 - A key set address (`jwks_uri`) is checked through the same
   `DestinationCheck` when it is set by `create_client`, or new or changed
   by `change_client`, and never fetched then; the codes are
@@ -91,13 +103,40 @@ is a `GET` with `KEY_SET_ACCEPT` within `KEY_SET_TIME_LIMIT` through the
 `published_keys`), and a failure keeps what was kept. At most
 `MAX_KEPT_KEY_SETS` (10 000) clients: `make_room` drops the sets past their
 hour and not asked lately, then the one asked longest ago. Without the
-sets, such a client has no keys.
+sets, such a client has no keys. At the address of a client that uses
+neither `private_key_jwt` nor `self_signed_tls_client_auth`, `keys_of`
+keeps only the keys of `use` `enc`.
+`recipient_of(sets, tenant, client, algorithm)` is the key an answer is
+encrypted to: `Client::kept_recipient` for a client without an address,
+otherwise `recipient_among` the keys at its address, read by `keys_of`
+without a token, so never fetched again for a `kid`; `None` when no key
+fits. `encrypted_to_client(encryption, sets, tenant, client, choice,
+plaintext, content_type)` encrypts an answer with the client's
+`EncryptionChoice` to that key, `content_type` written as `cty`, and is
+`None` without `encryption`, without a key that fits, or when the key is
+unusable: such an answer is never given unencrypted. The sets are kept per tenant and
+`Owner`, a client or an issuer of software statements: `of_issuer(tenant,
+issuer, address, statement)` answers the keys at an issuer's address, by
+the same rules.
 
 ### Authorization endpoint (`authorization.rs`)
 
 `AuthorizationCodeService::new(AuthorizationCodePorts { units_of_work,
 applications, clients, resource_servers, requests, grants, codes,
-memberships, verifier, digest, random, clock })`:
+memberships, verifier, digest, random, clock })`;
+`with_encryption(keys: KeyService, encryption: Arc<dyn JsonWebEncryption>)`
+lets it decrypt encrypted request objects. Its private `opened(tenant,
+parameters)` takes a `request` of five parts within
+`MAX_REQUEST_OBJECT_BYTES`, before anything is read of it, the client it
+names included, reads it with `encryption` and decrypts it with
+`KeyService::decrypt`, and answers the parameters with the object it held
+as `request` (`with_opened_object`) and `ObjectEncryption::Encrypted` with
+the object's algorithms; any other `request` is `Clear`, and every failure,
+or an encrypted object without `with_encryption`, is `Undecryptable`, all
+alike. The `ObjectEncryption` goes to `check_request_object` through
+`RequestObjectCheck::encryption`. `opened` runs on a request object given
+by value in `check`, on one fetched from an address in `check_at_address`,
+and on one pushed in `push`.
 
 - `check(tenant, issuer, parameters, policy)`: loads the client the request
   names in this tenant and its application. With `request_uri`
@@ -120,8 +159,8 @@ memberships, verifier, digest, random, clock })`:
   client that must push, or an address that does not start with one of
   the client's `request_uris`), the `DestinationCheck`, a `GET` through the
   `HttpClient` with `REQUEST_OBJECT_ACCEPT` within
-  `REQUEST_OBJECT_TIME_LIMIT`, `fetched_object` (2xx, 16 kibibytes, the
-  fragment's hash, text), then `check_request` on `with_fetched_object`,
+  `REQUEST_OBJECT_TIME_LIMIT`, `fetched_object` (2xx, 16 kibibytes,
+  text), then `check_request` on `with_fetched_object`,
   with the client's keys from `keys_of` for the object fetched;
   every failure before the content is read is `invalid_request_uri`
   (`refused_fetch`). Without the outbound client an address is answered
@@ -132,7 +171,7 @@ memberships, verifier, digest, random, clock })`:
   application and the tenant's resource servers and `check_hint` on what
   it gives (a refused hint is `invalid_request`), then keeps the request,
   its response mode and the hint's `sub` with it,
-  with `PushedAuthorization::push` for `pushed_lifetime(policy)` and
+  with `PushedAuthorization::push` for `client_pushed_lifetime(policy, client)` and
   `AuthorizationRequestStore::push` with `MAX_PUSHED_PER_CLIENT`; answers a
   `PushedAnswer` (the reference, once, and `expires_in`), or the
   `TokenError` to answer as JSON.
@@ -162,6 +201,19 @@ memberships, verifier, digest, random, clock })`:
   caller)` does the same with the grant giving the claims of the `claims`
   parameter that `consented` covers; `issue_code` passes the request's
   scopes.
+- `answer(tenant, request, person, consented, caller) ->
+  AuthorizationAnswer { grant, code }`: what the request's response type
+  makes, in one unit of work: nothing for `none`; a grant otherwise, as
+  `issue_code_consented` makes it, with a code for a type that returns one
+  (`oauth.authorization_code_issued`) and `oauth.id_token_issued` for a type
+  that returns an ID token. The ID token itself is signed by
+  `TokenService::browser_id_token`, and an access token by
+  `TokenService::browser_access_token`.
+- `still_answerable(tenant, request)`: for a request of a type that
+  returns an access token, the error to send back when its client lost the
+  type or the mark since it was checked (`unauthorized_client`), or the
+  mark no longer allows one of its scopes (`invalid_scope`); `None`
+  otherwise, and for a client that is gone.
 - `with_pairwise_subjects(pairwise)` and `names_another(tenant, request,
   user)`: whether the request asked through `claims` for a `sub` that is
   not the person as its client knows them, pairwise for a pairwise client
@@ -176,6 +228,13 @@ memberships, verifier, digest, random, clock })`:
   grant of a person, for every client, in the caller's unit of work, with
   `oauth.grant_revoked` for each; answers how many. Their families and
   access tokens stop being in force with them. SCIM deprovisioning uses it.
+- Session management (Decision 0088): `browser_state(signed_in,
+  presented)`, the `BrowserStateAnswer` of an answer with the service's
+  random source; `session_state(request, browser)`, the `session_state` of
+  an answer to `request`, `None` unless its scopes hold `openid`; and
+  `is_client_origin(tenant, client_id, origin)`, `false` for an identifier
+  that is not a client's, a client or application that is disabled, or an
+  origin of none of its redirect addresses.
 
 ### Client registration (`registration.rs`)
 
@@ -201,6 +260,97 @@ with `lock_by_hash`, spent with `InitialAccessToken::spend` and stored with
 a token is `oauth.initial_access_token_invalid`, and no token where open
 registration is not allowed `oauth.initial_access_token_required`. It
 answers `Admission { settings, allowed_by }`; nothing is committed.
+`may_register(uow, presented)` decides the same without spending or
+recording anything, and `lock_settings(uow)` reads the settings with their
+row locked. `may_manage(uow)` answers the settings for managing a
+registration, `oauth.client_registration_off` while off.
+`may_register_with(uow, presented, with_statement)` and
+`admit_with(uow, presented, issuer, caller)` do the same for a
+registration that carries a software statement: without the way of
+statements it is `oauth.software_statement_unapproved`; without a token it
+is admitted as `AllowedBy::SoftwareStatement(issuer)`; and `admit_with`
+refuses an issuer the tenant no longer names.
+
+Software statements (`registration/statements.rs`, Issue-135, Decision
+0085) are read when the service is built `with_software_statements(
+SoftwareStatementPorts { issuers, verifier, key_sets, destinations })`;
+without them no issuer can be managed
+(`oauth.software_statements_not_wired`) and every statement is
+`oauth.software_statement_unapproved`. `add_issuer` checks a key set
+address through the destinations (`oauth.client_jwks_uri_forbidden`), then
+refuses an `iss` already named (`oauth.software_statement_issuer_taken`)
+and a twenty-first issuer (`oauth.too_many_software_statement_issuers`),
+recording `oauth.software_statement_issuer_added`; `remove_issuer` records
+`oauth.software_statement_issuer_removed`; `issuer` and `issuers` read.
+`issuer_of(uow, statement)` finds the issuer a statement names
+(`oauth.software_statement_unapproved` for one not named), and
+`check_statement(tenant, issuer, statement)` checks it with the issuer's
+kept keys or those at its address through `ClientKeySets::of_issuer`.
+
+### The registration endpoint (`service/registered.rs`)
+
+`ApplicationService::register_client(&registration, tenant,
+RegisterClient { body, initial_access_token, address_hash }, caller)`,
+specified in "The registration endpoint" of the OAuth context and
+Decision 0080. In order: `may_register_with` and the bound per address
+(`MOST_REGISTRATIONS_PER_ADDRESS` within `REGISTRATION_WINDOW`,
+`oauth.too_many_registrations`, `RateLimited` with a wait of 60 seconds),
+then the issuer of a software statement by `issuer_of`, in a unit of work
+that is dropped uncommitted; the statement checked by `check_statement`
+outside any unit of work, and its claims put over the body by
+`with_statement`; `read_client_metadata` against the policy's scopes; `Client::create` in the application of registered
+clients, each key by `ClientKey::parse` and `Client::add_key`, then
+`Client::check_encryption_keys` once its keys are added, marked with
+`registered_from`; `check_redirect_hosts` then `check_registration`; the
+back-channel logout, key set, request object and sector identifier
+addresses through the destinations and sector documents, as `create_client` checks them; then,
+in one unit of work, `lock_settings`, the policy again, the application's
+bound (`oauth.too_many_registered_clients`, `Forbidden`) and the bound per
+address again, `admit_with`, `ClientStore::insert`, and the events of a new
+client with `oauth.client_registered`, which names the issuer of a
+statement. A change of the settings'
+application meanwhile is `oauth.client_registration_modified_concurrently`.
+It answers `RegisteredClient { client, secret, access_token }`: the client
+is given its registration access token before it is stored.
+
+### Managing a registration (`service/managed.rs`)
+
+Issue-134, specified in "Managing a registration" of the OAuth context and
+Decision 0084. `ManageRegistration { client_id, access_token }` names the
+registration and carries the token. Every use case admits first, in its
+unit of work: `may_manage`, no token `oauth.registration_access_token_required`,
+and any token that the client of the address does not hold
+`oauth.registration_access_token_invalid`, both `Unauthenticated`.
+`read_registration` answers the client and records nothing.
+`change_registration(&registration, tenant, ChangeRegistration {
+registration, body }, caller)`: admitted in a unit of work that is dropped;
+a software statement refused; `read_change` and the secret, if sent, checked
+with `accepts_secret` (`oauth.registration_client_secret_mismatch`);
+`read_client_metadata`, what a registration never sets (token policy, PKCE,
+principal, exchange rules, identities) kept from the client;
+`Client::change_registration` with each key by `ClientKey::parse`;
+`check_against` the policy; `check_changed_addresses`, shared with
+`change_client`; then, in one unit of work, admitted again with
+`ClientStore::lock`, the version compared
+(`oauth.client_modified_concurrently`), the policy again, `ensure_secret`,
+`issue_registration_token`, `ClientStore::update`, and
+`oauth.registered_client_changed` with the client's events. It answers
+`ChangedRegistration { client, secret, access_token }`.
+`remove_registration` admits under `lock`, `ClientStore::delete`s, and
+records `oauth.registered_client_removed`.
+
+### Authorities for client certificates (`client_certificate_authority.rs`)
+
+`ClientCertificateAuthorityService::new(ClientCertificateAuthorityPorts {
+units_of_work, authorities, certificates, clock })`: `add(tenant, name,
+certificate, caller)` reads the PEM or base64 with `certificate_der`, the
+certificate with `CertificateCheck::authority`, builds
+`ClientCertificateAuthority::new`, then, under `lock`, refuses a
+certificate the tenant has (`oauth.client_certificate_authority_taken`) or
+a twenty-first (`oauth.client_certificate_authority_too_many`), stores it
+and records `oauth.client_certificate_authority_added`; `list`, `get`
+(`oauth.client_certificate_authority_not_found`) and `remove`, which
+records `oauth.client_certificate_authority_removed` (Decision 0087).
 
 ### Claim mappers (`claim_mapper.rs`)
 
@@ -236,6 +386,21 @@ lets it check JWT-SVIDs and forwarded identities, and
 `with_certificate_check(Arc<dyn CertificateCheck>)` forwarded
 certificates; without them every JWT-SVID, and every client of
 `tls_client_auth`, `spiffe_x509` and `linkerd_identity`, is refused.
+`with_client_certificate_authorities(Arc<dyn
+ClientCertificateAuthorityStore>)` lets it check the certificates of
+clients of `tls_client_auth` with a subject value against their tenant's
+authorities, and `with_endpoint_aliases(EndpointAliases::new(public,
+mutual_tls))` accepts a client assertion's `aud` at the second public
+address too (Decision 0087). `check_forwarded` in `forwarded.rs` sends a
+client of a subject value, or of `self_signed_tls_client_auth`, to
+`check_own_certificate`: a forwarded certificate, never names alone; for a
+subject value, a path by `CertificateCheck::issued_by` to the tenant's
+authorities and `CertificateSubject::matches` of `details`; for a
+self-signed certificate, `holds_key` with one of the client's keys, kept or
+at its address.
+`with_encryption(Arc<dyn JsonWebEncryption>)` lets it encrypt the ID
+tokens of a client that asks for them; without it, such a client is
+answered `server_error`, never an ID token unencrypted.
 
 - `token(tenant, Issuer { issuer, token_endpoint }, request,
   correlation_id)`: the outer `Result` is storage, sealing or signing; the
@@ -276,7 +441,9 @@ certificates; without them every JWT-SVID, and every client of
     through `TrustDomainService::withdrawn_keys` at every such check, and
     only a trust domain of source
     `mesh` believes names or a Linkerd identity without one. Every failure
-    is `invalid_client`.
+    is `invalid_client`. Once it has proved who it is, a client held to a
+    security profile that `Client::profile_breach` finds breaking a rule is
+    `unauthorized_client`, the rule as the reason.
   - `authorization_code`: `unauthorized_client` without that grant;
     `AuthorizationCodeService::redeem_code` (any `oauth.code_refused` is
     `invalid_grant`); the grant must still be `active`. With the
@@ -294,7 +461,11 @@ certificates; without them every JWT-SVID, and every client of
     `session_is_active`. The family's secret is
     opened and the next token derived. A move is `RefreshTokenStore::advance`
     from the family's generation, with `oauth.refresh_token_rotated`; a move
-    lost to another refresh looks the token up again, at most twice. A retry
+    lost to another refresh looks the token up again, at most twice. A
+    bound family of a client held to a security profile that
+    `keeps_refresh_tokens` is kept instead:
+    `RefreshTokenStore::touch` at its generation, no event, and the answer
+    carries the presented token (Decision 0092). A retry
     answers the derived token only if `RefreshFamily::is_newest`, otherwise
     it is reuse. Records `oauth.access_token_issued` with the user as actor.
   - `client_credentials`: `unauthorized_client` without that grant; a
@@ -348,7 +519,37 @@ certificates; without them every JWT-SVID, and every client of
     `ClaimMapping::person`), then the mappers' claims, signed the same way
     with the client's ID token algorithm
     (`ClientSettings::id_token_algorithm`, ES256, RS256, PS256 or EdDSA) and
-    lifetime, header `typ` `JWT`.
+    lifetime, header `typ` `JWT`. For a client with an
+    `id_token_encryption`, `finish_id_token` then encrypts the signed token
+    with `encrypted_to_client`, `cty` `JWT`, the keys at its address read
+    through the `ClientKeySets`; when it cannot, `server_error`.
+  - `browser_access_token(tenant, issuer, request, grant, person,
+    correlation_id) -> BrowserAccessToken { access_token, expires_in,
+    scope }`: the access token of a type that returns one, for a client
+    still marked for it (`still_answerable`, else `unauthorized_client` or
+    `invalid_scope`): the code's access token over a `TokenSubject` of the
+    person and the grant, with the request's scopes but `offline_access`,
+    living `browser_access_token_lifetime` of the client's, five minutes at
+    most, never bound; recorded in the register with its grant and with
+    `oauth.browser_access_token_issued`, whose actor is the person.
+  - `browser_id_token(tenant, issuer, request, grant, person, code,
+    access_token)`: the ID token of every type that returns one, from
+    `id_token_claims_for` with the request's `nonce`, the person's sign-in,
+    `c_hash` of the code and `at_hash` of the access token when they come
+    with it, and `s_hash` of the request's `state`; then the
+    person's claims of the request's scopes (`claims_of_scopes`) for
+    `id_token` alone, with the grant's `GrantClaims::id_token`, within the
+    bound, then the mappers' claims of the ID token, signed as above. A
+    client the tenant no longer has is `server_error`.
+  - `signed_authorization_response(tenant, issuer, client_id, parameters)`:
+    the signed answer of JWT Secured Authorization Response Mode
+    (Issue-148), `signed_answer_claims` signed with the tenant's active key
+    of `signed_answer_algorithm`, made at once when the tenant has none;
+    then, for a client that chose `authorization_encryption`, the signed
+    token encrypted to its key with `encrypted_to_client`, `cty` `JWT`;
+    the inner error is the reason nothing may be sent: the client is gone,
+    its security profile does not accept its algorithm, no key signs, or
+    no key of the client fits its encryption.
   - The register: every access token issued is recorded with
     `AccessTokenRecordStore::record` in the unit of work of its event: the
     code's with its grant, a refresh's with its grant and family, client
@@ -394,6 +595,19 @@ in the caller's unit of work, with one `oauth.access_token_revoked` each.
   client's application, and the register says it is in force; a bound one
   is answered with its `cnf`, never compared with the certificate of the
   introspection request. Otherwise `inactive()`. Nothing is changed.
+- `TokenService::introspect_answer(tenant, issuer, endpoint, query, signed)`:
+  the same answer, as `IntrospectionAnswer::Json`, or, when `signed`, as
+  `IntrospectionAnswer::Signed`, a compact JSON Web Signature of
+  `signed_introspection_claims`, made after what the caller may learn about
+  is decided, with the tenant's active key of the caller's
+  `introspection_algorithm` through `TokenService::signed`, the helper the
+  signed answers of the authorization endpoint use, which makes a key when
+  the tenant has none. Refusals are the same either way; when no key
+  signs, `oauth.introspection_not_signed`, never the JSON answer. For a
+  caller that chose `introspection_encryption`, the signed answer is then
+  encrypted to its key with `encrypted_to_client`, `cty` `JWT`, still
+  `IntrospectionAnswer::Signed`; when no key of the caller fits,
+  `oauth.introspection_not_encrypted`, never the signed answer alone.
 
 ### Consent (`consent.rs`)
 
@@ -433,10 +647,85 @@ grants, clients, applications, resource_servers, digest, random, clock })`:
 `AuthorizationCodeService::resume` also returns `ResumedRequest::consent`,
 whom a request waited for and their answer.
 
+### DPoP proofs (`dpop.rs`)
+
+`DpopProofs::new(DpopProofPorts { units_of_work, proofs, verifier, digest,
+clock })`; `check(tenant, proof, ProofRequest { method, address,
+access_token })` runs `check_proof` (with
+`with_endpoint_aliases(EndpointAliases)`, `htu` may also be `address` at
+the second public address, `ProofExpectation::alias`, Decision 0087),
+then, with `with_nonces(DpopNonces {
+policy, secrets })` and a tenant whose `DpopNoncePolicy::nonces_required`
+says so, asks the proof's `nonce` to be one of
+`PairwiseSubjects::dpop_nonces` (the current window's and the previous
+one), else `ProofRefusal::UseNonce` without remembering it (a tenant that
+asks without `secrets` is `oauth.dpop_nonces_unavailable`); then
+remembers the proof through `DpopProofStore::remember` in one unit of work
+of the tenant, and answers the key's thumbprint only to the first; other
+refusals are `ProofRefusal::Invalid`. `current_nonce(tenant)` is the
+nonce a refusal gives, `None` where none is asked. Given to
+`TokenService`, `UserInfoService` and `ResourceAccessService` with
+`with_dpop_proofs`, each with `dpop_nonce(tenant)`; without it a proof is
+refused (`PROOFS_NOT_CHECKED`). `TokenError::of_proof` maps a refusal to
+`invalid_dpop_proof` or `use_dpop_nonce`; `BearerRefusal::UseDpopNonce` is
+the latter at a resource. `TokenService::token` binds every grant's tokens to
+`Binding { certificate, key }` and refuses a client with
+`dpop_bound_access_tokens` without a proof (`invalid_request`); `push`
+passes the proved key to `AuthorizationCodeService::push`, which binds the
+code to it, or refuses one that differs from `dpop_jkt`
+(`invalid_dpop_proof`). A public client's refresh family keeps the key
+(`RefreshFamily::bound_to`, `accepts_key`); a code keeps it as `dpop_key`,
+checked by `check_redemption` (`CodeRefusal::OtherKey`).
+`UserInfoService::answer_presented(tenant, issuer, token, Some(DpopPresentation
+{ proof, method, address }), forwarded)` checks the proof with `ath` before
+the token, then `check_presented_access_token`.
+
+### Backchannel authentication (`backchannel_authentication.rs`)
+
+`TokenService::with_backchannel_authentication(BackchannelPorts { requests,
+persons, issuers, notices })`. `backchannel_authenticate(tenant, issuer, endpoint,
+form, BackchannelBounds { lifetime, interval, email }, correlation_id)` authenticates
+the client as `push` does, asks for the grant in poll mode
+(`unauthorized_client`), checks a signed request and remembers its `jti`
+under `backchannel:` with `ClientAssertionStore::remember`, reads the
+request, the scopes (with `openid`) and resources, and only then the hint:
+`HintedPersons::person_named` for `login_hint` and a `login_hint_token`'s
+email, the tenant's ID tokens and `PersonStanding::may_sign_in` for
+`id_token_hint`; nobody is `unknown_user_id`. Then the limits:
+`BackchannelRequestStore::count_waiting` answers a `WaitingCount { of_client,
+in_all }` and `too_many_waiting` refuses with `access_denied` from 5 of the
+client or 20 in all. It stores the request, enqueues a `BackchannelNotice`
+through `BackchannelNotices::request_arrived` when `email` is on and
+`notices` is given (the identifier, the person, the application's name and
+the expiry; never the hint, the binding message or `auth_req_id`), and
+records `oauth.backchannel_authentication_requested`, in one unit of work.
+`TokenService::token` answers `GrantRequest::Backchannel` with
+`poll_backchannel`: the request found by hash with its row locked, the
+`PollAnswer`, and for an approved request `may_sign_in`, the grant inserted
+and the request redeemed in the same unit of work, then
+`issue_for_code`, shared with the code grant. Without the ports the
+endpoint is `server_error` and the grant `unsupported_grant_type`.
+`BackchannelAnswers::new(BackchannelAnswerPorts { units_of_work, requests,
+clients, applications, resource_servers, clock })` (Issue-155, Decision 0100):
+`listed(tenant, user)` and `waiting_one(tenant, user, id)` answer
+`WaitingRequest { request, application, scopes, offline_access }`, the scopes
+worded by `asked_scopes`, shared with the consent page; `approve(tenant, id,
+Approver { person, reached, through }, demand, caller)` and
+`approve_vouched(tenant, id, Vouched { user, claimed, bound, acr }, demand,
+caller)` lock the row, compute the requirement with `demand`, the tenant's
+closure over the request's `acr_values`, and call the domain's `approve`;
+`approve_vouched` first makes the sign-in with `vouched_sign_in`, which
+refuses a claim above the tenant's bound. `deny(tenant, id, user, through,
+caller)`. Each records its event in the same unit of work. `waiting_for`
+answers the requests alone, for tests.
+
 ### UserInfo (`userinfo.rs`)
 
 `UserInfoService::new(UserInfoPorts { units_of_work, clients, keys,
-verifier, identity, register, memberships, mapping, digest, clock })`:
+verifier, identity, register, memberships, mapping, digest, clock })`;
+`with_encryption(encryption, sets: Option<ClientKeySets>)` lets it encrypt
+the answers of a client that asks for them, the keys at a client's address
+read through `sets`:
 
 - `answer(tenant, issuer, token, forwarded)`: the outer `Result` is
   storage, or the key provider failing to sign; the inner one a
@@ -461,7 +750,13 @@ verifier, identity, register, memberships, mapping, digest, clock })`:
   claims with `iss` and `aud` (`signed_userinfo_claims`), header
   `userinfo_header` (`alg`, `kid`, no `typ`), signed through
   `signed_with_active_key`; no key even then is the internal error
-  `oauth.userinfo_not_signed`, never an unsigned answer.
+  `oauth.userinfo_not_signed`, never an unsigned answer. When the client
+  has a `ClientSettings::userinfo_encryption`, the answer is
+  `UserInfoAnswer::Encrypted`: the signed answer, `cty` `JWT`, or, without
+  a UserInfo algorithm, the claims with `iss` and `aud` as JSON, encrypted
+  with `encrypted_to_client`; when it cannot be, the internal error
+  `oauth.userinfo_not_encrypted`, never an unencrypted answer. A client
+  the tenant no longer has is answered in JSON.
 - `published_keys(keys, tenant)` (crate-visible): the tenant's published
   signing keys as `PublishedKey`s, shared with logout.
 
@@ -470,11 +765,16 @@ verifier, identity, register, memberships, mapping, digest, clock })`:
 `ResourceAccessService::new(ResourceAccessPorts { keys, verifier, register,
 applications, digest, clock })`:
 
-- `caller(tenant, issuer, audience, token, forwarded)`: the outer `Result`
-  is storage; the inner one a `BearerRefusal`. Reads the token with
+- `caller(tenant, issuer, audience, token, forwarded)` is
+  `caller_presented` with no `DpopPresentation`.
+- `caller_presented(tenant, issuer, audience, token, dpop, forwarded)`: the
+  outer `Result` is storage; the inner one a `BearerRefusal`. For a token
+  presented as `DPoP`, first checks its proof with `DpopProofs` (given by
+  `with_dpop_proofs`) for the request's method and address and with `ath`
+  (`InvalidDpopProof`, `UseDpopNonce`). Reads the token with
   `read_access_token` against the tenant's published keys, then requires
-  the certificate a bound token names in `forwarded`
-  (`ReadAccessToken::check_certificate`), `audience` among its
+  the certificate a bound token names in `forwarded` and the proof's key
+  for `jkt` (`ReadAccessToken::check_presented`), `audience` among its
   audiences, the register's `in_force`, an enabled client of the tenant and
   an enabled application, the last two read with their resource server by
   `client_with_application`; each failure is `InvalidToken`. Answers a
@@ -509,7 +809,9 @@ verifier })`:
 mac, random, clock })`: `subject(tenant, client, user)` and
 `session(tenant, client, session)` answer the user or session identifier
 for a public client, and for a pairwise client `PairwiseSecret::subject`
-and `session` for its sector. The tenant's secret is read with
+and `session` for its sector. `dpop_nonces(tenant, now)` answers the
+tenant's DPoP nonces of the current and the previous `nonce_window`
+(`PairwiseSecret::dpop_nonce`). The tenant's secret is read with
 `PairwiseSecretStore::find` and opened for `PAIRWISE_SECRET_PURPOSE`; a
 tenant without one gets one, sealed and stored with
 `insert_unless_present` in its own unit of work, then read back so that
@@ -550,11 +852,38 @@ two servers use the one stored first. A secret that does not open is
   then records the answer if the delivery `is_as_leased`, answering a
   `LogoutOutcome`; a signing failure is a failed attempt.
 
+### Front-channel logout (`frontchannel.rs`)
+
+- `FrontChannelLogoutStore`: `insert` (the frames of one sign-out) and
+  `find(hash)` (the frames kept under that handle hash in the tenant, live
+  or not).
+- `FrontChannelLogoutService::new(FrontChannelLogoutPorts { units_of_work,
+  sessions, clients, applications, store, digest, random, clock })`, with
+  `with_pairwise_subjects`:
+  - `frames_for(tenant, issuer, session)`: one frame address
+    (`frame_address`, with `iss` and `sid`) for each client of
+    `SessionClients::clients_of(session)` that has a front-channel logout
+    address and is enabled with its application, read in one unit of work;
+    the `sid` is the session as the client knows it (`session_for`). A
+    pairwise client is left out when the service has no `PairwiseSubjects`
+    (`oauth.pairwise_unavailable`); any other error is returned.
+  - `sign_out(tenant, issuer, session)`: `frames_for`, then
+    `FrontChannelLogout::keep` and `insert` in a unit of work of its own;
+    answers the `SignedOutHandle`, or `None`, keeping nothing, when no
+    client is to be told.
+  - `frames(tenant, presented)`: the frames kept under the hash of the
+    handle the browser presented while they live; none for a value without
+    the shape of a handle (nothing is computed), an unknown or expired
+    handle, or one of another tenant.
+
 ## Invariants
 
 - A change that changes nothing stores nothing and announces nothing.
 - A logout token is signed for each attempt and kept nowhere; no event
   carries it or the client's address.
+- The handle of a sign-out's frames is given to the browser once and kept
+  nowhere; only its SHA-256 hash is stored. Front-channel logout records
+  no event.
 - No event carries a pairwise identifier: events name people by their user
   identifier.
 - Not found is `oauth.application_not_found`, `oauth.client_not_found` or
@@ -569,6 +898,7 @@ two servers use the one stored first. A secret that does not open is
   `cargo test -p hodor-oauth --test revocation`,
   `cargo test -p hodor-oauth --test consent`,
   `cargo test -p hodor-oauth --test backchannel`,
+  `cargo test -p hodor-oauth --test frontchannel`,
   `cargo test -p hodor-oauth --test pairwise`; `cargo test -p hodor-oauth
   --lib openid` for the OpenID Provider's domain and `--lib logout` for
   logout's

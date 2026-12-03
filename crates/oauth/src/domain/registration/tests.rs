@@ -179,6 +179,20 @@ fn a_policy_never_allows_the_grants_of_workloads() {
 }
 
 #[test]
+fn a_policy_may_allow_the_backchannel_authentication_grant() {
+    let policy = RegistrationPolicy {
+        grant_types: vec![GrantType::Ciba, GrantType::RefreshToken],
+        ..RegistrationPolicy::default()
+    }
+    .checked()
+    .expect("valid");
+    assert_eq!(
+        policy.grant_types,
+        [GrantType::Ciba, GrantType::RefreshToken]
+    );
+}
+
+#[test]
 fn a_policy_names_only_response_types_hodor_answers() {
     let policy = RegistrationPolicy {
         response_types: vec![ResponseType::Code, ResponseType::Code],
@@ -191,14 +205,42 @@ fn a_policy_names_only_response_types_hodor_answers() {
         response_types: Vec::new(),
         ..RegistrationPolicy::default()
     });
-    for bad in [
-        "id_token",
-        "code id_token",
+    // The types of an ID token through the browser, in any order of their
+    // words (Issue-127).
+    let policy = RegistrationPolicy::from_json(&serde_json::json!({
+        "response_types": ["code", "id_token", "id_token code", "none"]
+    }))
+    .expect("answered");
+    assert_eq!(
+        policy.response_types,
+        [
+            ResponseType::Code,
+            ResponseType::IdToken,
+            ResponseType::CodeIdToken,
+            ResponseType::None
+        ]
+    );
+    // Never those of an access token through the browser (Issue-128): they
+    // need an administrator's mark, which a registered client never has.
+    for kind in [
         "token",
-        "Code",
-        "device_code",
-        "",
+        "token id_token",
+        "code token",
+        "code id_token token",
     ] {
+        let read = RegistrationPolicy::from_json(&serde_json::json!({
+            "response_types": ["code", kind]
+        }))
+        .expect("read");
+        let detail = read
+            .checked()
+            .expect_err("refused")
+            .detail()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(detail.contains("access token"), "{kind}: {detail}");
+    }
+    for bad in ["token token", "Code", "device_code", ""] {
         let detail = RegistrationPolicy::from_json(&serde_json::json!({ "response_types": [bad] }))
             .expect_err("not answered")
             .detail()
@@ -316,6 +358,7 @@ fn a_policy_reads_back_what_it_writes_and_takes_defaults_for_what_is_left_out() 
         authentication_methods: vec![AuthenticationMethod::None],
         subject_types: vec![SubjectType::Pairwise, SubjectType::Public],
         hosts: Some(texts(&["app.example.com"])),
+        confidential_clients_without_pkce: true,
     };
     let written = policy.to_json();
     assert_eq!(
@@ -327,6 +370,7 @@ fn a_policy_reads_back_what_it_writes_and_takes_defaults_for_what_is_left_out() 
             "token_endpoint_auth_methods": ["none"],
             "subject_types": ["pairwise", "public"],
             "hosts": ["app.example.com"],
+            "confidential_clients_without_pkce": true,
         })
     );
     assert_eq!(
@@ -352,6 +396,8 @@ fn a_policy_reads_back_what_it_writes_and_takes_defaults_for_what_is_left_out() 
         serde_json::json!({ "subject_types": ["ephemeral"] }),
         serde_json::json!({ "scopes": [1] }),
         serde_json::json!({ "hosts": "example.com" }),
+        serde_json::json!({ "confidential_clients_without_pkce": "yes" }),
+        serde_json::json!({ "confidential_clients_without_pkce": null }),
     ] {
         assert_eq!(
             RegistrationPolicy::from_json(&bad)

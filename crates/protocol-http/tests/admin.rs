@@ -419,6 +419,16 @@ async fn world_with_keys(with_keys: bool) -> World {
         applications: oauth.0,
         claim_mappers: oauth.2.clone(),
         client_registration: oauth.3.clone(),
+        client_certificate_authorities: hodor_oauth::api::ClientCertificateAuthorityService::new(
+            hodor_oauth::api::ClientCertificateAuthorityPorts {
+                units_of_work: units(),
+                authorities: Arc::new(
+                    hodor_oauth::testing::InMemoryClientCertificateAuthorities::default(),
+                ),
+                certificates: Arc::new(hodor_adapters_crypto::X509CertificateCheck),
+                clock: clock.clone(),
+            },
+        ),
         consents: oauth.1.clone(),
         tenants: tenants.clone(),
         factors: factor_service,
@@ -453,6 +463,17 @@ async fn world_with_keys(with_keys: bool) -> World {
             Arc::new(SequentialRandom::default()),
             clock.clone(),
         ),
+        backchannel_answers: {
+            let stores = hodor_oauth::testing::InMemoryStores::default();
+            hodor_oauth::api::BackchannelAnswers::new(hodor_oauth::api::BackchannelAnswerPorts {
+                units_of_work: units(),
+                requests: Arc::new(hodor_oauth::testing::InMemoryBackchannelRequests::default()),
+                clients: Arc::new(stores.clients),
+                applications: Arc::new(stores.applications),
+                resource_servers: Arc::new(stores.resource_servers),
+                clock: clock.clone(),
+            })
+        },
     };
     let router = public_router(
         Arc::new(Tenants {
@@ -678,6 +699,7 @@ impl Operation {
                 .replace("{trust_domain_id}", &UserId::generate().to_string())
                 .replace("{intermediate_id}", &UserId::generate().to_string())
                 .replace("{token_id}", &UserId::generate().to_string())
+                .replace("{request_id}", &UserId::generate().to_string())
         )
     }
 }
@@ -724,7 +746,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 163);
+    assert_eq!(served.len(), 181);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -1006,7 +1028,11 @@ async fn every_operation_is_refused_to_a_user_without_the_permission() {
             assert_eq!(operation.method, Method::GET, "{label}");
         } else {
             assert_eq!(reply.status, StatusCode::FORBIDDEN, "{label}");
-            assert_ne!(operation.method, Method::GET, "{label}");
+            // The one read an auditor may not make: the requests waiting
+            // for a person, which only who answers them reads.
+            if operation.permission != Permission::BackchannelAuthenticationAnswer {
+                assert_ne!(operation.method, Method::GET, "{label}");
+            }
         }
     }
 }
@@ -2102,6 +2128,54 @@ async fn an_administrator_rotates_a_signing_key_of_each_algorithm() {
 }
 
 #[tokio::test]
+async fn an_administrator_rotates_and_revokes_an_encryption_key() {
+    let world = world().await;
+    let empty = world.as_administrator(Method::GET, "/keys/enc", None).await;
+    assert_eq!(empty.status, StatusCode::OK);
+    assert_eq!(empty.body["items"], serde_json::json!([]));
+    let first = world
+        .as_administrator(Method::POST, "/keys/enc:rotate", None)
+        .await;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.body);
+    assert_eq!(first.body["algorithm"], "RSA-OAEP-256");
+    assert_eq!(first.body["key_use"], "enc");
+    assert_eq!(first.body["state"], "active");
+    let point = world
+        .as_administrator(
+            Method::POST,
+            "/keys/enc:rotate",
+            Some(serde_json::json!({ "algorithm": "ECDH-ES" })),
+        )
+        .await;
+    assert_eq!(point.status, StatusCode::OK, "{:?}", point.body);
+    assert_eq!(point.body["algorithm"], "ECDH-ES");
+    let point_id = point.body["id"].as_str().expect("id").to_owned();
+    let listed = world.as_administrator(Method::GET, "/keys/enc", None).await;
+    assert_eq!(listed.body["items"].as_array().expect("items").len(), 2);
+    let signing = world.as_administrator(Method::GET, "/keys/sig", None).await;
+    assert_eq!(
+        signing.body["items"],
+        serde_json::json!([]),
+        "an encryption key is not in the signing key set"
+    );
+    let revoked = world
+        .as_administrator(
+            Method::POST,
+            &format!("/keys/enc/versions/{point_id}:revoke"),
+            Some(serde_json::json!({ "reason": "no longer trusted" })),
+        )
+        .await;
+    assert_eq!(revoked.status, StatusCode::OK);
+    assert_eq!(revoked.body["state"], "revoked");
+    for body in [&first.body, &point.body, &listed.body, &revoked.body] {
+        let written = body.to_string();
+        for member in ["material", "public", "\"x\"", "\"n\""] {
+            assert!(!written.contains(member), "{member} in {written}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn an_administrator_rotates_and_revokes_a_signing_key_and_it_is_audited() {
     let world = world().await;
     let empty = world.as_administrator(Method::GET, "/keys/sig", None).await;
@@ -2184,13 +2258,6 @@ async fn what_breaks_a_rule_of_keys_is_refused_with_its_code() {
     let cases = [
         (
             Method::GET,
-            "/keys/enc".to_owned(),
-            None,
-            StatusCode::NOT_FOUND,
-            "keys.key_set_not_found",
-        ),
-        (
-            Method::GET,
             "/keys/everything".to_owned(),
             None,
             StatusCode::NOT_FOUND,
@@ -2223,6 +2290,34 @@ async fn what_breaks_a_rule_of_keys_is_refused_with_its_code() {
             Some(serde_json::json!({ "algorithm": "A256GCM" })),
             StatusCode::UNPROCESSABLE_ENTITY,
             "keys.algorithm_unsuitable",
+        ),
+        (
+            Method::POST,
+            "/keys/sig:rotate".to_owned(),
+            Some(serde_json::json!({ "algorithm": "ECDH-ES" })),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "keys.algorithm_unsuitable",
+        ),
+        (
+            Method::POST,
+            "/keys/enc:rotate".to_owned(),
+            Some(serde_json::json!({ "algorithm": "ES256" })),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "keys.algorithm_unsuitable",
+        ),
+        (
+            Method::POST,
+            "/keys/enc:rotate".to_owned(),
+            Some(serde_json::json!({ "algorithm": "RSA-OAEP" })),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "keys.algorithm_unsuitable",
+        ),
+        (
+            Method::POST,
+            format!("/keys/enc/versions/{id}:revoke"),
+            Some(serde_json::json!({ "reason": "wrong set" })),
+            StatusCode::NOT_FOUND,
+            "keys.version_not_found",
         ),
         (
             Method::POST,
@@ -2874,15 +2969,15 @@ async fn a_client_publishes_its_keys_at_an_address_or_has_them_kept_never_both()
     assert_eq!(both.status, StatusCode::CONFLICT);
     assert_eq!(both.code(), "oauth.client_jwks_uri_with_keys");
 
-    // A client of another method has no address, and loses it when it
-    // moves to one.
+    // A client of another method has an address only for its keys for
+    // encryption, and loses it when it moves to one without asking for
+    // encrypted answers.
     let mut secret = web_client();
     secret["jwks_uri"] = "https://reports.example.com/jwks".into();
-    let refused = world
+    let accepted = world
         .as_administrator(Method::POST, &path, Some(secret))
         .await;
-    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(refused.code(), "oauth.client_jwks_uri_invalid");
+    assert_eq!(accepted.status, StatusCode::CREATED, "{}", accepted.body);
     let mut at_address = web_client();
     at_address["authentication_method"] = "private_key_jwt".into();
     at_address["jwks_uri"] = "https://reports.example.com/jwks".into();
@@ -2899,6 +2994,188 @@ async fn a_client_publishes_its_keys_at_an_address_or_has_them_kept_never_both()
         .await;
     assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
     assert_eq!(moved.body["jwks_uri"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn a_client_names_how_its_answers_and_its_request_objects_are_encrypted() {
+    let world = world().await;
+    let application = new_application(&world, "Reports", true).await;
+    let path = format!("/applications/{application}/clients");
+
+    // Asking without a key to encrypt to is refused; so is a name Hodor
+    // does not offer, or an `_enc` alone.
+    let mut asking = web_client();
+    asking["id_token_encrypted_response_alg"] = "ECDH-ES".into();
+    let refused = world
+        .as_administrator(Method::POST, &path, Some(asking))
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.code(), "oauth.client_encryption_key_required");
+    for (member, value) in [
+        ("id_token_encrypted_response_alg", "RSA1_5"),
+        ("userinfo_encrypted_response_alg", "dir"),
+        ("userinfo_encrypted_response_enc", "A128GCM"),
+        ("authorization_encrypted_response_alg", "RSA1_5"),
+        ("authorization_encrypted_response_enc", "A256GCM"),
+        ("introspection_encrypted_response_alg", "A128KW"),
+        ("introspection_encrypted_response_enc", "A128GCM"),
+        ("request_object_encryption_alg", "RSA-OAEP"),
+    ] {
+        let mut wrong = web_client();
+        wrong[member] = value.into();
+        let refused = world
+            .as_administrator(Method::POST, &path, Some(wrong))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{member}");
+        assert_eq!(
+            refused.code(),
+            "oauth.client_encryption_invalid",
+            "{member}"
+        );
+    }
+
+    // A client of a secret method is given a key for encryption, and then
+    // asks for its answers encrypted.
+    let created = world
+        .as_administrator(Method::POST, &path, Some(web_client()))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(
+        created.body["id_token_encrypted_response_alg"],
+        serde_json::Value::Null
+    );
+    let client = created.body["id"].as_str().expect("client").to_owned();
+    let key = serde_json::json!({
+        "kty": "EC",
+        "crv": "P-256",
+        "kid": "receiving",
+        "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
+        "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0",
+    });
+    let signing = world
+        .as_administrator(
+            Method::POST,
+            &format!("/clients/{client}/keys"),
+            Some(serde_json::json!({ "jwk": key })),
+        )
+        .await;
+    assert_eq!(signing.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(signing.code(), "oauth.client_key_not_allowed");
+    let mut receiving = key.clone();
+    receiving["use"] = "enc".into();
+    let added = world
+        .as_administrator(
+            Method::POST,
+            &format!("/clients/{client}/keys"),
+            Some(serde_json::json!({ "jwk": receiving })),
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let changed = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({
+                "id_token_encrypted_response_alg": "ECDH-ES+A128KW",
+                "userinfo_encrypted_response_alg": "ECDH-ES",
+                "userinfo_encrypted_response_enc": "A256GCM",
+                "authorization_encrypted_response_alg": "ECDH-ES+A256KW",
+                "authorization_encrypted_response_enc": "A128GCM",
+                "introspection_encrypted_response_alg": "ECDH-ES",
+                "request_object_encryption_alg": "RSA-OAEP-256",
+            })),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    assert_eq!(
+        changed.body["id_token_encrypted_response_alg"],
+        "ECDH-ES+A128KW"
+    );
+    assert_eq!(
+        changed.body["id_token_encrypted_response_enc"], "A128CBC-HS256",
+        "the default"
+    );
+    assert_eq!(changed.body["userinfo_encrypted_response_enc"], "A256GCM");
+    assert_eq!(
+        changed.body["authorization_encrypted_response_alg"],
+        "ECDH-ES+A256KW"
+    );
+    assert_eq!(
+        changed.body["authorization_encrypted_response_enc"],
+        "A128GCM"
+    );
+    assert_eq!(
+        changed.body["introspection_encrypted_response_alg"],
+        "ECDH-ES"
+    );
+    assert_eq!(
+        changed.body["introspection_encrypted_response_enc"],
+        "A128CBC-HS256"
+    );
+    assert_eq!(
+        changed.body["request_object_encryption_alg"],
+        "RSA-OAEP-256"
+    );
+
+    // An RSA algorithm has no key; its last key cannot be removed.
+    let rsa = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({ "userinfo_encrypted_response_alg": "RSA-OAEP" })),
+        )
+        .await;
+    assert_eq!(rsa.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(rsa.code(), "oauth.client_encryption_key_required");
+    let last = world
+        .as_administrator(
+            Method::DELETE,
+            &format!("/clients/{client}/keys/receiving"),
+            None,
+        )
+        .await;
+    assert_eq!(last.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(last.code(), "oauth.client_encryption_key_required");
+
+    // `null` removes an algorithm with its content encryption; the key may
+    // then go.
+    let removed = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({
+                "id_token_encrypted_response_alg": null,
+                "userinfo_encrypted_response_alg": null,
+                "authorization_encrypted_response_alg": null,
+                "introspection_encrypted_response_alg": null,
+            })),
+        )
+        .await;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    assert_eq!(
+        removed.body["id_token_encrypted_response_enc"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        removed.body["authorization_encrypted_response_enc"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        removed.body["introspection_encrypted_response_enc"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        removed.body["request_object_encryption_alg"],
+        "RSA-OAEP-256"
+    );
+    let gone = world
+        .as_administrator(
+            Method::DELETE,
+            &format!("/clients/{client}/keys/receiving"),
+            None,
+        )
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]
@@ -3075,7 +3352,7 @@ async fn a_client_names_how_it_signs_its_request_objects() {
 }
 
 #[tokio::test]
-async fn a_client_names_how_its_id_tokens_and_userinfo_answers_are_signed() {
+async fn a_client_names_how_its_id_tokens_userinfo_and_introspection_answers_are_signed() {
     let world = world().await;
     let application = new_application(&world, "Billing", true).await;
     let path = format!("/applications/{application}/clients");
@@ -3090,6 +3367,7 @@ async fn a_client_names_how_its_id_tokens_and_userinfo_answers_are_signed() {
         created.body["userinfo_signed_response_alg"],
         serde_json::Value::Null
     );
+    assert_eq!(created.body["introspection_signed_response_alg"], "ES256");
     let client = created.body["id"].as_str().expect("id").to_owned();
     let client_path = format!("/clients/{client}");
 
@@ -3098,12 +3376,14 @@ async fn a_client_names_how_its_id_tokens_and_userinfo_answers_are_signed() {
         let mut body = web_client();
         body["id_token_signed_response_alg"] = algorithm.into();
         body["userinfo_signed_response_alg"] = algorithm.into();
+        body["introspection_signed_response_alg"] = algorithm.into();
         let named = world
             .as_administrator(Method::POST, &path, Some(body))
             .await;
         assert_eq!(named.status, StatusCode::CREATED, "{}", named.body);
         assert_eq!(named.body["id_token_signed_response_alg"], algorithm);
         assert_eq!(named.body["userinfo_signed_response_alg"], algorithm);
+        assert_eq!(named.body["introspection_signed_response_alg"], algorithm);
     }
 
     // Changed, kept through a change of something else, and removed with
@@ -3115,12 +3395,14 @@ async fn a_client_names_how_its_id_tokens_and_userinfo_answers_are_signed() {
             Some(serde_json::json!({
                 "id_token_signed_response_alg": "EdDSA",
                 "userinfo_signed_response_alg": "PS256",
+                "introspection_signed_response_alg": "RS256",
             })),
         )
         .await;
     assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
     assert_eq!(changed.body["id_token_signed_response_alg"], "EdDSA");
     assert_eq!(changed.body["userinfo_signed_response_alg"], "PS256");
+    assert_eq!(changed.body["introspection_signed_response_alg"], "RS256");
     let renamed = world
         .as_administrator(
             Method::PATCH,
@@ -3129,6 +3411,7 @@ async fn a_client_names_how_its_id_tokens_and_userinfo_answers_are_signed() {
         )
         .await;
     assert_eq!(renamed.body["userinfo_signed_response_alg"], "PS256");
+    assert_eq!(renamed.body["introspection_signed_response_alg"], "RS256");
     let removed = world
         .as_administrator(
             Method::PATCH,
@@ -3153,6 +3436,10 @@ async fn a_client_names_how_its_id_tokens_and_userinfo_answers_are_signed() {
         (
             "userinfo_signed_response_alg",
             "oauth.client_userinfo_algorithm_invalid",
+        ),
+        (
+            "introspection_signed_response_alg",
+            "oauth.client_introspection_algorithm_invalid",
         ),
     ] {
         for refused in ["HS256", "none", "ES384", "Ed25519", "rs256"] {
@@ -3190,6 +3477,78 @@ async fn a_client_names_how_its_id_tokens_and_userinfo_answers_are_signed() {
         read.body["userinfo_signed_response_alg"],
         serde_json::Value::Null
     );
+    assert_eq!(read.body["introspection_signed_response_alg"], "RS256");
+}
+
+#[tokio::test]
+async fn a_client_names_how_its_signed_answers_are_signed() {
+    let world = world().await;
+    let application = new_application(&world, "Billing", true).await;
+    let path = format!("/applications/{application}/clients");
+
+    // ES256 unless given.
+    let created = world
+        .as_administrator(Method::POST, &path, Some(web_client()))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(created.body["authorization_signed_response_alg"], "ES256");
+    let client = created.body["id"].as_str().expect("id").to_owned();
+    let client_path = format!("/clients/{client}");
+
+    // Each of the four, when the client is made.
+    for algorithm in ["ES256", "RS256", "PS256", "EdDSA"] {
+        let mut body = web_client();
+        body["authorization_signed_response_alg"] = algorithm.into();
+        let named = world
+            .as_administrator(Method::POST, &path, Some(body))
+            .await;
+        assert_eq!(named.status, StatusCode::CREATED, "{}", named.body);
+        assert_eq!(named.body["authorization_signed_response_alg"], algorithm);
+    }
+
+    // Changed, and kept through a change of something else.
+    let changed = world
+        .as_administrator(
+            Method::PATCH,
+            &client_path,
+            Some(serde_json::json!({ "authorization_signed_response_alg": "PS256" })),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    assert_eq!(changed.body["authorization_signed_response_alg"], "PS256");
+    let renamed = world
+        .as_administrator(
+            Method::PATCH,
+            &client_path,
+            Some(serde_json::json!({ "name": "Billing site" })),
+        )
+        .await;
+    assert_eq!(renamed.body["authorization_signed_response_alg"], "PS256");
+
+    // An algorithm no tenant signs with, `none` among them, is refused,
+    // when the client is made and when it is changed, and changes nothing.
+    for refused in ["none", "HS256", "ES384", "rs256"] {
+        let mut body = web_client();
+        body["authorization_signed_response_alg"] = refused.into();
+        let reply = world
+            .as_administrator(Method::POST, &path, Some(body))
+            .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert_eq!(reply.code(), "oauth.client_authorization_algorithm_invalid");
+        let reply = world
+            .as_administrator(
+                Method::PATCH,
+                &client_path,
+                Some(serde_json::json!({ "authorization_signed_response_alg": refused })),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert_eq!(reply.code(), "oauth.client_authorization_algorithm_invalid");
+    }
+    let read = world
+        .as_administrator(Method::GET, &client_path, None)
+        .await;
+    assert_eq!(read.body["authorization_signed_response_alg"], "PS256");
 }
 
 #[tokio::test]
@@ -3302,6 +3661,121 @@ async fn a_client_gets_a_back_channel_logout_address_checked_as_a_webhook_endpoi
     assert_eq!(
         refused.code(),
         "oauth.client_backchannel_logout_uri_invalid"
+    );
+}
+
+#[tokio::test]
+async fn a_client_gets_a_front_channel_logout_address_on_the_site_of_a_redirect_address() {
+    let world = world().await;
+    let application = new_application(&world, "Billing", true).await;
+    let path = format!("/applications/{application}/clients");
+    let mut body = web_client();
+    body["frontchannel_logout_uri"] = "https://billing.example.com/frontchannel-logout".into();
+    body["frontchannel_logout_session_required"] = true.into();
+    let created = world
+        .as_administrator(Method::POST, &path, Some(body))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(
+        created.body["frontchannel_logout_uri"],
+        "https://billing.example.com/frontchannel-logout"
+    );
+    assert_eq!(created.body["frontchannel_logout_session_required"], true);
+    let client = created.body["id"].as_str().expect("client").to_owned();
+
+    // Unless given, a client has none.
+    let plain = world
+        .as_administrator(Method::POST, &path, Some(web_client()))
+        .await;
+    assert_eq!(
+        plain.body["frontchannel_logout_uri"],
+        serde_json::Value::Null
+    );
+    assert_eq!(plain.body["frontchannel_logout_session_required"], false);
+
+    // Hodor never calls it, so an address it could not reach is accepted,
+    // as long as it is on the client's own site.
+    for address in [
+        "https://evil.example.net/logout",
+        "https://billing.example.com:8443/logout",
+        "http://billing.example.com/logout",
+        "https://billing.example.com/logout#fragment",
+        "com.example.billing:/logout",
+    ] {
+        let refused = world
+            .as_administrator(
+                Method::PATCH,
+                &format!("/clients/{client}"),
+                Some(serde_json::json!({ "frontchannel_logout_uri": address })),
+            )
+            .await;
+        assert_eq!(
+            refused.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{address}: {}",
+            refused.body
+        );
+        assert_eq!(
+            refused.code(),
+            "oauth.client_frontchannel_logout_uri_invalid",
+            "{address}"
+        );
+    }
+
+    // Moving the redirect addresses to another site leaves the address on
+    // none of them.
+    let moved = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({ "redirect_uris": ["https://billing.example.net/callback"] })),
+        )
+        .await;
+    assert_eq!(moved.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(moved.code(), "oauth.client_frontchannel_logout_uri_invalid");
+
+    // Removing the address while `iss` and `sid` are still required breaks
+    // a rule; removing both is a change.
+    let alone = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({ "frontchannel_logout_uri": null })),
+        )
+        .await;
+    assert_eq!(alone.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(alone.code(), "oauth.client_frontchannel_logout_uri_invalid");
+    let removed = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({
+                "frontchannel_logout_uri": null,
+                "frontchannel_logout_session_required": false,
+            })),
+        )
+        .await;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    assert_eq!(
+        removed.body["frontchannel_logout_uri"],
+        serde_json::Value::Null
+    );
+
+    // A client that signs nobody in has no address.
+    let mut service = web_client();
+    service["grant_types"] = serde_json::json!(["client_credentials"]);
+    service
+        .as_object_mut()
+        .expect("object")
+        .remove("redirect_uris");
+    service["frontchannel_logout_uri"] = "https://billing.example.com/logout".into();
+    let refused = world
+        .as_administrator(Method::POST, &path, Some(service))
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        refused.code(),
+        "oauth.client_frontchannel_logout_uri_invalid"
     );
 }
 
@@ -3944,11 +4418,13 @@ async fn agreed(world: &World, user: UserId, client: &str) {
         acr_values: None,
         first_party: false,
         organization: None,
-        response_mode: hodor_oauth::api::ResponseMode::Query,
         id_token_hint: None,
         given_hint: None,
         claims: hodor_oauth::api::ClaimsRequest::default(),
         claims_locales: None,
+        response_type: hodor_oauth::api::ResponseType::Code,
+        response_mode: hodor_oauth::api::ResponseMode::Query,
+        dpop_key: None,
     };
     let person = hodor_oauth::api::SignedInPerson {
         user_id: user,
@@ -6901,6 +7377,7 @@ async fn an_administrator_turns_client_registration_on_and_hands_out_initial_acc
                 "token_endpoint_auth_methods": ["client_secret_basic", "private_key_jwt"],
                 "subject_types": ["public"],
                 "hosts": null,
+                "confidential_clients_without_pkce": false,
             },
             "updated_at": null,
         })
@@ -6986,6 +7463,7 @@ async fn an_administrator_turns_client_registration_on_and_hands_out_initial_acc
                     "grant_types": ["authorization_code", "refresh_token"],
                     "scopes": ["openid", "offline_access"],
                     "hosts": ["partner.example.com"],
+                    "confidential_clients_without_pkce": true,
                 },
             })),
         )
@@ -7010,6 +7488,7 @@ async fn an_administrator_turns_client_registration_on_and_hands_out_initial_acc
         on.body["policy"]["hosts"],
         serde_json::json!(["partner.example.com"])
     );
+    assert_eq!(on.body["policy"]["confidential_clients_without_pkce"], true);
     assert!(on.body["updated_at"].is_string());
     let read = world
         .as_administrator(Method::GET, "/client-registration", None)
@@ -7146,4 +7625,569 @@ async fn an_administrator_turns_client_registration_on_and_hands_out_initial_acc
         )
         .await;
     assert_eq!(globex.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_client_registers_the_response_types_it_is_answered_with() {
+    let world = world().await;
+    let application = new_application(&world, "Billing", true).await;
+    let path = format!("/applications/{application}/clients");
+
+    // `code` unless chosen.
+    let plain = world
+        .as_administrator(Method::POST, &path, Some(web_client()))
+        .await;
+    assert_eq!(plain.status, StatusCode::CREATED, "{}", plain.body);
+    assert_eq!(plain.body["response_types"], serde_json::json!(["code"]));
+    let client = plain.body["id"].as_str().expect("id").to_owned();
+
+    // Every one offered, in any order of its words, kept in one order.
+    let mut body = web_client();
+    body["response_types"] = serde_json::json!(["none", "id_token code", "id_token", "code"]);
+    let every = world
+        .as_administrator(Method::POST, &path, Some(body))
+        .await;
+    assert_eq!(every.status, StatusCode::CREATED, "{}", every.body);
+    assert_eq!(
+        every.body["response_types"],
+        serde_json::json!(["code", "id_token", "code id_token", "none"])
+    );
+
+    // Refused: a type that returns an access token, an unknown one, none
+    // at all for a client of the code, and one for a client without it.
+    let mut service = web_client();
+    service["grant_types"] = serde_json::json!(["client_credentials"]);
+    service
+        .as_object_mut()
+        .expect("object")
+        .remove("redirect_uris");
+    let service_with_type = {
+        let mut body = service.clone();
+        body["response_types"] = serde_json::json!(["id_token"]);
+        body
+    };
+    let with_types = |types: serde_json::Value| {
+        let mut body = web_client();
+        body["response_types"] = types;
+        body
+    };
+    for (what, body) in [
+        (
+            "an access token through the browser",
+            with_types(serde_json::json!(["id_token token"])),
+        ),
+        (
+            "an unknown type",
+            with_types(serde_json::json!(["device_code"])),
+        ),
+        ("no type with the code", with_types(serde_json::json!([]))),
+        ("a type without the code", service_with_type),
+    ] {
+        let refused = world
+            .as_administrator(Method::POST, &path, Some(body))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{what}");
+        assert_eq!(
+            refused.code(),
+            "oauth.client_response_types_invalid",
+            "{what}"
+        );
+    }
+    let machine = world
+        .as_administrator(Method::POST, &path, Some(service))
+        .await;
+    assert_eq!(machine.status, StatusCode::CREATED, "{}", machine.body);
+    assert_eq!(machine.body["response_types"], serde_json::json!([]));
+
+    // A change that names them replaces them; one that takes the grant
+    // away drops them, and one that gives it back gives `code`.
+    let changed = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({ "response_types": ["id_token", "code id_token"] })),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    assert_eq!(
+        changed.body["response_types"],
+        serde_json::json!(["id_token", "code id_token"])
+    );
+    let renamed = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({ "name": "Billing web site" })),
+        )
+        .await;
+    assert_eq!(
+        renamed.body["response_types"],
+        serde_json::json!(["id_token", "code id_token"]),
+        "kept by a change that does not name them"
+    );
+    let machine_id = machine.body["id"].as_str().expect("id");
+    let gained = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{machine_id}"),
+            Some(serde_json::json!({
+                "grant_types": ["authorization_code"],
+                "redirect_uris": ["https://billing.example.com/callback"]
+            })),
+        )
+        .await;
+    assert_eq!(gained.status, StatusCode::OK, "{}", gained.body);
+    assert_eq!(gained.body["response_types"], serde_json::json!(["code"]));
+    let lost = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{machine_id}"),
+            Some(serde_json::json!({
+                "grant_types": ["client_credentials"],
+                "redirect_uris": [],
+                "post_logout_redirect_uris": []
+            })),
+        )
+        .await;
+    assert_eq!(lost.status, StatusCode::OK, "{}", lost.body);
+    assert_eq!(lost.body["response_types"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn an_administrator_marks_a_client_for_access_tokens_through_the_browser_and_the_posture_finds_it()
+ {
+    let world = world().await;
+    let application = new_application(&world, "Billing", true).await;
+    let path = format!("/applications/{application}/clients");
+    let findings = || world.as_administrator(Method::GET, "/posture/findings", None);
+    let none = findings().await;
+    assert_eq!(none.status, StatusCode::OK, "{}", none.body);
+    assert_eq!(none.body["items"], serde_json::json!([]));
+
+    // A type that returns an access token needs the mark.
+    let mut unmarked = web_client();
+    unmarked["response_types"] = serde_json::json!(["code", "code id_token token"]);
+    let refused = world
+        .as_administrator(Method::POST, &path, Some(unmarked.clone()))
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.code(), "oauth.client_response_types_invalid");
+
+    let mut marked = unmarked;
+    marked["browser_access_tokens"] = serde_json::json!({ "scopes": ["invoices:read"] });
+    let created = world
+        .as_administrator(Method::POST, &path, Some(marked.clone()))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(
+        created.body["response_types"],
+        serde_json::json!(["code", "code id_token token"])
+    );
+    let mark = &created.body["browser_access_tokens"];
+    assert_eq!(mark["scopes"], serde_json::json!(["invoices:read"]));
+    assert_eq!(
+        mark["marked_by"],
+        serde_json::json!({ "kind": "user", "id": world.administrator.to_string() }),
+        "recorded with who set it"
+    );
+    let marked_at = mark["marked_at"].as_str().expect("when").to_owned();
+    let client = created.body["id"].as_str().expect("id").to_owned();
+
+    // The posture finds it, for an auditor too.
+    let found = findings().await;
+    assert_eq!(found.status, StatusCode::OK);
+    let items = found.body["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["check"], "client_marked_for_browser_access_tokens");
+    assert_eq!(items[0]["severity"], "medium");
+    assert_eq!(items[0]["object"]["type"], "client");
+    assert_eq!(items[0]["object"]["id"], client);
+    assert_eq!(items[0]["object"]["application_id"], application);
+    assert_eq!(
+        items[0]["detail"]["scopes"],
+        serde_json::json!(["invoices:read"])
+    );
+    assert_eq!(items[0]["set_by"], mark["marked_by"]);
+    assert_eq!(items[0]["since"], marked_at);
+    let acme = world.acme.clone();
+    let (_, auditor) = world
+        .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    let read = world
+        .send(
+            Method::GET,
+            "/t/acme/api/v1/admin/posture/findings",
+            Some(&format!("Bearer {auditor}")),
+            None,
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(read.body["items"], found.body["items"]);
+
+    // Refused marks: one asking for a refresh token, one on a client that
+    // never comes to the authorization endpoint, one whose tokens are
+    // bound, and one that names who set it.
+    let with_mark = |mut body: serde_json::Value, mark: serde_json::Value| {
+        body["browser_access_tokens"] = mark;
+        body
+    };
+    let mut machine = web_client();
+    machine["grant_types"] = serde_json::json!(["client_credentials"]);
+    machine
+        .as_object_mut()
+        .expect("object")
+        .remove("redirect_uris");
+    let mut bound = web_client();
+    bound["tls_client_certificate_bound_access_tokens"] = serde_json::json!(true);
+    for (what, body) in [
+        (
+            "offline_access",
+            with_mark(
+                web_client(),
+                serde_json::json!({ "scopes": ["offline_access"] }),
+            ),
+        ),
+        (
+            "a client of client credentials",
+            with_mark(machine, serde_json::json!({ "scopes": [] })),
+        ),
+        (
+            "bound access tokens",
+            with_mark(bound, serde_json::json!({})),
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::POST, &path, Some(body))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{what}");
+        assert_eq!(
+            refused.code(),
+            "oauth.client_browser_access_tokens_invalid",
+            "{what}"
+        );
+    }
+    let named = world
+        .as_administrator(
+            Method::POST,
+            &path,
+            Some(with_mark(
+                web_client(),
+                serde_json::json!({ "scopes": [], "marked_by": { "kind": "system" } }),
+            )),
+        )
+        .await;
+    assert!(named.status.is_client_error(), "{}", named.body);
+
+    // A change that keeps the scopes keeps who set the mark and when.
+    world.clock.advance(Duration::minutes(5));
+    let renamed = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({
+                "name": "Billing in the browser",
+                "browser_access_tokens": { "scopes": ["invoices:read"] }
+            })),
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+    assert_eq!(
+        renamed.body["browser_access_tokens"]["marked_at"],
+        marked_at
+    );
+
+    // Removing it drops the type that needed it, and the finding.
+    let removed = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({ "browser_access_tokens": null })),
+        )
+        .await;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    assert_eq!(
+        removed.body["browser_access_tokens"],
+        serde_json::Value::Null
+    );
+    assert_eq!(removed.body["response_types"], serde_json::json!(["code"]));
+    assert_eq!(findings().await.body["items"], serde_json::json!([]));
+
+    // Globex's posture never names Acme's client.
+    let again = world
+        .as_administrator(Method::POST, &path, Some(marked))
+        .await;
+    assert_eq!(again.status, StatusCode::CREATED);
+    let globex = world.globex.clone();
+    let (_, globex_administrator) = world
+        .person(
+            &globex,
+            "admin@globex.example.com",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let theirs = world
+        .send(
+            Method::GET,
+            "/t/globex/api/v1/admin/posture/findings",
+            Some(&format!("Bearer {globex_administrator}")),
+            None,
+        )
+        .await;
+    assert_eq!(theirs.status, StatusCode::OK, "{}", theirs.body);
+    assert_eq!(theirs.body["items"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn an_administrator_holds_a_client_to_fapi_1_0_advanced_and_it_must_keep_it() {
+    let world = world().await;
+    let application = new_application(&world, "Bank", true).await;
+    let path = format!("/applications/{application}/clients");
+    let held = || {
+        let mut body = web_client();
+        body["authentication_method"] = serde_json::json!("private_key_jwt");
+        body["response_types"] = serde_json::json!(["code", "code id_token"]);
+        body["require_pkce"] = serde_json::json!(false);
+        body["tls_client_certificate_bound_access_tokens"] = serde_json::json!(true);
+        body["id_token_signed_response_alg"] = serde_json::json!("PS256");
+        body["security_profile"] = serde_json::json!("fapi1_advanced");
+        body
+    };
+
+    // Each rule refuses the client that breaks it, and the detail names it.
+    let breaking = |field: &str, value: serde_json::Value| {
+        let mut body = held();
+        body[field] = value;
+        body
+    };
+    for (body, rule) in [
+        (
+            breaking(
+                "authentication_method",
+                serde_json::json!("client_secret_post"),
+            ),
+            "`private_key_jwt`, `tls_client_auth` or `self_signed_tls_client_auth`",
+        ),
+        (
+            breaking("response_types", serde_json::json!(["code", "id_token"])),
+            "`code id_token` or `code` only",
+        ),
+        (
+            breaking(
+                "tls_client_certificate_bound_access_tokens",
+                serde_json::json!(false),
+            ),
+            "binds its tokens to its certificate",
+        ),
+        (
+            breaking("id_token_signed_response_alg", serde_json::json!("EdDSA")),
+            "`PS256` or `ES256`",
+        ),
+        (
+            breaking(
+                "authorization_signed_response_alg",
+                serde_json::json!("RS256"),
+            ),
+            "`PS256` or `ES256`",
+        ),
+        (
+            breaking("request_object_signing_alg", serde_json::json!("none")),
+            "request objects",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::POST, &path, Some(body))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{rule}");
+        assert_eq!(
+            refused.code(),
+            "oauth.client_security_profile_unkept",
+            "{rule}"
+        );
+        let detail = refused.body["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains(rule), "{rule}: {detail}");
+    }
+
+    // Neither PKCE nor pushed requests are required of it.
+    let created = world
+        .as_administrator(Method::POST, &path, Some(held()))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(created.body["security_profile"], "fapi1_advanced");
+    assert_eq!(created.body["require_pushed_authorization_requests"], false);
+    let client = created.body["id"].as_str().expect("id").to_owned();
+
+    // A change that would break a rule is refused, and nothing changes.
+    let unbound = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({ "tls_client_certificate_bound_access_tokens": false })),
+        )
+        .await;
+    assert_eq!(unbound.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(unbound.code(), "oauth.client_security_profile_unkept");
+    let read = world
+        .as_administrator(Method::GET, &format!("/clients/{client}"), None)
+        .await;
+    assert_eq!(
+        read.body["tls_client_certificate_bound_access_tokens"],
+        true
+    );
+    assert_eq!(read.body["security_profile"], "fapi1_advanced");
+
+    // Held to the FAPI 2.0 Security Profile instead, it would have to push.
+    let moved = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({ "security_profile": "fapi2_security" })),
+        )
+        .await;
+    assert_eq!(moved.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(moved.code(), "oauth.client_security_profile_unkept");
+}
+
+#[tokio::test]
+async fn an_administrator_holds_a_client_to_the_fapi_2_0_security_profile_and_it_must_keep_it() {
+    let world = world().await;
+    let application = new_application(&world, "Bank", true).await;
+    let path = format!("/applications/{application}/clients");
+    let held = || {
+        let mut body = web_client();
+        body["authentication_method"] = serde_json::json!("private_key_jwt");
+        body["require_pushed_authorization_requests"] = serde_json::json!(true);
+        body["dpop_bound_access_tokens"] = serde_json::json!(true);
+        body["id_token_signed_response_alg"] = serde_json::json!("PS256");
+        body["security_profile"] = serde_json::json!("fapi2_security");
+        body
+    };
+
+    // Each rule refuses the client that breaks it, and the detail names it.
+    let breaking = |field: &str, value: serde_json::Value| {
+        let mut body = held();
+        body[field] = value;
+        body
+    };
+    for (body, rule) in [
+        (
+            breaking(
+                "authentication_method",
+                serde_json::json!("client_secret_basic"),
+            ),
+            "`private_key_jwt`, `tls_client_auth` or `self_signed_tls_client_auth`",
+        ),
+        (
+            breaking(
+                "require_pushed_authorization_requests",
+                serde_json::json!(false),
+            ),
+            "pushes its requests",
+        ),
+        (
+            breaking("dpop_bound_access_tokens", serde_json::json!(false)),
+            "binds its tokens",
+        ),
+        (
+            breaking("id_token_signed_response_alg", serde_json::json!("RS256")),
+            "`PS256`, `ES256` or `EdDSA`",
+        ),
+        (
+            breaking(
+                "authorization_signed_response_alg",
+                serde_json::json!("RS256"),
+            ),
+            "`PS256`, `ES256` or `EdDSA`",
+        ),
+        (
+            breaking(
+                "introspection_signed_response_alg",
+                serde_json::json!("RS256"),
+            ),
+            "`PS256`, `ES256` or `EdDSA`",
+        ),
+        (
+            breaking("request_object_signing_alg", serde_json::json!("RS256")),
+            "request objects",
+        ),
+        (
+            breaking(
+                "response_types",
+                serde_json::json!(["code", "code id_token"]),
+            ),
+            "`code` only",
+        ),
+        (breaking("require_pkce", serde_json::json!(false)), "PKCE"),
+    ] {
+        let refused = world
+            .as_administrator(Method::POST, &path, Some(body))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{rule}");
+        assert_eq!(
+            refused.code(),
+            "oauth.client_security_profile_unkept",
+            "{rule}"
+        );
+        let detail = refused.body["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains(rule), "{rule}: {detail}");
+    }
+    let unknown = world
+        .as_administrator(
+            Method::POST,
+            &path,
+            Some(breaking(
+                "security_profile",
+                serde_json::json!("fapi2_message_signing"),
+            )),
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(unknown.code(), "oauth.client_security_profile_invalid");
+
+    let created = world
+        .as_administrator(Method::POST, &path, Some(held()))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(created.body["security_profile"], "fapi2_security");
+    let client = created.body["id"].as_str().expect("id").to_owned();
+
+    // A change that would break a rule is refused, and nothing changes.
+    let unbound = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({ "dpop_bound_access_tokens": false })),
+        )
+        .await;
+    assert_eq!(unbound.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(unbound.code(), "oauth.client_security_profile_unkept");
+    let marked = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({
+                "dpop_bound_access_tokens": false,
+                "browser_access_tokens": { "scopes": [] }
+            })),
+        )
+        .await;
+    assert_eq!(marked.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(marked.code(), "oauth.client_security_profile_unkept");
+    let read = world
+        .as_administrator(Method::GET, &format!("/clients/{client}"), None)
+        .await;
+    assert_eq!(read.body["dpop_bound_access_tokens"], true);
+
+    // Released from the profile, the same change is accepted.
+    let released = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({
+                "security_profile": null,
+                "dpop_bound_access_tokens": false
+            })),
+        )
+        .await;
+    assert_eq!(released.status, StatusCode::OK, "{}", released.body);
+    assert_eq!(released.body["security_profile"], serde_json::Value::Null);
 }

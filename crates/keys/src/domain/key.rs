@@ -1,7 +1,7 @@
 //! A key version: one key, made once, and where it is in its lifecycle.
 
 use crate::domain::event::KeyEvent;
-use hodor_kernel::{DomainError, PublicKey, SignatureAlgorithm, Timestamp};
+use hodor_kernel::{DomainError, KeyManagement, PublicKey, SignatureAlgorithm, Timestamp};
 use std::fmt;
 use time::Duration;
 
@@ -16,8 +16,7 @@ hodor_kernel::define_id!(
 pub enum KeyUse {
     /// Signing the tokens Hodor issues.
     Signing,
-    /// Decrypting what others encrypt for Hodor. No algorithm is offered
-    /// for it yet.
+    /// Decrypting what others encrypt for Hodor with JSON Web Encryption.
     Encryption,
     /// Encrypting the tenant's secrets at rest.
     Data,
@@ -64,6 +63,12 @@ pub enum KeyAlgorithm {
     EdDsa,
     /// AES-256-GCM, for data keys.
     A256Gcm,
+    /// RSA-OAEP with SHA-256, for an encryption key of 3072 bits: decrypts
+    /// the content key of an object sent to the tenant.
+    RsaOaep256,
+    /// ECDH-ES on P-256, for an encryption key: agrees with the sender's
+    /// ephemeral key on the content key of an object sent to the tenant.
+    EcdhEs,
 }
 
 impl KeyAlgorithm {
@@ -71,13 +76,19 @@ impl KeyAlgorithm {
     pub const DEFAULT_SIGNING: Self = Self::Es256;
 
     /// Every algorithm offered, in a fixed order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Es256,
         Self::Rs256,
         Self::Ps256,
         Self::EdDsa,
         Self::A256Gcm,
+        Self::RsaOaep256,
+        Self::EcdhEs,
     ];
+
+    /// The algorithms of a tenant's encryption keys, in the order they are
+    /// published.
+    pub const ENCRYPTION: [Self; 2] = [Self::RsaOaep256, Self::EcdhEs];
 
     /// The name used in storage, in events and in published keys.
     #[must_use]
@@ -88,6 +99,8 @@ impl KeyAlgorithm {
             Self::Ps256 => "PS256",
             Self::EdDsa => "EdDSA",
             Self::A256Gcm => "A256GCM",
+            Self::RsaOaep256 => "RSA-OAEP-256",
+            Self::EcdhEs => "ECDH-ES",
         }
     }
 
@@ -116,6 +129,7 @@ impl KeyAlgorithm {
         match self {
             Self::Es256 | Self::Rs256 | Self::Ps256 | Self::EdDsa => KeyUse::Signing,
             Self::A256Gcm => KeyUse::Data,
+            Self::RsaOaep256 | Self::EcdhEs => KeyUse::Encryption,
         }
     }
 
@@ -127,10 +141,59 @@ impl KeyAlgorithm {
             Self::Rs256 => Some(SignatureAlgorithm::Rs256),
             Self::Ps256 => Some(SignatureAlgorithm::Ps256),
             Self::EdDsa => Some(SignatureAlgorithm::EdDsa),
-            Self::A256Gcm => None,
+            Self::A256Gcm | Self::RsaOaep256 | Self::EcdhEs => None,
         }
     }
+
+    /// The one key management algorithm an encryption key decrypts: the
+    /// RSA key never opens `RSA-OAEP`, the key on P-256 never a key wrap.
+    #[must_use]
+    pub const fn encryption(self) -> Option<KeyManagement> {
+        match self {
+            Self::RsaOaep256 => Some(KeyManagement::RsaOaep256),
+            Self::EcdhEs => Some(KeyManagement::EcdhEs),
+            Self::Es256 | Self::Rs256 | Self::Ps256 | Self::EdDsa | Self::A256Gcm => None,
+        }
+    }
+
+    /// The encryption key's algorithm that decrypts objects of
+    /// `key_management`, if a tenant has one.
+    #[must_use]
+    pub fn decrypting(key_management: KeyManagement) -> Option<Self> {
+        Self::ENCRYPTION
+            .into_iter()
+            .find(|algorithm| algorithm.encryption() == Some(key_management))
+    }
+
+    /// Whether `key` is the public key of a version of this algorithm: of
+    /// the kind its signatures need, an RSA key of at least 3072 bits for
+    /// `RSA-OAEP-256`, a point on P-256 for `ECDH-ES`.
+    #[must_use]
+    pub fn public_key_fits(self, key: &PublicKey) -> bool {
+        match (self.signature(), self) {
+            (Some(signature), _) => signature.fits(key),
+            (None, Self::RsaOaep256) => matches!(
+                key,
+                PublicKey::Rsa { modulus, .. }
+                    if modulus.first().is_some_and(|first| *first != 0)
+                        && modulus.len() >= SHORTEST_ENCRYPTION_MODULUS_BYTES
+            ),
+            (None, Self::EcdhEs) => {
+                matches!(key, PublicKey::P256 { x, y } if x.len() == 32 && y.len() == 32)
+            }
+            (None, _) => false,
+        }
+    }
+
+    /// Whether versions of this algorithm have a public key.
+    #[must_use]
+    pub const fn has_public_key(self) -> bool {
+        !matches!(self, Self::A256Gcm)
+    }
 }
+
+/// The shortest modulus of a tenant's RSA encryption key: 3072 bits.
+const SHORTEST_ENCRYPTION_MODULUS_BYTES: usize = 384;
 
 /// How a signature is written. An RSA or an EdDSA signature is the same
 /// bytes either way; an ECDSA signature is not.
@@ -307,9 +370,9 @@ impl KeyVersion {
                 "the provider answered no key material",
             ));
         }
-        match (algorithm.signature(), &generated.public_key) {
-            (Some(signature), Some(key)) if signature.fits(key) => {}
-            (None, None) => {}
+        match (algorithm.has_public_key(), &generated.public_key) {
+            (true, Some(key)) if algorithm.public_key_fits(key) => {}
+            (false, None) => {}
             _ => {
                 return Err(provider_answer_invalid(
                     "the public key does not fit the algorithm",
@@ -383,7 +446,7 @@ impl KeyVersion {
         &self.state.material
     }
 
-    /// The public key of a signing key.
+    /// The public key of a signing or an encryption key.
     #[must_use]
     pub const fn public_key(&self) -> Option<&PublicKey> {
         self.state.public_key.as_ref()
@@ -515,6 +578,11 @@ mod tests {
                 modulus: vec![1; 256],
                 exponent: vec![1, 0, 1],
             }),
+            KeyAlgorithm::RsaOaep256 => Some(PublicKey::Rsa {
+                modulus: vec![1; 384],
+                exponent: vec![1, 0, 1],
+            }),
+            KeyAlgorithm::EcdhEs => Some(p256()),
             KeyAlgorithm::EdDsa => Some(PublicKey::Ed25519 { x: vec![3; 32] }),
             KeyAlgorithm::A256Gcm => None,
         };
@@ -542,7 +610,7 @@ mod tests {
     }
 
     #[test]
-    fn the_algorithm_decides_the_use_and_no_algorithm_is_for_encryption_yet() {
+    fn the_algorithm_decides_the_use() {
         assert_eq!(KeyAlgorithm::Es256.key_use(), KeyUse::Signing);
         assert_eq!(KeyAlgorithm::Rs256.key_use(), KeyUse::Signing);
         assert_eq!(KeyAlgorithm::Ps256.key_use(), KeyUse::Signing);
@@ -552,12 +620,54 @@ mod tests {
             Some(SignatureAlgorithm::EdDsa)
         );
         assert_eq!(KeyAlgorithm::A256Gcm.key_use(), KeyUse::Data);
+        assert_eq!(KeyAlgorithm::RsaOaep256.key_use(), KeyUse::Encryption);
+        assert_eq!(KeyAlgorithm::EcdhEs.key_use(), KeyUse::Encryption);
+        assert_eq!(KeyAlgorithm::RsaOaep256.as_str(), "RSA-OAEP-256");
+        assert_eq!(KeyAlgorithm::EcdhEs.as_str(), "ECDH-ES");
+        assert_eq!(KeyAlgorithm::DEFAULT_SIGNING, KeyAlgorithm::Es256);
+    }
+
+    #[test]
+    fn an_encryption_key_decrypts_its_own_algorithm_and_signs_nothing() {
+        for algorithm in KeyAlgorithm::ENCRYPTION {
+            assert_eq!(algorithm.signature(), None);
+            assert_eq!(algorithm.key_use(), KeyUse::Encryption);
+        }
+        assert_eq!(
+            KeyAlgorithm::decrypting(KeyManagement::RsaOaep256),
+            Some(KeyAlgorithm::RsaOaep256)
+        );
+        assert_eq!(
+            KeyAlgorithm::decrypting(KeyManagement::EcdhEs),
+            Some(KeyAlgorithm::EcdhEs)
+        );
+        for other in [
+            KeyManagement::RsaOaep,
+            KeyManagement::EcdhEsA128Kw,
+            KeyManagement::EcdhEsA256Kw,
+        ] {
+            assert_eq!(KeyAlgorithm::decrypting(other), None);
+        }
         assert!(
             KeyAlgorithm::ALL
                 .iter()
-                .all(|algorithm| algorithm.key_use() != KeyUse::Encryption)
+                .filter(|algorithm| algorithm.encryption().is_some())
+                .eq(KeyAlgorithm::ENCRYPTION.iter())
         );
-        assert_eq!(KeyAlgorithm::DEFAULT_SIGNING, KeyAlgorithm::Es256);
+    }
+
+    #[test]
+    fn an_rsa_encryption_key_is_of_3072_bits_at_least() {
+        let rsa = |length: usize| PublicKey::Rsa {
+            modulus: vec![0xc1; length],
+            exponent: vec![1, 0, 1],
+        };
+        assert!(KeyAlgorithm::RsaOaep256.public_key_fits(&rsa(384)));
+        assert!(!KeyAlgorithm::RsaOaep256.public_key_fits(&rsa(256)));
+        assert!(!KeyAlgorithm::RsaOaep256.public_key_fits(&p256()));
+        assert!(KeyAlgorithm::EcdhEs.public_key_fits(&p256()));
+        assert!(!KeyAlgorithm::EcdhEs.public_key_fits(&rsa(384)));
+        assert!(!KeyAlgorithm::A256Gcm.public_key_fits(&p256()));
     }
 
     #[test]
@@ -627,6 +737,11 @@ mod tests {
             (KeyAlgorithm::Ps256, generated(Some(ed25519))),
             (KeyAlgorithm::Es256, generated(None)),
             (KeyAlgorithm::A256Gcm, generated(Some(p256()))),
+            (KeyAlgorithm::RsaOaep256, generated(Some(rsa.clone()))),
+            (KeyAlgorithm::RsaOaep256, generated(Some(p256()))),
+            (KeyAlgorithm::RsaOaep256, generated(None)),
+            (KeyAlgorithm::EcdhEs, generated(Some(rsa.clone()))),
+            (KeyAlgorithm::EcdhEs, generated(None)),
             (
                 KeyAlgorithm::A256Gcm,
                 GeneratedKey {

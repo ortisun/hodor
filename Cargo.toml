@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/*", "tests/*"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.98"
 publish = false
@@ -102,6 +102,23 @@ serde_json = "1"
 sha2 = "0.11"
 # Only to check, in tests, the webhooks Hodor signs with a library of its own.
 standardwebhooks = "1.3"
+# Only to check, in tests, the JSON Web Encryption Hodor writes and reads
+# against a library written apart from it, on the RustCrypto
+# implementations rather than on aws-lc-rs or OpenSSL. Without OpenSSL the
+# library asks for a backend of its own for every algorithm it knows.
+josekit = { version = "0.11.1", default-features = false, features = [
+    "aes-cbc-hmac-rustcrypto",
+    "aes-gcm-rustcrypto",
+    "aes-kw-rustcrypto",
+    "ec-rustcrypto",
+    "ed25519-dalek",
+    "ed448-goldilocks-plus",
+    "hmac-rustcrypto",
+    "pbkdf2-rustcrypto",
+    "rsa-rustcrypto",
+    "x25519-dalek",
+    "x448-goldilocks-plus",
+] }
 http = "1"
 sqlx = { version = "0.9", default-features = false, features = [
     "postgres",

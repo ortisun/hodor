@@ -8,6 +8,7 @@ use crate::domain::authorization::AuthorizationCode;
 use crate::domain::client::{AuthenticationMethod, Client, ClientId};
 use crate::domain::forwarded::ForwardedIdentity;
 use crate::domain::key::ClientKey;
+use crate::domain::profile::SecurityProfile;
 use crate::domain::spiffe::SPIFFE_ASSERTION_TYPE;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -112,6 +113,43 @@ impl TokenError {
             "the resource asked for cannot be given",
             reason,
         )
+    }
+
+    /// The request's DPoP proof is refused (RFC 9449, section 5.2).
+    #[must_use]
+    pub const fn invalid_dpop_proof(reason: &'static str) -> Self {
+        Self::new(
+            "invalid_dpop_proof",
+            "the DPoP proof is not acceptable",
+            reason,
+        )
+    }
+
+    /// The request's DPoP proof carries no nonce in force, in a tenant
+    /// that asks for one (RFC 9449, section 8): the answer carries the
+    /// nonce to use.
+    #[must_use]
+    pub const fn use_dpop_nonce() -> Self {
+        Self::new(
+            "use_dpop_nonce",
+            "the DPoP proof must carry the nonce of the DPoP-Nonce header",
+            "the proof carries no nonce in force",
+        )
+    }
+
+    /// Whether the answer must carry the nonce to use.
+    #[must_use]
+    pub fn is_use_dpop_nonce(&self) -> bool {
+        self.error == "use_dpop_nonce"
+    }
+
+    /// The refusal of a request's DPoP proof.
+    #[must_use]
+    pub const fn of_proof(refusal: crate::domain::dpop::ProofRefusal) -> Self {
+        match refusal {
+            crate::domain::dpop::ProofRefusal::Invalid(reason) => Self::invalid_dpop_proof(reason),
+            crate::domain::dpop::ProofRefusal::UseNonce => Self::use_dpop_nonce(),
+        }
     }
 
     /// The grant is not one this endpoint answers.
@@ -323,6 +361,12 @@ pub enum GrantRequest {
         /// The scopes asked for.
         scope: Option<String>,
     },
+    /// The tokens of a backchannel authentication request, polled for by
+    /// the identifier the backchannel authentication endpoint answered.
+    Backchannel {
+        /// The request's `auth_req_id`.
+        auth_req_id: Secret<String>,
+    },
 }
 
 impl PartialEq for GrantRequest {
@@ -386,6 +430,12 @@ impl PartialEq for GrantRequest {
                     && audience == other_audience
                     && scope == other_scope
             }
+            (
+                Self::Backchannel { auth_req_id },
+                Self::Backchannel {
+                    auth_req_id: other_id,
+                },
+            ) => auth_req_id.expose() == other_id.expose(),
             _ => false,
         }
     }
@@ -405,6 +455,9 @@ pub struct TokenRequest {
     /// client proves who it is with: its certificate binds the tokens of a
     /// client that asks for certificate-bound access tokens.
     pub forwarded: Option<ForwardedIdentity>,
+    /// The DPoP proof of the request's `DPoP` header, unchecked: its key
+    /// binds the tokens issued.
+    pub proof: Option<String>,
 }
 
 /// The identifier and the secret of an `Authorization: Basic` header,
@@ -469,6 +522,12 @@ impl TokenRequest {
                 resource: text("resource"),
             },
             Some(crate::domain::client::TOKEN_EXCHANGE_GRANT) => token_exchange(&text)?,
+            Some(crate::domain::client::CIBA_GRANT) => GrantRequest::Backchannel {
+                auth_req_id: Secret::from(
+                    text("auth_req_id")
+                        .ok_or(TokenError::invalid_request("auth_req_id is missing"))?,
+                ),
+            },
             Some(_) => {
                 return Err(TokenError::unsupported_grant_type("the grant is unknown"));
             }
@@ -477,6 +536,7 @@ impl TokenRequest {
             client,
             grant,
             forwarded: None,
+            proof: None,
         })
     }
 
@@ -489,7 +549,15 @@ impl TokenRequest {
             client: self.client.with_forwarded(forwarded.clone()),
             grant: self.grant,
             forwarded,
+            proof: self.proof,
         }
+    }
+
+    /// The same request with the DPoP proof of its `DPoP` header.
+    #[must_use]
+    pub fn with_proof(mut self, proof: Option<String>) -> Self {
+        self.proof = proof;
+        self
     }
 }
 
@@ -650,6 +718,9 @@ pub struct AssertionAudience<'a> {
     /// The address of the endpoint the assertion was sent to: the token
     /// endpoint itself, or the revocation or introspection endpoint.
     pub endpoint: &'a str,
+    /// The same endpoints at the second public address, where the web
+    /// server asks for client certificates, when there is one.
+    pub aliases: &'a [String],
 }
 
 /// Why none of a client's keys was chosen to check a signature.
@@ -735,6 +806,12 @@ pub fn check_assertion(
         .and_then(Value::as_str)
         .and_then(SignatureAlgorithm::from_name)
         .ok_or("the assertion names an algorithm that is not accepted")?;
+    let profile = client.security_profile();
+    if profile.is_some_and(|profile| !profile.accepts_client_signature(algorithm)) {
+        return Err(
+            "the assertion is signed with an algorithm the client's security profile refuses",
+        );
+    }
     let key = client_key_for(keys, &header, algorithm).map_err(KeyChoice::assertion)?;
     let signed = format!("{header_part}.{claims_part}");
     if !verifier.verify(algorithm, &key, signed.as_bytes(), &signature) {
@@ -748,6 +825,15 @@ pub fn check_assertion(
     if text("iss") != Some(client_id.as_str()) || text("sub") != Some(client_id.as_str()) {
         return Err("the assertion is not from this client");
     }
+    // The FAPI 2.0 Security Profile accepts the issuer alone, as a string:
+    // never another address of the server, nor a list.
+    if profile.is_some_and(SecurityProfile::issuer_audience_only)
+        && claims.get("aud").and_then(Value::as_str) != Some(audience.issuer)
+    {
+        return Err(
+            "the assertion's audience is not the issuer alone, as its security profile asks",
+        );
+    }
     let audiences: Vec<&str> = match claims.get("aud") {
         Some(Value::String(one)) => vec![one.as_str()],
         Some(Value::Array(many)) => many.iter().filter_map(Value::as_str).collect(),
@@ -757,6 +843,10 @@ pub fn check_assertion(
         *given == audience.issuer
             || *given == audience.token_endpoint
             || *given == audience.endpoint
+            || audience
+                .aliases
+                .iter()
+                .any(|alias| *given == alias.as_str())
     }) {
         return Err("the assertion is not for this server");
     }

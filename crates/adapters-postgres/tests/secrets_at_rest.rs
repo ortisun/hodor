@@ -322,6 +322,11 @@ async fn the_secrets_of_0_1_0_are_sealed_again_and_then_the_first_format_is_refu
 /// each with the reason.
 const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
     (
+        "oauth.client_certificate_authority",
+        "certificate",
+        "an authority's certificate, which is public",
+    ),
+    (
         "authorization.policy_version",
         "digest",
         "the SHA-256 of a policy version's files",
@@ -347,6 +352,21 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "oauth.initial_access_token",
         "token_hash",
         "the SHA-256 of a random initial access token, never the token",
+    ),
+    (
+        "oauth.client",
+        "registered_from",
+        "the SHA-256 of the address a client registered itself from",
+    ),
+    (
+        "oauth.frontchannel_logout",
+        "handle_hash",
+        "the SHA-256 of the random handle of a signed-out page's frames, never the handle",
+    ),
+    (
+        "oauth.client",
+        "registration_token_hash",
+        "the SHA-256 of a random registration access token, never the token",
     ),
     (
         "authentication.attempt_counter",
@@ -513,6 +533,26 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "oauth.refresh_token_family",
         "certificate_thumbprint",
         "the SHA-256 of the certificate a family is bound to, which is public",
+    ),
+    (
+        "oauth.refresh_token_family",
+        "dpop_key_thumbprint",
+        "the thumbprint of the public key a family is bound to by DPoP",
+    ),
+    (
+        "oauth.authorization_code",
+        "dpop_key_thumbprint",
+        "the thumbprint of the public key a code is bound to by DPoP",
+    ),
+    (
+        "oauth.dpop_proof",
+        "key_thumbprint",
+        "the thumbprint of the public key of a DPoP proof",
+    ),
+    (
+        "oauth.backchannel_authentication_request",
+        "request_hash",
+        "the SHA-256 of a backchannel authentication request's `auth_req_id`, never the value",
     ),
 ];
 

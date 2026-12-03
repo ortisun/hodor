@@ -1,0 +1,24 @@
+# Where the provisioning context sits: how a SCIM request reaches it, and
+# what it depends on. Shown in docs/architecture/contexts/provisioning.md,
+# section "Where it sits".
+...@../../site/diagrams/style.d2
+
+direction: down
+
+client: SCIM client {class: actor; icon: ../../site/diagrams/icons/scim-client.svg}
+
+hodor: Hodor {
+  class: hodor-area
+  http: protocol-http {class: box; width: 140}
+  oauth: oauth {class: box; width: 140}
+  provisioning: provisioning {class: box; width: 140}
+  identity: identity {class: box; width: 140}
+  kernel: kernel {class: box; width: 140}
+}
+
+client -> hodor.http: "HTTP, access token" {class: flow}
+hodor.http -> hodor.oauth: "checks the token" {class: flow}
+hodor.http -> hodor.provisioning: "calls" {class: flow}
+hodor.provisioning -> hodor.identity: "use cases in\none unit of work" {class: flow}
+hodor.provisioning -> hodor.kernel: "depends on" {class: flow}
+hodor.identity -> hodor.kernel: "depends on" {class: flow}

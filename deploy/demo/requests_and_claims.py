@@ -298,12 +298,14 @@ def a_request_object_at_its_address(browser, billing, suffix):
     content = billing.request_object(parameters)
     path = f"/request-objects/{suffix}/billing/sign-in"
     keep_at_the_receiver(path, content)
+    # The fragment is the hash of the content, as OpenID Connect suggests;
+    # Hodor keeps nothing it fetched, so it never reads it (Decision 0091).
     address = f"{RECEIVER_INSIDE}{path}#{encode(sha256(content.encode()))}"
     _, location = authorize(browser, billing.tenant, {"client_id": billing.client_id, "request_uri": address})
     billing.tokens(location, parameters, verifier)
     seen = fetched(path)
     check(len(seen) == 1 and "application/oauth-authz-req+jwt" in (seen[0].get("accept") or ""),
-          "Hodor fetched it once, for this request, and the hash after # was the content's")
+          "Hodor fetched it once, for this request, without what follows #")
 
     # Under Payroll's address, which Billing did not register: never fetched.
     elsewhere = f"/request-objects/{suffix}/payroll/sign-in"
@@ -312,10 +314,16 @@ def a_request_object_at_its_address(browser, billing, suffix):
         "client_id": billing.client_id, "request_uri": f"{RECEIVER_INSIDE}{elsewhere}", "redirect_uri": REDIRECT_URI})
     refused_at_the_client(location, "invalid_request_uri", "an address Billing did not register")
     check(fetched(elsewhere) == [], "and it was never fetched")
+
+    # New content at the same address, named with a fragment that is not its
+    # hash, as a version: read all the same, and fetched again.
+    parameters, verifier = billing.parameters()
+    keep_at_the_receiver(path, billing.request_object(parameters))
     _, location = authorize(browser, billing.tenant, {
-        "client_id": billing.client_id, "request_uri": f"{RECEIVER_INSIDE}{path}#{encode(sha256(b'other'))}",
-        "redirect_uri": REDIRECT_URI})
-    refused_at_the_client(location, "invalid_request_uri", "its own address with the hash of other content")
+        "client_id": billing.client_id, "request_uri": f"{RECEIVER_INSIDE}{path}#version-2"})
+    billing.tokens(location, parameters, verifier)
+    check(len(fetched(path)) == 2,
+          "new content under a fragment that is not its hash: read, and fetched again, as nothing is kept")
 
 
 def what_must_be_refused(browser, billing, payroll, other_admin, other_issuer):

@@ -1,0 +1,18 @@
+# The shape that registration and password recovery share: ask, receive a
+# link by email, finish with the link. Shown in
+# docs/architecture/contexts/authentication.md, section "Registration and
+# password recovery".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+person: Person {class: [actor; participant]; icon: ../../site/diagrams/icons/person.svg}
+hodor: Hodor {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+mailbox: "The person's mailbox" {class: [actor; participant]; icon: ../../site/diagrams/icons/email.svg}
+
+person -> hodor: "ask, giving an email address" {class: flow}
+hodor -> person: "the same answer, whoever\nthe address belongs to" {class: reply}
+hodor -> mailbox: "a message with a link,\nif there is one to send" {class: flow}
+person -> mailbox: "reads the message" {class: flow}
+person -> hodor: "finish, giving the token\nfrom the link and a password" {class: flow}
+hodor -> person: "done" {class: reply}

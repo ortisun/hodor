@@ -668,15 +668,11 @@ async fn an_address_is_checked_when_it_is_set_and_never_with_keys() {
             .expect_err(address);
         assert_eq!(error.code(), code, "{address}");
     }
+    // A confidential client with a secret may have an address too: its keys
+    // there are the ones answers are encrypted to.
     let mut secret = settings(Some(ADDRESS));
     secret.authentication_method = AuthenticationMethod::ClientSecretBasic;
-    assert_eq!(
-        create(&world, &tenant, secret)
-            .await
-            .expect_err("a secret")
-            .code(),
-        "oauth.client_jwks_uri_invalid"
-    );
+    create(&world, &tenant, secret).await.expect("a secret");
 
     // A client at an address takes no key, and a client with keys no
     // address.

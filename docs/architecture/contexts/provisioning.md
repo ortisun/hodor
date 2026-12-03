@@ -8,15 +8,7 @@ This page specifies what Issue-90 builds: Users and Groups with the core and ent
 
 ## Where it sits
 
-```mermaid
-flowchart LR
-    client["SCIM client"] -->|"HTTP, access token"| protocolHttp["protocol-http"]
-    protocolHttp -->|"checks the token"| oauth["oauth"]
-    protocolHttp --> provisioning["provisioning"]
-    provisioning -->|"use cases in one unit of work"| identity["identity"]
-    provisioning --> kernel["kernel"]
-    identity --> kernel
-```
+![Where the provisioning context sits: a SCIM client calls protocol-http in Hodor over HTTP with an access token; protocol-http checks the token with oauth and calls provisioning; provisioning uses the use cases of identity in one unit of work; provisioning and identity depend on kernel](../../images/diagrams/provisioning-dependencies.svg)
 
 - **It depends on the kernel and the identity context, and nothing depends on it**, the way the authentication context depends on identity. It changes users and groups only through the identity context's use cases, so every rule of [users](identity.md#what-a-user-is) and [groups](identity.md#groups) holds for what SCIM writes, and every change produces the identity context's events.
 - **It does not check tokens.** The HTTP layer checks the caller's token with the OAuth context, as it does for [the Authorization API](authorization.md#who-may-ask), and gives the use cases the calling client as the actor.
@@ -25,7 +17,7 @@ flowchart LR
 
 ## Who may call
 
-A SCIM client presents an **access token of the tenant**, issued by [Hodor's token endpoint](oauth.md#token-endpoint-and-client-authentication) and checked exactly as the Authorization API checks one: signed by a published key of the tenant, from the tenant's issuer, not expired, presented with its certificate when it is [bound to one](oauth.md#certificate-bound-access-tokens), still in force in [the register of access tokens](oauth.md#the-register-of-access-tokens) so that a revoked token is refused at once, issued to an enabled client of an enabled application.
+A SCIM client presents an **access token of the tenant**, issued by [Hodor's token endpoint](oauth.md#token-endpoint-and-client-authentication) and checked exactly as the Authorization API checks one: signed by a published key of the tenant, from the tenant's issuer, not expired, presented with its certificate when it is [bound to one](oauth.md#certificate-bound-access-tokens), presented as `Authorization: DPoP` with a proof of its key when it is bound to a key with [DPoP](oauth.md#dpop), still in force in [the register of access tokens](oauth.md#the-register-of-access-tokens) so that a revoked token is refused at once, issued to an enabled client of an enabled application.
 
 - **Its audience must include `urn:hodor:scim`.**
 - **It must hold the scope `scim`.** One scope opens every route: a SCIM client manages the tenant's users and groups or it does not.
@@ -41,6 +33,7 @@ It then gives the SCIM client a client allowed the scope `scim`. Most SCIM clien
 | Answer | When |
 |---|---|
 | `401` with `WWW-Authenticate: Bearer` | No token, or a token that is not good here: another tenant's, expired, revoked, of a disabled client, bound to a certificate the request did not come with, or without the audience `urn:hodor:scim` |
+| `401` with `WWW-Authenticate: DPoP` | A token presented as `DPoP` that is not good here, or whose proof is refused: `error="invalid_dpop_proof"`, or `error="use_dpop_nonce"` with the `DPoP-Nonce` header in a tenant that [asks for nonces](oauth.md#dpop) |
 | `403` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="scim"` | The token is good but lacks the scope `scim` |
 
 Both answers carry a [SCIM error](#errors) as their body. A token of another tenant fails the signature and issuer checks, whatever its body says.

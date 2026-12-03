@@ -5,7 +5,9 @@
 //! These handlers translate between HTTP and the OAuth context; the rules
 //! are the context's.
 
-use crate::bearer::{bearer, not_cached, refused};
+use crate::bearer::{
+    Scheme, dpop_proof, not_cached, presented, refused, refused_dpop, with_dpop_nonce,
+};
 use crate::forwarded_identity::IdentityHeader;
 use crate::tenant::TenantSlug;
 use axum::body::Bytes;
@@ -17,9 +19,11 @@ use axum::routing::get;
 use axum::{Extension, Json, Router};
 use hodor_kernel::TenantContext;
 use hodor_oauth::api::{
-    BearerRefusal, ForwardedIdentity, OPENID_SCOPE, UserInfoAnswer, UserInfoService,
-    advertise_certificate_bound_tokens, advertise_forwarded_methods, discovery_document,
-    with_registration,
+    BearerRefusal, ClientRegistrationService, DpopPresentation, ForwardedIdentity, OPENID_SCOPE,
+    UserInfoAnswer, UserInfoService, advertise_certificate_bound_tokens,
+    advertise_forwarded_methods, advertise_mtls_endpoint_aliases, discovery_document,
+    with_backchannel_authentication, with_check_session_iframe, with_registration,
+    with_registration_endpoint,
 };
 use hodor_tenant::api::{RegistrationPolicy, TenantService};
 
@@ -60,6 +64,14 @@ pub struct DiscoveryState {
     /// operator named one: the document then names the methods it makes
     /// usable.
     pub identity_header: Option<IdentityHeader>,
+    /// The second public address, where the web server in front asks for
+    /// client certificates, if the operator gave one: the document then
+    /// names the endpoints of mutual TLS there.
+    pub mtls_public_url: Option<String>,
+    /// The tenant's client registration settings, which say whether the
+    /// document names the registration endpoint. Without them it never
+    /// does.
+    pub client_registration: Option<ClientRegistrationService>,
 }
 
 impl std::fmt::Debug for DiscoveryState {
@@ -81,31 +93,61 @@ async fn discovery(
     Extension(tenant): Extension<TenantContext>,
     Extension(TenantSlug(slug)): Extension<TenantSlug>,
 ) -> Response {
-    let (levels, registration_open, pushed_required) = match state.tenants.get(&tenant).await {
-        Ok(found) => {
-            let settings = &found.snapshot().settings;
-            (
-                settings.authentication.assurance_levels.clone(),
-                settings.registration == RegistrationPolicy::Open,
-                settings.pushed_requests.required,
-            )
-        }
-        Err(error) => return crate::problem::Problem::from(error).into_response(),
-    };
+    let (levels, registration_open, pushed_required, session_management, backchannel) =
+        match state.tenants.get(&tenant).await {
+            Ok(found) => {
+                let settings = &found.snapshot().settings;
+                (
+                    settings.authentication.assurance_levels.clone(),
+                    settings.registration == RegistrationPolicy::Open,
+                    settings.pushed_requests.required,
+                    settings.session_management.enabled,
+                    settings.backchannel_authentication.enabled,
+                )
+            }
+            Err(error) => return crate::problem::Problem::from(error).into_response(),
+        };
     let names: Vec<&str> = levels
         .levels()
         .iter()
         .map(|level| level.acr.as_str())
         .collect();
-    let mut document = with_registration(
-        discovery_document(&issuer(&state.public_url, &slug), &names, pushed_required),
-        registration_open,
+    let clients_register = match &state.client_registration {
+        Some(registration) => match registration.settings(&tenant).await {
+            Ok(in_force) => in_force.settings.enabled,
+            Err(error) => return crate::problem::Problem::from(error).into_response(),
+        },
+        None => false,
+    };
+    let issuer = issuer(&state.public_url, &slug);
+    let mut document = with_backchannel_authentication(
+        with_check_session_iframe(
+            with_registration_endpoint(
+                with_registration(
+                    discovery_document(&issuer, &names, pushed_required),
+                    registration_open,
+                ),
+                &issuer,
+                clients_register,
+            ),
+            &issuer,
+            session_management,
+        ),
+        &issuer,
+        backchannel,
     );
     if let Some(header) = state.identity_header {
         advertise_forwarded_methods(&mut document, header.methods());
         if header.forwards_certificates() {
             advertise_certificate_bound_tokens(&mut document);
         }
+    }
+    if let Some(mtls_public_url) = &state.mtls_public_url {
+        advertise_mtls_endpoint_aliases(
+            &mut document,
+            &issuer,
+            &self::issuer(mtls_public_url, &slug),
+        );
     }
     let mut response = Json(document).into_response();
     let headers = response.headers_mut();
@@ -176,12 +218,29 @@ async fn userinfo(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let Ok(in_header) = bearer(&headers) else {
+    let Ok(in_header) = presented(&headers) else {
         return refused(
             BearerRefusal::InvalidToken("the Authorization header is not a bearer token"),
             OPENID_SCOPE,
             "UserInfo",
         );
+    };
+    // A token presented as DPoP is answered with a DPoP challenge, and its
+    // proof is checked with the address of UserInfo and the request's
+    // method.
+    let dpop = matches!(in_header, Some((Scheme::Dpop, _)));
+    let in_header = in_header.map(|(_, token)| token);
+    let refuse = |refusal| {
+        if dpop {
+            refused_dpop(refusal, OPENID_SCOPE, "UserInfo")
+        } else {
+            refused(refusal, OPENID_SCOPE, "UserInfo")
+        }
+    };
+    let Ok(proof) = dpop_proof(&headers) else {
+        return refuse(BearerRefusal::InvalidDpopProof(
+            "the DPoP header is repeated, too large or not text",
+        ));
     };
     let forwarded = forwarded.map(|Extension(found)| found);
     let in_form = match form_token(&method, &headers, &body) {
@@ -197,19 +256,22 @@ async fn userinfo(
         (Some(token), None) | (None, Some(token)) => Some(token),
         (None, None) => None,
     };
+    let issuer = issuer(&state.public_url, &slug);
+    let address = format!("{issuer}/oauth2/userinfo");
+    let presentation = dpop.then_some(DpopPresentation {
+        proof,
+        method: method.as_str(),
+        address: &address,
+    });
     match state
         .userinfo
-        .answer(
-            &tenant,
-            &issuer(&state.public_url, &slug),
-            token,
-            forwarded.as_ref(),
-        )
+        .answer_presented(&tenant, &issuer, token, presentation, forwarded.as_ref())
         .await
     {
         Ok(Ok(UserInfoAnswer::Json(claims))) => not_cached(Json(claims).into_response()),
-        // A signed answer (OpenID Connect Core, section 5.3.2).
-        Ok(Ok(UserInfoAnswer::Signed(jwt))) => not_cached(
+        // A signed answer, or an encrypted one (OpenID Connect Core,
+        // section 5.3.2).
+        Ok(Ok(UserInfoAnswer::Signed(jwt) | UserInfoAnswer::Encrypted(jwt))) => not_cached(
             (
                 [(
                     header::CONTENT_TYPE,
@@ -219,7 +281,18 @@ async fn userinfo(
             )
                 .into_response(),
         ),
-        Ok(Err(refusal)) => refused(refusal, OPENID_SCOPE, "UserInfo"),
+        Ok(Err(BearerRefusal::UseDpopNonce)) => {
+            let nonce = state
+                .userinfo
+                .dpop_nonce(&tenant)
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::error!(%error, "the current DPoP nonce could not be made");
+                    None
+                });
+            with_dpop_nonce(refuse(BearerRefusal::UseDpopNonce), nonce)
+        }
+        Ok(Err(refusal)) => refuse(refusal),
         Err(error) => {
             tracing::error!(%error, "UserInfo could not answer");
             not_cached(StatusCode::INTERNAL_SERVER_ERROR.into_response())

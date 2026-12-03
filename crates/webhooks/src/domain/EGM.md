@@ -8,7 +8,7 @@ input or output.
 
 ## Interface
 
-- `catalog.rs`: `CATALOG` (43 event types), `is_published`, `EventType`.
+- `catalog.rs`: `CATALOG` (44 event types), `is_published`, `EventType`.
 - `endpoint.rs`: `EndpointId`, `Endpoint` (`register`, `replace_subscriptions`,
   `is_subscribed_to`), `EndpointSnapshot`, `event_types`, `MAX_ENDPOINTS`
   (20), `MAX_URL_LENGTH` (1000), `MAX_DESCRIPTION_LENGTH` (200).

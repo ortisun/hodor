@@ -88,6 +88,7 @@ export const ptBR: Messages = {
     tenant_administrator: "Administrador do tenant",
     tenant_auditor: "Auditor do tenant",
     certificate_signer: "Assinante de certificados",
+    authentication_device_service: "Serviço de dispositivo de autenticação",
   },
   sessionUntil: (time) => `Sessão do console até ${time}`,
   sessionUntilHint: "O console pede que você entre de novo 12 horas depois de ter entrado.",
@@ -408,6 +409,7 @@ export const ptBR: Messages = {
     authorization_code: "Código de autorização: uma pessoa entra",
     refresh_token: "Token de renovação: continua conectado",
     client_credentials: "Credenciais do cliente: age por si",
+    "urn:openid:params:grant-type:ciba": "Autenticação pelo canal de retorno: a pessoa aprova no próprio dispositivo",
   },
 
   // Resource servers
@@ -435,6 +437,10 @@ export const ptBR: Messages = {
   redirectUrisHint: "Um por linha. A pessoa só volta para um endereço escrito aqui, caractere por caractere.",
   postLogoutRedirectUrisLabel: "Endereços depois de sair",
   postLogoutRedirectUrisHint: "Um por linha. Para onde a aplicação pode mandar a pessoa de volta depois de sair do Hodor, caractere por caractere.",
+  frontchannelLogoutUriLabel: "Endereço de saída pelo navegador",
+  frontchannelLogoutUriHint:
+    "Opcional. Carregado num quadro oculto do navegador da pessoa quando ela sai por ali, no site de um dos endereços de retorno. Uma sessão que um administrador encerra não tem navegador para carregá-lo: a aplicação só é avisada pelo seu endereço de saída entre servidores.",
+  frontchannelLogoutSessionRequiredLabel: "Exige iss e sid nesse endereço",
   allowedScopesLabel: "Escopos que pode pedir",
   allowedScopesHint: "Separados por espaços, como openid email.",
   pkceLabel: "Desafio de código (PKCE)",
@@ -499,6 +505,9 @@ export const ptBR: Messages = {
   certificateBoundTitle: "Tokens de acesso",
   certificateBound: "Vinculados ao certificado que o proxy repassa",
   certificateNotBound: "Não vinculados a um certificado",
+  introspectionAlgorithmLabel: "Respostas de introspecção assinadas",
+  introspectionAlgorithmHint:
+    "O algoritmo com que o Hodor assina as respostas de introspecção quando o cliente as pede assinadas. ES256 se nenhum for escolhido; um cliente sujeito ao FAPI 2.0 Security Profile não usa RS256.",
 
   // A secret shown once
   nameLabel: "Nome",
@@ -953,6 +962,10 @@ export const ptBR: Messages = {
       "Um endereço de retorno é HTTPS, HTTP simples para 127.0.0.1 ou [::1] ou, para um cliente público, um esquema como com.example.app:/callback; sem fragmento.",
     "oauth.client_scope_invalid": "Um escopo é escrito sem espaços, aspas duplas ou barras invertidas; no máximo 50.",
     "oauth.client_pkce_required": "Um cliente público sempre usa PKCE.",
+    "oauth.client_introspection_algorithm_invalid":
+      "As respostas de introspecção são assinadas com ES256, RS256, PS256 ou EdDSA.",
+    "oauth.client_security_profile_unkept":
+      "Esta mudança quebra uma regra do perfil de segurança do cliente; a interface de administração nomeia a regra.",
     "oauth.token_policy_invalid":
       "Tokens de acesso e ID tokens duram de 1 minuto a 1 hora; um token de renovação, de 1 hora a 365 dias.",
     "oauth.client_secret_not_allowed": "Este cliente prova quem é sem segredo, então não tem nenhum.",

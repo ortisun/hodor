@@ -278,7 +278,7 @@ async fn a_request_keeps_its_response_mode_while_it_waits() {
 
     // A mode Hodor does not offer is refused at the redirect address, in
     // the mode of the type, and nothing is kept.
-    let mut pairs: Vec<(String, String)> = vec![("response_mode".into(), "fragment".into())];
+    let mut pairs: Vec<(String, String)> = vec![("response_mode".into(), "web_message".into())];
     pairs.extend(self::pairs(&client_id));
     match world
         .service
@@ -349,6 +349,7 @@ async fn a_code_is_redeemed_once_and_a_second_redemption_revokes_the_grant() {
         client_id: request.client_id,
         redirect_uri: Some(REDIRECT),
         verifier: Some(VERIFIER),
+        key: None,
     };
 
     // Another tenant does not know the code; a wrong verifier is refused
@@ -442,6 +443,7 @@ async fn a_code_lives_sixty_seconds() {
                 client_id: request.client_id,
                 redirect_uri: Some(REDIRECT),
                 verifier: Some(VERIFIER),
+                key: None,
             },
             Caller::system(),
         )

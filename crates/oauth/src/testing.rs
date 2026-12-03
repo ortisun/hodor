@@ -16,13 +16,18 @@ use time::Duration;
 
 mod authorization;
 mod backchannel;
+mod backchannel_authentication;
 mod claim_mapper;
+mod client_certificate_authority;
 mod consent;
+mod dpop;
+mod frontchannel;
 mod pairwise;
 mod refresh;
 mod register;
 mod registration;
 mod request_uri;
+mod statements;
 mod token;
 pub use authorization::{
     AuthorizationStorePorts, InMemoryAuthorizationCodes, InMemoryAuthorizationRequests,
@@ -32,10 +37,19 @@ pub use backchannel::{
     ClientAnswer, FakeDestinations, FixedIssuer, InMemoryLogoutDeliveries, InMemorySessionClients,
     LogoutDeliveryStorePorts, RecordingClients, run_logout_delivery_contract,
 };
+pub use backchannel_authentication::{
+    BackchannelRequestStorePorts, HintedPersonsOf, InMemoryBackchannelRequests,
+    run_backchannel_request_contract,
+};
 pub use claim_mapper::{
     ClaimMapperStorePorts, ClaimSourcesOf, InMemoryClaimMappers, run_claim_mapper_contract,
 };
+pub use client_certificate_authority::InMemoryClientCertificateAuthorities;
 pub use consent::{ConsentStorePorts, InMemoryConsents, consent_service, run_consent_contract};
+pub use dpop::{DpopProofStorePorts, InMemoryDpopProofs, TestDpopKey, run_dpop_proof_contract};
+pub use frontchannel::{
+    FrontChannelLogoutStorePorts, InMemoryFrontChannelLogouts, run_frontchannel_logout_contract,
+};
 pub use pairwise::{
     FakeHmac, InMemoryPairwiseSecrets, PairwiseSecretStorePorts, SectorDocuments,
     pairwise_subjects, run_pairwise_secret_contract,
@@ -51,6 +65,7 @@ pub use registration::{
     client_registration_service, run_client_registration_contract,
 };
 pub use request_uri::{AddressAnswer, RequestObjectAddresses};
+pub use statements::{InMemorySoftwareStatementIssuers, run_software_statement_issuer_contract};
 pub use token::{
     AssertionStorePorts, FakeVerifier, InMemoryClientAssertions, fake_signature,
     run_assertion_contract,
@@ -283,6 +298,22 @@ impl ClientStore for InMemoryClients {
         Ok(found)
     }
 
+    async fn marked_for_browser_access_tokens(
+        &self,
+        uow: &mut dyn UnitOfWork,
+    ) -> Result<Vec<Client>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut found: Vec<Client> = lock(&self.rows)
+            .iter()
+            .filter(|((owner, _), client)| {
+                *owner == tenant && client.browser_access_tokens().is_some()
+            })
+            .map(|(_, client)| client.clone())
+            .collect();
+        found.sort_by_key(|client| (client.snapshot().created_at, client.id()));
+        Ok(found)
+    }
+
     async fn list_for_application(
         &self,
         uow: &mut dyn UnitOfWork,
@@ -298,6 +329,55 @@ impl ClientStore for InMemoryClients {
             .collect();
         found.sort_by_key(|c| (c.snapshot().created_at, c.id()));
         Ok(found)
+    }
+
+    async fn count_for_application(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application_id: ApplicationId,
+    ) -> Result<usize, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(lock(&self.rows)
+            .iter()
+            .filter(|((owner, _), client)| {
+                *owner == tenant && client.application_id() == application_id
+            })
+            .count())
+    }
+
+    async fn count_registered_since(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        address_hash: Option<&[u8; 32]>,
+        since: hodor_kernel::Timestamp,
+    ) -> Result<usize, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(lock(&self.rows)
+            .iter()
+            .filter(|((owner, _), client)| {
+                let state = client.snapshot();
+                *owner == tenant
+                    && state.created_at >= since
+                    && state
+                        .self_registration
+                        .is_some_and(|registered| registered.address_hash.as_ref() == address_hash)
+            })
+            .count())
+    }
+
+    async fn lock(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: ClientId,
+    ) -> Result<Option<Client>, DomainError> {
+        // Every change here is made at once, under the mutex.
+        self.get(uow, id).await
+    }
+
+    async fn delete(&self, uow: &mut dyn UnitOfWork, id: ClientId) -> Result<bool, DomainError> {
+        Ok(lock(&self.rows)
+            .remove(&(uow.tenant().tenant_id(), id))
+            .is_some())
     }
 }
 
@@ -515,6 +595,8 @@ fn client(application_id: ApplicationId, at: Timestamp) -> Client {
     settings.post_logout_redirect_uris = vec!["https://payroll.example.com/signed-out".to_owned()];
     settings.backchannel_logout_uri = Some("https://payroll.example.com/backchannel".to_owned());
     settings.backchannel_logout_session_required = true;
+    settings.frontchannel_logout_uri = Some("https://payroll.example.com/frontchannel".to_owned());
+    settings.frontchannel_logout_session_required = true;
     settings.allowed_scopes = vec!["openid".to_owned(), "payroll:read".to_owned()];
     // Stored and read back as every other setting.
     settings.certificate_bound_access_tokens = true;
@@ -585,9 +667,12 @@ pub async fn run_contract(ports: Ports<'_>) {
     applications_are_stored_and_listed_in_their_tenant(ports).await;
     a_stale_application_is_not_stored(ports).await;
     a_client_is_stored_with_its_secrets_and_keys(ports).await;
+    a_marked_client_is_stored_with_its_mark_and_found_in_its_tenant(ports).await;
+    a_client_is_stored_with_its_security_profile(ports).await;
     a_client_change_replaces_its_secrets_and_keys(ports).await;
     a_client_belongs_to_an_application_of_its_tenant(ports).await;
     a_stale_client_is_not_stored(ports).await;
+    a_client_is_locked_and_deleted_in_its_tenant_only(ports).await;
     a_spiffe_identifier_is_bound_to_one_service_account_of_its_tenant(ports).await;
     a_linkerd_identity_is_bound_to_one_service_account_of_its_tenant(ports).await;
     an_identity_binds_the_clients_of_one_service_account(ports).await;
@@ -734,6 +819,142 @@ async fn a_client_is_stored_with_its_secrets_and_keys(ports: Ports<'_>) {
     );
 }
 
+async fn a_client_is_stored_with_its_security_profile(ports: Ports<'_>) {
+    use crate::api::{AuthenticationMethod, IdTokenAlgorithm, SecurityProfile};
+    let tenant = tenant();
+    let owner = application("Payroll", MOMENT);
+    store_application(ports, &tenant, &owner).await;
+    let mut held = client(owner.id(), MOMENT);
+    let mut settings = held.snapshot().settings.clone();
+    settings.authentication_method = AuthenticationMethod::PrivateKeyJwt;
+    settings.require_pushed_requests = true;
+    settings.id_token_algorithm = IdTokenAlgorithm::Ps256;
+    settings.security_profile = Some(SecurityProfile::Fapi2Security);
+    held.change(settings, MOMENT).expect("held to the profile");
+    store_client(ports, &tenant, &held).await;
+    assert_eq!(
+        load_client(ports, &tenant, held.id()).await,
+        Some(held.clone()),
+        "the profile reads back"
+    );
+
+    // Held to FAPI 1.0 Advanced instead, which the store takes too.
+    let mut advanced = held.clone();
+    let mut settings = advanced.snapshot().settings.clone();
+    settings.certificate_bound_access_tokens = true;
+    settings.security_profile = Some(SecurityProfile::Fapi1Advanced);
+    advanced
+        .change(settings, MOMENT + Duration::seconds(30))
+        .expect("held to FAPI 1.0 Advanced");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    ports
+        .clients
+        .update(uow.as_mut(), &advanced)
+        .await
+        .expect("update");
+    uow.commit().await.expect("commit");
+    let found = load_client(ports, &tenant, held.id()).await.expect("there");
+    assert_eq!(
+        found.security_profile(),
+        Some(SecurityProfile::Fapi1Advanced),
+        "FAPI 1.0 Advanced reads back"
+    );
+
+    let mut released = found;
+    let mut settings = released.snapshot().settings.clone();
+    settings.security_profile = None;
+    released
+        .change(settings, MOMENT + Duration::minutes(1))
+        .expect("held to none");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    ports
+        .clients
+        .update(uow.as_mut(), &released)
+        .await
+        .expect("update");
+    uow.commit().await.expect("commit");
+    let found = load_client(ports, &tenant, held.id()).await.expect("there");
+    assert_eq!(found.security_profile(), None, "the profile is removed");
+}
+
+async fn a_marked_client_is_stored_with_its_mark_and_found_in_its_tenant(ports: Ports<'_>) {
+    use crate::api::{BrowserAccessTokens, ResponseType};
+    let tenant = tenant();
+    let owner = application("Payroll", MOMENT);
+    store_application(ports, &tenant, &owner).await;
+    let plain = client(owner.id(), MOMENT);
+    let mut marked = client(owner.id(), MOMENT + Duration::minutes(1));
+    let mut settings = marked.snapshot().settings.clone();
+    settings.response_types = vec![ResponseType::Code, ResponseType::CodeIdTokenToken];
+    // A marked client's tokens are bound to nothing.
+    settings.certificate_bound_access_tokens = false;
+    settings.browser_access_tokens = Some(
+        BrowserAccessTokens::asked(vec!["invoices:read".to_owned(), "groups".to_owned()]).stamped(
+            None,
+            hodor_kernel::Actor::User(hodor_kernel::UserId::generate()),
+            MOMENT + Duration::seconds(90),
+        ),
+    );
+    marked.change(settings, MOMENT).expect("marked");
+    store_client(ports, &tenant, &plain).await;
+    store_client(ports, &tenant, &marked).await;
+
+    assert_eq!(
+        load_client(ports, &tenant, marked.id()).await,
+        Some(marked.clone()),
+        "the mark reads back with its scopes in order, who set it and when"
+    );
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        ports
+            .clients
+            .marked_for_browser_access_tokens(uow.as_mut())
+            .await
+            .expect("list"),
+        vec![marked.clone()],
+        "only the marked client"
+    );
+    drop(uow);
+
+    let elsewhere = self::tenant();
+    let mut uow = ports.units_of_work.begin(&elsewhere).await.expect("begin");
+    assert!(
+        ports
+            .clients
+            .marked_for_browser_access_tokens(uow.as_mut())
+            .await
+            .expect("list")
+            .is_empty(),
+        "another tenant finds none"
+    );
+    drop(uow);
+
+    // Removing the mark, with the type it allowed, removes it from the
+    // list.
+    let mut unmarked = load_client(ports, &tenant, marked.id())
+        .await
+        .expect("stored");
+    let mut settings = unmarked.snapshot().settings.clone();
+    settings.browser_access_tokens = None;
+    settings.response_types = vec![ResponseType::Code];
+    unmarked.change(settings, MOMENT).expect("unmarked");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    ports
+        .clients
+        .update(uow.as_mut(), &unmarked)
+        .await
+        .expect("update");
+    assert!(
+        ports
+            .clients
+            .marked_for_browser_access_tokens(uow.as_mut())
+            .await
+            .expect("list")
+            .is_empty()
+    );
+    uow.commit().await.expect("commit");
+}
+
 async fn a_client_change_replaces_its_secrets_and_keys(ports: Ports<'_>) {
     use crate::api::AuthenticationMethod;
     use hodor_kernel::random::testing::FakeDigest;
@@ -777,6 +998,9 @@ async fn a_client_change_replaces_its_secrets_and_keys(ports: Ports<'_>) {
     // with EdDSA, both kept too.
     settings.id_token_algorithm = crate::api::IdTokenAlgorithm::Rs256;
     settings.userinfo_algorithm = Some(crate::api::IdTokenAlgorithm::EdDsa);
+    // And its signed answers of the authorization endpoint with PS256,
+    // kept too.
+    settings.authorization_algorithm = crate::api::IdTokenAlgorithm::Ps256;
     // And it signs its request objects with PS256 only, which is kept.
     settings.request_object_algorithm = Some(crate::api::RequestObjectAlgorithm::Ps256);
     // And it must push its requests, which is kept.
@@ -832,6 +1056,10 @@ async fn a_client_change_replaces_its_secrets_and_keys(ports: Ports<'_>) {
     assert_eq!(
         stored.snapshot().settings.userinfo_algorithm,
         Some(crate::api::IdTokenAlgorithm::EdDsa)
+    );
+    assert_eq!(
+        stored.snapshot().settings.authorization_algorithm,
+        crate::api::IdTokenAlgorithm::Ps256
     );
     assert!(stored.snapshot().settings.require_pushed_requests);
     assert_eq!(
@@ -924,6 +1152,68 @@ async fn a_stale_client_is_not_stored(ports: Ports<'_>) {
         .expect("stored");
     assert_eq!(stored.snapshot().settings.name, "Payroll web");
     assert!(!stored.is_enabled());
+}
+
+async fn a_client_is_locked_and_deleted_in_its_tenant_only(ports: Ports<'_>) {
+    let tenant = tenant();
+    let owner = application("Payroll", MOMENT);
+    store_application(ports, &tenant, &owner).await;
+    let kept = client(owner.id(), MOMENT);
+    let gone = client(owner.id(), MOMENT);
+    store_client(ports, &tenant, &kept).await;
+    store_client(ports, &tenant, &gone).await;
+
+    let elsewhere = self::tenant();
+    let mut uow = ports.units_of_work.begin(&elsewhere).await.expect("begin");
+    assert_eq!(
+        ports
+            .clients
+            .lock(uow.as_mut(), gone.id())
+            .await
+            .expect("lock"),
+        None
+    );
+    assert!(
+        !ports
+            .clients
+            .delete(uow.as_mut(), gone.id())
+            .await
+            .expect("delete"),
+        "another tenant's client"
+    );
+    uow.commit().await.expect("commit");
+
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        ports
+            .clients
+            .lock(uow.as_mut(), gone.id())
+            .await
+            .expect("lock"),
+        Some(gone.clone())
+    );
+    assert!(
+        ports
+            .clients
+            .delete(uow.as_mut(), gone.id())
+            .await
+            .expect("delete")
+    );
+    uow.commit().await.expect("commit");
+    assert_eq!(load_client(ports, &tenant, gone.id()).await, None);
+    assert_eq!(
+        load_client(ports, &tenant, kept.id()).await,
+        Some(kept.clone())
+    );
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert!(
+        !ports
+            .clients
+            .delete(uow.as_mut(), gone.id())
+            .await
+            .expect("delete"),
+        "gone already"
+    );
 }
 
 /// A client of a service account bound to `spiffe_id`, of `application_id`.

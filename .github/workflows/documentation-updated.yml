@@ -1,0 +1,64 @@
+# Checks that a pull request which changes what Hodor does also changes its documentation.
+#
+# The project's rule (docs/development/conventions.md, section 1): every change of a specification and every feature
+# updates the documentation, in the same pull request, before the code. This check fails a pull request that changes
+# the product (crates/, apps/, migrations/, frontend/, deploy/) without changing a page under docs/ or the changelog.
+#
+# A change that a reader cannot see (a refactor with the same behavior, a dependency update, a test) is let through
+# by the label "documentation: unchanged", which says so on the record. Dependabot's branches are let through without
+# it. The diagrams are checked as well: every picture under docs/images/diagrams/ must be the one its D2 source draws.
+name: Documentation updated
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: documentation-updated-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # The version that drew the committed pictures; site/diagrams/render.py checks it too.
+  D2_VERSION: "0.10.1"
+
+jobs:
+  documentation:
+    name: The documentation changes with the product
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare the product and the documentation
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: python3 -I .github/scripts/documentation_updated.py
+
+  diagrams:
+    name: The diagrams are drawn from their sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Install D2 at the pinned version
+        run: |
+          curl -fsSL -o d2.tar.gz "https://github.com/terrastruct/d2/releases/download/v${D2_VERSION}/d2-v${D2_VERSION}-linux-amd64.tar.gz"
+          tar -xzf d2.tar.gz
+          sudo install "d2-v${D2_VERSION}/bin/d2" /usr/local/bin/d2
+          rm -rf d2.tar.gz "d2-v${D2_VERSION}"
+      - name: Check the icons and the pictures
+        run: |
+          python3 -I site/diagrams/make_icons.py --check
+          python3 -I site/diagrams/render.py --check

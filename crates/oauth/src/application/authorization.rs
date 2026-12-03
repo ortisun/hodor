@@ -9,29 +9,37 @@ use crate::application::ports::{
 };
 use crate::application::userinfo::published_keys;
 use crate::domain::authorization::{
-    AuthorizationCode, AuthorizationParameters, AuthorizationRefusal, AuthorizationRequest,
-    BrowserSecret, CodeHash, CodePresentation, CodeRefusal, CodeValue, Grant, PendingAuthorization,
-    PendingAuthorizationId, SignedInPerson, check_request, trusted_client,
+    AuthorizationCode, AuthorizationError, AuthorizationParameters, AuthorizationRefusal,
+    AuthorizationRequest, BrowserSecret, CodeHash, CodePresentation, CodeRefusal, CodeValue, Grant,
+    PendingAuthorization, PendingAuthorizationId, SignedInPerson, check_request, trusted_client,
 };
 use crate::domain::client::Client;
+use crate::domain::client::EncryptionChoice;
 use crate::domain::consent::ConsentWait;
+use crate::domain::dpop::KeyThumbprint;
 use crate::domain::event::OauthEvent;
 use crate::domain::logout::check_id_token_hint;
+use crate::domain::openid::asks_for_openid;
 use crate::domain::pushed::{
     MAX_PUSHED_PER_CLIENT, PushedAnswer, PushedAuthorization, PushedRequestPolicy, Reference,
-    ReferenceHash, check_pushed_request, check_reference, pushed_lifetime,
+    ReferenceHash, check_pushed_request, check_reference, client_pushed_lifetime,
 };
-use crate::domain::request_object::RequestObjectCheck;
+use crate::domain::request_object::{
+    MAX_REQUEST_OBJECT_BYTES, ObjectEncryption, RequestObjectCheck,
+};
 use crate::domain::request_uri::{
     FetchRefusal, REQUEST_OBJECT_ACCEPT, REQUEST_OBJECT_TIME_LIMIT, address_to_fetch,
     fetched_object, refused_fetch, with_fetched_object,
 };
 use crate::domain::resource_server::ResourceServer;
+use crate::domain::session_management::{
+    BrowserState, BrowserStateAnswer, browser_state_for, is_client_origin, session_state,
+};
 use crate::domain::token::TokenError;
 use hodor_kernel::{
     Caller, Clock, DestinationCheck, Digest, DomainError, EventEnvelope, EventMetadata, HttpClient,
-    HttpRequest, RandomSource, SignatureVerifier, TenantContext, Timestamp, UnitOfWork,
-    UnitOfWorkFactory, UserId,
+    HttpRequest, JsonWebEncryption, RandomSource, SignatureVerifier, TenantContext, Timestamp,
+    UnitOfWork, UnitOfWorkFactory, UserId,
 };
 use hodor_keys::api::KeyService;
 use std::sync::Arc;
@@ -83,6 +91,18 @@ pub struct ResumedRequest {
     pub consent: Option<ConsentWait>,
 }
 
+/// What the authorization endpoint made for an answer: the grant, for
+/// every type but `none`, and the code, for a type that returns one. The
+/// ID token of a type that returns one is signed from these by
+/// [`TokenService::browser_id_token`](crate::api::TokenService::browser_id_token).
+#[derive(Debug)]
+pub struct AuthorizationAnswer {
+    /// The grant made, if any.
+    pub grant: Option<Grant>,
+    /// The code, if one was issued, once.
+    pub code: Option<CodeValue>,
+}
+
 /// What a redeemed code was issued for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RedeemedCode {
@@ -122,6 +142,7 @@ pub struct AuthorizationCodeService {
     pairwise: Option<PairwiseSubjects>,
     fetch: Option<RequestObjectFetch>,
     client_keys: Option<ClientKeySets>,
+    decryption: Option<(KeyService, Arc<dyn JsonWebEncryption>)>,
 }
 
 impl std::fmt::Debug for AuthorizationCodeService {
@@ -141,6 +162,60 @@ impl AuthorizationCodeService {
             pairwise: None,
             fetch: None,
             client_keys: None,
+            decryption: None,
+        }
+    }
+
+    /// Decrypts encrypted request objects with the tenant's encryption
+    /// `keys`, reading them with `encryption`. Without them, an encrypted
+    /// request object is refused as one that does not decrypt.
+    #[must_use]
+    pub fn with_encryption(
+        mut self,
+        keys: KeyService,
+        encryption: Arc<dyn JsonWebEncryption>,
+    ) -> Self {
+        self.decryption = Some((keys, encryption));
+        self
+    }
+
+    /// The parameters with their request object decrypted, if it was
+    /// encrypted: an object of five parts, within the 16 kibibytes of every
+    /// request object, is decrypted with the tenant's keys before anything
+    /// is read of it, the client it names included. Every failure is the
+    /// same. See `docs/architecture/contexts/oauth.md`, "Encrypted request
+    /// objects".
+    async fn opened(
+        &self,
+        tenant: &TenantContext,
+        parameters: &AuthorizationParameters,
+    ) -> (AuthorizationParameters, ObjectEncryption) {
+        let Some(object) = parameters.once("request") else {
+            return (parameters.clone(), ObjectEncryption::Clear);
+        };
+        if object.split('.').count() != 5 || object.len() > MAX_REQUEST_OBJECT_BYTES {
+            return (parameters.clone(), ObjectEncryption::Clear);
+        }
+        let Some((keys, encryption)) = &self.decryption else {
+            return (parameters.clone(), ObjectEncryption::Undecryptable);
+        };
+        let Ok(read) = encryption.read(object) else {
+            return (parameters.clone(), ObjectEncryption::Undecryptable);
+        };
+        let opened = keys
+            .decrypt(tenant, encryption.as_ref(), object)
+            .await
+            .ok()
+            .and_then(|plaintext| String::from_utf8(plaintext.expose().clone()).ok());
+        match opened {
+            Some(inner) => (
+                parameters.with_opened_object(inner),
+                ObjectEncryption::Encrypted(EncryptionChoice {
+                    key_management: read.key_management,
+                    content: read.content_encryption,
+                }),
+            ),
+            None => (parameters.clone(), ObjectEncryption::Undecryptable),
         }
     }
 
@@ -209,6 +284,71 @@ impl AuthorizationCodeService {
         self.ports.clock.now()
     }
 
+    /// What an answer of the authorization endpoint does with the browser
+    /// state, in a tenant that turns session management on, given whether
+    /// the browser has a session of the tenant now and what its cookie
+    /// holds. See `docs/architecture/contexts/oauth.md`, "The browser
+    /// state".
+    #[must_use]
+    pub fn browser_state(&self, signed_in: bool, presented: Option<&str>) -> BrowserStateAnswer {
+        browser_state_for(signed_in, presented, self.ports.random.as_ref())
+    }
+
+    /// The `session_state` of an answer to `request` made from `browser`,
+    /// with a new salt: only for a request of OpenID Connect answered at a
+    /// web address. See `docs/architecture/contexts/oauth.md`,
+    /// "`session_state`".
+    #[must_use]
+    pub fn session_state(
+        &self,
+        request: &AuthorizationRequest,
+        browser: Option<&BrowserState>,
+    ) -> Option<String> {
+        if !asks_for_openid(&request.scopes) {
+            return None;
+        }
+        session_state(
+            self.ports.digest.as_ref(),
+            self.ports.random.as_ref(),
+            &request.client_id.to_string(),
+            &request.redirect_uri,
+            browser,
+        )
+    }
+
+    /// Whether `origin` is the origin of one of the redirect addresses of
+    /// the client `client_id` of this tenant, the client enabled and its
+    /// application too: what the `check_session_iframe` asks before it
+    /// answers a caller. A client that is not the tenant's is answered
+    /// `false`, as one that is not known.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn is_client_origin(
+        &self,
+        tenant: &TenantContext,
+        client_id: &str,
+        origin: &str,
+    ) -> Result<bool, DomainError> {
+        let Ok(id) = client_id.parse::<crate::domain::client::ClientId>() else {
+            return Ok(false);
+        };
+        let mut uow = self.ports.units_of_work.begin(tenant).await?;
+        let Some(client) = self.ports.clients.get(uow.as_mut(), id).await? else {
+            return Ok(false);
+        };
+        let application = self
+            .ports
+            .applications
+            .get(uow.as_mut(), client.application_id())
+            .await?;
+        drop(uow);
+        Ok(client.is_enabled()
+            && application.is_some_and(|application| application.is_enabled())
+            && is_client_origin(&client, origin))
+    }
+
     fn record(
         &self,
         uow: &mut dyn UnitOfWork,
@@ -245,6 +385,8 @@ impl AuthorizationCodeService {
         policy: &PushedRequestPolicy,
     ) -> Result<Result<AuthorizationRequest, AuthorizationRefusal>, DomainError> {
         let now = self.ports.clock.now();
+        let (opened, encryption) = self.opened(tenant, parameters).await;
+        let parameters = &opened;
         let mut uow = self.ports.units_of_work.begin(tenant).await?;
         let client = match parameters.client_id() {
             Some(id) => self.ports.clients.get(uow.as_mut(), id).await?,
@@ -320,6 +462,7 @@ impl AuthorizationCodeService {
                 now,
                 keys: &keys,
                 verifier: self.ports.verifier.as_ref(),
+                encryption,
             },
             policy.requires(client.as_ref()),
         ))
@@ -425,14 +568,10 @@ impl AuthorizationCodeService {
             }
             Err(_) => return Err(unreachable()),
         };
-        let object = fetched_object(
-            response.status,
-            &response.body,
-            &address,
-            self.ports.digest.as_ref(),
-        )
-        .map_err(|refusal| refused_fetch(parameters, client, refusal))?;
+        let object = fetched_object(response.status, &response.body)
+            .map_err(|refusal| refused_fetch(parameters, client, refusal))?;
         let parameters = with_fetched_object(parameters, object);
+        let (parameters, encryption) = self.opened(tenant, &parameters).await;
         let keys = self.object_keys(tenant, Some(client), &parameters).await;
         check_request(
             &parameters,
@@ -444,6 +583,7 @@ impl AuthorizationCodeService {
                 now: self.ports.clock.now(),
                 keys: &keys,
                 verifier: self.ports.verifier.as_ref(),
+                encryption,
             },
             false,
         )
@@ -464,6 +604,7 @@ impl AuthorizationCodeService {
         issuer: &str,
         client: &Client,
         parameters: AuthorizationParameters,
+        proved: Option<KeyThumbprint>,
         policy: &PushedRequestPolicy,
     ) -> Result<Result<PushedAnswer, TokenError>, DomainError> {
         let now = self.ports.clock.now();
@@ -481,6 +622,7 @@ impl AuthorizationCodeService {
         // is fetched, and the hint is checked after every other check, since
         // the pushed request keeps only the `sub` it names.
         drop(uow);
+        let (parameters, encryption) = self.opened(tenant, &parameters).await;
         let keys = self.object_keys(tenant, Some(client), &parameters).await;
         let request = match check_pushed_request(
             parameters,
@@ -492,6 +634,7 @@ impl AuthorizationCodeService {
                 now,
                 keys: &keys,
                 verifier: self.ports.verifier.as_ref(),
+                encryption,
             },
         ) {
             Ok(request) => request,
@@ -513,8 +656,22 @@ impl AuthorizationCodeService {
                 }));
             }
         };
+        // The key of the pushed request's proof binds the code, and must be
+        // the one `dpop_jkt` names when both are given.
+        let request = match (proved, request.dpop_key) {
+            (Some(proved), Some(named)) if proved != named => {
+                return Ok(Err(TokenError::invalid_dpop_proof(
+                    "the proof is of another key than dpop_jkt names",
+                )));
+            }
+            (Some(proved), _) => AuthorizationRequest {
+                dpop_key: Some(proved),
+                ..request
+            },
+            (None, _) => request,
+        };
         let mut uow = self.ports.units_of_work.begin(tenant).await?;
-        let lifetime = pushed_lifetime(policy);
+        let lifetime = client_pushed_lifetime(policy, client);
         let (pushed, reference) = PushedAuthorization::push(
             request,
             lifetime,
@@ -683,23 +840,126 @@ impl AuthorizationCodeService {
         consented: &[String],
         caller: Caller,
     ) -> Result<CodeValue, DomainError> {
+        let (_, code) = self
+            .make(tenant, request, person, consented, true, caller)
+            .await?;
+        code.ok_or_else(|| {
+            DomainError::internal(
+                "oauth.code_not_issued",
+                "no code was issued for the request",
+            )
+        })
+    }
+
+    /// Whether `request`, checked when it arrived, may still be answered to
+    /// its client as the client is now: for a type that returns an access
+    /// token, the client must still have the type and the mark, and the
+    /// mark still allow every scope. The error to send back, if not; a
+    /// client that is gone is the token's to refuse.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn still_answerable(
+        &self,
+        tenant: &TenantContext,
+        request: &AuthorizationRequest,
+    ) -> Result<Option<AuthorizationError>, DomainError> {
+        if !request.response_type.returns_access_token() {
+            return Ok(None);
+        }
+        let mut uow = self.ports.units_of_work.begin(tenant).await?;
+        let client = self
+            .ports
+            .clients
+            .get(uow.as_mut(), request.client_id)
+            .await?;
+        drop(uow);
+        Ok(client
+            .and_then(|client| crate::domain::authorization::still_answerable(&client, request)))
+    }
+
+    /// Makes what the request's response type answers with, for the person
+    /// signed in, when `consented` are the scopes consented to for the
+    /// client: for every type but `none` a grant, which gives the claims
+    /// asked through `claims` that one of them covers, and for a type that
+    /// returns one a code; `oauth.authorization_code_issued` for a code and
+    /// `oauth.id_token_issued` for a type that returns an ID token, all in
+    /// one unit of work. `none` makes and stores nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn answer(
+        &self,
+        tenant: &TenantContext,
+        request: &AuthorizationRequest,
+        person: &SignedInPerson,
+        consented: &[String],
+        caller: Caller,
+    ) -> Result<AuthorizationAnswer, DomainError> {
+        let kind = request.response_type;
+        if !kind.makes_grant() {
+            return Ok(AuthorizationAnswer {
+                grant: None,
+                code: None,
+            });
+        }
+        let (grant, code) = self
+            .make(
+                tenant,
+                request,
+                person,
+                consented,
+                kind.returns_code(),
+                caller,
+            )
+            .await?;
+        Ok(AuthorizationAnswer {
+            grant: Some(grant),
+            code,
+        })
+    }
+
+    async fn make(
+        &self,
+        tenant: &TenantContext,
+        request: &AuthorizationRequest,
+        person: &SignedInPerson,
+        consented: &[String],
+        with_code: bool,
+        caller: Caller,
+    ) -> Result<(Grant, Option<CodeValue>), DomainError> {
         let now = self.ports.clock.now();
         let mut grant = Grant::make(request, person, now);
         grant.claims = request.claims.given(&request.scopes, consented);
-        let (code, value) = AuthorizationCode::issue(
-            &grant,
-            request,
-            person,
-            now,
-            self.ports.random.as_ref(),
-            self.ports.digest.as_ref(),
-        );
+        let issued = with_code.then(|| {
+            AuthorizationCode::issue(
+                &grant,
+                request,
+                person,
+                now,
+                self.ports.random.as_ref(),
+                self.ports.digest.as_ref(),
+            )
+        });
+        let mut events = Vec::new();
         let mut uow = self.ports.units_of_work.begin(tenant).await?;
         self.ports.grants.insert(uow.as_mut(), &grant).await?;
-        self.ports.codes.insert(uow.as_mut(), &code).await?;
-        self.record(uow.as_mut(), caller, &[code.issued_event()])?;
+        if let Some((code, _)) = &issued {
+            self.ports.codes.insert(uow.as_mut(), code).await?;
+            events.push(code.issued_event());
+        }
+        if request.response_type.returns_id_token() {
+            events.push(OauthEvent::IdTokenIssued {
+                client_id: grant.client_id,
+                grant_id: grant.id,
+                user_id: grant.user_id,
+            });
+        }
+        self.record(uow.as_mut(), caller, &events)?;
         uow.commit().await?;
-        Ok(value)
+        Ok((grant, issued.map(|(_, value)| value)))
     }
 
     /// Revokes every active grant of a person, for every client, with

@@ -107,6 +107,10 @@ forwardedHeader: x-forwarded-for
 # client-cert, x-forwarded-client-cert or l5d-client-id. Read only from trustedProxies. Empty: none is read, or,
 # with mesh.provider, the header of that mesh.
 clientIdentityHeader: ""
+# The second address, where the web server in front asks for client certificates of clients of mutual TLS, as
+# https://<host>, no path; discovery names the token endpoint and its kin there as mtls_endpoint_aliases. Empty:
+# none.
+mtlsPublicUrl: ""
 # The identities of the ingress gateways of a service mesh, whose forwarded address is believed: SPIFFE
 # identifiers, such as spiffe://cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account, or
 # Linkerd identities, such as gateway.edge.serviceaccount.identity.linkerd.cluster.local. Set: the forwarded
@@ -277,14 +281,17 @@ extAuthz:
   issuer: ""
   # How long one call to Hodor may take before the request is denied, from 1 to 60000.
   timeoutMilliseconds: 1000
-  # Where the claims of the token the proxy checked are. Empty: none is read, and the subject is always the
-  # caller's identity. Either
+  # Whether tokens are read. bearer: the bearer token in Authorization, whose signature hodor-ext-authz checks
+  # itself against the tenant's key set, read at hodorUrl, and whose claims name the subject. Empty: none is
+  # read, and the subject is always the caller's identity. Written before, and still read as bearer with one
+  # more rule each (docs/operations/hodor-ext-authz.md, "The subject"):
   #   metadata:
   #     namespace: envoy.filters.http.jwt_authn
   #     key: hodor
   # or
   #   header: x-hodor-token-claims
-  token: {}
+  # Null by default, not {}, so that the text bearer replaces it without a warning from Helm.
+  token: null
   # One entry per protected application:
   #   - destination: spiffe://cluster.local/ns/shop/sa/orders
   #     clientId: <the application's client, bound to the identity of this service account>

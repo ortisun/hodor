@@ -11,8 +11,8 @@ use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{Caller, TenantContext, TenantId, Timestamp};
 use hodor_oauth::api::ClientAssertionStore;
 use hodor_oauth::api::{
-    ApplicationPorts, ApplicationService, ApplicationSettings, ClientSettings, ClientType,
-    CreateClient, GrantType, RotateSecret,
+    ApplicationPorts, ApplicationService, ApplicationSettings, BrowserAccessTokens, ClientSettings,
+    ClientType, CreateClient, GrantType, ResponseType, RotateSecret,
 };
 use hodor_oauth::testing::{
     AssertionStorePorts, AuthorizationStorePorts, ClaimMapperStorePorts, ConsentStorePorts,
@@ -59,9 +59,14 @@ async fn the_database_keeps_claim_mappers_to_their_shape() {
     .await
     .expect("application");
     sqlx::query(
-        "INSERT INTO oauth.client VALUES ($1, $1, $1, 'Web', 'public', 'none',
+        "INSERT INTO oauth.client (tenant_id, id, application_id, name, client_type,
+             authentication_method, grant_types, redirect_uris, allowed_scopes, require_pkce,
+             access_token_seconds, id_token_seconds, refresh_token_seconds,
+             refresh_idle_seconds, status, created_at, updated_at, version, response_types)
+         VALUES ($1, $1, $1, 'Web', 'public', 'none',
              ARRAY['authorization_code'], ARRAY['https://billing.example.com/callback'],
-             ARRAY[]::text[], true, 300, 300, 2592000, 604800, 'enabled', now(), now(), 0)",
+             ARRAY[]::text[], true, 300, 300, 2592000, 604800, 'enabled', now(), now(), 0,
+             ARRAY['code'])",
     )
     .bind(tenant)
     .execute(database.owner())
@@ -183,9 +188,14 @@ async fn the_database_keeps_consent_to_its_rules_and_its_history_unchanged() {
     .await
     .expect("application");
     sqlx::query(
-        "INSERT INTO oauth.client VALUES ($1, $1, $1, 'Web', 'public', 'none',
+        "INSERT INTO oauth.client (tenant_id, id, application_id, name, client_type,
+             authentication_method, grant_types, redirect_uris, allowed_scopes, require_pkce,
+             access_token_seconds, id_token_seconds, refresh_token_seconds,
+             refresh_idle_seconds, status, created_at, updated_at, version, response_types)
+         VALUES ($1, $1, $1, 'Web', 'public', 'none',
              ARRAY['authorization_code'], ARRAY['https://billing.example.com/callback'],
-             ARRAY[]::text[], true, 300, 300, 2592000, 604800, 'enabled', now(), now(), 0)",
+             ARRAY[]::text[], true, 300, 300, 2592000, 604800, 'enabled', now(), now(), 0,
+             ARRAY['code'])",
     )
     .bind(tenant)
     .execute(database.owner())
@@ -352,6 +362,7 @@ async fn of_two_moves_of_one_family_at_the_same_moment_exactly_one_moves_it() {
         issued_at: now,
         expires_at: now + Duration::seconds(60),
         redeemed_at: Some(now),
+        dpop_key: None,
     };
     let (family, _) = RefreshFamily::start(
         &code,
@@ -724,6 +735,7 @@ async fn of_two_redemptions_at_the_same_moment_one_wins_and_the_grant_is_revoked
         client_id: client.id(),
         redirect_uri: Some("com.example.payroll:/callback"),
         verifier: Some(verifier),
+        key: None,
     };
     let (first, second) = tokio::join!(
         service.redeem_code(&tenant, code.expose(), presentation, Caller::system()),
@@ -1031,10 +1043,11 @@ async fn the_database_keeps_request_object_algorithms_to_those_named() {
                  authentication_method, grant_types, redirect_uris, allowed_scopes, require_pkce,
                  access_token_seconds, id_token_seconds, refresh_token_seconds,
                  refresh_idle_seconds, status, created_at, updated_at, version,
-                 request_object_signing_alg)
+                 request_object_signing_alg, response_types)
              VALUES ($1, gen_random_uuid(), $1, 'Web', 'confidential', 'client_secret_basic',
                  ARRAY['authorization_code'], ARRAY['https://billing.example.com/callback'],
-                 ARRAY[]::text[], true, 300, 300, 2592000, 604800, 'enabled', now(), now(), 0, $2)",
+                 ARRAY[]::text[], true, 300, 300, 2592000, 604800, 'enabled', now(), now(), 0, $2,
+                 ARRAY['code'])",
         )
         .bind(tenant)
         .bind(algorithm.map(str::to_owned))
@@ -1068,9 +1081,14 @@ async fn the_database_keeps_request_object_addresses_to_their_rules() {
     .await
     .expect("application");
     sqlx::query(
-        "INSERT INTO oauth.client VALUES ($1, $1, $1, 'Web', 'public', 'none',
+        "INSERT INTO oauth.client (tenant_id, id, application_id, name, client_type,
+             authentication_method, grant_types, redirect_uris, allowed_scopes, require_pkce,
+             access_token_seconds, id_token_seconds, refresh_token_seconds,
+             refresh_idle_seconds, status, created_at, updated_at, version, response_types)
+         VALUES ($1, $1, $1, 'Web', 'public', 'none',
              ARRAY['authorization_code'], ARRAY['https://billing.example.com/callback'],
-             ARRAY[]::text[], true, 300, 300, 2592000, 604800, 'enabled', now(), now(), 0)",
+             ARRAY[]::text[], true, 300, 300, 2592000, 604800, 'enabled', now(), now(), 0,
+             ARRAY['code'])",
     )
     .bind(tenant)
     .execute(database.owner())
@@ -1088,12 +1106,14 @@ async fn the_database_keeps_request_object_addresses_to_their_rules() {
             "INSERT INTO oauth.client (tenant_id, id, application_id, name, client_type,
                  authentication_method, grant_types, redirect_uris, allowed_scopes, require_pkce,
                  access_token_seconds, id_token_seconds, refresh_token_seconds,
-                 refresh_idle_seconds, status, created_at, updated_at, version, request_uris)
+                 refresh_idle_seconds, status, created_at, updated_at, version, request_uris,
+                 response_types)
              VALUES ($1, gen_random_uuid(), $1, 'Web', 'confidential', 'client_secret_basic',
                  ARRAY[$2], CASE WHEN $2 = 'authorization_code'
                      THEN ARRAY['https://billing.example.com/callback'] ELSE ARRAY[]::text[] END,
                  ARRAY[]::text[], true, 300, 300, 2592000, 604800, 'enabled', now(), now(), 0,
-                 $3)",
+                 $3, CASE WHEN $2 = 'authorization_code'
+                     THEN ARRAY['code'] ELSE ARRAY[]::text[] END)",
         )
         .bind(tenant)
         .bind(grant)
@@ -1138,11 +1158,11 @@ async fn the_database_keeps_signing_algorithms_of_answers_to_those_named() {
                  authentication_method, grant_types, redirect_uris, allowed_scopes, require_pkce,
                  access_token_seconds, id_token_seconds, refresh_token_seconds,
                  refresh_idle_seconds, status, created_at, updated_at, version,
-                 id_token_algorithm, userinfo_signed_response_alg)
+                 id_token_algorithm, userinfo_signed_response_alg, response_types)
              VALUES ($1, gen_random_uuid(), $1, 'Web', 'confidential', 'client_secret_basic',
                  ARRAY['authorization_code'], ARRAY['https://billing.example.com/callback'],
                  ARRAY[]::text[], true, 300, 300, 2592000, 604800, 'enabled', now(), now(), 0,
-                 $2, $3)",
+                 $2, $3, ARRAY['code'])",
         )
         .bind(tenant)
         .bind(id_token.to_owned())
@@ -1173,6 +1193,38 @@ async fn the_database_keeps_signing_algorithms_of_answers_to_those_named() {
     .await
     .expect("count");
     assert_eq!(json, 4);
+    // Introspection answers are signed with ES256 for every client made
+    // before the column existed, and only with one of the four.
+    let es256: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM oauth.client WHERE introspection_signed_response_alg = 'ES256'",
+    )
+    .fetch_one(database.owner())
+    .await
+    .expect("count");
+    assert_eq!(es256, 8);
+    let set = |algorithm: &str| {
+        sqlx::query(
+            "UPDATE oauth.client SET introspection_signed_response_alg = $2 WHERE tenant_id = $1",
+        )
+        .bind(tenant)
+        .bind(algorithm.to_owned())
+        .execute(database.owner())
+    };
+    for algorithm in ["ES256", "RS256", "PS256", "EdDSA"] {
+        set(algorithm)
+            .await
+            .expect("a known introspection algorithm");
+    }
+    for refused in ["HS256", "none", "ES384", "Ed25519", "eddsa", ""] {
+        assert!(set(refused).await.is_err(), "introspection {refused}");
+    }
+    let unset = sqlx::query(
+        "UPDATE oauth.client SET introspection_signed_response_alg = NULL WHERE tenant_id = $1",
+    )
+    .bind(tenant)
+    .execute(database.owner())
+    .await;
+    assert!(unset.is_err(), "never null");
 }
 
 #[tokio::test]
@@ -1192,10 +1244,12 @@ async fn the_database_keeps_subject_types_and_sector_addresses_to_their_rules() 
                  authentication_method, grant_types, redirect_uris, allowed_scopes, require_pkce,
                  access_token_seconds, id_token_seconds, refresh_token_seconds,
                  refresh_idle_seconds, status, created_at, updated_at, version, subject_type,
-                 sector_identifier_uri)
+                 sector_identifier_uri, response_types)
              VALUES ($1, gen_random_uuid(), $1, 'Web', 'confidential', 'client_secret_basic',
                  {grants}, ARRAY['https://billing.example.com/callback'], ARRAY[]::text[], true,
-                 300, 300, 2592000, 604800, 'enabled', now(), now(), 0, '{subject_type}', {sector})"
+                 300, 300, 2592000, 604800, 'enabled', now(), now(), 0, '{subject_type}', {sector},
+                 CASE WHEN 'authorization_code' = ANY ({grants}) THEN ARRAY['code']
+                      ELSE ARRAY[]::text[] END)"
         )
     };
     let code = "ARRAY['authorization_code']";
@@ -1247,7 +1301,7 @@ async fn the_database_keeps_subject_types_and_sector_addresses_to_their_rules() 
 }
 
 #[tokio::test]
-async fn a_key_set_address_is_kept_for_a_client_using_private_key_jwt_alone() {
+async fn a_key_set_address_is_kept_for_a_confidential_client_alone() {
     use hodor_oauth::api::AuthenticationMethod;
 
     let database = TestDatabase::start().await;
@@ -1327,13 +1381,13 @@ async fn a_key_set_address_is_kept_for_a_client_using_private_key_jwt_alone() {
     assert_eq!(read.jwks_uri(), None);
 
     // The database holds the address to its form and its method.
-    let insert = |method: &str, address: &str| {
+    let insert = |kind: &str, method: &str, address: &str| {
         format!(
             "INSERT INTO oauth.client (tenant_id, id, application_id, name, client_type,
                  authentication_method, grant_types, redirect_uris, allowed_scopes, require_pkce,
                  access_token_seconds, id_token_seconds, refresh_token_seconds,
                  refresh_idle_seconds, status, created_at, updated_at, version, jwks_uri)
-             VALUES ($1, gen_random_uuid(), $2, 'Web', 'confidential', '{method}',
+             VALUES ($1, gen_random_uuid(), $2, 'Web', '{kind}', '{method}',
                  ARRAY['client_credentials'], ARRAY[]::text[], ARRAY[]::text[], true,
                  300, 300, 2592000, 604800, 'enabled', now(), now(), 0, {address})"
         )
@@ -1341,25 +1395,48 @@ async fn a_key_set_address_is_kept_for_a_client_using_private_key_jwt_alone() {
     let tenant_id = tenant.tenant_id().as_uuid();
     let application_id = application.id().as_uuid();
     // Every piece of the statement is a constant of this test.
-    sqlx::query(sqlx::AssertSqlSafe(insert(
-        "private_key_jwt",
-        "'https://payroll.example.com/jwks'",
-    )))
-    .bind(tenant_id)
-    .bind(application_id)
-    .execute(database.owner())
-    .await
-    .expect("an address for private_key_jwt");
+    for (method, statement) in [
+        (
+            "private_key_jwt",
+            insert(
+                "confidential",
+                "private_key_jwt",
+                "'https://payroll.example.com/jwks'",
+            ),
+        ),
+        (
+            "client_secret_basic",
+            insert(
+                "confidential",
+                "client_secret_basic",
+                "'https://payroll.example.com/jwks'",
+            ),
+        ),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .bind(tenant_id)
+            .bind(application_id)
+            .execute(database.owner())
+            .await
+            .expect(method);
+    }
     for (case, statement) in [
         (
-            "another method",
-            insert("client_secret_basic", "'https://payroll.example.com/jwks'"),
+            "a public client",
+            insert("public", "none", "'https://payroll.example.com/jwks'"),
         ),
         (
             "an address that is not HTTPS",
-            insert("private_key_jwt", "'ftp://payroll.example.com/jwks'"),
+            insert(
+                "confidential",
+                "private_key_jwt",
+                "'ftp://payroll.example.com/jwks'",
+            ),
         ),
-        ("an empty address", insert("private_key_jwt", "''")),
+        (
+            "an empty address",
+            insert("confidential", "private_key_jwt", "''"),
+        ),
     ] {
         let refused = sqlx::query(sqlx::AssertSqlSafe(statement))
             .bind(tenant_id)
@@ -1855,6 +1932,7 @@ async fn a_pushed_request_brought_twice_at_the_same_moment_is_used_once() {
             "https://hodor.example.com/t/acme",
             &client,
             pushed(),
+            None,
             &policy,
         )
         .await
@@ -1904,6 +1982,7 @@ async fn a_pushed_request_brought_twice_at_the_same_moment_is_used_once() {
                     "https://hodor.example.com/t/acme",
                     &client,
                     pushed(),
+                    None,
                     &policy,
                 )
                 .await
@@ -1977,9 +2056,14 @@ async fn the_database_keeps_a_pending_request_bound_one_way() {
     .await
     .expect("application");
     sqlx::query(
-        "INSERT INTO oauth.client VALUES ($1, $1, $1, 'Web', 'public', 'none',
+        "INSERT INTO oauth.client (tenant_id, id, application_id, name, client_type,
+             authentication_method, grant_types, redirect_uris, allowed_scopes, require_pkce,
+             access_token_seconds, id_token_seconds, refresh_token_seconds,
+             refresh_idle_seconds, status, created_at, updated_at, version, response_types)
+         VALUES ($1, $1, $1, 'Web', 'public', 'none',
              ARRAY['authorization_code'], ARRAY['https://billing.example.com/callback'],
-             ARRAY[]::text[], true, 300, 300, 2592000, 604800, 'enabled', now(), now(), 0)",
+             ARRAY[]::text[], true, 300, 300, 2592000, 604800, 'enabled', now(), now(), 0,
+             ARRAY['code'])",
     )
     .bind(tenant)
     .execute(database.owner())
@@ -2031,5 +2115,786 @@ async fn the_database_keeps_a_pending_request_bound_one_way() {
     assert!(
         insert(None, Some(vec![8_u8; 32]), 60).await.is_err(),
         "a reference names one request of its tenant"
+    );
+}
+
+#[tokio::test]
+async fn the_database_keeps_response_types_to_their_rules() {
+    let database = TestDatabase::start().await;
+    let tenant = sqlx::types::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO oauth.application VALUES ($1, $1, 'Billing', false, 'enabled', now(), now(), 0)",
+    )
+    .bind(tenant)
+    .execute(database.owner())
+    .await
+    .expect("application");
+    let insert = |grants: &str, types: &str| {
+        format!(
+            "INSERT INTO oauth.client (tenant_id, id, application_id, name, client_type,
+                 authentication_method, grant_types, redirect_uris, allowed_scopes, require_pkce,
+                 access_token_seconds, id_token_seconds, refresh_token_seconds,
+                 refresh_idle_seconds, status, created_at, updated_at, version, response_types)
+             VALUES ($1, gen_random_uuid(), $1, 'Web', 'confidential', 'client_secret_basic',
+                 {grants}, ARRAY['https://billing.example.com/callback'], ARRAY[]::text[], true,
+                 300, 300, 2592000, 604800, 'enabled', now(), now(), 0, {types})"
+        )
+    };
+    let code = "ARRAY['authorization_code']";
+    // Every piece of the statement is a constant of this test.
+    sqlx::query(sqlx::AssertSqlSafe(insert(
+        code,
+        "ARRAY['code', 'id_token', 'code id_token', 'none']",
+    )))
+    .bind(tenant)
+    .execute(database.owner())
+    .await
+    .expect("every response type");
+    for (case, statement) in [
+        (
+            "no response type with a code",
+            insert(code, "ARRAY[]::text[]"),
+        ),
+        (
+            "a type that returns an access token",
+            insert(code, "ARRAY['id_token token']"),
+        ),
+        (
+            "the words in another order",
+            insert(code, "ARRAY['id_token code']"),
+        ),
+        (
+            "a response type without a code",
+            insert("ARRAY['client_credentials']", "ARRAY['id_token']"),
+        ),
+    ] {
+        let refused = sqlx::query(sqlx::AssertSqlSafe(statement))
+            .bind(tenant)
+            .execute(database.owner())
+            .await;
+        assert!(refused.is_err(), "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_client_made_before_response_types_answers_code_and_keeps_what_it_is_given() {
+    let database = TestDatabase::start().await;
+    let tenant = TenantContext::assume(TenantId::generate());
+    let applications = ApplicationService::new(ApplicationPorts {
+        units_of_work: Arc::new(database.app().clone()),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        digest: Arc::new(FakeDigest),
+        random: Arc::new(DistinctRandom),
+        clock: Arc::new(FixedClock::at(
+            Timestamp::UNIX_EPOCH + Duration::days(20_000),
+        )),
+    });
+    let application = applications
+        .create_application(
+            &tenant,
+            ApplicationSettings {
+                name: "Billing".to_owned(),
+                first_party: false,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("application");
+    let mut settings = ClientSettings::new(
+        "Web",
+        ClientType::Public,
+        vec![GrantType::AuthorizationCode],
+        vec!["https://billing.example.com/callback".to_owned()],
+    );
+    settings.response_types = vec![ResponseType::IdToken, ResponseType::CodeIdToken];
+    let (browser, _) = applications
+        .create_client(
+            &tenant,
+            CreateClient {
+                application_id: application.id(),
+                client_type: ClientType::Public,
+                settings: settings.clone(),
+                secret_lifetime: None,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("a client of the browser");
+    let read = applications
+        .client(&tenant, browser.id())
+        .await
+        .expect("read back");
+    assert_eq!(
+        read.snapshot().settings.response_types,
+        [ResponseType::IdToken, ResponseType::CodeIdToken]
+    );
+    let machine = ClientSettings::new(
+        "Nightly export",
+        ClientType::Confidential,
+        vec![GrantType::ClientCredentials],
+        Vec::new(),
+    );
+    let (machine, _) = applications
+        .create_client(
+            &tenant,
+            CreateClient {
+                application_id: application.id(),
+                client_type: ClientType::Confidential,
+                settings: machine,
+                secret_lifetime: None,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("a client of client credentials");
+
+    // As if made before the column existed: the migration's backfill,
+    // run again over the column taken away, gives `code` to the client of
+    // the authorization code alone.
+    sqlx::raw_sql("ALTER TABLE oauth.client DROP COLUMN response_types")
+        .execute(database.owner())
+        .await
+        .expect("the column taken away");
+    sqlx::raw_sql(include_str!(
+        "../../../migrations/0112_oauth_client_response_types.sql"
+    ))
+    .execute(database.owner())
+    .await
+    .expect("the migration again");
+    let browser = applications
+        .client(&tenant, browser.id())
+        .await
+        .expect("read back");
+    assert_eq!(
+        browser.snapshot().settings.response_types,
+        [ResponseType::Code]
+    );
+    let machine = applications
+        .client(&tenant, machine.id())
+        .await
+        .expect("read back");
+    assert!(machine.snapshot().settings.response_types.is_empty());
+}
+
+#[tokio::test]
+async fn the_database_keeps_the_mark_for_access_tokens_through_the_browser_to_its_rules() {
+    let database = TestDatabase::start().await;
+    let tenant = sqlx::types::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO oauth.application VALUES ($1, $1, 'Billing', false, 'enabled', now(), now(), 0)",
+    )
+    .bind(tenant)
+    .execute(database.owner())
+    .await
+    .expect("application");
+    let insert = |grants: &str, types: &str, bound: &str, mark: &str| {
+        format!(
+            "INSERT INTO oauth.client (tenant_id, id, application_id, name, client_type,
+                 authentication_method, grant_types, redirect_uris, allowed_scopes, require_pkce,
+                 access_token_seconds, id_token_seconds, refresh_token_seconds,
+                 refresh_idle_seconds, status, created_at, updated_at, version, response_types,
+                 certificate_bound_access_tokens, browser_access_tokens)
+             VALUES ($1, gen_random_uuid(), $1, 'Web', 'confidential', 'client_secret_basic',
+                 {grants}, CASE WHEN 'authorization_code' = ANY ({grants})
+                     THEN ARRAY['https://billing.example.com/callback'] ELSE ARRAY[]::text[] END,
+                 ARRAY[]::text[], true, 300, 300, 2592000, 604800, 'enabled', now(), now(), 0,
+                 {types}, {bound}, {mark})"
+        )
+    };
+    let code = "ARRAY['authorization_code']";
+    let mark = r#"'{"scopes": ["invoices:read"], "marked_by": {"kind": "system"}, "marked_at": "2026-11-27T10:00:00Z"}'::jsonb"#;
+    let every = "ARRAY['code', 'id_token', 'code id_token', 'none', 'token', 'id_token token', \
+                 'code token', 'code id_token token']";
+    // Every piece of the statement is a constant of this test.
+    for (case, statement) in [
+        ("every type, marked", insert(code, every, "false", mark)),
+        (
+            "a mark without a type that needs it",
+            insert(code, "ARRAY['code']", "false", mark),
+        ),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .bind(tenant)
+            .execute(database.owner())
+            .await
+            .unwrap_or_else(|error| panic!("{case}: {error}"));
+    }
+    let many: Vec<String> = (0..51).map(|n| format!("\"scope{n}\"")).collect();
+    let too_many = format!(
+        r#"'{{"scopes": [{}], "marked_by": {{"kind": "system"}}, "marked_at": "2026-11-27T10:00:00Z"}}'::jsonb"#,
+        many.join(", ")
+    );
+    for (case, statement) in [
+        (
+            "a type that returns an access token, not marked",
+            insert(code, "ARRAY['code token']", "false", "NULL"),
+        ),
+        (
+            "a mark without the code",
+            insert(
+                "ARRAY['client_credentials']",
+                "ARRAY[]::text[]",
+                "false",
+                mark,
+            ),
+        ),
+        (
+            "a mark with certificate-bound access tokens",
+            insert(code, "ARRAY['token']", "true", mark),
+        ),
+        (
+            "a mark that is not an object",
+            insert(code, "ARRAY['token']", "false", "'[]'::jsonb"),
+        ),
+        (
+            "a mark that does not say who set it",
+            insert(
+                code,
+                "ARRAY['token']",
+                "false",
+                r#"'{"scopes": [], "marked_at": "2026-11-27T10:00:00Z"}'::jsonb"#,
+            ),
+        ),
+        (
+            "a mark of 51 scopes",
+            insert(code, "ARRAY['token']", "false", &too_many),
+        ),
+        (
+            "an unknown type",
+            insert(code, "ARRAY['token token']", "false", mark),
+        ),
+    ] {
+        let refused = sqlx::query(sqlx::AssertSqlSafe(statement))
+            .bind(tenant)
+            .execute(database.owner())
+            .await;
+        assert!(refused.is_err(), "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_marked_client_keeps_who_set_its_mark_through_the_service() {
+    let database = TestDatabase::start().await;
+    let tenant = TenantContext::assume(TenantId::generate());
+    let clock = Arc::new(FixedClock::at(
+        Timestamp::UNIX_EPOCH + Duration::days(20_000),
+    ));
+    let applications = ApplicationService::new(ApplicationPorts {
+        units_of_work: Arc::new(database.app().clone()),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        digest: Arc::new(FakeDigest),
+        random: Arc::new(DistinctRandom),
+        clock: clock.clone(),
+    });
+    let application = applications
+        .create_application(
+            &tenant,
+            ApplicationSettings {
+                name: "Billing".to_owned(),
+                first_party: false,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("application");
+    let administrator = hodor_kernel::Actor::User(hodor_kernel::UserId::generate());
+    let mut settings = ClientSettings::new(
+        "Web",
+        ClientType::Public,
+        vec![GrantType::AuthorizationCode],
+        vec!["https://billing.example.com/callback".to_owned()],
+    );
+    settings.response_types = vec![ResponseType::IdTokenToken];
+    settings.browser_access_tokens = Some(BrowserAccessTokens::asked(vec!["groups".to_owned()]));
+    let (marked, _) = applications
+        .create_client(
+            &tenant,
+            CreateClient {
+                application_id: application.id(),
+                client_type: ClientType::Public,
+                settings,
+                secret_lifetime: None,
+            },
+            Caller {
+                actor: administrator,
+                correlation_id: hodor_kernel::CorrelationId::generate(),
+            },
+        )
+        .await
+        .expect("marked");
+    let read = applications
+        .client(&tenant, marked.id())
+        .await
+        .expect("read");
+    let mark = read.browser_access_tokens().expect("a mark");
+    assert_eq!(mark.scopes, ["groups"]);
+    assert_eq!(mark.marked_by, administrator);
+    assert_eq!(mark.marked_at, hodor_kernel::Clock::now(clock.as_ref()));
+    assert_eq!(
+        applications
+            .marked_clients(&tenant)
+            .await
+            .expect("listed")
+            .iter()
+            .map(|client| client.id())
+            .collect::<Vec<_>>(),
+        [marked.id()]
+    );
+
+    // Removed without naming the types: the administration interface drops
+    // them; here the change names `code`, and the list is empty.
+    let mut unmarked = read.snapshot().settings.clone();
+    unmarked.browser_access_tokens = None;
+    unmarked.response_types = vec![ResponseType::Code];
+    applications
+        .change_client(&tenant, marked.id(), unmarked, Caller::system())
+        .await
+        .expect("unmarked");
+    assert!(
+        applications
+            .marked_clients(&tenant)
+            .await
+            .expect("listed")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn the_database_holds_a_client_to_a_profile_it_knows() {
+    let database = TestDatabase::start().await;
+    // A client made before the column is held to none.
+    let default: Option<String> = sqlx::query_scalar(
+        "SELECT column_default FROM information_schema.columns
+         WHERE table_schema = 'oauth' AND table_name = 'client'
+           AND column_name = 'security_profile'",
+    )
+    .fetch_one(database.owner())
+    .await
+    .expect("column");
+    assert_eq!(default, None);
+    let known: String = sqlx::query_scalar(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint
+         WHERE conname = 'client_security_profile_known'",
+    )
+    .fetch_one(database.owner())
+    .await
+    .expect("constraint");
+    assert!(known.contains("fapi2_security"), "{known}");
+    assert!(known.contains("fapi1_advanced"), "{known}");
+    assert!(!known.contains("fapi2_message_signing"), "{known}");
+}
+
+#[tokio::test]
+async fn a_client_of_a_subject_value_and_one_of_its_own_keys_keep_them_on_postgres() {
+    use hodor_oauth::api::{AuthenticationMethod, CertificateSubject, SubjectKind};
+
+    let database = TestDatabase::start().await;
+    let now = Timestamp::UNIX_EPOCH + Duration::days(20_000);
+    let applications = ApplicationService::new(ApplicationPorts {
+        units_of_work: Arc::new(database.app().clone()),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        digest: Arc::new(FakeDigest),
+        random: Arc::new(DistinctRandom),
+        clock: Arc::new(FixedClock::at(now)),
+    });
+    let tenant = TenantContext::assume(TenantId::generate());
+    let application = applications
+        .create_application(
+            &tenant,
+            ApplicationSettings {
+                name: "Billing".to_owned(),
+                first_party: true,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("application");
+    for kind in SubjectKind::ALL {
+        let value = match kind {
+            SubjectKind::SubjectDn => "CN=billing, O=Example Corp, C=GB",
+            SubjectKind::SanDns => "billing.example.com",
+            SubjectKind::SanUri => "https://example.com/clients/billing",
+            SubjectKind::SanIp => "2001:0db8::1",
+            SubjectKind::SanEmail => "billing@example.com",
+        };
+        let mut settings = ClientSettings::new(
+            "Billing",
+            ClientType::Confidential,
+            vec![GrantType::ClientCredentials],
+            Vec::new(),
+        );
+        settings.authentication_method = AuthenticationMethod::TlsClientAuth;
+        settings.certificate_subject = Some(CertificateSubject::parse(kind, value).expect("value"));
+        let (client, secret) = applications
+            .create_client(
+                &tenant,
+                CreateClient {
+                    application_id: application.id(),
+                    client_type: ClientType::Confidential,
+                    settings: settings.clone(),
+                    secret_lifetime: None,
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("client");
+        assert!(secret.is_none());
+        let read = applications
+            .client(&tenant, client.id())
+            .await
+            .expect("read back");
+        assert_eq!(read.snapshot().settings, client.snapshot().settings);
+        assert_eq!(
+            read.snapshot().settings.certificate_subject,
+            settings.certificate_subject
+        );
+        // Moved to a certificate of its own keys.
+        settings.authentication_method = AuthenticationMethod::SelfSignedTlsClientAuth;
+        settings.certificate_subject = None;
+        let changed = applications
+            .change_client(&tenant, client.id(), settings, Caller::system())
+            .await
+            .expect("changed");
+        let read = applications
+            .client(&tenant, client.id())
+            .await
+            .expect("read back");
+        assert_eq!(read.snapshot().settings, changed.snapshot().settings);
+        assert_eq!(read.snapshot().settings.certificate_subject, None);
+    }
+}
+
+#[tokio::test]
+async fn the_database_holds_a_subject_value_to_tls_client_auth_alone() {
+    let database = TestDatabase::start().await;
+    let tenant = sqlx::types::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO oauth.application VALUES ($1, $1, 'Shop', false, 'enabled', now(), now(), 0)",
+    )
+    .bind(tenant)
+    .execute(database.owner())
+    .await
+    .expect("application");
+    let insert = |method: &'static str,
+                  spiffe: Option<&'static str>,
+                  kind: Option<&'static str>,
+                  subject: Option<&'static str>,
+                  jwks_uri: Option<&'static str>| {
+        sqlx::query(
+            "INSERT INTO oauth.client
+                 (tenant_id, id, application_id, name, client_type, authentication_method,
+                  grant_types, redirect_uris, allowed_scopes, require_pkce,
+                  access_token_seconds, id_token_seconds, refresh_token_seconds,
+                  refresh_idle_seconds, status, created_at, updated_at, spiffe_id,
+                  certificate_subject_kind, certificate_subject, jwks_uri, principal_id)
+             VALUES ($1, gen_random_uuid(), $1, 'Billing', 'confidential', $2,
+                     ARRAY['client_credentials'], ARRAY[]::text[], ARRAY[]::text[], true,
+                     300, 300, 2592000, 604800, 'enabled', now(), now(), $3, $4, $5, $6,
+                     CASE WHEN $3 IS NOT NULL THEN gen_random_uuid() END)",
+        )
+        .bind(tenant)
+        .bind(method)
+        .bind(spiffe)
+        .bind(kind)
+        .bind(subject)
+        .bind(jwks_uri)
+        .execute(database.owner())
+    };
+    let dns = (Some("san_dns"), Some("billing.example.com"));
+    for (method, spiffe, (kind, subject), jwks_uri) in [
+        ("tls_client_auth", None, dns, None),
+        (
+            "tls_client_auth",
+            None,
+            (Some("subject_dn"), Some("CN=billing")),
+            None,
+        ),
+        ("self_signed_tls_client_auth", None, (None, None), None),
+        (
+            "self_signed_tls_client_auth",
+            None,
+            (None, None),
+            Some("https://billing.example.com/jwks"),
+        ),
+        // A key set address on a method that signs with no key: its keys
+        // there are for encryption (migration 0138).
+        (
+            "tls_client_auth",
+            None,
+            dns,
+            Some("https://billing.example.com/jwks"),
+        ),
+    ] {
+        let kept = insert(method, spiffe, kind, subject, jwks_uri).await;
+        assert!(kept.is_ok(), "{method} {kind:?}: {kept:?}");
+    }
+    let web = Some("spiffe://cluster.local/ns/shop/sa/web");
+    for (method, spiffe, (kind, subject), jwks_uri) in [
+        // A subject value with a workload's identity, or on another method.
+        ("tls_client_auth", web, dns, None),
+        ("self_signed_tls_client_auth", None, dns, None),
+        ("private_key_jwt", None, dns, None),
+        // A member without its value, a value without its member, an
+        // unknown member.
+        ("tls_client_auth", None, (Some("san_dns"), None), None),
+        (
+            "tls_client_auth",
+            None,
+            (None, Some("billing.example.com")),
+            None,
+        ),
+        (
+            "tls_client_auth",
+            None,
+            (Some("tls_client_auth_san_dns"), Some("billing.example.com")),
+            None,
+        ),
+    ] {
+        let refused = insert(method, spiffe, kind, subject, jwks_uri).await;
+        assert!(
+            refused.is_err(),
+            "{method} {spiffe:?} {kind:?} {jwks_uri:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_tenant_s_authorities_for_client_certificates_are_its_own_on_postgres() {
+    use hodor_adapters_postgres::PgClientCertificateAuthorityStore;
+    use hodor_kernel::UnitOfWorkFactory;
+    use hodor_oauth::api::{
+        AuthorityCertificate, ClientCertificateAuthority, ClientCertificateAuthorityStore as _,
+    };
+
+    let database = TestDatabase::start().await;
+    let now = Timestamp::UNIX_EPOCH + Duration::days(20_000);
+    let store = PgClientCertificateAuthorityStore;
+    let acme = TenantContext::assume(TenantId::generate());
+    let globex = TenantContext::assume(TenantId::generate());
+    let certificate = |fingerprint: &str| AuthorityCertificate {
+        der: vec![0x30, 0x00],
+        subject: "CN=Example Corp".to_owned(),
+        issuer: "CN=Example Corp".to_owned(),
+        not_before: now - Duration::days(1),
+        not_after: now + Duration::days(1),
+        fingerprint: fingerprint.repeat(64),
+    };
+    let (first, _) =
+        ClientCertificateAuthority::new("Example Corp", certificate("a"), now).expect("first");
+    let (second, _) = ClientCertificateAuthority::new(
+        "Example Corp 2",
+        certificate("b"),
+        now + Duration::seconds(1),
+    )
+    .expect("second");
+    let mut uow = UnitOfWorkFactory::begin(database.app(), &acme)
+        .await
+        .expect("uow");
+    store.lock(uow.as_mut()).await.expect("lock");
+    store.insert(uow.as_mut(), &first).await.expect("first");
+    store.insert(uow.as_mut(), &second).await.expect("second");
+    uow.commit().await.expect("commit");
+
+    let mut uow = UnitOfWorkFactory::begin(database.app(), &acme)
+        .await
+        .expect("uow");
+    assert_eq!(
+        store.list(uow.as_mut()).await.expect("list"),
+        vec![first.clone(), second.clone()]
+    );
+    assert_eq!(
+        store.get(uow.as_mut(), first.id).await.expect("get"),
+        Some(first.clone())
+    );
+    let (again, _) =
+        ClientCertificateAuthority::new("Again", certificate("a"), now).expect("again");
+    assert_eq!(
+        store
+            .insert(uow.as_mut(), &again)
+            .await
+            .expect_err("the same certificate")
+            .code(),
+        "oauth.client_certificate_authority_taken"
+    );
+    drop(uow);
+
+    // The other tenant sees none of them, cannot remove them, and may add
+    // the same certificate.
+    let mut uow = UnitOfWorkFactory::begin(database.app(), &globex)
+        .await
+        .expect("uow");
+    assert!(store.list(uow.as_mut()).await.expect("list").is_empty());
+    assert_eq!(store.get(uow.as_mut(), first.id).await.expect("get"), None);
+    assert!(!store.delete(uow.as_mut(), first.id).await.expect("delete"));
+    store.insert(uow.as_mut(), &again).await.expect("its own");
+    uow.commit().await.expect("commit");
+
+    let mut uow = UnitOfWorkFactory::begin(database.app(), &acme)
+        .await
+        .expect("uow");
+    assert!(store.delete(uow.as_mut(), first.id).await.expect("delete"));
+    assert_eq!(store.list(uow.as_mut()).await.expect("list"), vec![second]);
+}
+
+#[tokio::test]
+async fn a_client_keeps_how_its_answers_and_its_request_objects_are_encrypted_on_postgres() {
+    use hodor_oauth::api::EncryptionChoice;
+
+    let database = TestDatabase::start().await;
+    let now = Timestamp::UNIX_EPOCH + Duration::days(20_000);
+    let applications = ApplicationService::new(ApplicationPorts {
+        units_of_work: Arc::new(database.app().clone()),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        digest: Arc::new(FakeDigest),
+        random: Arc::new(DistinctRandom),
+        clock: Arc::new(FixedClock::at(now)),
+    })
+    .with_destinations(Arc::new(hodor_oauth::testing::FakeDestinations));
+    let tenant = TenantContext::assume(TenantId::generate());
+    let application = applications
+        .create_application(
+            &tenant,
+            ApplicationSettings {
+                name: "Payroll".to_owned(),
+                first_party: true,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("application");
+    let choice = |prefix: &str, algorithm: &str, content: &str| {
+        EncryptionChoice::parse(prefix, Some(algorithm), Some(content)).expect("read")
+    };
+    // A client of a secret, whose keys for encryption are at its address.
+    let mut settings = ClientSettings::new(
+        "Payroll",
+        ClientType::Confidential,
+        vec![GrantType::AuthorizationCode],
+        vec!["https://payroll.example.com/callback".to_owned()],
+    );
+    settings.jwks_uri = Some("https://payroll.example.com/jwks".to_owned());
+    settings.id_token_encryption =
+        choice("id_token_encrypted_response", "RSA-OAEP", "A128CBC-HS256");
+    settings.userinfo_encryption = choice("userinfo_encrypted_response", "ECDH-ES", "A256GCM");
+    settings.authorization_encryption = choice(
+        "authorization_encrypted_response",
+        "ECDH-ES+A256KW",
+        "A256CBC-HS512",
+    );
+    settings.introspection_encryption = choice(
+        "introspection_encrypted_response",
+        "ECDH-ES+A128KW",
+        "A256GCM",
+    );
+    settings.request_object_encryption =
+        choice("request_object_encryption", "RSA-OAEP-256", "A128GCM");
+    let (client, _) = applications
+        .create_client(
+            &tenant,
+            CreateClient {
+                application_id: application.id(),
+                client_type: ClientType::Confidential,
+                settings: settings.clone(),
+                secret_lifetime: None,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("client");
+    let read = applications
+        .client(&tenant, client.id())
+        .await
+        .expect("read back");
+    assert_eq!(read.snapshot().settings, client.snapshot().settings);
+    assert_eq!(
+        read.snapshot().settings.authorization_encryption,
+        settings.authorization_encryption
+    );
+    assert_eq!(
+        read.snapshot().settings.introspection_encryption,
+        settings.introspection_encryption
+    );
+
+    // Each choice removed alone.
+    settings.authorization_encryption = None;
+    settings.id_token_encryption = None;
+    applications
+        .change_client(&tenant, client.id(), settings.clone(), Caller::system())
+        .await
+        .expect("changed");
+    let read = applications
+        .client(&tenant, client.id())
+        .await
+        .expect("read back");
+    assert_eq!(read.snapshot().settings.authorization_encryption, None);
+    assert_eq!(read.snapshot().settings.id_token_encryption, None);
+    assert_eq!(
+        read.snapshot().settings.userinfo_encryption,
+        settings.userinfo_encryption
+    );
+    assert_eq!(
+        read.snapshot().settings.introspection_encryption,
+        settings.introspection_encryption
+    );
+
+    // The database holds each pair to its names, together, and to a
+    // confidential client.
+    for (column, value) in [
+        ("authorization_encrypted_response_alg", "RSA1_5"),
+        ("authorization_encrypted_response_enc", "A192GCM"),
+        ("introspection_encrypted_response_alg", "RSA1_5"),
+        ("introspection_encrypted_response_enc", "A192CBC-HS384"),
+        ("id_token_encrypted_response_alg", "dir"),
+        ("request_object_encryption_alg", "RSA-OAEP"),
+    ] {
+        let statement = format!("UPDATE oauth.client SET {column} = $2 WHERE id = $1::uuid",);
+        // Every piece of the statement is a constant of this test.
+        let refused = sqlx::query(sqlx::AssertSqlSafe(statement))
+            .bind(client.id().to_string())
+            .bind(value)
+            .execute(database.owner())
+            .await;
+        assert!(refused.is_err(), "{column} {value}");
+    }
+    let alone = sqlx::query(
+        "UPDATE oauth.client SET authorization_encrypted_response_alg = 'ECDH-ES'
+         WHERE id = $1::uuid",
+    )
+    .bind(client.id().to_string())
+    .execute(database.owner())
+    .await;
+    assert!(
+        alone
+            .expect_err("an algorithm without its content encryption")
+            .to_string()
+            .contains("client_encryption_enc_needs_alg")
+    );
+    let public = sqlx::query(
+        "UPDATE oauth.client SET client_type = 'public', authentication_method = 'none',
+             jwks_uri = NULL, userinfo_encrypted_response_alg = NULL,
+             userinfo_encrypted_response_enc = NULL, request_object_encryption_alg = NULL,
+             request_object_encryption_enc = NULL,
+             introspection_encrypted_response_alg = NULL,
+             introspection_encrypted_response_enc = NULL,
+             authorization_encrypted_response_alg = 'ECDH-ES',
+             authorization_encrypted_response_enc = 'A128GCM'
+         WHERE id = $1::uuid",
+    )
+    .bind(client.id().to_string())
+    .execute(database.owner())
+    .await;
+    assert!(
+        public
+            .expect_err("a public client encrypts nothing")
+            .to_string()
+            .contains("client_encryption_confidential")
     );
 }

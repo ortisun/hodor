@@ -20,6 +20,7 @@ site_dir: build
 # Contracts for coding agents, not pages for readers.
 exclude_docs: |
   EGM.md
+  /diagrams/
 
 hooks:
   - hooks.py
@@ -95,6 +96,8 @@ markdown_extensions:
   - attr_list
   - def_list
   - footnotes
+  # GitHub's alerts, > [!NOTE] and the like, drawn as the theme's callouts: one text for both places.
+  - github-callouts
   - md_in_html
   - tables
   - toc:
@@ -131,6 +134,19 @@ validation:
 
 nav:
   - Home: index.md
+  - User guide:
+      - guide/README.md
+      - guide/how-hodor-works.md
+      - Applications:
+          - guide/applications/README.md
+          - guide/applications/how-it-works.md
+          - guide/applications/concepts.md
+          - guide/applications/getting-started.md
+          - guide/applications/register-a-client.md
+          - guide/applications/rotate-a-client-secret.md
+          - guide/applications/security.md
+          - guide/applications/quotas.md
+          - guide/applications/troubleshooting.md
   - Get started:
       - Quick-start: operations/quick-start.md
       - Local setup: development/local-setup.md
@@ -144,6 +160,8 @@ nav:
       - cert-manager's issuer: operations/hodor-cert-manager-issuer.md
       - OpenID conformance: operations/conformance.md
       - OpenID certification: operations/certification.md
+      - The certification deployment: operations/certification-deployment.md
+      - The Certification of Conformance, drafted: operations/certification-of-conformance.md
   - Examples:
       - examples/README.md
       - examples/first-tenant-and-administrator.md
@@ -265,12 +283,33 @@ nav:
       - decisions/0065-where-the-standard-claims-come-from.md
       - decisions/0068-claims-of-every-consented-scope.md
       - decisions/0071-signing-intermediates.md
+      - decisions/0072-the-state-hash-and-the-response-types-of-a-client.md
       - decisions/0074-hodor-cert-manager-issuer.md
       - decisions/0075-the-registration-settings-of-a-tenant.md
       - decisions/0076-names-an-authority-leaves-to-its-meshes.md
       - decisions/0077-ext-authz-checks-the-audience.md
       - decisions/0078-every-pod-of-the-release-in-the-mesh.md
       - decisions/0079-keys-at-a-client-s-address-kept-in-memory.md
+      - decisions/0080-the-registration-endpoint.md
+      - decisions/0081-the-frames-of-the-signed-out-page.md
+      - decisions/0082-ext-authz-checks-the-signature.md
+      - decisions/0083-the-mark-for-access-tokens-through-the-browser.md
+      - decisions/0084-managing-a-registration.md
+      - decisions/0085-software-statements-and-the-issuers-a-tenant-trusts.md
+      - decisions/0086-dpop-as-built-first.md
+      - decisions/0087-certificates-of-clients-that-are-not-workloads.md
+      - decisions/0088-session-management-as-built.md
+      - decisions/0089-confidential-clients-registered-without-pkce.md
+      - decisions/0090-dpop-nonces-and-proofs-at-hodor-s-own-resource-servers.md
+      - decisions/0091-registered-keys-without-a-kid-and-request-object-addresses-with-a-hash.md
+      - decisions/0092-the-fapi-2-0-security-profile-as-built-first.md
+      - decisions/0093-signed-authorization-responses.md
+      - decisions/0094-signed-introspection-answers.md
+      - decisions/0095-backchannel-authentication-as-built-first.md
+      - decisions/0096-json-web-encryption-as-built.md
+      - decisions/0097-what-0.7.0-to-1.0.0-hold.md
+      - decisions/0099-fapi-1-0-advanced-as-a-profile-of-a-client.md
+      - decisions/0100-approving-a-backchannel-authentication-request.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

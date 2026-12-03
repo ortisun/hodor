@@ -280,6 +280,10 @@ export interface ApplicationClient {
   grantTypes: string[];
   redirectUris: string[];
   postLogoutRedirectUris: string[];
+  /** The address the signed-out page loads in a frame to tell it; `null` for none. */
+  frontchannelLogoutUri: string | null;
+  /** Whether it needs `iss` and `sid` in the address of its frame. */
+  frontchannelLogoutSessionRequired: boolean;
   allowedScopes: string[];
   requirePkce: boolean;
   tokenPolicy: TokenPolicy;
@@ -293,6 +297,8 @@ export interface ApplicationClient {
   linkerdIdentity: string | null;
   /** Whether its access tokens are bound to the certificate the proxy forwards. */
   certificateBoundAccessTokens: boolean;
+  /** How its signed introspection answers are signed: `ES256`, `RS256`, `PS256` or `EdDSA`. */
+  introspectionAlgorithm: string;
   status: string;
   createdAt: string;
   updatedAt: string;
@@ -305,6 +311,9 @@ export interface ClientSettings {
   grantTypes: string[];
   redirectUris: string[];
   postLogoutRedirectUris: string[];
+  /** The front-channel logout address; `null` for none, which removes one a client had. */
+  frontchannelLogoutUri: string | null;
+  frontchannelLogoutSessionRequired: boolean;
   allowedScopes: string[];
   /**
    * The service account a client of a workload's identity acts as; `null`
@@ -316,6 +325,11 @@ export interface ClientSettings {
   /** The Linkerd identity to bind it to; `null` to send none. */
   linkerdIdentity: string | null;
   certificateBoundAccessTokens: boolean;
+  /**
+   * How its signed introspection answers are signed; `null` to send none,
+   * which leaves a changed client's as it is and gives a new one `ES256`.
+   */
+  introspectionAlgorithm: string | null;
 }
 
 /** A new client, with its first secret when it has one: shown once. */
@@ -730,6 +744,8 @@ function applicationClient(body: Fields): ApplicationClient {
     grantTypes: strings(body["grant_types"]),
     redirectUris: strings(body["redirect_uris"]),
     postLogoutRedirectUris: strings(body["post_logout_redirect_uris"]),
+    frontchannelLogoutUri: text(body["frontchannel_logout_uri"]),
+    frontchannelLogoutSessionRequired: body["frontchannel_logout_session_required"] === true,
     allowedScopes: strings(body["allowed_scopes"]),
     requirePkce: body["require_pkce"] === true,
     tokenPolicy: {
@@ -752,6 +768,7 @@ function applicationClient(body: Fields): ApplicationClient {
     spiffeId: text(body["spiffe_id"]),
     linkerdIdentity: text(body["linkerd_identity"]),
     certificateBoundAccessTokens: body["tls_client_certificate_bound_access_tokens"] === true,
+    introspectionAlgorithm: text(body["introspection_signed_response_alg"]) ?? "ES256",
     status: required(body["status"]),
     createdAt: required(body["created_at"]),
     updatedAt: required(body["updated_at"]),
@@ -833,11 +850,17 @@ function clientBody(settings: ClientSettings): Fields {
     grant_types: settings.grantTypes,
     redirect_uris: settings.redirectUris,
     post_logout_redirect_uris: settings.postLogoutRedirectUris,
+    frontchannel_logout_uri: settings.frontchannelLogoutUri === null ? null : settings.frontchannelLogoutUri.trim(),
+    frontchannel_logout_session_required:
+      settings.frontchannelLogoutUri !== null && settings.frontchannelLogoutSessionRequired,
     allowed_scopes: settings.allowedScopes,
     ...(settings.principal === null ? {} : { principal: settings.principal.trim() }),
     ...(settings.spiffeId === null ? {} : { spiffe_id: settings.spiffeId.trim() }),
     ...(settings.linkerdIdentity === null ? {} : { linkerd_identity: settings.linkerdIdentity.trim() }),
     tls_client_certificate_bound_access_tokens: settings.certificateBoundAccessTokens,
+    ...(settings.introspectionAlgorithm === null
+      ? {}
+      : { introspection_signed_response_alg: settings.introspectionAlgorithm }),
   };
 }
 

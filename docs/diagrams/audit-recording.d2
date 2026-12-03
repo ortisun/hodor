@@ -1,0 +1,19 @@
+# How an audit record comes to exist: a context stores an event with its
+# change, and the worker appends a record for it. The numbers are the steps of
+# the numbered list under the diagram. Shown in
+# docs/architecture/contexts/audit.md, section "How a record comes to exist".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+hodor: Hodor {
+  class: hodor-area
+  context: Any context {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  outbox: The outbox {class: actor; icon: ../../site/diagrams/icons/outbox.svg}
+  worker: hodor-worker {class: hodor; icon: ../../site/diagrams/icons/hodor-worker.svg}
+  audit: The audit log {class: actor; icon: ../../site/diagrams/icons/audit.svg}
+}
+
+hodor.context -> hodor.outbox: ① {class: step}
+hodor.outbox -> hodor.worker: ② {class: step}
+hodor.worker -> hodor.audit: ③ {class: step}

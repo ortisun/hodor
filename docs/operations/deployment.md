@@ -25,38 +25,7 @@ How Hodor is meant to run, and where that is heading. To install it as it is tod
 
 ## Kubernetes reference
 
-```mermaid
-flowchart TB
-    internet["Internet"] --> ingress["Ingress / Gateway<br/>TLS, web application firewall, coarse rate limit"]
-
-    subgraph namespace["Namespace hodor"]
-        subgraph serverPod["hodor-server pod (x3+, spread across zones)"]
-            server["hodor-server<br/>:8080 public, :9090 ops"]
-            policyAgent["Open Policy Agent sidecar<br/>localhost only"]
-        end
-        subgraph workerPod["hodor-worker pod (x2+)"]
-            worker["hodor-worker"]
-        end
-        migration["Job: hodor-cli migrate<br/>pre-upgrade hook"]
-        redis[("Redis, optional")]
-    end
-
-    postgres[("PostgreSQL<br/>primary + standby, point-in-time recovery")]
-    keyService["key management service / Vault"]
-    telemetryCollector["OpenTelemetry collector"]
-    externalServices["identity providers, SMTP, security event management system"]
-
-    ingress --> server
-    server --> policyAgent
-    policyAgent -->|"bundles, logs, status"| server
-    server --> postgres & redis & keyService
-    worker --> postgres & redis & keyService
-    worker --> externalServices
-    server --> externalServices
-    migration --> postgres
-    server --> telemetryCollector
-    worker --> telemetryCollector
-```
+![Where Hodor runs on Kubernetes: requests from the internet reach the ingress or gateway of the cluster, which ends TLS and applies a web application firewall and a coarse rate limit, then reach hodor-server. In the namespace hodor, Hodor is made of hodor-server pods, three or more spread across zones, each with hodor-server on port 8080 for the public and 9090 for operations and an Open Policy Agent sidecar reachable on localhost only, which answers decisions and gets bundles from hodor-server and sends it logs and status; and hodor-worker pods, two or more. The job hodor-cli migrate runs as a pre-upgrade hook. Both pods use the optional Redis in the namespace, the managed PostgreSQL outside the cluster, with a primary, a standby and point-in-time recovery, and outside services: a key management service or Vault, the OpenTelemetry collector, identity providers, an SMTP server and a security event management system. The migration job uses PostgreSQL only](../images/diagrams/kubernetes-deployment.svg)
 
 | Concern | Setting |
 |---|---|
@@ -156,6 +125,9 @@ Many rows are only useful for a while: a session that ended, a link that was use
 | `webhook_deliveries` | The webhook delivery was delivered or set aside | 30 days | — |
 | `api_keys` | The API key of a service account or an agent expired or was revoked | 30 days | — |
 | `logout_deliveries` | The [logout delivery](../architecture/contexts/oauth.md#deliveries-and-retries) was delivered or set aside | 30 days | — |
+| `frontchannel_logouts` | The [frames kept for a signed-out page](../architecture/contexts/oauth.md#kept-on-the-server) expired, 120 seconds after the session ended | 0 | — |
+| `dpop_proofs` | The remembered `jti` of a [DPoP proof](../architecture/contexts/oauth.md#dpop) expired, 60 seconds after the proof's `iat` | 0 | — |
+| `backchannel_authentication_requests` | The [backchannel authentication request](../architecture/contexts/oauth.md#client-initiated-backchannel-authentication) expired, whatever its state | 1 day | — |
 | `pending_authorizations` | A sign-in that left for an identity provider never came back | 0, fixed | — |
 | `access_tokens` | The access token recorded in the register expired | 0, fixed | — |
 

@@ -2,12 +2,13 @@
 
 use crate::application::ports::{KeyProvider, KeyStore};
 use crate::domain::event::KeyEvent;
+use crate::domain::key::KeyState;
 use crate::domain::key::{KeyAlgorithm, KeyUse, KeyVersion, KeyVersionId, SignatureEncoding};
 use crate::domain::key_set::{KeySet, not_found};
 use crate::domain::rotation::{RotationChange, RotationPolicy};
 use hodor_kernel::{
-    Caller, Clock, DomainError, EventEnvelope, EventMetadata, TenantContext, UnitOfWork,
-    UnitOfWorkFactory,
+    Caller, Clock, DomainError, EventEnvelope, EventMetadata, JsonWebEncryption, Secret,
+    TenantContext, UnitOfWork, UnitOfWorkFactory,
 };
 use std::sync::Arc;
 use time::Duration;
@@ -114,33 +115,27 @@ impl KeyService {
         Ok(version)
     }
 
-    /// The active version of a signing algorithm, made and activated at
-    /// once when the tenant has none: the first time something must sign
-    /// with an algorithm other than the default. When another request makes
-    /// the first version at the same moment, the version made here is
-    /// revoked and the other one is returned.
+    /// The active version of a signing or an encryption algorithm, made
+    /// and activated at once when the tenant has none: the first time
+    /// something must sign with an algorithm other than the default, or
+    /// the first time the published key set is read for an encryption
+    /// key. When another request makes the first version at the same
+    /// moment, the version made here is revoked and the other one is
+    /// returned.
     ///
     /// # Errors
     ///
     /// Returns `Invalid` `keys.algorithm_unsuitable` for an algorithm that
-    /// does not sign, and an error if the provider or storage fails.
+    /// neither signs nor decrypts, and an error if the provider or storage
+    /// fails.
     pub async fn ensure_active(
         &self,
         tenant: &TenantContext,
         algorithm: KeyAlgorithm,
         caller: Caller,
     ) -> Result<KeyVersion, DomainError> {
-        if algorithm.key_use() != KeyUse::Signing {
-            return Err(DomainError::invalid(
-                "keys.algorithm_unsuitable",
-                "the algorithm does not sign",
-            ));
-        }
-        if let Some(active) = self
-            .key_set(tenant, KeyUse::Signing)
-            .await?
-            .active(algorithm)
-        {
+        let key_use = rotated_use(algorithm)?;
+        if let Some(active) = self.key_set(tenant, key_use).await?.active(algorithm) {
             return Ok(active.clone());
         }
         let made = self.create_version(tenant, algorithm, caller).await?;
@@ -154,7 +149,7 @@ impl KeyService {
             {
                 self.revoke(tenant, made.id(), LOST_FIRST_RACE, caller)
                     .await?;
-                self.key_set(tenant, KeyUse::Signing)
+                self.key_set(tenant, key_use)
                     .await?
                     .active(algorithm)
                     .cloned()
@@ -291,9 +286,10 @@ impl KeyService {
         KeySet::from_versions(key_use, versions)
     }
 
-    /// Runs one step of rotation in the tenant's signing key set: retires,
-    /// makes and activates the versions whose time has come under
-    /// `policy`. Each change is its own transaction and its own event.
+    /// Runs one step of rotation in the tenant's signing key set, then in
+    /// its encryption key set: retires, makes and activates the versions
+    /// whose time has come under `policy`. Each change is its own
+    /// transaction and its own event.
     ///
     /// # Errors
     ///
@@ -305,7 +301,21 @@ impl KeyService {
         policy: &RotationPolicy,
         caller: Caller,
     ) -> Result<RotationReport, DomainError> {
-        let set = self.key_set(tenant, KeyUse::Signing).await?;
+        let mut report = RotationReport::default();
+        for key_use in [KeyUse::Signing, KeyUse::Encryption] {
+            let set = self.key_set(tenant, key_use).await?;
+            report.add(self.rotate_set(tenant, &set, policy, caller).await?);
+        }
+        Ok(report)
+    }
+
+    async fn rotate_set(
+        &self,
+        tenant: &TenantContext,
+        set: &KeySet,
+        policy: &RotationPolicy,
+        caller: Caller,
+    ) -> Result<RotationReport, DomainError> {
         let mut report = RotationReport::default();
         for change in set.rotation_plan(policy, self.clock.now()) {
             match change {
@@ -333,17 +343,18 @@ impl KeyService {
         Ok(report)
     }
 
-    /// Activates a new signing version of `algorithm` at once, for an
-    /// operator who will not wait for the schedule: the pending version
-    /// published longest if there is one, a new one otherwise. The version
-    /// it replaces starts retiring with the policy's overlap.
+    /// Activates a new signing or encryption version of `algorithm` at
+    /// once, for an operator who will not wait for the schedule: the
+    /// pending version published longest if there is one, a new one
+    /// otherwise. The version it replaces starts retiring with the
+    /// policy's overlap.
     ///
     /// # Errors
     ///
     /// Returns `Invalid` `keys.algorithm_unsuitable` for an algorithm that
-    /// does not sign, `Conflict` `keys.activation_conflict` if another
-    /// activation happened at the same moment, and an error if the provider
-    /// cannot make a key or storage fails.
+    /// neither signs nor decrypts, `Conflict` `keys.activation_conflict` if
+    /// another activation happened at the same moment, and an error if the
+    /// provider cannot make a key or storage fails.
     pub async fn rotate_now(
         &self,
         tenant: &TenantContext,
@@ -351,13 +362,7 @@ impl KeyService {
         policy: &RotationPolicy,
         caller: Caller,
     ) -> Result<KeyVersion, DomainError> {
-        if algorithm.key_use() != KeyUse::Signing {
-            return Err(DomainError::invalid(
-                "keys.algorithm_unsuitable",
-                "the algorithm does not sign",
-            ));
-        }
-        let set = self.key_set(tenant, KeyUse::Signing).await?;
+        let set = self.key_set(tenant, rotated_use(algorithm)?).await?;
         let id = match set.oldest_pending(algorithm) {
             Some(pending) => pending.id(),
             None => self.create_version(tenant, algorithm, caller).await?.id(),
@@ -365,8 +370,10 @@ impl KeyService {
         self.activate(tenant, id, policy.overlap(), caller).await
     }
 
-    /// The signing versions that are published for those who check
-    /// signatures: pending, active and retiring, newest first.
+    /// The versions that are published: the signing versions, pending,
+    /// active and retiring, for those who check signatures, then the
+    /// active encryption versions, for those who encrypt to the tenant;
+    /// each newest first.
     ///
     /// # Errors
     ///
@@ -375,8 +382,67 @@ impl KeyService {
         &self,
         tenant: &TenantContext,
     ) -> Result<Vec<KeyVersion>, DomainError> {
-        let set = self.key_set(tenant, KeyUse::Signing).await?;
-        Ok(set.published().into_iter().cloned().collect())
+        let mut published = Vec::new();
+        for key_use in [KeyUse::Signing, KeyUse::Encryption] {
+            let set = self.key_set(tenant, key_use).await?;
+            published.extend(set.published().into_iter().cloned());
+        }
+        Ok(published)
+    }
+
+    /// Decrypts `compact`, an object of JSON Web Encryption sent to the
+    /// tenant, with one of its encryption versions and the layer
+    /// `encryption`: the version the object's `kid` names, active or
+    /// retiring, or without a `kid`, the active version of its algorithm
+    /// and then the retiring ones, newest first. See
+    /// `docs/architecture/contexts/keys.md`, "Decrypting what is sent to a
+    /// tenant".
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` `keys.undecryptable` for every object that does
+    /// not decrypt, whatever the reason, and an error if storage fails.
+    pub async fn decrypt(
+        &self,
+        tenant: &TenantContext,
+        encryption: &dyn JsonWebEncryption,
+        compact: &str,
+    ) -> Result<Secret<Vec<u8>>, DomainError> {
+        let object = encryption
+            .read(compact)
+            .map_err(|error| undecryptable().with_detail(error.code().to_owned()))?;
+        let algorithm = KeyAlgorithm::decrypting(object.key_management).ok_or_else(|| {
+            undecryptable().with_detail("the tenant has no key of the object's algorithm")
+        })?;
+        let set = self.key_set(tenant, KeyUse::Encryption).await?;
+        let mut candidates: Vec<&KeyVersion> = set
+            .versions()
+            .iter()
+            .filter(|version| version.algorithm() == algorithm && version.checks())
+            .filter(|version| {
+                object
+                    .key_id
+                    .as_ref()
+                    .is_none_or(|kid| version.id().to_string() == *kid)
+            })
+            .collect();
+        // The active version first, then the retiring ones, newest first:
+        // the set is newest first already, and the sort keeps that order.
+        candidates.sort_by_key(|version| version.state() != KeyState::Active);
+        if candidates.is_empty() {
+            return Err(undecryptable().with_detail("no version of the tenant fits the object"));
+        }
+        for version in candidates {
+            let recovered = self
+                .provider
+                .recover(tenant, version, &object)
+                .await
+                .map_err(|error| undecryptable().with_detail(error.code().to_owned()))?;
+            if let Ok(plaintext) = encryption.open(&object, recovered.as_ref()) {
+                return Ok(plaintext);
+            }
+        }
+        Err(undecryptable())
     }
 
     /// Signs `message` with the active version of a signing algorithm.
@@ -469,4 +535,24 @@ impl KeyService {
         uow.record_event(EventEnvelope::new(metadata, event)?);
         Ok(())
     }
+}
+
+/// The use of the keys an operator or the schedule rotates: signing and
+/// encryption keys, never data keys.
+fn rotated_use(algorithm: KeyAlgorithm) -> Result<KeyUse, DomainError> {
+    match algorithm.key_use() {
+        key_use @ (KeyUse::Signing | KeyUse::Encryption) => Ok(key_use),
+        KeyUse::Data => Err(DomainError::invalid(
+            "keys.algorithm_unsuitable",
+            "the algorithm neither signs nor decrypts",
+        )),
+    }
+}
+
+/// The one refusal of an object sent to the tenant that does not decrypt.
+fn undecryptable() -> DomainError {
+    DomainError::invalid(
+        "keys.undecryptable",
+        "the encrypted object does not decrypt",
+    )
 }

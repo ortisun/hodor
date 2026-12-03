@@ -257,6 +257,198 @@ async fn the_life_and_the_requirement_of_pushed_requests_are_set_within_their_bo
 }
 
 #[tokio::test]
+async fn a_tenant_asks_for_dpop_nonces_or_does_not() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+    let read = || async {
+        let (policy,): (Option<String>,) =
+            sqlx::query_as("SELECT (settings -> 'dpop')::text FROM tenant.tenant")
+                .fetch_one(database.owner())
+                .await
+                .expect("the setting");
+        policy
+    };
+    assert_eq!(
+        read().await.as_deref(),
+        Some(r#"{"nonces_required": false}"#),
+        "a new tenant does not ask for nonces"
+    );
+    let set = cli(&database, &["dpop", "--slug", "acme", "--nonces", "on"]);
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(stdout(&set), "acme dpop nonces on");
+    assert_eq!(
+        read().await.as_deref(),
+        Some(r#"{"nonces_required": true}"#)
+    );
+    let set = cli(&database, &["dpop", "--slug", "acme", "--nonces", "off"]);
+    assert_eq!(stdout(&set), "acme dpop nonces off");
+    assert_eq!(
+        read().await.as_deref(),
+        Some(r#"{"nonces_required": false}"#)
+    );
+    let refused = cli(&database, &["dpop", "--slug", "acme", "--nonces", "yes"]);
+    assert!(!refused.status.success(), "an unknown value was accepted");
+    let unknown = cli(&database, &["dpop", "--slug", "nowhere", "--nonces", "on"]);
+    assert!(!unknown.status.success(), "an unknown tenant was accepted");
+}
+
+#[tokio::test]
+async fn a_tenant_turns_session_management_on_and_off() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+    let read = || async {
+        let (policy,): (Option<String>,) =
+            sqlx::query_as("SELECT (settings -> 'session_management')::text FROM tenant.tenant")
+                .fetch_one(database.owner())
+                .await
+                .expect("the setting");
+        policy
+    };
+    assert_eq!(
+        read().await.as_deref(),
+        Some(r#"{"enabled": false}"#),
+        "off unless the tenant turns it on"
+    );
+    let set = cli(
+        &database,
+        &["session-management", "--slug", "acme", "--enabled", "on"],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(stdout(&set), "acme session-management enabled on");
+    assert_eq!(read().await.as_deref(), Some(r#"{"enabled": true}"#));
+    let set = cli(
+        &database,
+        &["session-management", "--slug", "acme", "--enabled", "off"],
+    );
+    assert_eq!(stdout(&set), "acme session-management enabled off");
+    assert_eq!(read().await.as_deref(), Some(r#"{"enabled": false}"#));
+    let refused = cli(
+        &database,
+        &["session-management", "--slug", "acme", "--enabled", "yes"],
+    );
+    assert!(!refused.status.success(), "an unknown value was accepted");
+    let unknown = cli(
+        &database,
+        &["session-management", "--slug", "nowhere", "--enabled", "on"],
+    );
+    assert!(!unknown.status.success(), "an unknown tenant was accepted");
+}
+
+#[tokio::test]
+async fn a_tenant_offers_backchannel_authentication_within_its_bounds() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+    let shown = cli(&database, &["backchannel-authentication", "--slug", "acme"]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    assert_eq!(
+        stdout(&shown),
+        "acme backchannel-authentication enabled off seconds 120 interval 5 approval-assurance multi-factor email off device-service-assurance none",
+        "off by default"
+    );
+    let set = cli(
+        &database,
+        &[
+            "backchannel-authentication",
+            "--slug",
+            "acme",
+            "--enabled",
+            "on",
+            "--seconds",
+            "300",
+        ],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(
+        stdout(&set),
+        "acme backchannel-authentication enabled on seconds 300 interval 5 approval-assurance multi-factor email off device-service-assurance none"
+    );
+    let set = cli(
+        &database,
+        &[
+            "backchannel-authentication",
+            "--slug",
+            "acme",
+            "--interval",
+            "10",
+        ],
+    );
+    assert_eq!(
+        stdout(&set),
+        "acme backchannel-authentication enabled on seconds 300 interval 10 approval-assurance multi-factor email off device-service-assurance none",
+        "what is not given stays as it was"
+    );
+    for (flag, value) in [
+        ("--seconds", "9"),
+        ("--seconds", "601"),
+        ("--interval", "4"),
+        ("--interval", "61"),
+    ] {
+        let refused = cli(
+            &database,
+            &["backchannel-authentication", "--slug", "acme", flag, value],
+        );
+        assert!(!refused.status.success(), "{flag} {value} was accepted");
+        assert!(
+            stderr(&refused).contains("tenant.settings_invalid"),
+            "{}",
+            stderr(&refused)
+        );
+    }
+    let set = cli(
+        &database,
+        &[
+            "backchannel-authentication",
+            "--slug",
+            "acme",
+            "--approval-assurance",
+            "phishing-resistant",
+            "--email",
+            "on",
+            "--device-service-assurance",
+            "multi-factor",
+        ],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(
+        stdout(&set),
+        "acme backchannel-authentication enabled on seconds 300 interval 10 \
+         approval-assurance phishing-resistant email on device-service-assurance multi-factor"
+    );
+    let set = cli(
+        &database,
+        &[
+            "backchannel-authentication",
+            "--slug",
+            "acme",
+            "--device-service-assurance",
+            "none",
+        ],
+    );
+    assert_eq!(
+        stdout(&set),
+        "acme backchannel-authentication enabled on seconds 300 interval 10 \
+         approval-assurance phishing-resistant email on device-service-assurance none"
+    );
+    let refused = cli(
+        &database,
+        &[
+            "backchannel-authentication",
+            "--slug",
+            "acme",
+            "--approval-assurance",
+            "none",
+        ],
+    );
+    assert!(
+        !refused.status.success(),
+        "an approval assurance of none was accepted"
+    );
+}
+
+#[tokio::test]
 async fn the_scim_deprovisioning_policy_is_set_by_name() {
     let database = TestDatabase::start().await;
     let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);

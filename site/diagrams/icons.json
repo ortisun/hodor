@@ -1,0 +1,70 @@
+{
+  "_comment": "The icon set of the diagrams. Each icon is a tile of its category's colors with one Lucide glyph (site/diagrams/lucide/, ISC licence) drawn in white. make_icons.py writes site/diagrams/icons/<name>.svg from this file. Add an icon here, never by hand.",
+  "categories": {
+    "hodor":        { "from": "#005566", "to": "#1d93ad", "meaning": "A part of Hodor itself" },
+    "people":       { "from": "#232f3e", "to": "#4b5b70", "meaning": "A person or a role" },
+    "application":  { "from": "#c7511f", "to": "#f58536", "meaning": "An application, client or workload that uses Hodor" },
+    "data":         { "from": "#2e27ad", "to": "#527fff", "meaning": "A place where data is kept" },
+    "security":     { "from": "#bd0816", "to": "#ff5252", "meaning": "Keys, certificates, policies and what protects them" },
+    "integration":  { "from": "#b0084d", "to": "#ff4f8b", "meaning": "Messages, events and webhooks" },
+    "network":      { "from": "#4d27a8", "to": "#a166ff", "meaning": "Meshes, proxies and what carries requests" },
+    "external":     { "from": "#545b64", "to": "#8c959f", "meaning": "A service outside Hodor that it talks to" },
+    "observability":{ "from": "#116d5b", "to": "#4ab29a", "meaning": "Logs, metrics, traces and audit" }
+  },
+  "icons": {
+    "hodor-server":           { "glyph": "shield-check",      "category": "hodor" },
+    "hodor-worker":           { "glyph": "workflow",          "category": "hodor" },
+    "hodor-cli":              { "glyph": "terminal",          "category": "hodor" },
+    "hodor-ext-authz":        { "glyph": "shield-half",       "category": "hodor" },
+    "hosted-pages":           { "glyph": "log-in",            "category": "hodor" },
+    "admin-console":          { "glyph": "settings",          "category": "hodor" },
+    "account-pages":          { "glyph": "id-card",           "category": "hodor" },
+    "authorization-engine":   { "glyph": "scale",             "category": "hodor" },
+    "tenant":                 { "glyph": "building-2",        "category": "hodor" },
+
+    "person":                 { "glyph": "user",              "category": "people" },
+    "people":                 { "glyph": "users",             "category": "people" },
+    "administrator":          { "glyph": "users-round",       "category": "people" },
+    "operator":               { "glyph": "terminal",          "category": "people" },
+
+    "web-application":        { "glyph": "app-window",        "category": "application" },
+    "mobile-application":     { "glyph": "smartphone",        "category": "application" },
+    "browser":                { "glyph": "globe",             "category": "application" },
+    "single-page-application":{ "glyph": "monitor-smartphone","category": "application" },
+    "backend-service":        { "glyph": "server",            "category": "application" },
+    "workload":               { "glyph": "container",         "category": "application" },
+    "agent":                  { "glyph": "bot",               "category": "application" },
+    "resource-server":        { "glyph": "boxes",             "category": "application" },
+
+    "postgresql":             { "glyph": "database",          "category": "data" },
+    "redis":                  { "glyph": "zap",               "category": "data" },
+    "outbox":                 { "glyph": "layers",            "category": "data" },
+
+    "key":                    { "glyph": "key-round",         "category": "security" },
+    "certificate":            { "glyph": "badge-check",       "category": "security" },
+    "certificate-authority":  { "glyph": "landmark",          "category": "security" },
+    "policy":                 { "glyph": "scroll-text",       "category": "security" },
+    "open-policy-agent":      { "glyph": "scale",             "category": "security" },
+    "key-management-service": { "glyph": "lock",              "category": "security" },
+    "token":                  { "glyph": "fingerprint",       "category": "security" },
+
+    "webhook":                { "glyph": "webhook",           "category": "integration" },
+    "email":                  { "glyph": "mail",              "category": "integration" },
+    "notification":           { "glyph": "bell",              "category": "integration" },
+    "event":                  { "glyph": "radio-tower",       "category": "integration" },
+    "scim-client":            { "glyph": "refresh-cw",        "category": "integration" },
+
+    "service-mesh":           { "glyph": "hexagon",           "category": "network" },
+    "proxy":                  { "glyph": "split",             "category": "network" },
+    "load-balancer":          { "glyph": "network",           "category": "network" },
+
+    "identity-provider":      { "glyph": "log-in",            "category": "external" },
+    "directory":              { "glyph": "folder-tree",       "category": "external" },
+    "cloud":                  { "glyph": "cloud",             "category": "external" },
+    "document":               { "glyph": "file-text",         "category": "external" },
+
+    "audit":                  { "glyph": "clipboard-list",    "category": "observability" },
+    "telemetry":              { "glyph": "activity",          "category": "observability" },
+    "security-events":        { "glyph": "bell",              "category": "observability" }
+  }
+}

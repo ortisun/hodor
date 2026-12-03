@@ -2,22 +2,33 @@
 
 use crate::domain::application::{ApplicationId, Status, stored_data_invalid};
 use crate::domain::backchannel::check_backchannel_logout_uri;
+use crate::domain::browser_access::{BrowserAccessTokens, mark_invalid};
+use crate::domain::client_certificate::{CertificateSubject, subject_invalid};
 use crate::domain::consent::{
     DEFAULT_CONSENT_LIFETIME, LONGEST_CONSENT_LIFETIME, SHORTEST_CONSENT_LIFETIME,
 };
 use crate::domain::event::OauthEvent;
 use crate::domain::forwarded::{LinkerdIdentity, WorkloadIdentity, linkerd_identity_invalid};
-use crate::domain::key::{ClientKey, MAX_KEYS};
+use crate::domain::frontchannel::check_frontchannel_logout_uri;
+use crate::domain::key::{ClientKey, MAX_KEYS, recipient_among};
 use crate::domain::key_set::{check_jwks_uri, jwks_uri_not_allowed};
 use crate::domain::pairwise::{
     SubjectType, check_sector_identifier_uri, sector_of, sector_required, sector_uri_invalid,
     subject_type_invalid,
 };
+use crate::domain::profile::{SecurityProfile, profile_unkept};
+use crate::domain::registration_token::{
+    RegistrationAccessTokenHash, RegistrationAccessTokenValue,
+};
 use crate::domain::request_uri::{MAX_REQUEST_URIS, check_request_uri, request_uri_invalid};
+use crate::domain::response::{ResponseType, response_types_invalid};
 use crate::domain::secret::{ClientSecret, ClientSecretHash, ClientSecretId, ClientSecretValue};
 use crate::domain::spiffe::SpiffeId;
 use crate::domain::text;
-use hodor_kernel::{Digest, DomainError, RandomSource, SignatureAlgorithm, Timestamp, UserId};
+use hodor_kernel::{
+    ContentEncryption, Digest, DomainError, KeyManagement, RandomSource, SignatureAlgorithm,
+    Timestamp, UserId,
+};
 use hodor_keys::api::{KeyAlgorithm, RotationPolicy};
 use time::Duration;
 
@@ -47,8 +58,12 @@ const MAX_ACR_VALUE_LENGTH: usize = 128;
 const MAX_ACR_VALUES_LENGTH: usize = 255;
 
 /// How Hodor signs what it answers a client: its ID tokens, its
-/// `id_token_signed_response_alg` of OpenID Connect Registration, and its
-/// UserInfo answers, its `userinfo_signed_response_alg`. Every one is an
+/// `id_token_signed_response_alg` of OpenID Connect Registration, its
+/// UserInfo answers, its `userinfo_signed_response_alg`, the signed
+/// answers of the authorization endpoint, its
+/// `authorization_signed_response_alg` of JWT Secured Authorization
+/// Response Mode, and its signed introspection answers, its
+/// `introspection_signed_response_alg` of RFC 9701. Every one is an
 /// algorithm each tenant can sign with: both key providers make keys of
 /// all four. See `docs/architecture/contexts/oauth.md`, "The ID token".
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -137,6 +152,42 @@ impl IdTokenAlgorithm {
             )
         })
     }
+
+    /// Reads the name JSON Web Signature gives it, for the signed answers
+    /// of the authorization endpoint. `none` is not one: JWT Secured
+    /// Authorization Response Mode never allows it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_authorization_algorithm_invalid` for any other
+    /// name.
+    pub fn parse_for_authorization(value: &str) -> Result<Self, DomainError> {
+        Self::from_name(value).ok_or_else(|| {
+            DomainError::invalid(
+                "oauth.client_authorization_algorithm_invalid",
+                "a client's signed answers of the authorization endpoint are signed with \
+                 `ES256`, `RS256`, `PS256` or `EdDSA`",
+            )
+        })
+    }
+
+    /// Reads the name JSON Web Signature gives it, for a client's signed
+    /// introspection answers. `none` is not one: an unsigned answer is the
+    /// JSON one.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_introspection_algorithm_invalid` for any other
+    /// name.
+    pub fn parse_for_introspection(value: &str) -> Result<Self, DomainError> {
+        Self::from_name(value).ok_or_else(|| {
+            DomainError::invalid(
+                "oauth.client_introspection_algorithm_invalid",
+                "a client's introspection answers are signed with `ES256`, `RS256`, `PS256` \
+                 or `EdDSA`",
+            )
+        })
+    }
 }
 
 /// How a client signs its request objects: its `request_object_signing_alg`
@@ -202,6 +253,240 @@ impl RequestObjectAlgorithm {
     }
 }
 
+/// What a client chose for one kind of encrypted message: the key
+/// management algorithm, its `_alg` of OpenID Connect Registration, and
+/// the content encryption, its `_enc`. See
+/// `docs/architecture/contexts/oauth.md`, "Encrypted answers".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EncryptionChoice {
+    /// How the content key reaches the recipient.
+    pub key_management: KeyManagement,
+    /// How the content is encrypted.
+    pub content: ContentEncryption,
+}
+
+/// The refusal of an encryption a client names, the detail naming the
+/// member.
+pub(crate) fn encryption_invalid(detail: impl Into<String>) -> DomainError {
+    DomainError::invalid(
+        "oauth.client_encryption_invalid",
+        "a client's answers are encrypted with `RSA-OAEP`, `RSA-OAEP-256`, `ECDH-ES`, \
+         `ECDH-ES+A128KW` or `ECDH-ES+A256KW`, and its request objects with `RSA-OAEP-256` or \
+         `ECDH-ES`, each with `A128CBC-HS256`, `A256CBC-HS512`, `A128GCM` or `A256GCM`; an \
+         `_enc` needs its `_alg`, and a public client encrypts nothing",
+    )
+    .with_detail(detail)
+}
+
+impl EncryptionChoice {
+    /// Reads a pair as given, `prefix` being the start of its members'
+    /// names, such as `id_token_encrypted_response`: nothing when neither
+    /// is given, the content encryption `A128CBC-HS256` when only the
+    /// algorithm is.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_encryption_invalid` for a name Hodor does not
+    /// offer, `RSA1_5` and `dir` among them, and for an `_enc` without
+    /// its `_alg`.
+    pub fn parse(
+        prefix: &str,
+        algorithm: Option<&str>,
+        content: Option<&str>,
+    ) -> Result<Option<Self>, DomainError> {
+        let Some(algorithm) = algorithm else {
+            return match content {
+                None => Ok(None),
+                Some(_) => Err(encryption_invalid(format!(
+                    "`{prefix}_enc` is given without `{prefix}_alg`"
+                ))),
+            };
+        };
+        let key_management = KeyManagement::from_name(algorithm).ok_or_else(|| {
+            encryption_invalid(format!(
+                "`{prefix}_alg` names an algorithm Hodor does not offer"
+            ))
+        })?;
+        let content = match content {
+            None => ContentEncryption::DEFAULT,
+            Some(name) => ContentEncryption::from_name(name).ok_or_else(|| {
+                encryption_invalid(format!(
+                    "`{prefix}_enc` names a content encryption Hodor does not offer"
+                ))
+            })?,
+        };
+        Ok(Some(Self {
+            key_management,
+            content,
+        }))
+    }
+}
+
+/// The refusal of a client that asks for encrypted answers and has no key
+/// to encrypt them to.
+fn encryption_key_required(member: &str) -> DomainError {
+    DomainError::invalid(
+        "oauth.client_encryption_key_required",
+        "a client that asks for encrypted answers has a key that fits the algorithm among its \
+         keys, or a key set address",
+    )
+    .with_detail(format!("`{member}`"))
+}
+
+/// Whether a client of `settings` with `keys` has a key for every answer
+/// it asks to be encrypted: a key set address, or a kept key that fits.
+fn check_encryption_keys(settings: &ClientSettings, keys: &[ClientKey]) -> Result<(), DomainError> {
+    if settings.jwks_uri.is_some() {
+        return Ok(());
+    }
+    for (member, choice) in [
+        (
+            "id_token_encrypted_response_alg",
+            settings.id_token_encryption,
+        ),
+        (
+            "userinfo_encrypted_response_alg",
+            settings.userinfo_encryption,
+        ),
+        (
+            "authorization_encrypted_response_alg",
+            settings.authorization_encryption,
+        ),
+        (
+            "introspection_encrypted_response_alg",
+            settings.introspection_encryption,
+        ),
+    ] {
+        if let Some(choice) = choice
+            && recipient_among(keys, choice.key_management).is_none()
+        {
+            return Err(encryption_key_required(member));
+        }
+    }
+    Ok(())
+}
+
+/// A client's `application_type` of OpenID Connect Registration: what
+/// kind of application it is, which bounds its redirect addresses. See
+/// `docs/architecture/contexts/oauth.md`, "What a client may be".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApplicationType {
+    /// A web application: its redirect addresses are all HTTPS.
+    Web,
+    /// An application on the person's own device, which may use a
+    /// loopback address or a private-use scheme.
+    Native,
+}
+
+impl ApplicationType {
+    /// The name OpenID Connect Registration gives it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Web => "web",
+            Self::Native => "native",
+        }
+    }
+
+    /// Reads a name.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_application_type_invalid` for any other name.
+    pub fn parse(value: &str) -> Result<Self, DomainError> {
+        match value {
+            "web" => Ok(Self::Web),
+            "native" => Ok(Self::Native),
+            _ => Err(application_type_invalid(
+                "the application type is `web` or `native`",
+            )),
+        }
+    }
+}
+
+fn application_type_invalid(reason: &'static str) -> DomainError {
+    DomainError::invalid(
+        "oauth.client_application_type_invalid",
+        "a client's application type is `web` or `native`, and a web client's redirect \
+         addresses are all HTTPS",
+    )
+    .with_detail(reason)
+}
+
+/// The longest address a person is shown.
+const MAX_DISPLAY_URI_LENGTH: usize = 2000;
+
+/// Checks one of the addresses a person is shown, `client_uri`,
+/// `logo_uri`, `policy_uri` or `tos_uri`, named `member`: one absolute
+/// HTTPS address with a host, without a name and password or a fragment.
+/// See `docs/architecture/contexts/oauth.md`, "Addresses a person is
+/// shown".
+fn check_display_uri(member: &str, value: &str) -> Result<(), DomainError> {
+    check_browser_address(value).map_err(|reason| {
+        DomainError::invalid(
+            "oauth.client_display_uri_invalid",
+            "an address a person is shown is one HTTPS address of at most 2000 characters, with \
+             a host and without a name and password or a fragment",
+        )
+        .with_detail(format!("`{member}`: {reason}"))
+    })
+}
+
+/// Checks a client's login initiation address, its `initiate_login_uri`:
+/// by the rules of the addresses a person is shown. See
+/// `docs/architecture/contexts/oauth.md`, "The login initiation address".
+fn check_initiate_login_uri(value: &str) -> Result<(), DomainError> {
+    check_browser_address(value).map_err(|reason| {
+        DomainError::invalid(
+            "oauth.client_initiate_login_uri_invalid",
+            "a login initiation address is one HTTPS address of at most 2000 characters, with a \
+             host and without a name and password or a fragment",
+        )
+        .with_detail(format!("`initiate_login_uri`: {reason}"))
+    })
+}
+
+/// Whether `value` is an address a person's browser may be sent to or
+/// load: one absolute HTTPS address with a host, without a name and
+/// password or a fragment. Answers why not.
+fn check_browser_address(value: &str) -> Result<(), &'static str> {
+    if value.is_empty() || value.len() > MAX_DISPLAY_URI_LENGTH {
+        return Err("the address is empty or too long");
+    }
+    if !value.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("the address has a space or a character outside ASCII");
+    }
+    if value.contains('#') || value.contains('\\') {
+        return Err("the address has a fragment or a backslash");
+    }
+    let Some(rest) = value.strip_prefix("https://") else {
+        return Err("the address is not HTTPS");
+    };
+    let authority = rest.split(['/', '?']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return Err("the address has a name and password");
+    }
+    let (host, port) = if authority.starts_with('[') {
+        match authority.split_once(']') {
+            Some((inside, "")) => (inside.trim_start_matches('['), None),
+            Some((inside, after)) => (
+                inside.trim_start_matches('['),
+                Some(after.strip_prefix(':').unwrap_or("not a port")),
+            ),
+            None => ("", None),
+        }
+    } else {
+        match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        }
+    };
+    if host.is_empty() || port.is_some_and(|p| !is_port(p)) {
+        return Err("the address has no usable host");
+    }
+    Ok(())
+}
+
 /// Whether a client can keep a secret.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClientType {
@@ -252,6 +537,9 @@ pub enum AuthenticationMethod {
     /// The certificate it presented to the proxy in front of Hodor, as the
     /// proxy forwards it (RFC 8705, section 2.1).
     TlsClientAuth,
+    /// A certificate of one of its own keys, as the proxy in front of
+    /// Hodor forwards it (RFC 8705, section 2.2).
+    SelfSignedTlsClientAuth,
     /// Its X509-SVID, as the proxy in front of Hodor forwards it
     /// (draft-ietf-oauth-spiffe-client-auth-03, section 3.3).
     SpiffeX509,
@@ -272,6 +560,7 @@ impl AuthenticationMethod {
             Self::PrivateKeyJwt => "private_key_jwt",
             Self::SpiffeJwt => "spiffe_jwt",
             Self::TlsClientAuth => "tls_client_auth",
+            Self::SelfSignedTlsClientAuth => "self_signed_tls_client_auth",
             Self::SpiffeX509 => "spiffe_x509",
             Self::LinkerdIdentity => "linkerd_identity",
             Self::None => "none",
@@ -291,6 +580,7 @@ impl AuthenticationMethod {
             "private_key_jwt" => Ok(Self::PrivateKeyJwt),
             "spiffe_jwt" => Ok(Self::SpiffeJwt),
             "tls_client_auth" => Ok(Self::TlsClientAuth),
+            "self_signed_tls_client_auth" => Ok(Self::SelfSignedTlsClientAuth),
             "spiffe_x509" => Ok(Self::SpiffeX509),
             "linkerd_identity" => Ok(Self::LinkerdIdentity),
             "none" => Ok(Self::None),
@@ -318,16 +608,32 @@ impl AuthenticationMethod {
     pub const fn uses_forwarded_identity(self) -> bool {
         matches!(
             self,
-            Self::TlsClientAuth | Self::SpiffeX509 | Self::LinkerdIdentity
+            Self::TlsClientAuth
+                | Self::SelfSignedTlsClientAuth
+                | Self::SpiffeX509
+                | Self::LinkerdIdentity
         )
     }
 
-    /// Whether the method binds the client to a workload's identity, a
+    /// Whether the method may bind the client to a workload's identity, a
     /// SPIFFE identifier or a Linkerd identity, so that it acts as a
-    /// service account.
+    /// service account. `tls_client_auth` may instead name a subject
+    /// value.
     #[must_use]
     pub const fn uses_workload_identity(self) -> bool {
-        self.uses_spiffe_id() || self.uses_forwarded_identity()
+        self.uses_spiffe_id()
+            || matches!(
+                self,
+                Self::TlsClientAuth | Self::SpiffeX509 | Self::LinkerdIdentity
+            )
+    }
+
+    /// Whether the method proves who the client is with one of its own
+    /// keys, those Hodor keeps or those at its key set address: an
+    /// assertion it signed, or a certificate of the key.
+    #[must_use]
+    pub const fn uses_keys(self) -> bool {
+        matches!(self, Self::PrivateKeyJwt | Self::SelfSignedTlsClientAuth)
     }
 }
 
@@ -347,8 +653,19 @@ fn check_identities(
     method: AuthenticationMethod,
     spiffe: bool,
     linkerd: bool,
+    subject: bool,
     principal: bool,
 ) -> Result<(), DomainError> {
+    if subject && method != AuthenticationMethod::TlsClientAuth {
+        return Err(subject_invalid(
+            "only a client using `tls_client_auth` names a subject value",
+        ));
+    }
+    if subject && (spiffe || linkerd) {
+        return Err(subject_invalid(
+            "a client with a subject value is bound to no workload's identity",
+        ));
+    }
     const NO_SPIFFE_ID: &str = "only a client using `spiffe_jwt`, `spiffe_x509` or `tls_client_auth` has a SPIFFE \
          identifier";
     const NO_LINKERD_IDENTITY: &str =
@@ -367,13 +684,20 @@ fn check_identities(
             "a client using `linkerd_identity` has a Linkerd identity",
         )),
         AuthenticationMethod::LinkerdIdentity if spiffe => Err(spiffe_id_required(NO_SPIFFE_ID)),
-        AuthenticationMethod::TlsClientAuth if spiffe == linkerd => Err(spiffe_id_required(
+        AuthenticationMethod::TlsClientAuth if spiffe && linkerd => Err(spiffe_id_required(
             "a client using `tls_client_auth` has a SPIFFE identifier or a Linkerd identity, \
              not both",
         )),
+        AuthenticationMethod::TlsClientAuth if !spiffe && !linkerd && !subject => {
+            Err(spiffe_id_required(
+                "a client using `tls_client_auth` has a SPIFFE identifier, a Linkerd identity \
+                 or a subject value",
+            ))
+        }
         AuthenticationMethod::ClientSecretBasic
         | AuthenticationMethod::ClientSecretPost
         | AuthenticationMethod::PrivateKeyJwt
+        | AuthenticationMethod::SelfSignedTlsClientAuth
         | AuthenticationMethod::None
             if spiffe =>
         {
@@ -382,6 +706,7 @@ fn check_identities(
         AuthenticationMethod::ClientSecretBasic
         | AuthenticationMethod::ClientSecretPost
         | AuthenticationMethod::PrivateKeyJwt
+        | AuthenticationMethod::SelfSignedTlsClientAuth
         | AuthenticationMethod::None
             if linkerd =>
         {
@@ -412,7 +737,8 @@ fn method_invalid() -> DomainError {
         "oauth.client_authentication_method_invalid",
         "a confidential client proves who it is with `client_secret_basic`, \
          `client_secret_post`, `private_key_jwt`, `spiffe_jwt`, `tls_client_auth`, \
-         `spiffe_x509` or `linkerd_identity`; a public client with `none`",
+         `self_signed_tls_client_auth`, `spiffe_x509` or `linkerd_identity`; a public client \
+         with `none`",
     )
 }
 
@@ -428,10 +754,121 @@ pub enum GrantType {
     /// An agent's client exchanges a person's token for one it holds on
     /// the person's behalf (RFC 8693).
     TokenExchange,
+    /// A client asks for a person's sign-in through the backchannel and
+    /// polls for the tokens (OpenID Connect Client-Initiated Backchannel
+    /// Authentication).
+    Ciba,
 }
 
 /// The name of the token exchange grant, as RFC 8693 writes it.
 pub const TOKEN_EXCHANGE_GRANT: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
+
+/// The name of the backchannel authentication grant, as OpenID Connect
+/// Client-Initiated Backchannel Authentication writes it.
+pub const CIBA_GRANT: &str = "urn:openid:params:grant-type:ciba";
+
+/// How a client of the backchannel authentication grant gets its tokens,
+/// its `backchannel_token_delivery_mode`. Only poll is built; ping and push
+/// are Issue-156. See `docs/architecture/contexts/oauth.md`, "Which
+/// clients".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackchannelDeliveryMode {
+    /// The client polls the token endpoint.
+    Poll,
+}
+
+impl BackchannelDeliveryMode {
+    /// The name the specification gives it, which is also the stored name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Poll => "poll",
+        }
+    }
+
+    /// Reads the name the specification gives it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_backchannel_authentication_invalid` for any
+    /// other name, `ping` and `push` among them.
+    pub fn parse(value: &str) -> Result<Self, DomainError> {
+        match value {
+            "poll" => Ok(Self::Poll),
+            "ping" | "push" => Err(backchannel_authentication_invalid(
+                "only the poll mode of backchannel authentication is offered",
+            )),
+            _ => Err(backchannel_authentication_invalid(
+                "the delivery mode is not one Hodor knows",
+            )),
+        }
+    }
+}
+
+/// The algorithm every backchannel authentication request of a client is
+/// signed with, its `backchannel_authentication_request_signing_alg`.
+/// See `docs/architecture/contexts/oauth.md`, "Signed requests".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackchannelSigningAlgorithm {
+    /// ECDSA on P-256 with SHA-256.
+    Es256,
+    /// RSA with PKCS#1 version 1.5 padding and SHA-256.
+    Rs256,
+    /// RSA with PSS padding and SHA-256.
+    Ps256,
+}
+
+impl BackchannelSigningAlgorithm {
+    /// Every algorithm a client may name, as discovery lists them.
+    pub const ALL: [Self; 3] = [Self::Es256, Self::Rs256, Self::Ps256];
+
+    /// The name JSON Web Signature gives it, which is also the stored name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Es256 => "ES256",
+            Self::Rs256 => "RS256",
+            Self::Ps256 => "PS256",
+        }
+    }
+
+    /// The signature it checks.
+    #[must_use]
+    pub const fn signature(self) -> SignatureAlgorithm {
+        match self {
+            Self::Es256 => SignatureAlgorithm::Es256,
+            Self::Rs256 => SignatureAlgorithm::Rs256,
+            Self::Ps256 => SignatureAlgorithm::Ps256,
+        }
+    }
+
+    /// Reads the name JSON Web Signature gives it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_backchannel_authentication_invalid` for any
+    /// other name, `none` among them.
+    pub fn parse(value: &str) -> Result<Self, DomainError> {
+        Self::ALL
+            .into_iter()
+            .find(|algorithm| algorithm.as_str() == value)
+            .ok_or_else(|| {
+                backchannel_authentication_invalid(
+                    "a backchannel authentication request is signed with `ES256`, `RS256` or \
+                     `PS256`",
+                )
+            })
+    }
+}
+
+pub(crate) fn backchannel_authentication_invalid(reason: &'static str) -> DomainError {
+    DomainError::invalid(
+        "oauth.client_backchannel_authentication_invalid",
+        "only a confidential client with the backchannel authentication grant has a delivery \
+         mode, `poll`, and a request signing algorithm, `ES256`, `RS256` or `PS256`",
+    )
+    .with_detail(reason)
+}
 
 /// The most exchange rules a client has.
 pub const MAX_EXCHANGE_RULES: usize = 20;
@@ -476,6 +913,7 @@ impl GrantType {
             Self::RefreshToken => "refresh_token",
             Self::ClientCredentials => "client_credentials",
             Self::TokenExchange => TOKEN_EXCHANGE_GRANT,
+            Self::Ciba => CIBA_GRANT,
         }
     }
 
@@ -490,6 +928,7 @@ impl GrantType {
             "refresh_token" => Ok(Self::RefreshToken),
             "client_credentials" => Ok(Self::ClientCredentials),
             TOKEN_EXCHANGE_GRANT => Ok(Self::TokenExchange),
+            CIBA_GRANT => Ok(Self::Ciba),
             _ => Err(grants_invalid("the grant is not one Hodor knows")),
         }
     }
@@ -498,8 +937,9 @@ impl GrantType {
 fn grants_invalid(reason: &'static str) -> DomainError {
     DomainError::invalid(
         "oauth.client_grants_invalid",
-        "a client has at least one grant; `refresh_token` comes with `authorization_code`, \
-         and `client_credentials` is for confidential clients",
+        "a client has at least one grant; `refresh_token` comes with `authorization_code` or \
+         the backchannel authentication grant, and `client_credentials` is for confidential \
+         clients",
     )
     .with_detail(reason)
 }
@@ -568,6 +1008,9 @@ pub struct ClientSettings {
     pub authentication_method: AuthenticationMethod,
     /// What it may ask for.
     pub grant_types: Vec<GrantType>,
+    /// What the authorization endpoint may answer it with: at least one
+    /// with `authorization_code`, none without it.
+    pub response_types: Vec<ResponseType>,
     /// Where a person may be sent back to, compared by exact equality.
     pub redirect_uris: Vec<String>,
     /// Where a person may be sent back to after signing out at Hodor's
@@ -582,11 +1025,43 @@ pub struct ClientSettings {
     pub id_token_algorithm: IdTokenAlgorithm,
     /// How its UserInfo answers are signed, or `None` for answers in JSON.
     pub userinfo_algorithm: Option<IdTokenAlgorithm>,
+    /// How the authorization endpoint's signed answers to it are signed,
+    /// when a request asks for a mode of JWT Secured Authorization Response
+    /// Mode: its `authorization_signed_response_alg`.
+    pub authorization_algorithm: IdTokenAlgorithm,
+    /// How its introspection answers are signed when it asks for them
+    /// signed, its `introspection_signed_response_alg` of RFC 9701.
+    pub introspection_algorithm: IdTokenAlgorithm,
     /// How it signs its request objects, if it named an algorithm.
     pub request_object_algorithm: Option<RequestObjectAlgorithm>,
+    /// How its ID tokens are encrypted to it, if they are: its
+    /// `id_token_encrypted_response_alg` and `_enc`.
+    pub id_token_encryption: Option<EncryptionChoice>,
+    /// How its UserInfo answers are encrypted to it, if they are: its
+    /// `userinfo_encrypted_response_alg` and `_enc`.
+    pub userinfo_encryption: Option<EncryptionChoice>,
+    /// How the authorization endpoint's signed answers are encrypted to
+    /// it, if they are: its `authorization_encrypted_response_alg` and
+    /// `_enc` of JWT Secured Authorization Response Mode.
+    pub authorization_encryption: Option<EncryptionChoice>,
+    /// How its signed introspection answers are encrypted to it, if they
+    /// are: its `introspection_encrypted_response_alg` and `_enc` of
+    /// RFC 9701.
+    pub introspection_encryption: Option<EncryptionChoice>,
+    /// How it encrypts its request objects to the tenant, if it named an
+    /// algorithm: its `request_object_encryption_alg` and `_enc`.
+    pub request_object_encryption: Option<EncryptionChoice>,
     /// Whether every request of it must be pushed first, its
     /// `require_pushed_authorization_requests` of RFC 9126.
     pub require_pushed_requests: bool,
+    /// How it gets its tokens in backchannel authentication, its
+    /// `backchannel_token_delivery_mode`: `poll` for a client with the
+    /// grant, none without it.
+    pub backchannel_delivery_mode: Option<BackchannelDeliveryMode>,
+    /// The algorithm every backchannel authentication request of it is
+    /// signed with, its `backchannel_authentication_request_signing_alg`,
+    /// if it named one: its requests must then be signed.
+    pub backchannel_signing_algorithm: Option<BackchannelSigningAlgorithm>,
     /// Where it keeps request objects Hodor may fetch, its `request_uris`
     /// of OpenID Connect Registration: a `request_uri` is fetched only when
     /// it starts with one of them.
@@ -597,15 +1072,20 @@ pub struct ClientSettings {
     /// Whether it needs `sid` in its logout tokens. Every logout token
     /// carries it; this records what the client relies on.
     pub backchannel_logout_session_required: bool,
+    /// The address the signed-out page loads in a frame when a session it
+    /// signed a person in with ends in the person's browser, if any.
+    pub frontchannel_logout_uri: Option<String>,
+    /// Whether it needs `iss` and `sid` in the address of its frame. Every
+    /// frame carries them; this records what the client relies on.
+    pub frontchannel_logout_session_required: bool,
     /// How it knows a person: by the user identifier, or by an identifier
     /// of its sector alone.
     pub subject_type: SubjectType,
     /// For a pairwise client, the address whose host is its sector and
     /// which lists its redirect addresses, if it has one.
     pub sector_identifier_uri: Option<String>,
-    /// For a client using `private_key_jwt`, the address where it
-    /// publishes its keys itself, its `jwks_uri`, in place of keys Hodor
-    /// keeps.
+    /// For a confidential client, the address where it publishes its
+    /// keys itself, its `jwks_uri`, in place of keys Hodor keeps.
     pub jwks_uri: Option<String>,
     /// The `max_age` of a request that names none, its `default_max_age`.
     pub default_max_age: Option<u32>,
@@ -634,10 +1114,39 @@ pub struct ClientSettings {
     /// forwards, must name, for a client using `linkerd_identity`, or
     /// `tls_client_auth` without a SPIFFE identifier.
     pub linkerd_identity: Option<LinkerdIdentity>,
+    /// The one subject value its certificate must hold, for a client using
+    /// `tls_client_auth` that is not a workload's: it then proves who it is
+    /// with a certificate of one of the tenant's authorities for client
+    /// certificates.
+    pub certificate_subject: Option<CertificateSubject>,
     /// Whether its access tokens, and a public client's refresh tokens, are
     /// bound to the certificate its requests come with: its
     /// `tls_client_certificate_bound_access_tokens` of RFC 8705.
     pub certificate_bound_access_tokens: bool,
+    /// Whether every token request of the client must carry a DPoP proof,
+    /// binding its tokens to the proof's key: its
+    /// `dpop_bound_access_tokens` of RFC 9449.
+    pub dpop_bound_access_tokens: bool,
+    /// The security profile it is held to, or `None`: its rules are
+    /// checked when it is saved and at every request.
+    pub security_profile: Option<SecurityProfile>,
+    /// What kind of application it is, its `application_type`, or `None`,
+    /// as for every client an administrator makes.
+    pub application_type: Option<ApplicationType>,
+    /// Its home page, its `client_uri`, shown to a person.
+    pub client_uri: Option<String>,
+    /// Its logo, its `logo_uri`, shown to a person.
+    pub logo_uri: Option<String>,
+    /// Its privacy policy, its `policy_uri`, shown to a person.
+    pub policy_uri: Option<String>,
+    /// Its terms of service, its `tos_uri`, shown to a person.
+    pub tos_uri: Option<String>,
+    /// The mark an administrator set for it to register the response types
+    /// that return an access token through the browser, or `None`.
+    pub browser_access_tokens: Option<BrowserAccessTokens>,
+    /// Where a sign-in at it can be started by someone else, its
+    /// `initiate_login_uri`: what the account page links to.
+    pub initiate_login_uri: Option<String>,
 }
 
 /// Checks a client's defaults for a sign-in: see
@@ -732,7 +1241,7 @@ pub(crate) fn is_port(value: &str) -> bool {
 
 /// Checks one redirect address against the rules of the OAuth context;
 /// see `docs/architecture/contexts/oauth.md`, "Redirect addresses".
-fn check_redirect_uri(value: &str, client_type: ClientType) -> Result<(), DomainError> {
+pub(crate) fn check_redirect_uri(value: &str, client_type: ClientType) -> Result<(), DomainError> {
     if value.is_empty() || value.len() > MAX_REDIRECT_URI_LENGTH {
         return Err(redirect_invalid("the address is empty or too long"));
     }
@@ -831,7 +1340,8 @@ impl ClientSettings {
     }
 
     /// Settings for a client of `client_type` with these grants and
-    /// redirect addresses, and everything else at its default.
+    /// redirect addresses, and everything else at its default: `code` as
+    /// its response type with `authorization_code`, none without it.
     #[must_use]
     pub fn new(
         name: &str,
@@ -839,11 +1349,19 @@ impl ClientSettings {
         grant_types: Vec<GrantType>,
         redirect_uris: Vec<String>,
     ) -> Self {
+        let backchannel_delivery_mode = grant_types
+            .contains(&GrantType::Ciba)
+            .then_some(BackchannelDeliveryMode::Poll);
         Self {
             name: name.to_owned(),
             authentication_method: match client_type {
                 ClientType::Confidential => AuthenticationMethod::ClientSecretBasic,
                 ClientType::Public => AuthenticationMethod::None,
+            },
+            response_types: if grant_types.contains(&GrantType::AuthorizationCode) {
+                vec![ResponseType::Code]
+            } else {
+                Vec::new()
             },
             grant_types,
             redirect_uris,
@@ -852,11 +1370,22 @@ impl ClientSettings {
             require_pkce: true,
             id_token_algorithm: IdTokenAlgorithm::default(),
             userinfo_algorithm: None,
+            authorization_algorithm: IdTokenAlgorithm::default(),
+            introspection_algorithm: IdTokenAlgorithm::default(),
             request_object_algorithm: None,
+            id_token_encryption: None,
+            userinfo_encryption: None,
+            authorization_encryption: None,
+            introspection_encryption: None,
+            request_object_encryption: None,
             require_pushed_requests: false,
+            backchannel_delivery_mode,
+            backchannel_signing_algorithm: None,
             request_uris: Vec::new(),
             backchannel_logout_uri: None,
             backchannel_logout_session_required: false,
+            frontchannel_logout_uri: None,
+            frontchannel_logout_session_required: false,
             subject_type: SubjectType::Public,
             sector_identifier_uri: None,
             jwks_uri: None,
@@ -868,8 +1397,33 @@ impl ClientSettings {
             exchange_rules: Vec::new(),
             spiffe_id: None,
             linkerd_identity: None,
+            certificate_subject: None,
             certificate_bound_access_tokens: false,
+            dpop_bound_access_tokens: false,
+            security_profile: None,
+            application_type: None,
+            client_uri: None,
+            logo_uri: None,
+            policy_uri: None,
+            tos_uri: None,
+            browser_access_tokens: None,
+            initiate_login_uri: None,
         }
+    }
+
+    /// The addresses a person is shown, each with the name of its member,
+    /// when the client has it.
+    #[must_use]
+    pub fn display_uris(&self) -> Vec<(&'static str, &str)> {
+        [
+            ("client_uri", &self.client_uri),
+            ("logo_uri", &self.logo_uri),
+            ("policy_uri", &self.policy_uri),
+            ("tos_uri", &self.tos_uri),
+        ]
+        .into_iter()
+        .filter_map(|(member, value)| value.as_deref().map(|value| (member, value)))
+        .collect()
     }
 
     /// The settings, tidied, if they follow every rule for a client of
@@ -897,9 +1451,34 @@ impl ClientSettings {
             return Err(grants_invalid("the client has no grant"));
         }
         let has_code = grant_types.contains(&GrantType::AuthorizationCode);
-        if grant_types.contains(&GrantType::RefreshToken) && !has_code {
+        let backchannel = grant_types.contains(&GrantType::Ciba);
+        if grant_types.contains(&GrantType::RefreshToken) && !has_code && !backchannel {
             return Err(grants_invalid(
-                "`refresh_token` without `authorization_code`",
+                "`refresh_token` without `authorization_code` or the backchannel \
+                 authentication grant",
+            ));
+        }
+        // Only a confidential client asks for a person's sign-in through the
+        // backchannel; one with a principal is refused below, as it may
+        // have no grant but its own two.
+        if backchannel && client_type == ClientType::Public {
+            return Err(backchannel_authentication_invalid(
+                "the backchannel authentication grant is for confidential clients",
+            ));
+        }
+        let backchannel_delivery_mode = match (backchannel, self.backchannel_delivery_mode) {
+            (true, mode) => Some(mode.unwrap_or(BackchannelDeliveryMode::Poll)),
+            (false, None) => None,
+            (false, Some(_)) => {
+                return Err(backchannel_authentication_invalid(
+                    "a client without the backchannel authentication grant has no delivery mode",
+                ));
+            }
+        };
+        if !backchannel && self.backchannel_signing_algorithm.is_some() {
+            return Err(backchannel_authentication_invalid(
+                "a client without the backchannel authentication grant has no request signing \
+                 algorithm",
             ));
         }
         if grant_types.contains(&GrantType::ClientCredentials) && client_type == ClientType::Public
@@ -954,6 +1533,49 @@ impl ClientSettings {
                 "at most 20 rules, each a pair of audiences",
             ));
         }
+        let mut response_types = without_repeats(self.response_types);
+        response_types.sort();
+        match (has_code, response_types.is_empty()) {
+            (true, true) => {
+                return Err(response_types_invalid(
+                    "a client with `authorization_code` has a response type",
+                ));
+            }
+            (false, false) => {
+                return Err(response_types_invalid(
+                    "a client without `authorization_code` has no response type",
+                ));
+            }
+            _ => {}
+        }
+        let browser_access_tokens = match self.browser_access_tokens {
+            None => None,
+            Some(_) if !has_code => {
+                return Err(mark_invalid(
+                    "only a client with `authorization_code` is marked",
+                ));
+            }
+            Some(_) if self.certificate_bound_access_tokens => {
+                return Err(mark_invalid(
+                    "a client whose access tokens are bound to its certificate is never marked",
+                ));
+            }
+            Some(_) if self.dpop_bound_access_tokens => {
+                return Err(mark_invalid(
+                    "a client whose access tokens are bound to a key is never marked",
+                ));
+            }
+            Some(mark) => Some(mark.checked()?),
+        };
+        if browser_access_tokens.is_none()
+            && response_types
+                .iter()
+                .any(|kind| kind.returns_access_token())
+        {
+            return Err(response_types_invalid(
+                "a response type that returns an access token is only for a client marked for it",
+            ));
+        }
         let redirect_uris = without_repeats(self.redirect_uris);
         if redirect_uris.len() > MAX_REDIRECT_URIS {
             return Err(redirect_invalid(
@@ -975,6 +1597,26 @@ impl ClientSettings {
         }
         for uri in &redirect_uris {
             check_redirect_uri(uri, client_type)?;
+        }
+        if self.application_type == Some(ApplicationType::Web)
+            && redirect_uris.iter().any(|uri| !uri.starts_with("https://"))
+        {
+            return Err(application_type_invalid(
+                "a web client's redirect addresses are all HTTPS",
+            ));
+        }
+        for (member, uri) in [
+            ("client_uri", &self.client_uri),
+            ("logo_uri", &self.logo_uri),
+            ("policy_uri", &self.policy_uri),
+            ("tos_uri", &self.tos_uri),
+        ] {
+            if let Some(uri) = uri {
+                check_display_uri(member, uri)?;
+            }
+        }
+        if let Some(uri) = &self.initiate_login_uri {
+            check_initiate_login_uri(uri)?;
         }
         let post_logout_redirect_uris = without_repeats(self.post_logout_redirect_uris);
         if post_logout_redirect_uris.len() > MAX_REDIRECT_URIS {
@@ -1018,6 +1660,18 @@ impl ClientSettings {
                 "back-channel logout session required needs a back-channel logout address",
             ));
         }
+        if let Some(uri) = &self.frontchannel_logout_uri {
+            if !has_code {
+                return Err(crate::domain::frontchannel::uri_invalid(
+                    "a client without `authorization_code` has no front-channel logout address",
+                ));
+            }
+            check_frontchannel_logout_uri(uri, &redirect_uris)?;
+        } else if self.frontchannel_logout_session_required {
+            return Err(crate::domain::frontchannel::uri_invalid(
+                "front-channel logout session required needs a front-channel logout address",
+            ));
+        }
         match self.subject_type {
             SubjectType::Pairwise => {
                 if !has_code {
@@ -1041,15 +1695,47 @@ impl ClientSettings {
             }
         }
         if let Some(uri) = &self.jwks_uri {
-            if self.authentication_method != AuthenticationMethod::PrivateKeyJwt {
+            if client_type == ClientType::Public {
                 return Err(jwks_uri_not_allowed());
             }
             check_jwks_uri(uri)?;
+        }
+        let encrypts = [
+            ("id_token_encrypted_response", self.id_token_encryption),
+            ("userinfo_encrypted_response", self.userinfo_encryption),
+            (
+                "authorization_encrypted_response",
+                self.authorization_encryption,
+            ),
+            (
+                "introspection_encrypted_response",
+                self.introspection_encryption,
+            ),
+            ("request_object_encryption", self.request_object_encryption),
+        ];
+        for (prefix, choice) in encrypts {
+            if choice.is_some() && client_type == ClientType::Public {
+                return Err(encryption_invalid(format!(
+                    "a public client has no `{prefix}_alg`"
+                )));
+            }
+        }
+        if let Some(choice) = self.request_object_encryption
+            && !matches!(
+                choice.key_management,
+                KeyManagement::RsaOaep256 | KeyManagement::EcdhEs
+            )
+        {
+            return Err(encryption_invalid(
+                "`request_object_encryption_alg` is `RSA-OAEP-256` or `ECDH-ES`, the algorithms \
+                 of the tenant's keys",
+            ));
         }
         check_identities(
             self.authentication_method,
             self.spiffe_id.is_some(),
             self.linkerd_identity.is_some(),
+            self.certificate_subject.is_some(),
             self.principal.is_some(),
         )?;
         if self.certificate_bound_access_tokens
@@ -1072,21 +1758,33 @@ impl ClientSettings {
                  without spaces, double quotes or backslashes",
             ));
         }
-        Ok(Self {
+        let checked = Self {
             name,
             authentication_method: self.authentication_method,
             grant_types,
+            response_types,
             redirect_uris,
             post_logout_redirect_uris,
             allowed_scopes,
             require_pkce: self.require_pkce,
             id_token_algorithm: self.id_token_algorithm,
             userinfo_algorithm: self.userinfo_algorithm,
+            authorization_algorithm: self.authorization_algorithm,
+            introspection_algorithm: self.introspection_algorithm,
             request_object_algorithm: self.request_object_algorithm,
+            id_token_encryption: self.id_token_encryption,
+            userinfo_encryption: self.userinfo_encryption,
+            authorization_encryption: self.authorization_encryption,
+            introspection_encryption: self.introspection_encryption,
+            request_object_encryption: self.request_object_encryption,
             require_pushed_requests: self.require_pushed_requests,
+            backchannel_delivery_mode,
+            backchannel_signing_algorithm: self.backchannel_signing_algorithm,
             request_uris,
             backchannel_logout_uri: self.backchannel_logout_uri,
             backchannel_logout_session_required: self.backchannel_logout_session_required,
+            frontchannel_logout_uri: self.frontchannel_logout_uri,
+            frontchannel_logout_session_required: self.frontchannel_logout_session_required,
             subject_type: self.subject_type,
             sector_identifier_uri: self.sector_identifier_uri,
             jwks_uri: self.jwks_uri,
@@ -1098,9 +1796,41 @@ impl ClientSettings {
             exchange_rules,
             spiffe_id: self.spiffe_id,
             linkerd_identity: self.linkerd_identity,
+            certificate_subject: self.certificate_subject,
             certificate_bound_access_tokens: self.certificate_bound_access_tokens,
-        })
+            dpop_bound_access_tokens: self.dpop_bound_access_tokens,
+            security_profile: self.security_profile,
+            application_type: self.application_type,
+            client_uri: self.client_uri,
+            logo_uri: self.logo_uri,
+            policy_uri: self.policy_uri,
+            tos_uri: self.tos_uri,
+            browser_access_tokens,
+            initiate_login_uri: self.initiate_login_uri,
+        };
+        if let Some(rule) = checked
+            .security_profile
+            .and_then(|profile| profile.breach(client_type, &checked))
+        {
+            return Err(profile_unkept(rule));
+        }
+        Ok(checked)
     }
+}
+
+/// What is kept of a client that registered itself at the registration
+/// endpoint. See `docs/architecture/contexts/oauth.md`, "A registered
+/// client".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SelfRegistration {
+    /// The SHA-256 of the address it was registered from, as the client
+    /// address reads it, if it was known: what the bound of registrations
+    /// per address counts.
+    pub address_hash: Option<[u8; 32]>,
+    /// The SHA-256 of its registration access token, replaced at every
+    /// change of its registration; `None` for a client registered before
+    /// tokens existed, which cannot manage its registration.
+    pub token_hash: Option<RegistrationAccessTokenHash>,
 }
 
 /// Everything stored about a client.
@@ -1126,6 +1856,9 @@ pub struct ClientSnapshot {
     pub updated_at: Timestamp,
     /// Incremented on every stored change, for optimistic locking.
     pub version: u32,
+    /// Set when it registered itself, and never changed: a registered
+    /// client is never first party.
+    pub self_registration: Option<SelfRegistration>,
 }
 
 /// A client of an application.
@@ -1179,9 +1912,145 @@ impl Client {
                 created_at: now,
                 updated_at: now,
                 version: 0,
+                self_registration: None,
             },
         };
         Ok((client, value))
+    }
+
+    /// Marks a new client as one that registered itself, from where.
+    #[must_use]
+    pub fn registered_from(mut self, registration: SelfRegistration) -> Self {
+        self.state.self_registration = Some(registration);
+        self
+    }
+
+    /// Whether it registered itself at the registration endpoint. Such a
+    /// client is never first party, whatever its application says.
+    #[must_use]
+    pub const fn is_registered(&self) -> bool {
+        self.state.self_registration.is_some()
+    }
+
+    /// Gives a registered client a new registration access token, which
+    /// replaces the one it had: the old one stops matching at once.
+    /// Returns the token, once. See `docs/architecture/contexts/oauth.md`,
+    /// "The registration access token".
+    ///
+    /// # Errors
+    ///
+    /// Returns an internal error for a client that did not register itself.
+    pub fn issue_registration_token(
+        &mut self,
+        random: &dyn RandomSource,
+        digest: &dyn Digest,
+    ) -> Result<RegistrationAccessTokenValue, DomainError> {
+        let Some(registration) = self.state.self_registration.as_mut() else {
+            return Err(DomainError::internal(
+                "oauth.client_not_registered",
+                "only a client that registered itself has a registration access token",
+            ));
+        };
+        let value = RegistrationAccessTokenValue::generate(random);
+        registration.token_hash = Some(RegistrationAccessTokenHash::of(&value, digest));
+        Ok(value)
+    }
+
+    /// Whether `presented` is the registration access token this client
+    /// holds, compared in time that does not depend on where they differ.
+    /// A client that holds none, and a value without the shape of a token,
+    /// match nothing.
+    #[must_use]
+    pub fn accepts_registration_token(&self, presented: &str, digest: &dyn Digest) -> bool {
+        let Some(held) = self
+            .state
+            .self_registration
+            .and_then(|registration| registration.token_hash)
+        else {
+            return false;
+        };
+        RegistrationAccessTokenHash::of_presented(presented, digest)
+            .is_some_and(|presented| presented.matches(&held))
+    }
+
+    /// Replaces the settings and the keys of a registered client, as a
+    /// change of its registration asks: the keys it no longer names are
+    /// removed first, so that a key set address can take their place, then
+    /// the settings are changed as [`Self::change`] does, then the new keys
+    /// are added one by one, each checked as an administrator adds one. A
+    /// key kept with the same `kid` and value stays as it was. Returns the
+    /// events. See `docs/architecture/contexts/oauth.md`, "Changing".
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::change`] and [`Self::add_key`]; the client is
+    /// then left part changed, and must not be stored.
+    pub fn change_registration(
+        &mut self,
+        settings: ClientSettings,
+        keys: Vec<ClientKey>,
+        now: Timestamp,
+    ) -> Result<Vec<OauthEvent>, DomainError> {
+        let same =
+            |one: &ClientKey, other: &ClientKey| one.key_id == other.key_id && one.jwk == other.jwk;
+        let mut events = Vec::new();
+        let dropped: Vec<String> = self
+            .state
+            .keys
+            .iter()
+            .filter(|kept| !keys.iter().any(|key| same(kept, key)))
+            .map(|kept| kept.key_id.clone())
+            .collect();
+        for key_id in dropped {
+            events.push(self.take_key(&key_id, now)?);
+        }
+        let mut changed = self.change_settings(settings, now, false)?;
+        // `change` names the client changed first.
+        if !changed.is_empty() {
+            events.splice(0..0, changed.drain(..1));
+        }
+        events.extend(changed);
+        for key in keys {
+            if !self.state.keys.iter().any(|kept| same(kept, &key)) {
+                events.push(self.add_key(key, now)?);
+            }
+        }
+        self.check_encryption_keys()?;
+        if !events.is_empty() {
+            self.state.updated_at = now;
+        }
+        Ok(events)
+    }
+
+    /// Gives the client its first secret again when its method takes one
+    /// and none of its secrets works at `now`, as a change of a
+    /// registration to a secret method needs. Returns the secret, once,
+    /// with its event; nothing when the client has what it needs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the secret cannot be made.
+    pub fn ensure_secret(
+        &mut self,
+        now: Timestamp,
+        random: &dyn RandomSource,
+        digest: &dyn Digest,
+    ) -> Result<Option<(ClientSecretValue, OauthEvent)>, DomainError> {
+        if !self.state.settings.authentication_method.uses_secret()
+            || self.state.secrets.iter().any(|secret| secret.works_at(now))
+        {
+            return Ok(None);
+        }
+        let (secret, value) =
+            ClientSecret::make(ClientSecret::DEFAULT_LIFETIME, now, random, digest)?;
+        let event = OauthEvent::ClientSecretIssued {
+            client_id: self.state.id,
+            secret_id: secret.id,
+            expires_at: secret.expires_at,
+        };
+        self.state.secrets.push(secret);
+        self.state.updated_at = now;
+        Ok(Some((value, event)))
     }
 
     /// Rebuilds a client from storage.
@@ -1212,6 +2081,24 @@ impl Client {
     #[must_use]
     pub const fn client_type(&self) -> ClientType {
         self.state.client_type
+    }
+
+    /// The security profile it is held to, if any.
+    #[must_use]
+    pub const fn security_profile(&self) -> Option<SecurityProfile> {
+        self.state.settings.security_profile
+    }
+
+    /// The first rule of its security profile it breaks as it is stored,
+    /// if it is held to one: checked again at every request, since a
+    /// client saved under an older rule, or changed in storage, may not
+    /// keep it.
+    #[must_use]
+    pub fn profile_breach(&self) -> Option<&'static str> {
+        self.state
+            .settings
+            .security_profile
+            .and_then(|profile| profile.breach(self.state.client_type, &self.state.settings))
     }
 
     /// The service account or agent it acts as, if any.
@@ -1258,6 +2145,12 @@ impl Client {
     #[must_use]
     pub fn jwks_uri(&self) -> Option<&str> {
         self.state.settings.jwks_uri.as_deref()
+    }
+
+    /// The address the signed-out page loads in a frame to tell it, if any.
+    #[must_use]
+    pub fn frontchannel_logout_uri(&self) -> Option<&str> {
+        self.state.settings.frontchannel_logout_uri.as_deref()
     }
 
     /// The `max_age` of a request of this client that names none.
@@ -1332,6 +2225,7 @@ impl Client {
             client_type: self.state.client_type.as_str(),
             principal_id: self.state.settings.principal,
         }];
+        events.extend(self.marked_event());
         events.extend(
             self.state
                 .secrets
@@ -1345,19 +2239,72 @@ impl Client {
         events
     }
 
-    /// Replaces the settings. Moving away from a secret method drops the
-    /// secrets, and moving away from `private_key_jwt` drops the keys.
-    /// Returns the events of the change, none if nothing changed.
+    /// The event that says the client is marked for access tokens through
+    /// the browser, with the scopes of its mark, if it is.
+    fn marked_event(&self) -> Option<OauthEvent> {
+        self.state
+            .settings
+            .browser_access_tokens
+            .as_ref()
+            .map(|mark| OauthEvent::ClientBrowserAccessTokensMarked {
+                client_id: self.state.id,
+                application_id: self.state.application_id,
+                scopes: mark.scopes.clone(),
+            })
+    }
+
+    /// The mark for access tokens through the browser, if an administrator
+    /// set one.
+    #[must_use]
+    pub const fn browser_access_tokens(&self) -> Option<&BrowserAccessTokens> {
+        self.state.settings.browser_access_tokens.as_ref()
+    }
+
+    /// Whether the client has a key for every answer it asks to be
+    /// encrypted: a key set address, or a kept key that fits each
+    /// algorithm. A client is checked so when it is made with its keys and
+    /// whenever its settings or keys change.
     ///
     /// # Errors
     ///
-    /// Returns an `Invalid` error if a setting breaks its rule, and
-    /// `oauth.client_jwks_uri_with_keys` for a key set address given to a
-    /// client that has keys; nothing changes then.
+    /// Returns `oauth.client_encryption_key_required`, naming the member.
+    pub fn check_encryption_keys(&self) -> Result<(), DomainError> {
+        check_encryption_keys(&self.state.settings, &self.state.keys)
+    }
+
+    /// The key to encrypt an answer to with `algorithm`, among the keys
+    /// Hodor keeps for the client. For a client with a key set address,
+    /// the keys at the address are chosen from the same way.
+    #[must_use]
+    pub fn kept_recipient(&self, algorithm: KeyManagement) -> Option<hodor_kernel::RecipientKey> {
+        recipient_among(&self.state.keys, algorithm)
+    }
+
+    /// Replaces the settings. Moving away from a secret method drops the
+    /// secrets, and moving away from `private_key_jwt` drops the keys but
+    /// those of `use` `enc`. Returns the events of the change, none if
+    /// nothing changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an `Invalid` error if a setting breaks its rule,
+    /// `oauth.client_encryption_key_required` for encrypted answers without
+    /// a key left to encrypt them to, and `oauth.client_jwks_uri_with_keys`
+    /// for a key set address given to a client that has keys; nothing
+    /// changes then.
     pub fn change(
         &mut self,
         settings: ClientSettings,
         now: Timestamp,
+    ) -> Result<Vec<OauthEvent>, DomainError> {
+        self.change_settings(settings, now, true)
+    }
+
+    fn change_settings(
+        &mut self,
+        settings: ClientSettings,
+        now: Timestamp,
+        check_keys: bool,
     ) -> Result<Vec<OauthEvent>, DomainError> {
         let settings = settings.checked(self.state.client_type)?;
         if settings == self.state.settings {
@@ -1372,6 +2319,17 @@ impl Client {
             ));
         }
         let method = settings.authentication_method;
+        let keeps = |key: &ClientKey| method.uses_keys() || key.is_for_encryption_only();
+        if check_keys {
+            let kept: Vec<ClientKey> = self
+                .state
+                .keys
+                .iter()
+                .filter(|key| keeps(key))
+                .cloned()
+                .collect();
+            check_encryption_keys(&settings, &kept)?;
+        }
         let mut events = vec![];
         if !method.uses_secret() {
             events.extend(self.state.secrets.drain(..).map(|secret| {
@@ -1381,21 +2339,31 @@ impl Client {
                 }
             }));
         }
-        if method != AuthenticationMethod::PrivateKeyJwt {
-            events.extend(
-                self.state
-                    .keys
-                    .drain(..)
-                    .map(|key| OauthEvent::ClientKeyRemoved {
-                        client_id: self.state.id,
-                        key_id: key.key_id,
-                    }),
-            );
-        }
+        let (kept, dropped): (Vec<ClientKey>, Vec<ClientKey>) =
+            self.state.keys.drain(..).partition(|key| keeps(key));
+        self.state.keys = kept;
+        events.extend(dropped.into_iter().map(|key| OauthEvent::ClientKeyRemoved {
+            client_id: self.state.id,
+            key_id: key.key_id,
+        }));
+        let marked_before = self.state.settings.browser_access_tokens.clone();
         self.state.settings = settings;
         self.state.updated_at = now;
-        events.insert(0, self.changed_event());
-        Ok(events)
+        let mut first = vec![self.changed_event()];
+        match (&marked_before, &self.state.settings.browser_access_tokens) {
+            (None, None) => {}
+            (Some(_), None) => first.push(OauthEvent::ClientBrowserAccessTokensUnmarked {
+                client_id: self.state.id,
+                application_id: self.state.application_id,
+            }),
+            (before, Some(after)) => {
+                if before.as_ref().map(|mark| &mark.scopes) != Some(&after.scopes) {
+                    first.extend(self.marked_event());
+                }
+            }
+        }
+        first.extend(events);
+        Ok(first)
     }
 
     /// Makes a new secret living for `lifetime`. The newest secret that
@@ -1489,19 +2457,25 @@ impl Client {
         })
     }
 
-    /// Adds a public key, for `private_key_jwt`.
+    /// Adds a public key: of any use for `private_key_jwt`, of `use` `enc`
+    /// for any other confidential client.
     ///
     /// # Errors
     ///
-    /// Returns `oauth.client_key_not_allowed` for a client that does not
-    /// use `private_key_jwt`, `oauth.client_keys_at_address` for one with
+    /// Returns `oauth.client_key_not_allowed` for a public client and for
+    /// a key that is not of `use` `enc` on a client that does not use
+    /// `private_key_jwt`, `oauth.client_keys_at_address` for one with
     /// a key set address, `oauth.client_key_taken` if it has a key
     /// with the same `kid`, and `oauth.client_too_many_keys` if it has 5.
     pub fn add_key(&mut self, key: ClientKey, now: Timestamp) -> Result<OauthEvent, DomainError> {
-        if self.state.settings.authentication_method != AuthenticationMethod::PrivateKeyJwt {
+        let method = self.state.settings.authentication_method;
+        let allowed = method.uses_keys()
+            || (self.state.client_type == ClientType::Confidential && key.is_for_encryption_only());
+        if !allowed {
             return Err(DomainError::invalid(
                 "oauth.client_key_not_allowed",
-                "only a client using `private_key_jwt` has keys",
+                "a client using `private_key_jwt` or `self_signed_tls_client_auth` has keys, and \
+                 another confidential client only keys of `use` `enc`",
             ));
         }
         if self.state.settings.jwks_uri.is_some() {
@@ -1535,8 +2509,25 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns `oauth.client_key_not_found` if the client has none.
+    /// Returns `oauth.client_key_not_found` if the client has none, and
+    /// `oauth.client_encryption_key_required` when it is the last key an
+    /// answer the client asks to be encrypted could be encrypted to;
+    /// nothing changes then.
     pub fn remove_key(&mut self, key_id: &str, now: Timestamp) -> Result<OauthEvent, DomainError> {
+        let left: Vec<ClientKey> = self
+            .state
+            .keys
+            .iter()
+            .filter(|key| key.key_id != key_id)
+            .cloned()
+            .collect();
+        if left.len() < self.state.keys.len() {
+            check_encryption_keys(&self.state.settings, &left)?;
+        }
+        self.take_key(key_id, now)
+    }
+
+    fn take_key(&mut self, key_id: &str, now: Timestamp) -> Result<OauthEvent, DomainError> {
         let before = self.state.keys.len();
         self.state.keys.retain(|key| key.key_id != key_id);
         if self.state.keys.len() == before {
@@ -1581,6 +2572,123 @@ mod tests {
             vec![GrantType::AuthorizationCode, GrantType::RefreshToken],
             vec!["https://payroll.example.com/callback".to_owned()],
         )
+    }
+
+    #[test]
+    fn only_a_confidential_client_with_the_backchannel_grant_has_its_settings() {
+        let call_centre = || {
+            ClientSettings::new(
+                "Call centre",
+                ClientType::Confidential,
+                vec![GrantType::Ciba, GrantType::RefreshToken],
+                Vec::new(),
+            )
+        };
+        // The grant alone, or with refresh tokens, and poll unless chosen.
+        let checked = call_centre()
+            .checked(ClientType::Confidential)
+            .expect("kept");
+        assert_eq!(
+            checked.backchannel_delivery_mode,
+            Some(BackchannelDeliveryMode::Poll)
+        );
+        assert_eq!(
+            checked.grant_types,
+            vec![GrantType::RefreshToken, GrantType::Ciba]
+        );
+        assert!(checked.response_types.is_empty());
+        let mut unset = call_centre();
+        unset.backchannel_delivery_mode = None;
+        unset.backchannel_signing_algorithm = Some(BackchannelSigningAlgorithm::Ps256);
+        let checked = unset.checked(ClientType::Confidential).expect("poll");
+        assert_eq!(
+            checked.backchannel_delivery_mode,
+            Some(BackchannelDeliveryMode::Poll)
+        );
+        assert_eq!(
+            GrantType::parse(CIBA_GRANT).expect("known"),
+            GrantType::Ciba
+        );
+        assert_eq!(
+            GrantType::Ciba.as_str(),
+            "urn:openid:params:grant-type:ciba"
+        );
+
+        // Never for a public client, nor for one with a principal.
+        let mut public = call_centre();
+        public.authentication_method = AuthenticationMethod::None;
+        assert_eq!(
+            public
+                .checked(ClientType::Public)
+                .expect_err("public")
+                .code(),
+            "oauth.client_backchannel_authentication_invalid"
+        );
+        let mut workload = call_centre();
+        workload.grant_types = vec![GrantType::ClientCredentials, GrantType::Ciba];
+        workload.principal = Some(UserId::generate());
+        assert_eq!(
+            workload
+                .checked(ClientType::Confidential)
+                .expect_err("principal")
+                .code(),
+            "oauth.client_grants_invalid"
+        );
+
+        // Without the grant, neither a mode nor an algorithm.
+        let mut without = web();
+        without.backchannel_delivery_mode = Some(BackchannelDeliveryMode::Poll);
+        assert_eq!(
+            without
+                .checked(ClientType::Confidential)
+                .expect_err("mode")
+                .code(),
+            "oauth.client_backchannel_authentication_invalid"
+        );
+        let mut without = web();
+        without.backchannel_signing_algorithm = Some(BackchannelSigningAlgorithm::Es256);
+        assert_eq!(
+            without
+                .checked(ClientType::Confidential)
+                .expect_err("algorithm")
+                .code(),
+            "oauth.client_backchannel_authentication_invalid"
+        );
+
+        // `refresh_token` needs a grant that names a person.
+        let refresh_alone = ClientSettings::new(
+            "Refresh alone",
+            ClientType::Confidential,
+            vec![GrantType::RefreshToken],
+            Vec::new(),
+        );
+        assert_eq!(
+            refresh_alone
+                .checked(ClientType::Confidential)
+                .expect_err("alone")
+                .code(),
+            "oauth.client_grants_invalid"
+        );
+
+        // Ping and push wait for Issue-156; `none` is never an algorithm.
+        for mode in ["ping", "push", "Poll"] {
+            assert_eq!(
+                BackchannelDeliveryMode::parse(mode)
+                    .expect_err("refused")
+                    .code(),
+                "oauth.client_backchannel_authentication_invalid",
+                "{mode}"
+            );
+        }
+        for algorithm in ["none", "HS256", "EdDSA", "es256"] {
+            assert_eq!(
+                BackchannelSigningAlgorithm::parse(algorithm)
+                    .expect_err("refused")
+                    .code(),
+                "oauth.client_backchannel_authentication_invalid",
+                "{algorithm}"
+            );
+        }
     }
 
     #[test]
@@ -2003,6 +3111,52 @@ mod tests {
                     .code(),
                 "oauth.client_userinfo_algorithm_invalid"
             );
+            assert_eq!(
+                IdTokenAlgorithm::parse_for_authorization(refused)
+                    .expect_err("refused")
+                    .code(),
+                "oauth.client_authorization_algorithm_invalid"
+            );
+            assert_eq!(
+                IdTokenAlgorithm::parse_for_introspection(refused)
+                    .expect_err("refused")
+                    .code(),
+                "oauth.client_introspection_algorithm_invalid"
+            );
+        }
+    }
+
+    #[test]
+    fn signed_answers_are_es256_unless_another_of_the_four_is_chosen() {
+        assert_eq!(web().authorization_algorithm, IdTokenAlgorithm::Es256);
+        for algorithm in IdTokenAlgorithm::ALL {
+            assert_eq!(
+                IdTokenAlgorithm::parse_for_authorization(algorithm.as_str()),
+                Ok(algorithm)
+            );
+            let mut settings = web();
+            settings.authorization_algorithm = algorithm;
+            let (client, _) = create(ClientType::Confidential, settings).expect("valid");
+            assert_eq!(
+                client.snapshot().settings.authorization_algorithm,
+                algorithm,
+                "kept as chosen"
+            );
+        }
+    }
+
+    #[test]
+    fn introspection_answers_are_signed_with_es256_unless_another_is_chosen() {
+        assert_eq!(web().introspection_algorithm, IdTokenAlgorithm::Es256);
+        for name in ["ES256", "RS256", "PS256", "EdDSA"] {
+            let mut settings = web();
+            settings.introspection_algorithm =
+                IdTokenAlgorithm::parse_for_introspection(name).expect("one of the four");
+            let (client, _) = create(ClientType::Confidential, settings).expect("valid");
+            assert_eq!(
+                client.snapshot().settings.introspection_algorithm.as_str(),
+                name
+            );
         }
     }
 
@@ -2109,6 +3263,11 @@ mod tests {
             } else {
                 web()
             };
+            settings.response_types = crate::domain::response::response_types_kept(
+                &settings.response_types,
+                &grants,
+                false,
+            );
             settings.grant_types = grants;
             settings.redirect_uris = redirects.into_iter().map(str::to_owned).collect();
             create(client_type, settings).map(|(client, _)| client)
@@ -2175,6 +3334,233 @@ mod tests {
             [GrantType::AuthorizationCode, GrantType::RefreshToken]
         );
         assert_eq!(tidied.snapshot().settings.redirect_uris, [callback]);
+    }
+
+    fn marked(scopes: &[&str]) -> Option<BrowserAccessTokens> {
+        Some(BrowserAccessTokens::asked(
+            scopes.iter().map(|scope| (*scope).to_owned()).collect(),
+        ))
+    }
+
+    #[test]
+    fn only_a_marked_client_registers_a_type_that_returns_an_access_token() {
+        for kind in [
+            ResponseType::Token,
+            ResponseType::IdTokenToken,
+            ResponseType::CodeToken,
+            ResponseType::CodeIdTokenToken,
+        ] {
+            let unmarked = ClientSettings {
+                response_types: vec![ResponseType::Code, kind],
+                ..spa()
+            };
+            assert_eq!(
+                create(ClientType::Public, unmarked)
+                    .expect_err("refused")
+                    .code(),
+                "oauth.client_response_types_invalid",
+                "{kind:?}"
+            );
+            let with_mark = ClientSettings {
+                response_types: vec![ResponseType::Code, kind],
+                browser_access_tokens: marked(&["invoices:read"]),
+                ..spa()
+            };
+            let (client, _) = create(ClientType::Public, with_mark).expect("marked");
+            assert_eq!(
+                client
+                    .browser_access_tokens()
+                    .map(|mark| mark.scopes.clone()),
+                Some(vec!["invoices:read".to_owned()])
+            );
+        }
+        // A mark without such a type is allowed, and still a mark.
+        let (client, _) = create(
+            ClientType::Confidential,
+            ClientSettings {
+                browser_access_tokens: marked(&[]),
+                ..web()
+            },
+        )
+        .expect("marked");
+        assert!(client.browser_access_tokens().is_some());
+    }
+
+    #[test]
+    fn a_mark_needs_the_code_and_tokens_that_are_not_bound() {
+        let machine = ClientSettings {
+            browser_access_tokens: marked(&[]),
+            ..ClientSettings::new(
+                "Nightly export",
+                ClientType::Confidential,
+                vec![GrantType::ClientCredentials],
+                Vec::new(),
+            )
+        };
+        let bound = ClientSettings {
+            browser_access_tokens: marked(&[]),
+            certificate_bound_access_tokens: true,
+            ..web()
+        };
+        let key_bound = ClientSettings {
+            browser_access_tokens: marked(&[]),
+            dpop_bound_access_tokens: true,
+            ..web()
+        };
+        assert_eq!(
+            create(ClientType::Confidential, key_bound)
+                .expect_err("a key-bound client is never marked")
+                .code(),
+            "oauth.client_browser_access_tokens_invalid"
+        );
+        let refresh = ClientSettings {
+            browser_access_tokens: marked(&["offline_access"]),
+            ..web()
+        };
+        for (case, settings) in [("machine", machine), ("bound", bound), ("refresh", refresh)] {
+            assert_eq!(
+                create(ClientType::Confidential, settings)
+                    .expect_err(case)
+                    .code(),
+                "oauth.client_browser_access_tokens_invalid",
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn setting_changing_and_removing_the_mark_are_events_of_their_own() {
+        let (mut client, _) = create(
+            ClientType::Public,
+            ClientSettings {
+                response_types: vec![ResponseType::IdTokenToken],
+                browser_access_tokens: marked(&["invoices:read"]),
+                ..spa()
+            },
+        )
+        .expect("marked");
+        let created: Vec<&str> = client
+            .created_events()
+            .iter()
+            .map(hodor_kernel::DomainEvent::event_type)
+            .collect();
+        assert_eq!(
+            created,
+            [
+                "oauth.client_created",
+                "oauth.client_browser_access_tokens_marked"
+            ]
+        );
+
+        let names = |events: Vec<OauthEvent>| -> Vec<&'static str> {
+            events
+                .iter()
+                .map(hodor_kernel::DomainEvent::event_type)
+                .collect()
+        };
+        // Another name keeps the mark: no event of it.
+        let renamed = ClientSettings {
+            name: "Payroll, renamed".to_owned(),
+            ..client.snapshot().settings.clone()
+        };
+        assert_eq!(
+            names(client.change(renamed, NOW).expect("renamed")),
+            ["oauth.client_changed"]
+        );
+        // Other scopes are a new mark.
+        let widened = ClientSettings {
+            browser_access_tokens: marked(&["invoices:read", "invoices:write"]),
+            ..client.snapshot().settings.clone()
+        };
+        let events = client.change(widened, NOW).expect("widened");
+        assert_eq!(
+            events[1],
+            OauthEvent::ClientBrowserAccessTokensMarked {
+                client_id: client.id(),
+                application_id: client.application_id(),
+                scopes: vec!["invoices:read".to_owned(), "invoices:write".to_owned()],
+            }
+        );
+        // Without the mark, the type that needs it must go too.
+        let refused = ClientSettings {
+            browser_access_tokens: None,
+            ..client.snapshot().settings.clone()
+        };
+        assert_eq!(
+            client.change(refused, NOW).expect_err("refused").code(),
+            "oauth.client_response_types_invalid"
+        );
+        let unmarked = ClientSettings {
+            browser_access_tokens: None,
+            response_types: vec![ResponseType::IdToken],
+            ..client.snapshot().settings.clone()
+        };
+        assert_eq!(
+            names(client.change(unmarked, NOW).expect("unmarked")),
+            [
+                "oauth.client_changed",
+                "oauth.client_browser_access_tokens_unmarked"
+            ]
+        );
+        assert!(client.browser_access_tokens().is_none());
+    }
+
+    #[test]
+    fn response_types_belong_to_a_client_of_the_authorization_code() {
+        // `code` unless chosen.
+        let (client, _) = create(ClientType::Confidential, web()).expect("valid");
+        assert_eq!(
+            client.snapshot().settings.response_types,
+            [ResponseType::Code]
+        );
+        let machine = ClientSettings::new(
+            "Nightly export",
+            ClientType::Confidential,
+            vec![GrantType::ClientCredentials],
+            Vec::new(),
+        );
+        assert!(machine.response_types.is_empty());
+
+        // Kept once each, in a fixed order, whatever order they came in.
+        let every = ClientSettings {
+            response_types: vec![
+                ResponseType::None,
+                ResponseType::CodeIdToken,
+                ResponseType::IdToken,
+                ResponseType::Code,
+                ResponseType::IdToken,
+            ],
+            ..spa()
+        };
+        let (client, _) = create(ClientType::Public, every).expect("valid");
+        assert_eq!(
+            client.snapshot().settings.response_types,
+            &ResponseType::ALL[..4]
+        );
+
+        // At least one with the grant, none without it.
+        let refused = [
+            (
+                ClientType::Confidential,
+                ClientSettings {
+                    response_types: Vec::new(),
+                    ..web()
+                },
+            ),
+            (
+                ClientType::Confidential,
+                ClientSettings {
+                    response_types: vec![ResponseType::IdToken],
+                    ..machine
+                },
+            ),
+        ];
+        for (kind, settings) in refused {
+            assert_eq!(
+                create(kind, settings).expect_err("refused").code(),
+                "oauth.client_response_types_invalid"
+            );
+        }
     }
 
     #[test]
@@ -2480,6 +3866,182 @@ mod tests {
         );
     }
 
+    fn encryption_key(kid: &str) -> ClientKey {
+        ClientKey::parse(
+            &format!(
+                r#"{{"kty":"EC","crv":"P-256","kid":"{kid}","use":"enc","x":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","y":"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI"}}"#
+            ),
+            NOW,
+        )
+        .expect("key")
+    }
+
+    fn signing_key(kid: &str) -> ClientKey {
+        ClientKey::parse(
+            &format!(
+                r#"{{"kty":"EC","crv":"P-256","kid":"{kid}","use":"sig","x":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","y":"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI"}}"#
+            ),
+            NOW,
+        )
+        .expect("key")
+    }
+
+    fn choice(key_management: KeyManagement) -> Option<EncryptionChoice> {
+        Some(EncryptionChoice {
+            key_management,
+            content: ContentEncryption::DEFAULT,
+        })
+    }
+
+    #[test]
+    fn a_client_asking_for_encrypted_answers_keeps_a_key_to_encrypt_them_to() {
+        // A client of a secret method has keys for encryption only.
+        let (mut client, _) = create(ClientType::Confidential, web()).expect("client");
+        assert_eq!(
+            client
+                .add_key(signing_key("sign"), NOW)
+                .expect_err("a key for signatures")
+                .code(),
+            "oauth.client_key_not_allowed"
+        );
+        client
+            .add_key(encryption_key("one"), NOW)
+            .expect("a key for encryption");
+
+        // It asks for encrypted ID tokens with an algorithm its key fits.
+        let mut asking = web();
+        asking.id_token_encryption = choice(KeyManagement::EcdhEs);
+        client.change(asking.clone(), NOW).expect("a key fits");
+        let mut rsa = asking.clone();
+        rsa.userinfo_encryption = choice(KeyManagement::RsaOaep);
+        assert_eq!(
+            client.change(rsa, NOW).expect_err("no RSA key").code(),
+            "oauth.client_encryption_key_required"
+        );
+        // Its JARM answers too, by the same rule.
+        let mut jarm = asking.clone();
+        jarm.authorization_encryption = choice(KeyManagement::RsaOaep256);
+        let refused = client.change(jarm, NOW).expect_err("no RSA key");
+        assert_eq!(refused.code(), "oauth.client_encryption_key_required");
+        assert_eq!(
+            refused.detail(),
+            Some("`authorization_encrypted_response_alg`")
+        );
+        let mut jarm = asking.clone();
+        jarm.authorization_encryption = choice(KeyManagement::EcdhEsA128Kw);
+        client.change(jarm, NOW).expect("a key on P-256 fits");
+        // And its introspection answers.
+        let mut introspection = asking.clone();
+        introspection.introspection_encryption = choice(KeyManagement::RsaOaep);
+        let refused = client.change(introspection, NOW).expect_err("no RSA key");
+        assert_eq!(
+            refused.detail(),
+            Some("`introspection_encrypted_response_alg`")
+        );
+        // Its last key cannot be removed while it asks.
+        assert_eq!(
+            client
+                .remove_key("one", NOW)
+                .expect_err("the last key")
+                .code(),
+            "oauth.client_encryption_key_required"
+        );
+        client.add_key(encryption_key("two"), NOW).expect("another");
+        client.remove_key("one", NOW).expect("another is left");
+
+        // Moving to `private_key_jwt` and back keeps the key for
+        // encryption, and drops the key for signatures.
+        let mut jwt = asking.clone();
+        jwt.authentication_method = AuthenticationMethod::PrivateKeyJwt;
+        client.change(jwt, NOW).expect("to private_key_jwt");
+        client.add_key(signing_key("sign"), NOW).expect("any key");
+        let events = client.change(asking, NOW).expect("back to a secret");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            OauthEvent::ClientKeyRemoved { key_id, .. } if key_id == "sign"
+        )));
+        let kept: Vec<&str> = client
+            .snapshot()
+            .keys
+            .iter()
+            .map(|key| key.key_id.as_str())
+            .collect();
+        assert_eq!(kept, ["two"]);
+
+        // A public client encrypts nothing, and a key set address takes the
+        // place of keys.
+        let mut public = web();
+        public.authentication_method = AuthenticationMethod::None;
+        public.id_token_encryption = choice(KeyManagement::EcdhEs);
+        assert_eq!(
+            create(ClientType::Public, public)
+                .expect_err("a public client")
+                .code(),
+            "oauth.client_encryption_invalid"
+        );
+        let mut public = web();
+        public.authentication_method = AuthenticationMethod::None;
+        public.authorization_encryption = choice(KeyManagement::EcdhEs);
+        assert_eq!(
+            create(ClientType::Public, public)
+                .expect_err("a public client")
+                .code(),
+            "oauth.client_encryption_invalid"
+        );
+        let mut at_address = web();
+        at_address.jwks_uri = Some("https://payroll.example.com/jwks".to_owned());
+        at_address.userinfo_encryption = choice(KeyManagement::RsaOaep256);
+        let (made, _) = create(ClientType::Confidential, at_address).expect("at its address");
+        made.check_encryption_keys().expect("the address is enough");
+    }
+
+    #[test]
+    fn a_client_encrypts_its_request_objects_with_an_algorithm_of_the_tenants_keys() {
+        for (algorithm, accepted) in [
+            (KeyManagement::RsaOaep256, true),
+            (KeyManagement::EcdhEs, true),
+            (KeyManagement::RsaOaep, false),
+            (KeyManagement::EcdhEsA128Kw, false),
+            (KeyManagement::EcdhEsA256Kw, false),
+        ] {
+            let mut settings = web();
+            settings.request_object_encryption = choice(algorithm);
+            assert_eq!(
+                create(ClientType::Confidential, settings).is_ok(),
+                accepted,
+                "{algorithm:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_encryption_is_read_by_its_names_and_takes_the_default_content() {
+        let read = EncryptionChoice::parse("id_token_encrypted_response", Some("RSA-OAEP"), None)
+            .expect("read")
+            .expect("given");
+        assert_eq!(read.content, ContentEncryption::A128CbcHs256);
+        assert_eq!(
+            EncryptionChoice::parse("userinfo_encrypted_response", None, None).expect("read"),
+            None
+        );
+        for (algorithm, content) in [
+            (Some("RSA1_5"), None),
+            (Some("dir"), None),
+            (Some("RSA-OAEP"), Some("A192GCM")),
+            (None, Some("A128GCM")),
+        ] {
+            let error = EncryptionChoice::parse("id_token_encrypted_response", algorithm, content)
+                .expect_err("refused");
+            assert_eq!(error.code(), "oauth.client_encryption_invalid");
+            assert!(
+                error
+                    .detail()
+                    .is_some_and(|detail| detail.contains("id_token_encrypted_response")),
+                "the detail names the member"
+            );
+        }
+    }
+
     #[test]
     fn a_client_has_its_keys_kept_by_hodor_or_at_its_address_never_both() {
         const ADDRESS: &str = "https://payroll.example.com/jwks";
@@ -2488,15 +4050,19 @@ mod tests {
             NOW,
         )
         .expect("key");
-        // Only a client using `private_key_jwt` has an address.
-        let mut secret_with_address = web();
-        secret_with_address.jwks_uri = Some(ADDRESS.to_owned());
+        // Only a confidential client has an address.
+        let mut public_with_address = web();
+        public_with_address.authentication_method = AuthenticationMethod::None;
+        public_with_address.jwks_uri = Some(ADDRESS.to_owned());
         assert_eq!(
-            create(ClientType::Confidential, secret_with_address)
-                .expect_err("a secret method")
+            create(ClientType::Public, public_with_address)
+                .expect_err("a public client")
                 .code(),
             "oauth.client_jwks_uri_invalid"
         );
+        let mut secret_with_address = web();
+        secret_with_address.jwks_uri = Some(ADDRESS.to_owned());
+        create(ClientType::Confidential, secret_with_address).expect("for its encryption keys");
         let mut jwt = web();
         jwt.authentication_method = AuthenticationMethod::PrivateKeyJwt;
         let mut bad = jwt.clone();
@@ -2533,6 +4099,142 @@ mod tests {
         client.remove_key("one", NOW).expect("removed");
         client.change(at_address, NOW).expect("an address again");
         assert_eq!(client.jwks_uri(), Some(ADDRESS));
+    }
+
+    fn ed25519(kid: &str) -> ClientKey {
+        ClientKey::parse(
+            &format!(
+                r#"{{"kty":"OKP","crv":"Ed25519","kid":"{kid}","x":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"}}"#
+            ),
+            NOW,
+        )
+        .expect("key")
+    }
+
+    fn registered(settings: ClientSettings) -> Client {
+        let (client, _) = create(ClientType::Confidential, settings).expect("valid");
+        client.registered_from(SelfRegistration {
+            address_hash: None,
+            token_hash: None,
+        })
+    }
+
+    #[test]
+    fn a_registered_client_holds_one_registration_access_token_at_a_time() {
+        let random = CountingRandom::default();
+        let (mut by_hand, _) = create(ClientType::Confidential, web()).expect("valid");
+        assert_eq!(
+            by_hand
+                .issue_registration_token(&random, &FakeDigest)
+                .expect_err("not registered")
+                .code(),
+            "oauth.client_not_registered"
+        );
+        let mut client = registered(web());
+        assert!(!client.accepts_registration_token("hodor_rat_anything", &FakeDigest));
+        let first = client
+            .issue_registration_token(&random, &FakeDigest)
+            .expect("first");
+        assert!(first.expose().starts_with("hodor_rat_"));
+        assert!(client.accepts_registration_token(first.expose(), &FakeDigest));
+        let second = client
+            .issue_registration_token(&random, &FakeDigest)
+            .expect("second");
+        assert_ne!(first.expose(), second.expose());
+        assert!(
+            !client.accepts_registration_token(first.expose(), &FakeDigest),
+            "replaced"
+        );
+        assert!(client.accepts_registration_token(second.expose(), &FakeDigest));
+        // Another value, or one without the shape, matches nothing.
+        let other = registered(web())
+            .issue_registration_token(&random, &FakeDigest)
+            .expect("other");
+        assert!(!client.accepts_registration_token(other.expose(), &FakeDigest));
+        assert!(!client.accepts_registration_token("", &FakeDigest));
+    }
+
+    #[test]
+    fn a_change_of_a_registration_replaces_settings_and_keys_in_an_order_that_works() {
+        let mut jwt = web();
+        jwt.authentication_method = AuthenticationMethod::PrivateKeyJwt;
+        let mut client = registered(jwt.clone());
+        client
+            .change_registration(jwt.clone(), vec![ed25519("one"), ed25519("two")], NOW)
+            .expect("keys");
+        // A key kept as it was is neither removed nor added again.
+        let events = client
+            .change_registration(jwt.clone(), vec![ed25519("two"), ed25519("three")], NOW)
+            .expect("one key for another");
+        let kinds: Vec<_> = events
+            .iter()
+            .map(hodor_kernel::DomainEvent::event_type)
+            .collect();
+        assert_eq!(
+            kinds,
+            ["oauth.client_key_removed", "oauth.client_key_added"]
+        );
+        // Keys give way to a key set address in one change.
+        let mut at_address = jwt.clone();
+        at_address.jwks_uri = Some("https://payroll.example.com/jwks".to_owned());
+        let events = client
+            .change_registration(at_address.clone(), Vec::new(), NOW)
+            .expect("an address");
+        let kinds: Vec<_> = events
+            .iter()
+            .map(hodor_kernel::DomainEvent::event_type)
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "oauth.client_changed",
+                "oauth.client_key_removed",
+                "oauth.client_key_removed"
+            ]
+        );
+        assert!(client.snapshot().keys.is_empty());
+        // And an address to keys, the settings changed before the keys come.
+        client
+            .change_registration(jwt, vec![ed25519("four")], NOW)
+            .expect("keys again");
+        assert_eq!(client.jwks_uri(), None);
+        assert_eq!(client.snapshot().keys.len(), 1);
+        // A secret method takes no keys: they were ignored before they came.
+        let events = client
+            .change_registration(web(), Vec::new(), NOW)
+            .expect("a secret method");
+        assert!(client.snapshot().keys.is_empty());
+        assert!(!events.is_empty());
+    }
+
+    #[test]
+    fn a_client_moved_to_a_secret_method_is_given_a_secret_once() {
+        let mut jwt = web();
+        jwt.authentication_method = AuthenticationMethod::PrivateKeyJwt;
+        let mut client = registered(jwt);
+        let random = CountingRandom::default();
+        assert!(
+            client
+                .ensure_secret(NOW, &random, &FakeDigest)
+                .expect("nothing to give")
+                .is_none()
+        );
+        client.change(web(), NOW).expect("a secret method");
+        let (secret, event) = client
+            .ensure_secret(NOW, &random, &FakeDigest)
+            .expect("made")
+            .expect("given");
+        assert_eq!(
+            hodor_kernel::DomainEvent::event_type(&event),
+            "oauth.client_secret_issued"
+        );
+        assert!(client.accepts_secret(secret.expose(), &FakeDigest, NOW));
+        assert!(
+            client
+                .ensure_secret(NOW, &random, &FakeDigest)
+                .expect("one works")
+                .is_none()
+        );
     }
 
     #[test]

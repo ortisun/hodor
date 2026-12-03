@@ -16,13 +16,15 @@ follows is `docs/architecture/contexts/oauth.md`.
     `PersonClaimSources`, `ClientRegistrationStore`,
     `InitialAccessTokenStore`, and those of
     back-channel logout: `SessionClients`, `LogoutDeliveryStore`,
-    `DueLogoutDeliveries`, `TenantIssuer`; `PairwiseSecretStore`, and
+    `DueLogoutDeliveries`, `TenantIssuer`; that of front-channel logout,
+    `FrontChannelLogoutStore`; `PairwiseSecretStore`, and
     `HmacSha256`, implemented by the crypto adapter.
   - Services: `ApplicationService`, `ApplicationPorts`, `CreateClient`,
     `RotateSecret`, `CreateResourceServer`; `AuthorizationCodeService`,
     `AuthorizationCodePorts`, `ResumedRequest`, `RedeemedCode`;
     `TokenService`, `TokenPorts`, `Issuer`, `IssuedTokens`, with
-    `TokenService::revoke`, `introspect`, `register` and `workload_tokens`;
+    `TokenService::revoke`, `introspect`, `introspect_answer` (with
+    `IntrospectionAnswer`), `register` and `workload_tokens`;
     `ClientKeySets` and `MAX_KEPT_KEY_SETS`, the keys at clients' addresses,
     given to both services with `with_client_key_sets`; and the key set
     domain: `check_jwks_uri`, `MAX_JWKS_URI_LENGTH`, `MAX_KEY_SET_BYTES`,
@@ -33,9 +35,11 @@ follows is `docs/architecture/contexts/oauth.md`.
     `ConsentPorts`, `ConsentQuestion`, `AskedScope`, `ListedConsent`;
     `BackChannelLogoutFanOut`, `BackChannelLogoutSender`,
     `LogoutSenderPorts`, `LogoutDeliverySettings`, `LogoutLease`,
-    `LogoutOutcome`; `PairwiseSubjects`, `PairwisePorts`, given to
-    `TokenService`, `LogoutService` and `BackChannelLogoutSender` with
-    `with_pairwise_subjects`; `ApplicationService::with_sector_documents`.
+    `LogoutOutcome`; `FrontChannelLogoutService`,
+    `FrontChannelLogoutPorts`; `PairwiseSubjects`, `PairwisePorts`, given to
+    `TokenService`, `LogoutService`, `BackChannelLogoutSender` and
+    `FrontChannelLogoutService` with `with_pairwise_subjects`;
+    `ApplicationService::with_sector_documents`.
   - Pushed authorization requests' domain: `PushedRequestPolicy`,
     `PushedRequest`, `PushedAnswer`, `PushedAuthorization`, `ReferenceHash`,
     `RequestReference`, `Reference`, `check_reference`,
@@ -62,13 +66,26 @@ follows is `docs/architecture/contexts/oauth.md`.
     `check_backchannel_logout_uri`, and `BACKCHANNEL_LOGOUT_EVENT`,
     `LOGOUT_TOKEN_TYPE`, `LOGOUT_TOKEN_LIFETIME`, `SESSION_REVOKED`,
     `MAX_BACKCHANNEL_LOGOUT_URI_LENGTH`, `MAX_LOGOUT_ERROR_LENGTH`.
+  - Front-channel logout's domain: `FrontChannelLogout`,
+    `FrontChannelLogoutId`, `HandleHash`, `SignedOutHandle`,
+    `check_frontchannel_logout_uri`, `frame_address`, `frame_sources`, and
+    `FRAMES_LIFETIME`, `FRAMES_WAIT`, `MAX_FRONTCHANNEL_LOGOUT_URI_LENGTH`.
     `ClaimMapperService`, `ClaimMapperPorts`, `ClaimMapping` (read by
     `TokenPorts::mapping` and `UserInfoPorts::mapping`), `MappedToken`,
     `MappedClaims`.
   - Client registration: `ClientRegistrationService`,
     `ClientRegistrationPorts`, `RegistrationInForce`, `Admission`,
-    `AllowedBy`; `RegistrationSettings`, `RegistrationPolicy`,
+    `AllowedBy`; `RegisterClient`, `RegisteredClient`,
+    `MOST_REGISTRATIONS_PER_ADDRESS`, `REGISTRATION_WINDOW`;
+    `ManageRegistration`, `ChangeRegistration`, `ChangedRegistration`;
+    `ClientMetadata`, `read_client_metadata`, `read_change`,
+    `registration_answer`, `Management`, `DEFAULT_REGISTERED_CLIENT_NAME`;
+    `RegistrationAccessTokenValue`, `RegistrationAccessTokenHash`,
+    `REGISTRATION_ACCESS_TOKEN_PREFIX`, `looks_like_registration_access_token`;
+    `ApplicationType`, `SelfRegistration`, `SelfDescription`;
+    `with_registration_endpoint`; `RegistrationSettings`, `RegistrationPolicy`,
     `RegistrationWay`, `RegistrationRequest`, `check_registration`,
+    `check_redirect_hosts`,
     `ClientRegistration`, `ClientRegistrationSnapshot`,
     `is_policy_host`, `ways_from_stored`, `REGISTERABLE_METHODS`,
     `MOST_REGISTERED_CLIENTS`, `DEFAULT_MOST_REGISTERED_CLIENTS`,
@@ -78,7 +95,12 @@ follows is `docs/architecture/contexts/oauth.md`.
     `InitialAccessTokenStatus`, `NewInitialAccessToken`,
     `looks_like_initial_access_token`, `INITIAL_ACCESS_TOKEN_PREFIX`, and
     the bounds of a token's lifetime, registrations and how many are
-    active.
+    active; `SoftwareStatementPorts`, `SoftwareStatementIssuerStore`,
+    `SoftwareStatementIssuer`, `SoftwareStatementIssuerId`,
+    `SoftwareStatementIssuerSnapshot`, `NewSoftwareStatementIssuer`,
+    `IssuerKeys`, `check_software_statement`, `statement_issuer`,
+    `with_statement`, `MAX_SOFTWARE_STATEMENT_ISSUERS`,
+    `MAX_SOFTWARE_STATEMENT_BYTES`, `MAX_ISSUER_LENGTH`.
   - Claim mappers: `ClaimMapper`, `ClaimMapperId`, `ClaimMapperSettings`,
     `ClaimMapperSnapshot`, `ClaimSource`, `ClaimTarget`, `PersonAttribute`,
     `OrganizationAttribute`, `PersonAttributes`, `PersonFacts`,
@@ -111,7 +133,10 @@ follows is `docs/architecture/contexts/oauth.md`.
     and `SPIFFE_ASSERTION_TYPE`, `SPIFFE_CLIENT_AUTHENTICATION_DRAFT`,
     `MAX_SPIFFE_ID_LENGTH`, `SVID_LONGEST_AHEAD`, `SVID_MARK_PREFIX`;
     `TokenService::with_trust_domains`.
-  - The OpenID Provider's domain: `id_token_claims`, `access_token_hash`,
+  - The OpenID Provider's domain: `id_token_claims`, `id_token_claims_for`
+    (any ID token, over `SignInFacts` and `IdTokenHashes`), `claims_of_scopes`,
+    `left_half_hash` (of the client's algorithm, SHA-512 for EdDSA),
+    `access_token_hash`, `IMPLICIT_GRANT`,
     `authentication_methods`, `assurance`, `is_multi_factor`,
     `asks_for_openid`, `check_access_token`, `read_access_token`,
     `ReadAccessToken`, `PublishedKey`, `CheckedAccessToken`, `BearerRefusal`, `PersonClaims`,
@@ -125,8 +150,22 @@ follows is `docs/architecture/contexts/oauth.md`.
     `PendingAuthorization`, `PendingAuthorizationId`, `BrowserSecret`,
     `Grant`, `GrantId`, `GrantStatus`, `AuthorizationCode`, `CodeHash`,
     `CodeValue`, `CodePresentation`, `CodeRefusal`, `s256_challenge`, and
-    `CODE_LIFETIME`, `PENDING_LIFETIME`, `MAX_RESOURCES`; `ResponseType`,
-    `ResponseMode` and `error_mode`.
+    `CODE_LIFETIME`, `PENDING_LIFETIME`, `MAX_RESOURCES`.
+  - Response types and modes: `ResponseType` (`read` into
+    `ReadResponseType`, `parse`, `returns_code`, `returns_id_token`,
+    `returns_access_token`, `makes_grant`, `default_mode`, `allows`,
+    `mode_for`), `ResponseMode` (`query`, `fragment`, `form_post`, and the
+    signed `query.jwt`, `fragment.jwt`, `form_post.jwt` and `jwt`;
+    `is_signed`, `carrier`, `read_against`), `error_mode`, and
+    `response_types_kept`; the signed answers of JWT Secured Authorization
+    Response Mode: `signed_answer_algorithm`, `SIGNED_ANSWER_LIFETIME`,
+    `SIGNED_ANSWER_PARAMETER`; `still_answerable`, whether a kept request for
+    an access token may still be answered to its client.
+  - The mark for access tokens through the browser: `BrowserAccessTokens`,
+    `OPENID_CONNECT_SCOPES`, `LONGEST_BROWSER_ACCESS_TOKEN_LIFETIME`,
+    `browser_access_token_scopes`, `browser_access_token_lifetime`; and
+    `BrowserAccessToken`, what `TokenService::browser_access_token`
+    answers.
   - Refresh tokens: `RefreshFamily`, `RefreshFamilyId`, `RefreshTokenHash`,
     `RefreshTokenValue`, `RefreshTokenRecord`, `FamilySecret`,
     `FamilyStatus`, `RefreshAsk`, `RefreshDecision`, `RefreshRefusal`, and
@@ -134,7 +173,10 @@ follows is `docs/architecture/contexts/oauth.md`.
     `LONGEST_RETRY_WINDOW`.
   - Revocation and introspection: `TokenQuery` (with `parse`),
     `TokenTypeHint`, `AccessTokenRecord`, `ActiveRefreshToken`, `inactive`,
-    `active_access_token`, `active_refresh_token`, `REVOKED_BY_CLIENT`.
+    `active_access_token`, `active_refresh_token`, `REVOKED_BY_CLIENT`, and
+    for signed answers `asks_for_signed_answer`,
+    `signed_introspection_claims`, `SIGNED_INTROSPECTION_MEDIA_TYPE` and
+    `SIGNED_INTROSPECTION_TYPE`.
   - Consent: `Consent`, `ConsentAnswer`, `ConsentWait`, `ConsentActor`,
     `ConsentAction`, `ConsentHistoryEntry`, `must_ask`, and
     `DEFAULT_CONSENT_LIFETIME`, `SHORTEST_CONSENT_LIFETIME`,
@@ -178,8 +220,9 @@ follows is `docs/architecture/contexts/oauth.md`.
     person is a member of; `RefreshStorePorts` and
     `run_refresh_token_contract(ports)`: a family stored whole and found by
     its token, a move once from a generation that keeps the earlier tokens
-    known, a revocation that stops moves, tenants apart, and a family found
-    by its identifier.
+    known, a revocation that stops moves, tenants apart, a family found
+    by its identifier, and a kept family whose use `touch` records without
+    moving it, at its generation, in its tenant, while it is active.
   - `testing/register.rs`: `InMemoryAccessTokenRecords::new(&clients)`,
     which refuses a record whose client the tenant does not have, with
     `all(tenant)`; `AccessTokenRecordStorePorts` and
@@ -198,6 +241,10 @@ follows is `docs/architecture/contexts/oauth.md`.
     without a resolver; `RecordingClients` with `ClientAnswer`, an outbound
     client that keeps the requests (`tokens_to(url)`); and
     `LogoutDeliveryStorePorts` with `run_logout_delivery_contract(ports)`.
+  - `testing/frontchannel.rs`: `InMemoryFrontChannelLogouts`, keyed by
+    tenant and handle hash, with `all(tenant)`;
+    `FrontChannelLogoutStorePorts` and
+    `run_frontchannel_logout_contract(ports)`.
   - `testing/pairwise.rs`: `FakeHmac`; `InMemoryPairwiseSecrets` (with
     `damage(tenant)`, `len`); `SectorDocuments`, an outbound client that
     answers set documents and counts fetches; `pairwise_subjects(units,
@@ -211,6 +258,30 @@ follows is `docs/architecture/contexts/oauth.md`.
 - Subdirectories:
   - [application](./application/EGM.md): the ports and the use cases.
   - [domain](./domain/EGM.md): the aggregates and their rules.
+
+- Client-initiated backchannel authentication (Issue-154, Decision 0095):
+  the ports `BackchannelRequestStore` and `HintedPersons`, with
+  `BackchannelPorts` given to `TokenService` by
+  `with_backchannel_authentication`; `TokenService::backchannel_authenticate`
+  with `BackchannelForm`, `BackchannelBounds` and `BackchannelAnswer`; the
+  person's answer, `BackchannelAnswers` and `BackchannelAnswerPorts`, with
+  `WaitingRequest`, `Approver`, `Vouched` and `WaitingCount`, and the port of the email,
+  `BackchannelNotices` with `BackchannelNotice` (Issue-155, Decision 0100);
+  the domain: `BackchannelRequest`, `Approval`, `AnswerChannel`,
+  `demanded_assurance`, `vouched_sign_in`, `too_many_waiting`,
+  `MOST_WAITING_OF_A_CLIENT`, `MOST_WAITING_FOR_A_PERSON`,
+  `BackchannelRequestId`, `BackchannelRequestSnapshot`, `BackchannelStatus`,
+  `NewBackchannelRequest`, `ApprovingSignIn`, `AuthRequestHash`,
+  `AuthRequestId`, `PollAnswer`, `Hint`, `ReadBackchannelRequest`,
+  `read_backchannel_request`, `request_lifetime`, `SignedRequestCheck`,
+  `CheckedSignedRequest`, `check_signed_request`, `hint_token_issuer`,
+  `hint_token_subject`, `HintTokenRefusal`, `backchannel_request_not_waiting`,
+  `unknown_backchannel_request` and their limits; the client's
+  `GrantType::Ciba` (`CIBA_GRANT`), `BackchannelDeliveryMode` and
+  `BackchannelSigningAlgorithm`; and `with_backchannel_authentication` of
+  discovery. `testing` has `InMemoryBackchannelRequests`, `HintedPersonsOf`
+  and `run_backchannel_request_contract` with
+  `BackchannelRequestStorePorts`.
 
 ## Invariants
 
@@ -249,6 +320,9 @@ follows is `docs/architecture/contexts/oauth.md`.
   calls answer `false`); that records of tokens expired at the moment, that
   one included, are removed a batch at a time and no other; and that no
   record is seen, revoked, removed or made for a client of another tenant.
+- The front-channel logout contract requires that the frames of a sign-out
+  load back whole, in their order, by the hash of their handle; that an
+  unknown hash finds nothing; and that another tenant never finds them.
 
 ## Side Effects
 

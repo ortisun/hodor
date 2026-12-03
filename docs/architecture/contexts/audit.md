@@ -8,18 +8,11 @@ This page specifies the part built in Milestone 1: recording, the chain, and ver
 
 ## How a record comes to exist
 
-```mermaid
-sequenceDiagram
-    participant Context as Any context
-    participant Outbox as The outbox
-    participant Worker as hodor-worker
-    participant Audit as The audit log
+![How an audit record comes to exist, inside Hodor: any context writes an event to the outbox, hodor-worker takes it from the outbox, and the worker appends a record to the audit log](../../images/diagrams/audit-recording.svg)
 
-    Context->>Outbox: an event, in the same transaction as the change
-    Worker->>Outbox: take the next event
-    Worker->>Audit: append a record for it
-    Note over Worker,Audit: Appending the record and marking the event delivered are one transaction
-```
+1. A context stores its change and an event about it in the outbox, in the same transaction.
+2. `hodor-worker` takes the next event from the outbox.
+3. The worker appends a record for the event to the audit log. Appending the record and marking the event delivered are one transaction.
 
 - **Nothing happens without an event, and no event is lost.** A context stores a change and its event together ([Decision 0003](../../decisions/0003-context-communication.md)). The worker turns each event into a record in the same transaction that marks the event delivered, so an event is recorded once: never zero times, never twice.
 - **A record appears shortly after the change, not in the same instant.** The delay is the worker's, normally well under a second. While the worker is stopped, events wait and nothing is lost.
@@ -50,10 +43,7 @@ A test signs a person up, in and out with a password and tokens it knows, and se
 
 Each record's hash covers the record itself and the hash of the record before it:
 
-```mermaid
-flowchart LR
-    first["Record 1<br/>previous hash: zeros"] --> second["Record 2<br/>previous hash: the hash of record 1"] --> third["Record 3<br/>previous hash: the hash of record 2"]
-```
+![The chain of audit records: record 1 has a previous hash of zeros; record 2 has the hash of record 1 as its previous hash; record 3 has the hash of record 2](../../images/diagrams/audit-hash-chain.svg)
 
 The hash is the SHA-256 of these fields, each preceded by its length so that no two different records can produce the same bytes:
 

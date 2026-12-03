@@ -1,0 +1,26 @@
+# How a message is sent: a context puts it in the queue with its own change,
+# and the worker delivers it. Shown in
+# docs/architecture/contexts/notification.md, section "How a message gets
+# sent".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+context: "A context, for example authentication" {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+queue: "The message queue" {class: [actor; participant]; icon: ../../site/diagrams/icons/outbox.svg}
+worker: hodor-worker {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-worker.svg}
+mail: "The mail server" {class: [actor; participant]; icon: ../../site/diagrams/icons/email.svg}
+
+context -> queue: "enqueue, in the same transaction\nas its own change" {class: flow}
+worker -> queue: "take the next pending message" {class: flow}
+worker."render the template in\nthe recipient's language" {class: note}
+worker -> mail: "send" {class: flow}
+
+accepted: "Accepted" {
+  class: sequence-group
+  worker -> queue: "mark sent, erase the\nmessage's contents" {class: flow}
+}
+refused: "Refused or unreachable" {
+  class: sequence-group
+  worker -> queue: "record the failure,\ntry again later" {class: flow}
+}

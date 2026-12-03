@@ -13,7 +13,9 @@ mod admin;
 mod authority_bundle;
 mod authorization_api;
 mod authorize;
+mod backchannel_requests;
 mod bearer;
+mod check_session;
 mod claims;
 mod client_address;
 mod consent;
@@ -28,9 +30,11 @@ mod openid;
 mod pages;
 mod policy_agent;
 mod problem;
+mod registration;
 mod request;
 mod scim;
 mod server;
+mod signed_out;
 mod tenant;
 mod token;
 
@@ -44,6 +48,8 @@ pub use authorization_api::{
     AuthorizationApiState, EVALUATE_SCOPE, EXPLAIN_SCOPE, SIMULATE_SCOPE, authorization_api_routes,
 };
 pub use authorize::{AuthorizationState, authorization_routes};
+pub use backchannel_requests::{BackchannelRequestsState, backchannel_request_routes};
+pub use check_session::{BROWSER_STATE_COOKIE, CHECK_SESSION_CONTENT_SECURITY_POLICY};
 pub use client_address::{
     AddressRange, ForwardedHeader, Ignored, InvalidGateway, InvalidRange, MAX_FORWARDED_HOPS,
     TrustedProxies, parse_gateways, parse_ranges,
@@ -57,13 +63,15 @@ pub use key_set::key_set_routes;
 pub use logout::{LogoutState, logout_routes};
 pub use openid::{DiscoveryState, UserInfoState, discovery_routes, userinfo_routes};
 pub use pages::{
-    CONSOLE_ASSETS_PATH, CONSOLE_PATHS, PAGE_ASSETS_PATH, PAGE_PATHS,
-    PAGES_CONTENT_SECURITY_POLICY, PROVIDER_CALLBACK_PAGE, Pages,
+    CONSOLE_ASSETS_PATH, CONSOLE_CONTENT_SECURITY_POLICY, CONSOLE_PATHS, PAGE_ASSETS_PATH,
+    PAGE_PATHS, PAGES_CONTENT_SECURITY_POLICY, PROVIDER_CALLBACK_PAGE, Pages,
 };
 pub use policy_agent::policy_agent_routes;
 pub use problem::Problem;
+pub use registration::{RegistrationState, registration_routes};
 pub use request::ClientAddress;
 pub use scim::{SCIM_AUDIENCE, SCIM_MEDIA_TYPE, SCIM_SCOPE, ScimState, scim_routes};
 pub use server::{Limits, public_router, public_router_behind, serve};
+pub use signed_out::{FrontChannel, SIGNED_OUT_PAGE};
 pub use tenant::{ResolvedTenant, TenantResolver, TenantSlug, TenantStatus};
 pub use token::{TokenState, token_routes};

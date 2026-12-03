@@ -19,11 +19,13 @@ use axum::{Extension, Json};
 use hodor_identity::api::{UserKind, UserStatus};
 use hodor_kernel::{DomainError, ErrorKind, TenantContext, UserId};
 use hodor_oauth::api::{
-    Application, ApplicationId, ApplicationSettings, AuthenticationMethod, Client, ClientId,
-    ClientSecret, ClientSecretId, ClientSettings, ClientType, CreateClient, CreateResourceServer,
-    ExchangeRule, GrantType, IdTokenAlgorithm, LinkerdIdentity, RequestObjectAlgorithm,
-    ResourceServer, ResourceServerId, ResourceServerSettings, RotateSecret, ScopeDefinition,
-    SpiffeId, Status, SubjectType, TokenPolicy,
+    Application, ApplicationId, ApplicationSettings, ApplicationType, AuthenticationMethod,
+    BackchannelDeliveryMode, BackchannelSigningAlgorithm, BrowserAccessTokens, CertificateSubject,
+    Client, ClientId, ClientSecret, ClientSecretId, ClientSettings, ClientType, CreateClient,
+    CreateResourceServer, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm,
+    LinkerdIdentity, RequestObjectAlgorithm, ResourceServer, ResourceServerId,
+    ResourceServerSettings, ResponseType, RotateSecret, ScopeDefinition, SecurityProfile, SpiffeId,
+    Status, SubjectKind, SubjectType, TokenPolicy, response_types_kept,
 };
 use serde::{Deserialize, Serialize};
 use time::Duration;
@@ -401,6 +403,7 @@ struct ClientBody {
     client_type: &'static str,
     authentication_method: &'static str,
     grant_types: Vec<&'static str>,
+    response_types: Vec<&'static str>,
     redirect_uris: Vec<String>,
     post_logout_redirect_uris: Vec<String>,
     allowed_scopes: Vec<String>,
@@ -408,8 +411,29 @@ struct ClientBody {
     id_token_signed_response_alg: &'static str,
     /// How its UserInfo answers are signed, or `null` for answers in JSON.
     userinfo_signed_response_alg: Option<&'static str>,
+    /// How the authorization endpoint's signed answers to it are signed.
+    authorization_signed_response_alg: &'static str,
+    /// How its introspection answers are signed when it asks for them
+    /// signed.
+    introspection_signed_response_alg: &'static str,
     /// How it signs its request objects, or `null` when none is chosen.
     request_object_signing_alg: Option<&'static str>,
+    /// How its ID tokens are encrypted to it, or `null`.
+    id_token_encrypted_response_alg: Option<&'static str>,
+    id_token_encrypted_response_enc: Option<&'static str>,
+    /// How its UserInfo answers are encrypted to it, or `null`.
+    userinfo_encrypted_response_alg: Option<&'static str>,
+    userinfo_encrypted_response_enc: Option<&'static str>,
+    /// How it encrypts its request objects to the tenant, or `null`.
+    request_object_encryption_alg: Option<&'static str>,
+    request_object_encryption_enc: Option<&'static str>,
+    /// How the authorization endpoint's signed answers are encrypted to
+    /// it, or `null`.
+    authorization_encrypted_response_alg: Option<&'static str>,
+    authorization_encrypted_response_enc: Option<&'static str>,
+    /// How its signed introspection answers are encrypted to it, or `null`.
+    introspection_encrypted_response_alg: Option<&'static str>,
+    introspection_encrypted_response_enc: Option<&'static str>,
     /// Whether every request of it must be pushed first.
     require_pushed_authorization_requests: bool,
     /// Where it keeps request objects Hodor may fetch.
@@ -417,12 +441,15 @@ struct ClientBody {
     /// Where its logout tokens are sent, or `null`.
     backchannel_logout_uri: Option<String>,
     backchannel_logout_session_required: bool,
+    /// The address the signed-out page loads in a frame, or `null`.
+    frontchannel_logout_uri: Option<String>,
+    frontchannel_logout_session_required: bool,
     /// `public` or `pairwise`.
     subject_type: &'static str,
     /// The sector identifier address of a pairwise client, or `null`.
     sector_identifier_uri: Option<String>,
-    /// Where a client using `private_key_jwt` publishes its keys, or
-    /// `null`. What the address answers is never shown.
+    /// Where a confidential client publishes its keys, or `null`. What
+    /// the address answers is never shown.
     jwks_uri: Option<String>,
     /// The `max_age` of a request that names none, or `null`.
     default_max_age: Option<u32>,
@@ -438,8 +465,42 @@ struct ClientBody {
     /// The Linkerd identity of a client using `linkerd_identity`, or of
     /// one using `tls_client_auth`, or `null`.
     linkerd_identity: Option<String>,
+    /// The subject value of a client using `tls_client_auth` that is not a
+    /// workload's, in the one member of RFC 8705 it names; the others are
+    /// `null`.
+    tls_client_auth_subject_dn: Option<String>,
+    tls_client_auth_san_dns: Option<String>,
+    tls_client_auth_san_uri: Option<String>,
+    tls_client_auth_san_ip: Option<String>,
+    tls_client_auth_san_email: Option<String>,
     /// Whether its access tokens are bound to its certificate (RFC 8705).
     tls_client_certificate_bound_access_tokens: bool,
+    /// Whether every token request must come with a DPoP proof, binding
+    /// its tokens to the proof's key (RFC 9449).
+    dpop_bound_access_tokens: bool,
+    /// How a client with the backchannel authentication grant gets its
+    /// tokens, `poll`, or `null` without the grant.
+    backchannel_token_delivery_mode: Option<&'static str>,
+    /// The algorithm every backchannel authentication request of the
+    /// client is signed with, or `null` when none is chosen.
+    backchannel_authentication_request_signing_alg: Option<&'static str>,
+    /// The security profile it is held to, `fapi2_security` or
+    /// `fapi1_advanced`, or `null`.
+    security_profile: Option<&'static str>,
+    /// `web` or `native`, as a registration named it, or `null`.
+    application_type: Option<&'static str>,
+    /// The addresses a person is shown, as a registration named them.
+    client_uri: Option<String>,
+    logo_uri: Option<String>,
+    policy_uri: Option<String>,
+    tos_uri: Option<String>,
+    /// Its login initiation address, as a registration named it.
+    initiate_login_uri: Option<String>,
+    /// Whether it registered itself at the registration endpoint.
+    registered: bool,
+    /// The mark for access tokens through the browser, with its scopes,
+    /// who set it and when, or `null`.
+    browser_access_tokens: Option<serde_json::Value>,
     token_policy: TokenPolicyBody,
     /// What identifies each secret and when it expires: never the secret
     /// or its hash.
@@ -462,19 +523,38 @@ impl From<&Client> for ClientBody {
             client_type: state.client_type.as_str(),
             authentication_method: settings.authentication_method.as_str(),
             grant_types: settings.grant_types.iter().map(|g| g.as_str()).collect(),
+            response_types: settings
+                .response_types
+                .iter()
+                .map(|kind| kind.as_str())
+                .collect(),
             redirect_uris: settings.redirect_uris.clone(),
             post_logout_redirect_uris: settings.post_logout_redirect_uris.clone(),
             allowed_scopes: settings.allowed_scopes.clone(),
             require_pkce: settings.require_pkce,
             id_token_signed_response_alg: settings.id_token_algorithm.as_str(),
             userinfo_signed_response_alg: settings.userinfo_algorithm.map(IdTokenAlgorithm::as_str),
+            authorization_signed_response_alg: settings.authorization_algorithm.as_str(),
+            introspection_signed_response_alg: settings.introspection_algorithm.as_str(),
             request_object_signing_alg: settings
                 .request_object_algorithm
                 .map(RequestObjectAlgorithm::as_str),
+            id_token_encrypted_response_alg: algorithm_of(settings.id_token_encryption),
+            id_token_encrypted_response_enc: content_of(settings.id_token_encryption),
+            userinfo_encrypted_response_alg: algorithm_of(settings.userinfo_encryption),
+            userinfo_encrypted_response_enc: content_of(settings.userinfo_encryption),
+            request_object_encryption_alg: algorithm_of(settings.request_object_encryption),
+            request_object_encryption_enc: content_of(settings.request_object_encryption),
+            authorization_encrypted_response_alg: algorithm_of(settings.authorization_encryption),
+            authorization_encrypted_response_enc: content_of(settings.authorization_encryption),
+            introspection_encrypted_response_alg: algorithm_of(settings.introspection_encryption),
+            introspection_encrypted_response_enc: content_of(settings.introspection_encryption),
             require_pushed_authorization_requests: settings.require_pushed_requests,
             request_uris: settings.request_uris.clone(),
             backchannel_logout_uri: settings.backchannel_logout_uri.clone(),
             backchannel_logout_session_required: settings.backchannel_logout_session_required,
+            frontchannel_logout_uri: settings.frontchannel_logout_uri.clone(),
+            frontchannel_logout_session_required: settings.frontchannel_logout_session_required,
             subject_type: settings.subject_type.as_str(),
             sector_identifier_uri: settings.sector_identifier_uri.clone(),
             jwks_uri: settings.jwks_uri.clone(),
@@ -498,7 +578,31 @@ impl From<&Client> for ClientBody {
                 .linkerd_identity
                 .as_ref()
                 .map(|identity| identity.as_str().to_owned()),
+            tls_client_auth_subject_dn: subject_member(settings, SubjectKind::SubjectDn),
+            tls_client_auth_san_dns: subject_member(settings, SubjectKind::SanDns),
+            tls_client_auth_san_uri: subject_member(settings, SubjectKind::SanUri),
+            tls_client_auth_san_ip: subject_member(settings, SubjectKind::SanIp),
+            tls_client_auth_san_email: subject_member(settings, SubjectKind::SanEmail),
             tls_client_certificate_bound_access_tokens: settings.certificate_bound_access_tokens,
+            dpop_bound_access_tokens: settings.dpop_bound_access_tokens,
+            backchannel_token_delivery_mode: settings
+                .backchannel_delivery_mode
+                .map(BackchannelDeliveryMode::as_str),
+            backchannel_authentication_request_signing_alg: settings
+                .backchannel_signing_algorithm
+                .map(BackchannelSigningAlgorithm::as_str),
+            security_profile: settings.security_profile.map(SecurityProfile::as_str),
+            application_type: settings.application_type.map(ApplicationType::as_str),
+            client_uri: settings.client_uri.clone(),
+            logo_uri: settings.logo_uri.clone(),
+            policy_uri: settings.policy_uri.clone(),
+            tos_uri: settings.tos_uri.clone(),
+            initiate_login_uri: settings.initiate_login_uri.clone(),
+            registered: client.is_registered(),
+            browser_access_tokens: settings
+                .browser_access_tokens
+                .as_ref()
+                .map(BrowserAccessTokens::to_json),
             token_policy: TokenPolicyBody {
                 access_token_seconds: policy.access_token.whole_seconds(),
                 id_token_seconds: policy.id_token.whole_seconds(),
@@ -550,17 +654,32 @@ struct NewClientBody {
     client_type: String,
     authentication_method: Option<String>,
     grant_types: Vec<String>,
+    response_types: Option<Vec<String>>,
     redirect_uris: Option<Vec<String>>,
     post_logout_redirect_uris: Option<Vec<String>>,
     allowed_scopes: Option<Vec<String>>,
     require_pkce: Option<bool>,
     id_token_signed_response_alg: Option<String>,
     userinfo_signed_response_alg: Option<String>,
+    authorization_signed_response_alg: Option<String>,
+    introspection_signed_response_alg: Option<String>,
     request_object_signing_alg: Option<String>,
+    id_token_encrypted_response_alg: Option<String>,
+    id_token_encrypted_response_enc: Option<String>,
+    userinfo_encrypted_response_alg: Option<String>,
+    userinfo_encrypted_response_enc: Option<String>,
+    request_object_encryption_alg: Option<String>,
+    request_object_encryption_enc: Option<String>,
+    authorization_encrypted_response_alg: Option<String>,
+    authorization_encrypted_response_enc: Option<String>,
+    introspection_encrypted_response_alg: Option<String>,
+    introspection_encrypted_response_enc: Option<String>,
     require_pushed_authorization_requests: Option<bool>,
     request_uris: Option<Vec<String>>,
     backchannel_logout_uri: Option<String>,
     backchannel_logout_session_required: Option<bool>,
+    frontchannel_logout_uri: Option<String>,
+    frontchannel_logout_session_required: Option<bool>,
     subject_type: Option<String>,
     sector_identifier_uri: Option<String>,
     jwks_uri: Option<String>,
@@ -573,7 +692,32 @@ struct NewClientBody {
     exchange_rules: Option<Vec<ExchangeRuleBody>>,
     spiffe_id: Option<String>,
     linkerd_identity: Option<String>,
+    tls_client_auth_subject_dn: Option<String>,
+    tls_client_auth_san_dns: Option<String>,
+    tls_client_auth_san_uri: Option<String>,
+    tls_client_auth_san_ip: Option<String>,
+    tls_client_auth_san_email: Option<String>,
     tls_client_certificate_bound_access_tokens: Option<bool>,
+    dpop_bound_access_tokens: Option<bool>,
+    backchannel_token_delivery_mode: Option<String>,
+    backchannel_authentication_request_signing_alg: Option<String>,
+    security_profile: Option<String>,
+    browser_access_tokens: Option<MarkBody>,
+}
+
+/// The mark for access tokens through the browser, as an administrator
+/// gives it: who set it and when are the server's to write.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MarkBody {
+    #[serde(default)]
+    scopes: Vec<String>,
+}
+
+impl From<MarkBody> for BrowserAccessTokens {
+    fn from(mark: MarkBody) -> Self {
+        Self::asked(mark.scopes)
+    }
 }
 
 /// One exchange rule, as the interface writes it.
@@ -600,6 +744,7 @@ struct ClientChangesBody {
     name: Option<String>,
     authentication_method: Option<String>,
     grant_types: Option<Vec<String>>,
+    response_types: Option<Vec<String>>,
     redirect_uris: Option<Vec<String>>,
     post_logout_redirect_uris: Option<Vec<String>>,
     allowed_scopes: Option<Vec<String>>,
@@ -608,22 +753,52 @@ struct ClientChangesBody {
     /// Left out: unchanged; `null`: answers in JSON; a name: replaced.
     #[serde(default, deserialize_with = "present")]
     userinfo_signed_response_alg: Option<Option<String>>,
+    authorization_signed_response_alg: Option<String>,
+    introspection_signed_response_alg: Option<String>,
     /// Left out: unchanged; `null`: none chosen; a name: replaced.
     #[serde(default, deserialize_with = "present")]
     request_object_signing_alg: Option<Option<String>>,
+    /// Left out: unchanged; `null`: removed, with its `_enc`; a name:
+    /// replaced.
+    #[serde(default, deserialize_with = "present")]
+    id_token_encrypted_response_alg: Option<Option<String>>,
+    /// Left out: unchanged, or the default when its `_alg` is given anew;
+    /// `null`: the default; a name: replaced.
+    #[serde(default, deserialize_with = "present")]
+    id_token_encrypted_response_enc: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    userinfo_encrypted_response_alg: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    userinfo_encrypted_response_enc: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    request_object_encryption_alg: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    request_object_encryption_enc: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    authorization_encrypted_response_alg: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    authorization_encrypted_response_enc: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    introspection_encrypted_response_alg: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    introspection_encrypted_response_enc: Option<Option<String>>,
     require_pushed_authorization_requests: Option<bool>,
     request_uris: Option<Vec<String>>,
     /// Left out: unchanged; `null`: removed; an address: replaced.
     #[serde(default, deserialize_with = "present")]
     backchannel_logout_uri: Option<Option<String>>,
     backchannel_logout_session_required: Option<bool>,
+    /// Left out: unchanged; `null`: removed; an address: replaced.
+    #[serde(default, deserialize_with = "present")]
+    frontchannel_logout_uri: Option<Option<String>>,
+    frontchannel_logout_session_required: Option<bool>,
     subject_type: Option<String>,
     /// Left out: unchanged; `null`: removed; an address: replaced.
     #[serde(default, deserialize_with = "present")]
     sector_identifier_uri: Option<Option<String>>,
     /// Left out: unchanged, unless the change gives the client another
-    /// method than `private_key_jwt`; `null`: removed; an address:
-    /// replaced.
+    /// method than `private_key_jwt` and it asks for no encrypted answers;
+    /// `null`: removed; an address: replaced.
     #[serde(default, deserialize_with = "present")]
     jwks_uri: Option<Option<String>>,
     /// Left out: unchanged; `null`: removed; a number: replaced.
@@ -646,7 +821,81 @@ struct ClientChangesBody {
     /// identity: replaced.
     #[serde(default, deserialize_with = "present")]
     linkerd_identity: Option<Option<String>>,
+    /// The five members of RFC 8705 that name a subject value. Left out:
+    /// unchanged, unless the change gives another member, an identity, or
+    /// a method other than `tls_client_auth`; `null`: removed; a value:
+    /// replaced.
+    #[serde(default, deserialize_with = "present")]
+    tls_client_auth_subject_dn: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    tls_client_auth_san_dns: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    tls_client_auth_san_uri: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    tls_client_auth_san_ip: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    tls_client_auth_san_email: Option<Option<String>>,
     tls_client_certificate_bound_access_tokens: Option<bool>,
+    dpop_bound_access_tokens: Option<bool>,
+    /// Left out: unchanged, unless the change takes the backchannel
+    /// authentication grant away; `null`: removed; a mode: replaced.
+    #[serde(default, deserialize_with = "present")]
+    backchannel_token_delivery_mode: Option<Option<String>>,
+    /// Left out: unchanged, unless the change takes the backchannel
+    /// authentication grant away; `null`: removed; a name: replaced.
+    #[serde(default, deserialize_with = "present")]
+    backchannel_authentication_request_signing_alg: Option<Option<String>>,
+    /// Left out: unchanged; `null`: held to none; a name: replaced.
+    #[serde(default, deserialize_with = "present")]
+    security_profile: Option<Option<String>>,
+    /// Left out: unchanged, unless the change takes `authorization_code`
+    /// away; `null`: removed; a mark: replaced, keeping who set it when
+    /// its scopes are the same.
+    #[serde(default, deserialize_with = "present")]
+    browser_access_tokens: Option<Option<MarkBody>>,
+}
+
+/// The value of one subject member of a client, if it names that one.
+fn subject_member(settings: &ClientSettings, kind: SubjectKind) -> Option<String> {
+    settings
+        .certificate_subject
+        .as_ref()
+        .filter(|subject| subject.kind() == kind)
+        .map(|subject| subject.value().to_owned())
+}
+
+/// The subject value a change leaves a client with: the member it gives,
+/// or the one the client had unless the change removes it, gives the
+/// client a workload's identity, or moves it away from `tls_client_auth`.
+fn changed_subject(
+    changes: &ClientChangesBody,
+    now: &ClientSettings,
+    method: AuthenticationMethod,
+    identities: (bool, bool),
+) -> Result<Option<CertificateSubject>, Box<Response>> {
+    let members = [
+        &changes.tls_client_auth_subject_dn,
+        &changes.tls_client_auth_san_dns,
+        &changes.tls_client_auth_san_uri,
+        &changes.tls_client_auth_san_ip,
+        &changes.tls_client_auth_san_email,
+    ];
+    let given = members.map(|member| member.as_ref().and_then(Option::as_deref));
+    if let Some(subject) = CertificateSubject::from_members(given).map_err(failed)? {
+        return Ok(Some(subject));
+    }
+    let removed = now.certificate_subject.as_ref().is_some_and(|subject| {
+        SubjectKind::ALL
+            .iter()
+            .zip(members)
+            .any(|(kind, member)| *kind == subject.kind() && matches!(member, Some(None)))
+    });
+    let (spiffe, linkerd) = identities;
+    if removed || method != AuthenticationMethod::TlsClientAuth || spiffe || linkerd {
+        Ok(None)
+    } else {
+        Ok(now.certificate_subject.clone())
+    }
 }
 
 /// The identities a change leaves a client bound to. A field left out keeps
@@ -679,6 +928,37 @@ fn changed_identities(
 }
 
 /// A field that may be given as `null`, told apart from one left out.
+/// The name of the key management algorithm of `choice`, if any.
+fn algorithm_of(choice: Option<EncryptionChoice>) -> Option<&'static str> {
+    choice.map(|choice| choice.key_management.as_str())
+}
+
+/// The name of the content encryption of `choice`, if any.
+fn content_of(choice: Option<EncryptionChoice>) -> Option<&'static str> {
+    choice.map(|choice| choice.content.as_str())
+}
+
+/// The encryption of a pair of members after a change: an `_alg` left out
+/// keeps the one the client has, and `null` removes it with its `_enc`; an
+/// `_enc` left out keeps the client's while it has an algorithm.
+fn changed_encryption(
+    prefix: &str,
+    now: Option<EncryptionChoice>,
+    algorithm: Option<Option<String>>,
+    content: Option<Option<String>>,
+) -> Result<Option<EncryptionChoice>, Box<Response>> {
+    let algorithm = match algorithm {
+        None => algorithm_of(now).map(str::to_owned),
+        Some(given) => given,
+    };
+    let content = match content {
+        Some(given) => given,
+        None if algorithm.is_some() => content_of(now).map(str::to_owned),
+        None => None,
+    };
+    EncryptionChoice::parse(prefix, algorithm.as_deref(), content.as_deref()).map_err(failed)
+}
+
 fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -758,6 +1038,13 @@ fn client_type(value: &str) -> Result<ClientType, Box<Response>> {
     }
 }
 
+fn response_types(values: &[String]) -> Result<Vec<ResponseType>, Box<Response>> {
+    values
+        .iter()
+        .map(|value| ResponseType::parse(value).map_err(failed))
+        .collect()
+}
+
 fn grant_types(values: &[String]) -> Result<Vec<GrantType>, Box<Response>> {
     values
         .iter()
@@ -814,6 +1101,9 @@ async fn create_client(
                 settings.authentication_method =
                     AuthenticationMethod::parse(&method).map_err(failed)?;
             }
+            if let Some(given) = &new.response_types {
+                settings.response_types = response_types(given)?;
+            }
             settings.post_logout_redirect_uris = new.post_logout_redirect_uris.unwrap_or_default();
             settings.allowed_scopes = new.allowed_scopes.unwrap_or_default();
             if let Some(require_pkce) = new.require_pkce {
@@ -827,16 +1117,57 @@ async fn create_client(
                 settings.userinfo_algorithm =
                     Some(IdTokenAlgorithm::parse_for_userinfo(&algorithm).map_err(failed)?);
             }
+            if let Some(algorithm) = new.authorization_signed_response_alg {
+                settings.authorization_algorithm =
+                    IdTokenAlgorithm::parse_for_authorization(&algorithm).map_err(failed)?;
+            }
+            if let Some(algorithm) = new.introspection_signed_response_alg {
+                settings.introspection_algorithm =
+                    IdTokenAlgorithm::parse_for_introspection(&algorithm).map_err(failed)?;
+            }
             if let Some(algorithm) = new.request_object_signing_alg {
                 settings.request_object_algorithm =
                     Some(RequestObjectAlgorithm::parse(&algorithm).map_err(failed)?);
             }
+            settings.id_token_encryption = EncryptionChoice::parse(
+                "id_token_encrypted_response",
+                new.id_token_encrypted_response_alg.as_deref(),
+                new.id_token_encrypted_response_enc.as_deref(),
+            )
+            .map_err(failed)?;
+            settings.userinfo_encryption = EncryptionChoice::parse(
+                "userinfo_encrypted_response",
+                new.userinfo_encrypted_response_alg.as_deref(),
+                new.userinfo_encrypted_response_enc.as_deref(),
+            )
+            .map_err(failed)?;
+            settings.request_object_encryption = EncryptionChoice::parse(
+                "request_object_encryption",
+                new.request_object_encryption_alg.as_deref(),
+                new.request_object_encryption_enc.as_deref(),
+            )
+            .map_err(failed)?;
+            settings.authorization_encryption = EncryptionChoice::parse(
+                "authorization_encrypted_response",
+                new.authorization_encrypted_response_alg.as_deref(),
+                new.authorization_encrypted_response_enc.as_deref(),
+            )
+            .map_err(failed)?;
+            settings.introspection_encryption = EncryptionChoice::parse(
+                "introspection_encrypted_response",
+                new.introspection_encrypted_response_alg.as_deref(),
+                new.introspection_encrypted_response_enc.as_deref(),
+            )
+            .map_err(failed)?;
             settings.require_pushed_requests =
                 new.require_pushed_authorization_requests.unwrap_or(false);
             settings.request_uris = new.request_uris.unwrap_or_default();
             settings.backchannel_logout_uri = new.backchannel_logout_uri;
             settings.backchannel_logout_session_required =
                 new.backchannel_logout_session_required.unwrap_or(false);
+            settings.frontchannel_logout_uri = new.frontchannel_logout_uri;
+            settings.frontchannel_logout_session_required =
+                new.frontchannel_logout_session_required.unwrap_or(false);
             if let Some(subject_type) = new.subject_type {
                 settings.subject_type = SubjectType::parse(&subject_type).map_err(failed)?;
             }
@@ -858,9 +1189,30 @@ async fn create_client(
                 settings.linkerd_identity =
                     Some(LinkerdIdentity::parse(linkerd_identity).map_err(failed)?);
             }
+            settings.certificate_subject = CertificateSubject::from_members([
+                new.tls_client_auth_subject_dn.as_deref(),
+                new.tls_client_auth_san_dns.as_deref(),
+                new.tls_client_auth_san_uri.as_deref(),
+                new.tls_client_auth_san_ip.as_deref(),
+                new.tls_client_auth_san_email.as_deref(),
+            ])
+            .map_err(failed)?;
             settings.certificate_bound_access_tokens = new
                 .tls_client_certificate_bound_access_tokens
                 .unwrap_or_default();
+            settings.dpop_bound_access_tokens = new.dpop_bound_access_tokens.unwrap_or_default();
+            if let Some(mode) = new.backchannel_token_delivery_mode {
+                settings.backchannel_delivery_mode =
+                    Some(BackchannelDeliveryMode::parse(&mode).map_err(failed)?);
+            }
+            if let Some(algorithm) = new.backchannel_authentication_request_signing_alg {
+                settings.backchannel_signing_algorithm =
+                    Some(BackchannelSigningAlgorithm::parse(&algorithm).map_err(failed)?);
+            }
+            if let Some(profile) = &new.security_profile {
+                settings.security_profile = Some(SecurityProfile::parse(profile).map_err(failed)?);
+            }
+            settings.browser_access_tokens = new.browser_access_tokens.map(Into::into);
             if let Some(principal) = &new.principal {
                 settings.principal = Some(
                     principal_of(
@@ -944,14 +1296,110 @@ async fn change_client(
                 Some(method) => AuthenticationMethod::parse(method).map_err(failed)?,
                 None => now.authentication_method,
             };
-            let (spiffe_id, linkerd_identity) = changed_identities(&changes, &now, method)?;
+            let (mut spiffe_id, mut linkerd_identity) = changed_identities(&changes, &now, method)?;
+            // A subject value given replaces an identity the change does not
+            // give, as one identity replaces the other.
+            let subject_given = [
+                &changes.tls_client_auth_subject_dn,
+                &changes.tls_client_auth_san_dns,
+                &changes.tls_client_auth_san_uri,
+                &changes.tls_client_auth_san_ip,
+                &changes.tls_client_auth_san_email,
+            ]
+            .iter()
+            .any(|member| matches!(member, Some(Some(_))));
+            if subject_given {
+                if changes.spiffe_id.is_none() {
+                    spiffe_id = None;
+                }
+                if changes.linkerd_identity.is_none() {
+                    linkerd_identity = None;
+                }
+            }
+            let certificate_subject = changed_subject(
+                &changes,
+                &now,
+                method,
+                (spiffe_id.is_some(), linkerd_identity.is_some()),
+            )?;
             let grants = match changes.grant_types {
                 Some(given) => grant_types(&given)?,
                 None => now.grant_types.clone(),
             };
+            // A client that loses `authorization_code` loses its mark with
+            // its response types, unless the change names it.
+            let browser_access_tokens = match changes.browser_access_tokens {
+                Some(given) => given.map(Into::into),
+                None if !grants.contains(&GrantType::AuthorizationCode) => None,
+                None => now.browser_access_tokens.clone(),
+            };
+            // A client that loses the backchannel authentication grant
+            // loses its mode and algorithm, unless the change names them;
+            // one that gains it with no mode is given `poll` when checked.
+            let backchannel = grants.contains(&GrantType::Ciba);
+            let backchannel_delivery_mode = match changes.backchannel_token_delivery_mode {
+                Some(Some(mode)) => Some(BackchannelDeliveryMode::parse(&mode).map_err(failed)?),
+                Some(None) => None,
+                None if backchannel => now.backchannel_delivery_mode,
+                None => None,
+            };
+            let backchannel_signing_algorithm =
+                match changes.backchannel_authentication_request_signing_alg {
+                    Some(Some(algorithm)) => {
+                        Some(BackchannelSigningAlgorithm::parse(&algorithm).map_err(failed)?)
+                    }
+                    Some(None) => None,
+                    None if backchannel => now.backchannel_signing_algorithm,
+                    None => None,
+                };
+            let id_token_encryption = changed_encryption(
+                "id_token_encrypted_response",
+                now.id_token_encryption,
+                changes.id_token_encrypted_response_alg,
+                changes.id_token_encrypted_response_enc,
+            )?;
+            let userinfo_encryption = changed_encryption(
+                "userinfo_encrypted_response",
+                now.userinfo_encryption,
+                changes.userinfo_encrypted_response_alg,
+                changes.userinfo_encrypted_response_enc,
+            )?;
+            let request_object_encryption = changed_encryption(
+                "request_object_encryption",
+                now.request_object_encryption,
+                changes.request_object_encryption_alg,
+                changes.request_object_encryption_enc,
+            )?;
+            let authorization_encryption = changed_encryption(
+                "authorization_encrypted_response",
+                now.authorization_encryption,
+                changes.authorization_encrypted_response_alg,
+                changes.authorization_encrypted_response_enc,
+            )?;
+            let introspection_encryption = changed_encryption(
+                "introspection_encrypted_response",
+                now.introspection_encryption,
+                changes.introspection_encrypted_response_alg,
+                changes.introspection_encrypted_response_enc,
+            )?;
+            let encrypted_answers = id_token_encryption.is_some()
+                || userinfo_encryption.is_some()
+                || authorization_encryption.is_some()
+                || introspection_encryption.is_some();
             let settings = ClientSettings {
                 name: changes.name.unwrap_or(now.name),
                 authentication_method: method,
+                // Without the mark, the types that return an access token
+                // go, unless the change names the types.
+                response_types: match &changes.response_types {
+                    Some(given) => response_types(given)?,
+                    None => response_types_kept(
+                        &now.response_types,
+                        &grants,
+                        browser_access_tokens.is_some(),
+                    ),
+                },
+                browser_access_tokens,
                 grant_types: grants.clone(),
                 redirect_uris: changes.redirect_uris.unwrap_or(now.redirect_uris),
                 post_logout_redirect_uris: changes
@@ -970,6 +1418,18 @@ async fn change_client(
                         Some(IdTokenAlgorithm::parse_for_userinfo(&algorithm).map_err(failed)?)
                     }
                 },
+                authorization_algorithm: match changes.authorization_signed_response_alg {
+                    Some(algorithm) => {
+                        IdTokenAlgorithm::parse_for_authorization(&algorithm).map_err(failed)?
+                    }
+                    None => now.authorization_algorithm,
+                },
+                introspection_algorithm: match changes.introspection_signed_response_alg {
+                    Some(algorithm) => {
+                        IdTokenAlgorithm::parse_for_introspection(&algorithm).map_err(failed)?
+                    }
+                    None => now.introspection_algorithm,
+                },
                 request_object_algorithm: match changes.request_object_signing_alg {
                     None => now.request_object_algorithm,
                     Some(None) => None,
@@ -977,6 +1437,11 @@ async fn change_client(
                         Some(RequestObjectAlgorithm::parse(&algorithm).map_err(failed)?)
                     }
                 },
+                id_token_encryption,
+                userinfo_encryption,
+                authorization_encryption,
+                introspection_encryption,
+                request_object_encryption,
                 require_pushed_requests: changes
                     .require_pushed_authorization_requests
                     .unwrap_or(now.require_pushed_requests),
@@ -987,6 +1452,12 @@ async fn change_client(
                 backchannel_logout_session_required: changes
                     .backchannel_logout_session_required
                     .unwrap_or(now.backchannel_logout_session_required),
+                frontchannel_logout_uri: changes
+                    .frontchannel_logout_uri
+                    .unwrap_or(now.frontchannel_logout_uri),
+                frontchannel_logout_session_required: changes
+                    .frontchannel_logout_session_required
+                    .unwrap_or(now.frontchannel_logout_session_required),
                 subject_type: match changes.subject_type {
                     Some(given) => SubjectType::parse(&given).map_err(failed)?,
                     None => now.subject_type,
@@ -995,10 +1466,11 @@ async fn change_client(
                     .sector_identifier_uri
                     .unwrap_or(now.sector_identifier_uri),
                 // A client that moves away from `private_key_jwt` loses its
-                // address, as it loses its keys.
+                // address, as it loses its keys, unless it asks for
+                // encrypted answers, which its keys there are for.
                 jwks_uri: match changes.jwks_uri {
                     Some(given) => given,
-                    None if method == AuthenticationMethod::PrivateKeyJwt => now.jwks_uri,
+                    None if method.uses_keys() || encrypted_answers => now.jwks_uri,
                     None => None,
                 },
                 default_max_age: changes.default_max_age.unwrap_or(now.default_max_age),
@@ -1032,9 +1504,27 @@ async fn change_client(
                     .map_or(now.exchange_rules, exchange_rules),
                 spiffe_id,
                 linkerd_identity,
+                certificate_subject,
                 certificate_bound_access_tokens: changes
                     .tls_client_certificate_bound_access_tokens
                     .unwrap_or(now.certificate_bound_access_tokens),
+                dpop_bound_access_tokens: changes
+                    .dpop_bound_access_tokens
+                    .unwrap_or(now.dpop_bound_access_tokens),
+                backchannel_delivery_mode,
+                backchannel_signing_algorithm,
+                security_profile: match changes.security_profile {
+                    None => now.security_profile,
+                    Some(None) => None,
+                    Some(Some(profile)) => Some(SecurityProfile::parse(&profile).map_err(failed)?),
+                },
+                // Set by a registration only: a change made here keeps them.
+                application_type: now.application_type,
+                client_uri: now.client_uri,
+                logo_uri: now.logo_uri,
+                policy_uri: now.policy_uri,
+                tos_uri: now.tos_uri,
+                initiate_login_uri: now.initiate_login_uri,
             };
             let client = state
                 .applications

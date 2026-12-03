@@ -89,6 +89,7 @@ export const en = {
     tenant_administrator: "Tenant administrator",
     tenant_auditor: "Tenant auditor",
     certificate_signer: "Certificate signer",
+    authentication_device_service: "Authentication device service",
   } as Record<string, string>,
   sessionUntil: (time: string) => `Console session until ${time}`,
   sessionUntilHint: "The console asks you to sign in again 12 hours after you signed in.",
@@ -418,6 +419,7 @@ export const en = {
     authorization_code: "Authorization code: a person signs in",
     refresh_token: "Refresh token: stays signed in",
     client_credentials: "Client credentials: acts as itself",
+    "urn:openid:params:grant-type:ciba": "Backchannel authentication: a person approves on their own device",
   } as Record<string, string>,
 
   // Resource servers
@@ -445,6 +447,10 @@ export const en = {
   redirectUrisHint: "One per line. A person is sent back only to an address written here, character for character.",
   postLogoutRedirectUrisLabel: "Addresses after signing out",
   postLogoutRedirectUrisHint: "One per line. Where the application may send a person back to after signing out at Hodor, character for character.",
+  frontchannelLogoutUriLabel: "Front-channel logout address",
+  frontchannelLogoutUriHint:
+    "Optional. Loaded in a hidden frame of the person's browser when they sign out there, on the site of one of the redirect addresses. A session an administrator ends has no browser to load it in: the application is then told only through its back-channel logout address.",
+  frontchannelLogoutSessionRequiredLabel: "Requires iss and sid in that address",
   allowedScopesLabel: "Scopes it may ask for",
   allowedScopesHint: "Separated by spaces, such as openid email.",
   pkceLabel: "Code challenge (PKCE)",
@@ -508,6 +514,9 @@ export const en = {
   certificateBoundTitle: "Access tokens",
   certificateBound: "Bound to the certificate the proxy forwards",
   certificateNotBound: "Not bound to a certificate",
+  introspectionAlgorithmLabel: "Signed introspection answers",
+  introspectionAlgorithmHint:
+    "The algorithm Hodor signs its introspection answers with when it asks for them signed. ES256 unless chosen; a client held to the FAPI 2.0 Security Profile does not use RS256.",
 
   // Groups and organizations alike
   nameLabel: "Name",
@@ -952,6 +961,10 @@ export const en = {
       "A redirect address is HTTPS, plain HTTP to 127.0.0.1 or [::1], or for a public client a scheme such as com.example.app:/callback; without a fragment.",
     "oauth.client_scope_invalid": "A scope is written without spaces, double quotes or backslashes; at most 50.",
     "oauth.client_pkce_required": "A public client always uses PKCE.",
+    "oauth.client_introspection_algorithm_invalid":
+      "Introspection answers are signed with ES256, RS256, PS256 or EdDSA.",
+    "oauth.client_security_profile_unkept":
+      "This change breaks a rule of the client's security profile; the administration interface names the rule.",
     "oauth.token_policy_invalid":
       "Access and ID tokens live 1 minute to 1 hour; a refresh token 1 hour to 365 days.",
     "oauth.client_secret_not_allowed": "This client proves itself without a secret, so it has none.",

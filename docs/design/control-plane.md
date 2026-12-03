@@ -20,45 +20,7 @@ What it deliberately does not do: show tokens, passwords or secrets after creati
 
 The navigation is grouped by the question an administrator is asking, not by internal context names. Each entry maps to an Admin API resource ([API specification](../api/api-spec.md#admin-api)) and arrives in the phase shown ([roadmap](../product/roadmap.md#console-delivery)).
 
-```mermaid
-flowchart LR
-    Console["Admin console"] --> Overview
-    Console --> Directory
-    Console --> Access
-    Console --> Authorization
-    Console --> Security
-    Console --> Governance
-    Console --> Audit
-    Console --> Settings
-    Console --> Platform["Platform (system tenant only)"]
-
-    Overview --> Posture["Security posture"]
-    Overview --> Activity["Live activity"]
-    Directory --> Users
-    Directory --> Groups
-    Directory --> Organizations
-    Directory --> Workloads["Service accounts and agents"]
-    Access --> Applications
-    Access --> IdentityProviders["Identity providers and routing"]
-    Access --> Authentication["Authentication policies and flows"]
-    Authorization --> Roles["Roles and permissions"]
-    Authorization --> Policies["Policies (Rego)"]
-    Authorization --> Relationships
-    Authorization --> Simulator
-    Authorization --> DecisionLogs["Decision logs"]
-    Security --> Sessions
-    Security --> Keys["Signing keys"]
-    Security --> Detections["Detections and lockouts"]
-    Governance --> Administrators["Administrators and delegation"]
-    Governance --> Approvals
-    Governance --> Reviews["Access reviews"]
-    Audit --> Records["Audit records"]
-    Audit --> Streams["Streams and webhooks"]
-    Settings --> Tenant["Tenant, domains, branding"]
-    Settings --> Integrations["SCIM, plugins"]
-    Platform --> Tenants
-    Platform --> SupportGrants["Support grants"]
-```
+![The navigation of the admin console, group by group: Overview holds Security posture and Live activity; Directory holds Users, Groups, Organizations, and Service accounts and agents; Access holds Applications, Identity providers and routing, and Authentication policies and flows; Authorization holds Roles and permissions, Policies (Rego), Relationships, Simulator and Decision logs; Security holds Sessions, Signing keys, and Detections and lockouts; Governance holds Administrators and delegation, Approvals, and Access reviews; Audit holds Audit records, and Streams and webhooks; Settings holds Tenant, domains, branding, and SCIM, plugins; Platform, in the system tenant only, holds Tenants and Support grants](../images/diagrams/admin-console-navigation.svg)
 
 | Group | Screen | Admin API | Phase |
 |---|---|---|---|
@@ -168,29 +130,7 @@ A fast, filterable table (actor, action, target, result, IP address, request ide
 
 The console is a privileged tool; most of its protection is in the server, and the console makes it visible. The rules are requirements (`Requirement-Console-…` in [requirements.md](../product/requirements.md#admin-console-admin-console)); this section explains them.
 
-```mermaid
-sequenceDiagram
-    actor Administrator
-    participant Console as Admin console
-    participant Backend as Backend-for-frontend
-    participant AdminApi as Admin API
-    participant Audit
-
-    Administrator->>Console: Rotate signing key (level 3)
-    Console->>Administrator: Confirmation dialog, type the key set name
-    Administrator->>Console: Confirms
-    Console->>Backend: POST /keys/{set}:rotate
-    Backend->>AdminApi: Request with the administrator's access token
-    AdminApi-->>Backend: 401 step_up_required (acr, max_age)
-    Backend-->>Console: Step-up required
-    Console->>Administrator: Inline step-up prompt (passkey)
-    Administrator->>Console: Completes step-up
-    Console->>Backend: Retry with the fresh authentication
-    Backend->>AdminApi: Request with refreshed token
-    AdminApi->>Audit: Record the rotation with actor and request identifier
-    AdminApi-->>Console: 202 Accepted
-    Console->>Administrator: Toast linking to the audit record
-```
+![How a level 3 action asks for a fresh authentication, between the administrator, the admin console, the backend-for-frontend, the Admin API and the audit log: the administrator asks to rotate a signing key; the console shows a confirmation dialog in which the key set name is typed, and the administrator confirms; the console sends POST /keys/{set}:rotate to the backend-for-frontend, which sends the request with the administrator's access token to the Admin API; the Admin API answers 401 step_up_required with acr and max_age, and the backend-for-frontend tells the console that a step-up is required; the console shows an inline step-up prompt for a passkey, the administrator completes it, and the console retries with the fresh authentication; the backend-for-frontend sends the request with the refreshed token, the Admin API records the rotation in the audit log with the actor and the request identifier, answers the console 202 Accepted, and the console shows a toast linking to the audit record](../images/diagrams/console-step-up.svg)
 
 | Protection | What the administrator sees |
 |---|---|

@@ -1084,6 +1084,63 @@
         }
       }
     },
+    "/posture/findings": {
+      "get": {
+        "operationId": "listPostureFindings",
+        "summary": "Read the findings of the tenant's security posture, computed now",
+        "x-hodor-permission": "audit:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Every finding, in the order of the checks, then the oldest first. A client marked for access tokens through the browser is one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PostureFinding"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/identity-providers": {
       "get": {
         "operationId": "listIdentityProviders",
@@ -1671,11 +1728,12 @@
             "name": "key_set",
             "in": "path",
             "required": true,
-            "description": "`sig` for the signing keys, `data` for the data keys.",
+            "description": "`sig` for the signing keys, `enc` for the encryption keys, `data` for the data keys.",
             "schema": {
               "type": "string",
               "enum": [
                 "sig",
+                "enc",
                 "data"
               ]
             }
@@ -1756,19 +1814,20 @@
     "/keys/{key_set}:rotate": {
       "post": {
         "operationId": "rotateKeySet",
-        "summary": "Activate a new signing key at once",
+        "summary": "Activate a new signing or encryption key at once",
         "x-hodor-permission": "keys:write",
-        "description": "A pending version of the algorithm is activated, or a new one made and activated. The version it replaces starts retiring with the installation's overlap. Only `sig` rotates this way.",
+        "description": "A pending version of the algorithm is activated, or a new one made and activated. The version it replaces starts retiring with the installation's overlap; a replaced encryption version leaves the published key set at once and still decrypts until then. Only `sig` and `enc` rotate this way.",
         "parameters": [
           {
             "name": "key_set",
             "in": "path",
             "required": true,
-            "description": "`sig` for the signing keys, `data` for the data keys.",
+            "description": "`sig` for the signing keys, `enc` for the encryption keys, `data` for the data keys.",
             "schema": {
               "type": "string",
               "enum": [
                 "sig",
+                "enc",
                 "data"
               ]
             }
@@ -1843,7 +1902,7 @@
             }
           },
           "422": {
-            "description": "The key set does not rotate by hand (`keys.rotation_not_offered`), the algorithm does not sign (`keys.algorithm_unsuitable`), or the body is not of the expected shape.",
+            "description": "The key set does not rotate by hand (`keys.rotation_not_offered`), the algorithm is not one of the key set (`keys.algorithm_unsuitable`), or the body is not of the expected shape.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1870,17 +1929,18 @@
         "operationId": "revokeKeyVersion",
         "summary": "Revoke a key version",
         "x-hodor-permission": "keys:write",
-        "description": "A revoked signing version leaves the published key set at once. Revoking a revoked version changes nothing.",
+        "description": "A revoked signing or encryption version leaves the published key set at once, and a revoked encryption version decrypts nothing more. Revoking a revoked version changes nothing.",
         "parameters": [
           {
             "name": "key_set",
             "in": "path",
             "required": true,
-            "description": "`sig` for the signing keys, `data` for the data keys.",
+            "description": "`sig` for the signing keys, `enc` for the encryption keys, `data` for the data keys.",
             "schema": {
               "type": "string",
               "enum": [
                 "sig",
+                "enc",
                 "data"
               ]
             }
@@ -3478,7 +3538,7 @@
     "/clients/{client_id}/keys": {
       "post": {
         "operationId": "addClientKey",
-        "summary": "Add a public key to a client using private_key_jwt",
+        "summary": "Add a public key to a client: of any use with private_key_jwt, of use enc otherwise",
         "x-hodor-permission": "applications:write",
         "parameters": [
           {
@@ -3560,7 +3620,7 @@
             }
           },
           "422": {
-            "description": "The key is not acceptable, has a private part, or the client does not use `private_key_jwt`.",
+            "description": "The key is not acceptable, has a private part, is not of `use` `enc` on a client that does not use `private_key_jwt`, or is given to a public client.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3630,6 +3690,16 @@
           },
           "404": {
             "description": "No such client, or the client has no key with this `kid`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The key is the last one an answer the client asks to be encrypted could be encrypted to: `oauth.client_encryption_key_required`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4273,6 +4343,610 @@
           },
           "422": {
             "description": "A life outside 10 to 600 seconds (`tenant.settings_invalid`), or a body that is not this document (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dpop": {
+      "get": {
+        "operationId": "readDpop",
+        "summary": "Read whether every DPoP proof sent to the tenant must carry a nonce",
+        "x-hodor-permission": "applications:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy in force, `false` when none was set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dpop"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setDpop",
+        "summary": "Set whether every DPoP proof sent to the tenant must carry a nonce",
+        "x-hodor-permission": "applications:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Dpop"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy now in force.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dpop"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A body that is not this document (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/session-management": {
+      "get": {
+        "operationId": "readSessionManagement",
+        "summary": "Read whether the tenant offers session management to its clients' pages",
+        "x-hodor-permission": "applications:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy in force, `false` when none was set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionManagement"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setSessionManagement",
+        "summary": "Set whether the tenant offers session management to its clients' pages",
+        "x-hodor-permission": "applications:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionManagement"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy now in force.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionManagement"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A body that is not this document (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/backchannel-authentication": {
+      "get": {
+        "operationId": "readBackchannelAuthentication",
+        "summary": "Read whether the tenant offers client-initiated backchannel authentication, how long a request lives, how long a client waits between polls, what an approval must reach, whether the person is sent a message and what an authentication device service may vouch for",
+        "x-hodor-permission": "applications:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy in force, off, `120`, `5`, `multi_factor`, `false` and `null` when none was set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackchannelAuthentication"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setBackchannelAuthentication",
+        "summary": "Set whether the tenant offers client-initiated backchannel authentication, how long a request lives, how long a client waits between polls, what an approval must reach, whether the person is sent a message and what an authentication device service may vouch for",
+        "x-hodor-permission": "applications:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackchannelAuthentication"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy now in force. A change applies to requests that arrive after it and to approvals given after it, and is recorded as `tenant.settings_changed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackchannelAuthentication"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A life outside 10 to 600 seconds, or an interval outside 5 to 60 (`tenant.settings_invalid`), or a body that is not this document, or an assurance other than the three (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/{user_id}/backchannel-authentication-requests": {
+      "get": {
+        "operationId": "listBackchannelAuthenticationRequests",
+        "summary": "List the backchannel authentication requests waiting for a person, newest first: what the tenant's authentication device service reads",
+        "x-hodor-permission": "backchannel-authentication:answer",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The requests waiting for the person, pending and not expired. A user who is not of the tenant has none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/BackchannelAuthenticationRequest"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/backchannel-authentication-requests/{request_id}:approve": {
+      "post": {
+        "operationId": "approveBackchannelAuthenticationRequest",
+        "summary": "Report that the person a backchannel authentication request names approved it, vouching for the assurance they reached",
+        "x-hodor-permission": "backchannel-authentication:answer",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "user_id",
+                  "assurance"
+                ],
+                "properties": {
+                  "user_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "The person the request names."
+                  },
+                  "assurance": {
+                    "type": "string",
+                    "enum": [
+                      "single_factor",
+                      "multi_factor",
+                      "phishing_resistant"
+                    ],
+                    "description": "The assurance the service vouches the person reached: no more than the tenant's device service assurance, and at least the level of the approval."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The request, approved: the client's next poll gets the tokens. Recorded as `oauth.backchannel_authentication_approved` with `through` `device_service`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackchannelAuthenticationRequest"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request that is not pending, has expired, names another person, is of another tenant or does not exist, alike (`oauth.backchannel_request_not_waiting`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The tenant lets no service vouch, or the claim is more than it lets (`oauth.backchannel_assurance_not_allowed`); the claim is less than the level of the approval (`oauth.backchannel_assurance_unmet`); or the body is not this document (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/backchannel-authentication-requests/{request_id}:deny": {
+      "post": {
+        "operationId": "denyBackchannelAuthenticationRequest",
+        "summary": "Report that the person a backchannel authentication request names denied it",
+        "x-hodor-permission": "backchannel-authentication:answer",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "user_id"
+                ],
+                "properties": {
+                  "user_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "The person the request names."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The request, denied: the client's next poll gets `access_denied`. Recorded as `oauth.backchannel_authentication_denied` with `through` `device_service`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackchannelAuthenticationRequest"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request that is not pending, has expired, names another person, is of another tenant or does not exist, alike (`oauth.backchannel_request_not_waiting`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body is not this document (`request.body_invalid`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12885,6 +13559,518 @@
           }
         }
       }
+    },
+    "/client-registration/software-statement-issuers": {
+      "get": {
+        "operationId": "listSoftwareStatementIssuers",
+        "summary": "List the issuers of software statements the tenant trusts, newest first",
+        "x-hodor-permission": "applications:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The issuers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SoftwareStatementIssuer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "addSoftwareStatementIssuer",
+        "summary": "Name an issuer of software statements, with its keys or its key set address",
+        "x-hodor-permission": "applications:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSoftwareStatementIssuer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The issuer, as it is named.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoftwareStatementIssuer"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant already names an issuer with this `iss` (`oauth.software_statement_issuer_taken`), or names 20 (`oauth.too_many_software_statement_issuers`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An issuer, a name, or keys and a key set address that break their rule (`oauth.software_statement_issuer_invalid`, `oauth.client_key_invalid`, `oauth.client_jwks_uri_invalid`, `oauth.client_jwks_uri_forbidden`, `oauth.client_jwks_uri_unresolvable`), or a body that is not this document (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/client-registration/software-statement-issuers/{issuer_id}": {
+      "get": {
+        "operationId": "getSoftwareStatementIssuer",
+        "summary": "Read one issuer of software statements",
+        "x-hodor-permission": "applications:read",
+        "parameters": [
+          {
+            "name": "issuer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The issuer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoftwareStatementIssuer"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such issuer in this tenant (`oauth.software_statement_issuer_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeSoftwareStatementIssuer",
+        "summary": "Remove an issuer of software statements: its statements are refused from then on",
+        "x-hodor-permission": "applications:write",
+        "parameters": [
+          {
+            "name": "issuer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The issuer is removed."
+          },
+          "404": {
+            "description": "No such issuer in this tenant (`oauth.software_statement_issuer_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/client-certificate-authorities": {
+      "get": {
+        "operationId": "listClientCertificateAuthorities",
+        "summary": "List the tenant's authorities for client certificates, oldest first",
+        "x-hodor-permission": "applications:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The authorities, at most 20.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ClientCertificateAuthority"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "addClientCertificateAuthority",
+        "summary": "Add an authority for client certificates",
+        "x-hodor-permission": "applications:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewClientCertificateAuthority"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The authority added.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCertificateAuthority"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant has this certificate already (`oauth.client_certificate_authority_taken`), or has 20 (`oauth.client_certificate_authority_too_many`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The certificate is not one authority's certificate within its validity, or the name breaks its rule (`oauth.client_certificate_authority_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/client-certificate-authorities/{authority_id}": {
+      "get": {
+        "operationId": "getClientCertificateAuthority",
+        "summary": "Read one authority for client certificates",
+        "x-hodor-permission": "applications:read",
+        "parameters": [
+          {
+            "name": "authority_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The authority.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCertificateAuthority"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such authority in this tenant (`oauth.client_certificate_authority_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeClientCertificateAuthority",
+        "summary": "Remove an authority for client certificates; from the next request, no certificate it issued authenticates a client",
+        "x-hodor-permission": "applications:write",
+        "parameters": [
+          {
+            "name": "authority_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Removed."
+          },
+          "404": {
+            "description": "No such authority in this tenant (`oauth.client_certificate_authority_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -13669,7 +14855,9 @@
               "RS256",
               "PS256",
               "EdDSA",
-              "A256GCM"
+              "A256GCM",
+              "RSA-OAEP-256",
+              "ECDH-ES"
             ]
           },
           "state": {
@@ -13742,9 +14930,11 @@
               "ES256",
               "RS256",
               "PS256",
-              "EdDSA"
+              "EdDSA",
+              "RSA-OAEP-256",
+              "ECDH-ES"
             ],
-            "default": "ES256"
+            "description": "For `sig`, ES256 unless given, or RS256, PS256 or EdDSA; for `enc`, RSA-OAEP-256 unless given, or ECDH-ES."
           }
         },
         "additionalProperties": false
@@ -13904,17 +15094,32 @@
           "type",
           "authentication_method",
           "grant_types",
+          "response_types",
           "redirect_uris",
           "post_logout_redirect_uris",
           "allowed_scopes",
           "require_pkce",
           "id_token_signed_response_alg",
           "userinfo_signed_response_alg",
+          "authorization_signed_response_alg",
+          "introspection_signed_response_alg",
           "request_object_signing_alg",
+          "id_token_encrypted_response_alg",
+          "id_token_encrypted_response_enc",
+          "userinfo_encrypted_response_alg",
+          "userinfo_encrypted_response_enc",
+          "authorization_encrypted_response_alg",
+          "authorization_encrypted_response_enc",
+          "introspection_encrypted_response_alg",
+          "introspection_encrypted_response_enc",
+          "request_object_encryption_alg",
+          "request_object_encryption_enc",
           "require_pushed_authorization_requests",
           "request_uris",
           "backchannel_logout_uri",
           "backchannel_logout_session_required",
+          "frontchannel_logout_uri",
+          "frontchannel_logout_session_required",
           "subject_type",
           "sector_identifier_uri",
           "jwks_uri",
@@ -13931,7 +15136,24 @@
           "exchange_rules",
           "spiffe_id",
           "linkerd_identity",
-          "tls_client_certificate_bound_access_tokens"
+          "tls_client_certificate_bound_access_tokens",
+          "dpop_bound_access_tokens",
+          "backchannel_token_delivery_mode",
+          "backchannel_authentication_request_signing_alg",
+          "security_profile",
+          "application_type",
+          "client_uri",
+          "logo_uri",
+          "policy_uri",
+          "tos_uri",
+          "initiate_login_uri",
+          "registered",
+          "browser_access_tokens",
+          "tls_client_auth_subject_dn",
+          "tls_client_auth_san_dns",
+          "tls_client_auth_san_uri",
+          "tls_client_auth_san_ip",
+          "tls_client_auth_san_email"
         ],
         "properties": {
           "id": {
@@ -13961,6 +15183,7 @@
               "private_key_jwt",
               "spiffe_jwt",
               "tls_client_auth",
+              "self_signed_tls_client_auth",
               "spiffe_x509",
               "linkerd_identity",
               "none"
@@ -13974,7 +15197,25 @@
                 "authorization_code",
                 "refresh_token",
                 "client_credentials",
-                "urn:ietf:params:oauth:grant-type:token-exchange"
+                "urn:ietf:params:oauth:grant-type:token-exchange",
+                "urn:openid:params:grant-type:ciba"
+              ]
+            }
+          },
+          "response_types": {
+            "type": "array",
+            "description": "What the authorization endpoint may answer the client with, answered as listed here; `id_token code` is taken as `code id_token`. At least one with `authorization_code` and none without it; `[\"code\"]` for a client with that grant unless given. `token`, `id_token token`, `code token` and `code id_token token`, which return an access token through the browser, only with `browser_access_tokens`; otherwise `oauth.client_response_types_invalid`.",
+            "items": {
+              "type": "string",
+              "enum": [
+                "code",
+                "id_token",
+                "code id_token",
+                "none",
+                "token",
+                "id_token token",
+                "code token",
+                "code id_token token"
               ]
             }
           },
@@ -14023,6 +15264,26 @@
             ],
             "description": "How the client's UserInfo answers are signed (`userinfo_signed_response_alg` of OpenID Connect Registration): with one of the four, UserInfo answers a JSON Web Token signed with it, as application/jwt; with null, the default, it answers JSON. Any other name, none among them, is refused with oauth.client_userinfo_algorithm_invalid."
           },
+          "authorization_signed_response_alg": {
+            "type": "string",
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256",
+              "EdDSA"
+            ],
+            "description": "How the authorization endpoint's signed answers to the client are signed, when a request asks for a mode of JWT Secured Authorization Response Mode (`authorization_signed_response_alg`). ES256 unless given; any other name, none among them, is refused with oauth.client_authorization_algorithm_invalid."
+          },
+          "introspection_signed_response_alg": {
+            "type": "string",
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256",
+              "EdDSA"
+            ],
+            "description": "How the client's signed introspection answers are signed (`introspection_signed_response_alg` of RFC 9701), when it asks the introspection endpoint for one with Accept: application/token-introspection+jwt."
+          },
           "request_object_signing_alg": {
             "type": [
               "string",
@@ -14036,6 +15297,148 @@
               null
             ],
             "description": "How the client signs its request objects (`request_object_signing_alg` of OpenID Connect Registration): ES256, RS256 or PS256 accepts only objects signed with that algorithm by one of its keys; none accepts only unsigned objects; null, the default, accepts any of the three."
+          },
+          "id_token_encrypted_response_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW",
+              null
+            ],
+            "description": "How the client's ID tokens are encrypted to a key of its own (`id_token_encrypted_response_alg` of OpenID Connect Registration), after they are signed; the key is one of its `keys` that fits the algorithm, of `use` `enc` or none, or one at its `jwks_uri`, which it must have. null, the default, encrypts nothing."
+          },
+          "id_token_encrypted_response_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted ID tokens; A128CBC-HS256 when the algorithm is given without it. Refused without `id_token_encrypted_response_alg`."
+          },
+          "userinfo_encrypted_response_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW",
+              null
+            ],
+            "description": "How the client's UserInfo answers are encrypted to a key of its own (`userinfo_encrypted_response_alg`), signed first when it chose `userinfo_signed_response_alg`; the key is chosen as for ID tokens. null, the default, encrypts nothing."
+          },
+          "userinfo_encrypted_response_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted UserInfo answers; A128CBC-HS256 when the algorithm is given without it. Refused without `userinfo_encrypted_response_alg`."
+          },
+          "authorization_encrypted_response_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW",
+              null
+            ],
+            "description": "How the authorization endpoint's signed answers (JWT Secured Authorization Response Mode) are encrypted to a key of the client's own (`authorization_encrypted_response_alg`), signed first; the key is chosen as for ID tokens. null, the default, encrypts nothing."
+          },
+          "authorization_encrypted_response_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted authorization answers; A128CBC-HS256 when the algorithm is given without it. Refused without `authorization_encrypted_response_alg`."
+          },
+          "introspection_encrypted_response_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW",
+              null
+            ],
+            "description": "How the client's signed introspection answers (RFC 9701) are encrypted to a key of its own (`introspection_encrypted_response_alg`), signed first; the key is chosen as for ID tokens. null, the default, encrypts nothing."
+          },
+          "introspection_encrypted_response_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted introspection answers; A128CBC-HS256 when the algorithm is given without it. Refused without `introspection_encrypted_response_alg`."
+          },
+          "request_object_encryption_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              null
+            ],
+            "description": "How the client encrypts its request objects to the tenant's encryption keys (`request_object_encryption_alg`): its request objects are then refused unless encrypted with it. null, the default, accepts them encrypted or not."
+          },
+          "request_object_encryption_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted request objects; A128CBC-HS256 when the algorithm is given without it. Refused without `request_object_encryption_alg`."
           },
           "require_pushed_authorization_requests": {
             "type": "boolean",
@@ -14062,6 +15465,18 @@
             "type": "boolean",
             "description": "Whether the client needs `sid` in its logout tokens; `true` only with `backchannel_logout_uri`. Hodor puts `sid` in every logout token."
           },
+          "frontchannel_logout_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000,
+            "description": "The address Hodor's signed-out page loads in a hidden frame, with `iss` and `sid`, when a session the client signed a person in with ends in the person's browser (`frontchannel_logout_uri` of OpenID Connect Front-Channel Logout): only for a client with `authorization_code`, checked as a redirect address is, HTTPS or plain HTTP to `127.0.0.1` or `[::1]`, at most 2000 characters, and on the scheme, host and port of one of the client's redirect addresses."
+          },
+          "frontchannel_logout_session_required": {
+            "type": "boolean",
+            "description": "Whether the client needs `iss` and `sid` in the address of its frame; `true` only with `frontchannel_logout_uri`. Hodor puts both in every frame's address."
+          },
           "subject_type": {
             "type": "string",
             "enum": [
@@ -14084,7 +15499,7 @@
               "null"
             ],
             "maxLength": 2000,
-            "description": "For a client using `private_key_jwt` only: an HTTPS address of at most 2000 characters where the client publishes its keys as a JSON Web Key Set, in place of `keys`. Fetched when an assertion or a request object of the client is checked, never when it is set, through the guarded outbound client with no redirect followed; what it answers is kept for an hour at most and fetched again for an unknown `kid` at most once a minute, and is never shown. Refused if it leads to a private network, or given to a client that has keys."
+            "description": "For a confidential client only: an HTTPS address of at most 2000 characters where the client publishes its keys as a JSON Web Key Set, in place of `keys`. Fetched when an assertion or a request object of the client is checked, or an answer encrypted to it, never when it is set, through the guarded outbound client with no redirect followed; what it answers is kept for an hour at most and fetched again for an unknown `kid` at most once a minute, and is never shown. Refused if it leads to a private network, or given to a client that has keys."
           },
           "default_max_age": {
             "type": [
@@ -14212,6 +15627,153 @@
           "tls_client_certificate_bound_access_tokens": {
             "type": "boolean",
             "description": "Whether every access token of the client is bound to the certificate the proxy in front of Hodor forwards with its request (`cnf` with `x5t#S256`, RFC 8705), and for a public client its refresh tokens too. `false` unless set; never with `linkerd_identity`."
+          },
+          "dpop_bound_access_tokens": {
+            "type": "boolean",
+            "description": "Whether every token request of the client must come with a DPoP proof (RFC 9449), so that its access tokens are always bound to the proof's key (`cnf` with `jkt`). `false` unless set; never with `browser_access_tokens`."
+          },
+          "backchannel_token_delivery_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "poll",
+              null
+            ],
+            "description": "How the client gets its tokens through client-initiated backchannel authentication: `poll`, the only mode, for a client with the grant `urn:openid:params:grant-type:ciba`; `null` without it."
+          },
+          "backchannel_authentication_request_signing_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256",
+              null
+            ],
+            "description": "The algorithm every backchannel authentication request of the client is signed with; `null` when none is chosen, and then a request may be signed with any of the three, or not signed."
+          },
+          "security_profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "fapi2_security",
+              "fapi1_advanced",
+              null
+            ],
+            "description": "The security profile the client is held to, `fapi2_security` for the FAPI 2.0 Security Profile, `fapi1_advanced` for FAPI 1.0 Advanced, or `null`. Its rules are checked when the client is saved and at every request."
+          },
+          "application_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "web",
+              "native",
+              null
+            ],
+            "description": "`web` or `native`, as a registration named it; `null` for a client made by an administrator. A web client's redirect addresses are all HTTPS. Not set through this interface."
+          },
+          "client_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "maxLength": 2000,
+            "description": "The client's home page, an HTTPS address a person is shown, as a registration named it; `null` otherwise. Not set through this interface."
+          },
+          "logo_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "maxLength": 2000,
+            "description": "The client's logo, an HTTPS address a person is shown, as a registration named it; `null` otherwise. Not set through this interface."
+          },
+          "policy_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "maxLength": 2000,
+            "description": "The client's privacy policy, an HTTPS address a person is shown, as a registration named it; `null` otherwise. Not set through this interface."
+          },
+          "tos_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "maxLength": 2000,
+            "description": "The client's terms of service, an HTTPS address a person is shown, as a registration named it; `null` otherwise. Not set through this interface."
+          },
+          "initiate_login_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "maxLength": 2000,
+            "description": "Where a sign-in at the client can be started by someone else, its login initiation address of OpenID Connect, an HTTPS address that the account page links to, as a registration named it; `null` otherwise. Not set through this interface."
+          },
+          "registered": {
+            "type": "boolean",
+            "description": "Whether the client registered itself at the registration endpoint. Such a client is never first party, whatever its application says."
+          },
+          "browser_access_tokens": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BrowserAccessTokens"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The mark for access tokens through the browser, or `null`. A marked client is a finding of the security posture; a client that registered itself is marked only by an administrator, afterwards."
+          },
+          "tls_client_auth_subject_dn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_dns": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
           }
         }
       },
@@ -14260,6 +15822,7 @@
               "private_key_jwt",
               "spiffe_jwt",
               "tls_client_auth",
+              "self_signed_tls_client_auth",
               "spiffe_x509",
               "linkerd_identity",
               "none"
@@ -14273,7 +15836,25 @@
                 "authorization_code",
                 "refresh_token",
                 "client_credentials",
-                "urn:ietf:params:oauth:grant-type:token-exchange"
+                "urn:ietf:params:oauth:grant-type:token-exchange",
+                "urn:openid:params:grant-type:ciba"
+              ]
+            }
+          },
+          "response_types": {
+            "type": "array",
+            "description": "What the authorization endpoint may answer the client with, answered as listed here; `id_token code` is taken as `code id_token`. At least one with `authorization_code` and none without it; `[\"code\"]` for a client with that grant unless given. `token`, `id_token token`, `code token` and `code id_token token`, which return an access token through the browser, only with `browser_access_tokens`; otherwise `oauth.client_response_types_invalid`.",
+            "items": {
+              "type": "string",
+              "enum": [
+                "code",
+                "id_token",
+                "code id_token",
+                "none",
+                "token",
+                "id_token token",
+                "code token",
+                "code id_token token"
               ]
             }
           },
@@ -14322,6 +15903,26 @@
             ],
             "description": "How the client's UserInfo answers are signed (`userinfo_signed_response_alg` of OpenID Connect Registration): with one of the four, UserInfo answers a JSON Web Token signed with it, as application/jwt; with null, the default, it answers JSON. Any other name, none among them, is refused with oauth.client_userinfo_algorithm_invalid."
           },
+          "authorization_signed_response_alg": {
+            "type": "string",
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256",
+              "EdDSA"
+            ],
+            "description": "How the authorization endpoint's signed answers to the client are signed, when a request asks for a mode of JWT Secured Authorization Response Mode (`authorization_signed_response_alg`). ES256 unless given; any other name, none among them, is refused with oauth.client_authorization_algorithm_invalid."
+          },
+          "introspection_signed_response_alg": {
+            "type": "string",
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256",
+              "EdDSA"
+            ],
+            "description": "How the client's signed introspection answers are signed (`introspection_signed_response_alg` of RFC 9701), when it asks the introspection endpoint for one with Accept: application/token-introspection+jwt. ES256 unless given; any other name, none among them, is refused with oauth.client_introspection_algorithm_invalid."
+          },
           "request_object_signing_alg": {
             "type": "string",
             "enum": [
@@ -14331,6 +15932,108 @@
               "none"
             ],
             "description": "How the client signs its request objects (`request_object_signing_alg` of OpenID Connect Registration): ES256, RS256 or PS256 accepts only objects signed with that algorithm by one of its keys; none accepts only unsigned objects; null, the default, accepts any of the three."
+          },
+          "id_token_encrypted_response_alg": {
+            "type": "string",
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW"
+            ],
+            "description": "How the client's ID tokens are encrypted to a key of its own (`id_token_encrypted_response_alg` of OpenID Connect Registration), after they are signed; the key is one of its `keys` that fits the algorithm, of `use` `enc` or none, or one at its `jwks_uri`, which it must have. null, the default, encrypts nothing."
+          },
+          "id_token_encrypted_response_enc": {
+            "type": "string",
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM"
+            ],
+            "description": "The content encryption of its encrypted ID tokens; A128CBC-HS256 when the algorithm is given without it. Refused without `id_token_encrypted_response_alg`."
+          },
+          "userinfo_encrypted_response_alg": {
+            "type": "string",
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW"
+            ],
+            "description": "How the client's UserInfo answers are encrypted to a key of its own (`userinfo_encrypted_response_alg`), signed first when it chose `userinfo_signed_response_alg`; the key is chosen as for ID tokens. null, the default, encrypts nothing."
+          },
+          "userinfo_encrypted_response_enc": {
+            "type": "string",
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM"
+            ],
+            "description": "The content encryption of its encrypted UserInfo answers; A128CBC-HS256 when the algorithm is given without it. Refused without `userinfo_encrypted_response_alg`."
+          },
+          "authorization_encrypted_response_alg": {
+            "type": "string",
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW"
+            ],
+            "description": "How the authorization endpoint's signed answers (JWT Secured Authorization Response Mode) are encrypted to a key of the client's own (`authorization_encrypted_response_alg`), signed first; the key is chosen as for ID tokens. null, the default, encrypts nothing."
+          },
+          "authorization_encrypted_response_enc": {
+            "type": "string",
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM"
+            ],
+            "description": "The content encryption of its encrypted authorization answers; A128CBC-HS256 when the algorithm is given without it. Refused without `authorization_encrypted_response_alg`."
+          },
+          "introspection_encrypted_response_alg": {
+            "type": "string",
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW"
+            ],
+            "description": "How the client's signed introspection answers (RFC 9701) are encrypted to a key of its own (`introspection_encrypted_response_alg`), signed first; the key is chosen as for ID tokens. null, the default, encrypts nothing."
+          },
+          "introspection_encrypted_response_enc": {
+            "type": "string",
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM"
+            ],
+            "description": "The content encryption of its encrypted introspection answers; A128CBC-HS256 when the algorithm is given without it. Refused without `introspection_encrypted_response_alg`."
+          },
+          "request_object_encryption_alg": {
+            "type": "string",
+            "enum": [
+              "RSA-OAEP-256",
+              "ECDH-ES"
+            ],
+            "description": "How the client encrypts its request objects to the tenant's encryption keys (`request_object_encryption_alg`): its request objects are then refused unless encrypted with it. null, the default, accepts them encrypted or not."
+          },
+          "request_object_encryption_enc": {
+            "type": "string",
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM"
+            ],
+            "description": "The content encryption of its encrypted request objects; A128CBC-HS256 when the algorithm is given without it. Refused without `request_object_encryption_alg`."
           },
           "require_pushed_authorization_requests": {
             "type": "boolean",
@@ -14357,6 +16060,16 @@
             "description": "Whether the client needs `sid` in its logout tokens; `true` only with `backchannel_logout_uri`. Hodor puts `sid` in every logout token.",
             "default": false
           },
+          "frontchannel_logout_uri": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "The address Hodor's signed-out page loads in a hidden frame, with `iss` and `sid`, when a session the client signed a person in with ends in the person's browser (`frontchannel_logout_uri` of OpenID Connect Front-Channel Logout): only for a client with `authorization_code`, checked as a redirect address is, HTTPS or plain HTTP to `127.0.0.1` or `[::1]`, at most 2000 characters, and on the scheme, host and port of one of the client's redirect addresses."
+          },
+          "frontchannel_logout_session_required": {
+            "type": "boolean",
+            "description": "Whether the client needs `iss` and `sid` in the address of its frame; `true` only with `frontchannel_logout_uri`. Hodor puts both in every frame's address.",
+            "default": false
+          },
           "subject_type": {
             "type": "string",
             "enum": [
@@ -14374,7 +16087,7 @@
           "jwks_uri": {
             "type": "string",
             "maxLength": 2000,
-            "description": "For a client using `private_key_jwt` only: an HTTPS address of at most 2000 characters where the client publishes its keys as a JSON Web Key Set, in place of `keys`. Fetched when an assertion or a request object of the client is checked, never when it is set, through the guarded outbound client with no redirect followed; what it answers is kept for an hour at most and fetched again for an unknown `kid` at most once a minute, and is never shown. Refused if it leads to a private network, or given to a client that has keys."
+            "description": "For a confidential client only: an HTTPS address of at most 2000 characters where the client publishes its keys as a JSON Web Key Set, in place of `keys`. Fetched when an assertion or a request object of the client is checked, or an answer encrypted to it, never when it is set, through the guarded outbound client with no redirect followed; what it answers is kept for an hour at most and fetched again for an unknown `kid` at most once a minute, and is never shown. Refused if it leads to a private network, or given to a client that has keys."
           },
           "default_max_age": {
             "type": [
@@ -14433,6 +16146,61 @@
           "tls_client_certificate_bound_access_tokens": {
             "type": "boolean",
             "description": "`true` asks for every access token of the client, and for a public client its refresh tokens, to be bound to the certificate the proxy in front of Hodor forwards with its request; the client is then refused a token when its request comes with none. `false` unless given. Refused with `linkerd_identity`: `oauth.client_certificate_bound_access_tokens_invalid`."
+          },
+          "dpop_bound_access_tokens": {
+            "type": "boolean",
+            "description": "`true` requires a DPoP proof (RFC 9449) with every token request of the client, which is refused with `invalid_request` without one, so that its access tokens are always bound to the proof's key. `false` unless given. Refused with `browser_access_tokens`: `oauth.client_browser_access_tokens_invalid`."
+          },
+          "backchannel_token_delivery_mode": {
+            "type": "string",
+            "enum": [
+              "poll"
+            ],
+            "description": "`poll` for a client with the grant `urn:openid:params:grant-type:ciba` unless given; only with the grant. `ping`, `push` and every other value are refused with `oauth.client_backchannel_authentication_invalid`."
+          },
+          "backchannel_authentication_request_signing_alg": {
+            "type": "string",
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256"
+            ],
+            "description": "The algorithm every backchannel authentication request of the client must be signed with; only with the grant `urn:openid:params:grant-type:ciba`. `none` and every other value are refused with `oauth.client_backchannel_authentication_invalid`."
+          },
+          "security_profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "fapi2_security",
+              "fapi1_advanced",
+              null
+            ],
+            "description": "Holds the client to a security profile: `fapi2_security`, the FAPI 2.0 Security Profile, or `fapi1_advanced`, FAPI 1.0 Advanced. `null` unless given. Another value is refused with `oauth.client_security_profile_invalid`, and a client that would break a rule of the profile with `oauth.client_security_profile_unkept`, whose detail names the rule."
+          },
+          "browser_access_tokens": {
+            "$ref": "#/components/schemas/BrowserAccessTokensInput"
+          },
+          "tls_client_auth_subject_dn": {
+            "type": "string",
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_dns": {
+            "type": "string",
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_uri": {
+            "type": "string",
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_ip": {
+            "type": "string",
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_email": {
+            "type": "string",
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
           }
         }
       },
@@ -14453,6 +16221,7 @@
               "private_key_jwt",
               "spiffe_jwt",
               "tls_client_auth",
+              "self_signed_tls_client_auth",
               "spiffe_x509",
               "linkerd_identity",
               "none"
@@ -14466,7 +16235,25 @@
                 "authorization_code",
                 "refresh_token",
                 "client_credentials",
-                "urn:ietf:params:oauth:grant-type:token-exchange"
+                "urn:ietf:params:oauth:grant-type:token-exchange",
+                "urn:openid:params:grant-type:ciba"
+              ]
+            }
+          },
+          "response_types": {
+            "type": "array",
+            "description": "What the authorization endpoint may answer the client with, answered as listed here; `id_token code` is taken as `code id_token`. At least one with `authorization_code` and none without it; `[\"code\"]` for a client with that grant unless given. `token`, `id_token token`, `code token` and `code id_token token`, which return an access token through the browser, only with `browser_access_tokens`; otherwise `oauth.client_response_types_invalid`.",
+            "items": {
+              "type": "string",
+              "enum": [
+                "code",
+                "id_token",
+                "code id_token",
+                "none",
+                "token",
+                "id_token token",
+                "code token",
+                "code id_token token"
               ]
             }
           },
@@ -14515,6 +16302,26 @@
             ],
             "description": "How the client's UserInfo answers are signed (`userinfo_signed_response_alg` of OpenID Connect Registration): with one of the four, UserInfo answers a JSON Web Token signed with it, as application/jwt; with null, the default, it answers JSON. Any other name, none among them, is refused with oauth.client_userinfo_algorithm_invalid. `null` removes it."
           },
+          "authorization_signed_response_alg": {
+            "type": "string",
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256",
+              "EdDSA"
+            ],
+            "description": "How the authorization endpoint's signed answers to the client are signed, when a request asks for a mode of JWT Secured Authorization Response Mode (`authorization_signed_response_alg`). ES256 unless given; any other name, none among them, is refused with oauth.client_authorization_algorithm_invalid."
+          },
+          "introspection_signed_response_alg": {
+            "type": "string",
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256",
+              "EdDSA"
+            ],
+            "description": "How the client's signed introspection answers are signed (`introspection_signed_response_alg` of RFC 9701), when it asks the introspection endpoint for one with Accept: application/token-introspection+jwt. Left out, it stays as it is; any other name, none among them, is refused with oauth.client_introspection_algorithm_invalid."
+          },
           "request_object_signing_alg": {
             "type": [
               "string",
@@ -14528,6 +16335,148 @@
               null
             ],
             "description": "How the client signs its request objects (`request_object_signing_alg` of OpenID Connect Registration): ES256, RS256 or PS256 accepts only objects signed with that algorithm by one of its keys; none accepts only unsigned objects; null, the default, accepts any of the three. `null` removes it."
+          },
+          "id_token_encrypted_response_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW",
+              null
+            ],
+            "description": "How the client's ID tokens are encrypted to a key of its own (`id_token_encrypted_response_alg` of OpenID Connect Registration), after they are signed; the key is one of its `keys` that fits the algorithm, of `use` `enc` or none, or one at its `jwks_uri`, which it must have. null, the default, encrypts nothing. `null` removes it, and an `_alg` removed takes its `_enc` with it."
+          },
+          "id_token_encrypted_response_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted ID tokens; A128CBC-HS256 when the algorithm is given without it. Refused without `id_token_encrypted_response_alg`. Left out, it stays as it is while the algorithm stays."
+          },
+          "userinfo_encrypted_response_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW",
+              null
+            ],
+            "description": "How the client's UserInfo answers are encrypted to a key of its own (`userinfo_encrypted_response_alg`), signed first when it chose `userinfo_signed_response_alg`; the key is chosen as for ID tokens. null, the default, encrypts nothing. `null` removes it, and an `_alg` removed takes its `_enc` with it."
+          },
+          "userinfo_encrypted_response_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted UserInfo answers; A128CBC-HS256 when the algorithm is given without it. Refused without `userinfo_encrypted_response_alg`. Left out, it stays as it is while the algorithm stays."
+          },
+          "authorization_encrypted_response_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW",
+              null
+            ],
+            "description": "How the authorization endpoint's signed answers (JWT Secured Authorization Response Mode) are encrypted to a key of the client's own (`authorization_encrypted_response_alg`), signed first; the key is chosen as for ID tokens. null, the default, encrypts nothing."
+          },
+          "authorization_encrypted_response_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted authorization answers; A128CBC-HS256 when the algorithm is given without it. Refused without `authorization_encrypted_response_alg`."
+          },
+          "introspection_encrypted_response_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW",
+              null
+            ],
+            "description": "How the client's signed introspection answers (RFC 9701) are encrypted to a key of its own (`introspection_encrypted_response_alg`), signed first; the key is chosen as for ID tokens. null, the default, encrypts nothing."
+          },
+          "introspection_encrypted_response_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted introspection answers; A128CBC-HS256 when the algorithm is given without it. Refused without `introspection_encrypted_response_alg`."
+          },
+          "request_object_encryption_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              null
+            ],
+            "description": "How the client encrypts its request objects to the tenant's encryption keys (`request_object_encryption_alg`): its request objects are then refused unless encrypted with it. null, the default, accepts them encrypted or not. `null` removes it, and an `_alg` removed takes its `_enc` with it."
+          },
+          "request_object_encryption_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted request objects; A128CBC-HS256 when the algorithm is given without it. Refused without `request_object_encryption_alg`. Left out, it stays as it is while the algorithm stays."
           },
           "require_pushed_authorization_requests": {
             "type": "boolean",
@@ -14554,6 +16503,18 @@
             "type": "boolean",
             "description": "Whether the client needs `sid` in its logout tokens; `true` only with `backchannel_logout_uri`. Hodor puts `sid` in every logout token."
           },
+          "frontchannel_logout_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000,
+            "description": "The address Hodor's signed-out page loads in a hidden frame, with `iss` and `sid`, when a session the client signed a person in with ends in the person's browser (`frontchannel_logout_uri` of OpenID Connect Front-Channel Logout): only for a client with `authorization_code`, checked as a redirect address is, HTTPS or plain HTTP to `127.0.0.1` or `[::1]`, at most 2000 characters, and on the scheme, host and port of one of the client's redirect addresses. `null` removes it."
+          },
+          "frontchannel_logout_session_required": {
+            "type": "boolean",
+            "description": "Whether the client needs `iss` and `sid` in the address of its frame; `true` only with `frontchannel_logout_uri`. Hodor puts both in every frame's address."
+          },
           "subject_type": {
             "type": "string",
             "enum": [
@@ -14576,7 +16537,7 @@
               "null"
             ],
             "maxLength": 2000,
-            "description": "For a client using `private_key_jwt` only: an HTTPS address of at most 2000 characters where the client publishes its keys as a JSON Web Key Set, in place of `keys`. Fetched when an assertion or a request object of the client is checked, never when it is set, through the guarded outbound client with no redirect followed; what it answers is kept for an hour at most and fetched again for an unknown `kid` at most once a minute, and is never shown. Refused if it leads to a private network, or given to a client that has keys. `null` removes it, and so does a change to another method."
+            "description": "For a confidential client only: an HTTPS address of at most 2000 characters where the client publishes its keys as a JSON Web Key Set, in place of `keys`. Fetched when an assertion or a request object of the client is checked, or an answer encrypted to it, never when it is set, through the guarded outbound client with no redirect followed; what it answers is kept for an hour at most and fetched again for an unknown `kid` at most once a minute, and is never shown. Refused if it leads to a private network, or given to a client that has keys. `null` removes it, and so does a change to a method other than `private_key_jwt` unless the client asks for encrypted answers."
           },
           "default_max_age": {
             "type": [
@@ -14639,6 +16600,92 @@
           "tls_client_certificate_bound_access_tokens": {
             "type": "boolean",
             "description": "Whether every access token of the client, and for a public client its refresh tokens, is bound to the certificate its request comes with. Refused with `linkerd_identity`: `oauth.client_certificate_bound_access_tokens_invalid`."
+          },
+          "dpop_bound_access_tokens": {
+            "type": "boolean",
+            "description": "Whether every token request of the client must come with a DPoP proof (RFC 9449). Refused with `browser_access_tokens`: `oauth.client_browser_access_tokens_invalid`."
+          },
+          "backchannel_token_delivery_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "poll",
+              null
+            ],
+            "description": "`poll`, only with the grant `urn:openid:params:grant-type:ciba`. Left out, it is dropped when the change takes the grant away, and `poll` when the change gives the grant. `null` removes it."
+          },
+          "backchannel_authentication_request_signing_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256",
+              null
+            ],
+            "description": "The algorithm every backchannel authentication request of the client must be signed with, only with the grant. Left out, it is dropped when the change takes the grant away. `null` removes it."
+          },
+          "security_profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "fapi2_security",
+              "fapi1_advanced",
+              null
+            ],
+            "description": "Left out: unchanged; `null`: held to none; `fapi2_security`: held to the FAPI 2.0 Security Profile; `fapi1_advanced`: held to FAPI 1.0 Advanced. The client as changed must keep every rule of the profile, otherwise `oauth.client_security_profile_unkept`, whose detail names the rule."
+          },
+          "browser_access_tokens": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BrowserAccessTokensInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`null` removes the mark, and with it the response types that return an access token unless the change names the types. Left out, it stays, unless the change takes `authorization_code` away."
+          },
+          "tls_client_auth_subject_dn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_dns": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
+          },
+          "tls_client_auth_san_email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of RFC 8705 naming the one value the certificate of a client using `tls_client_auth` that is not a workload's must hold; at most one of the five."
           }
         }
       },
@@ -14911,7 +16958,7 @@
               "type": "string",
               "maxLength": 200
             },
-            "description": "Paths erased from the input before a record is stored: `subject.attributes.\u2026`, `asserted.\u2026`, `resource.attributes.\u2026` or `context.attributes.\u2026`, with `*` alone as the last segment."
+            "description": "Paths erased from the input before a record is stored: `subject.attributes.…`, `asserted.…`, `resource.attributes.…` or `context.attributes.…`, with `*` alone as the last segment."
           },
           "retention_days": {
             "type": "integer",
@@ -16216,6 +18263,32 @@
           }
         }
       },
+      "Dpop": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "nonces_required"
+        ],
+        "properties": {
+          "nonces_required": {
+            "type": "boolean",
+            "description": "Whether every DPoP proof sent to the tenant must carry a nonce Hodor gave; a proof without one in force is then refused with `use_dpop_nonce` and the current nonce in the `DPoP-Nonce` header. `false` unless set."
+          }
+        }
+      },
+      "SessionManagement": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the tenant offers session management (OpenID Connect Session Management 1.0) to its clients' pages: `session_state` in every answer of the authorization endpoint to a request of OpenID Connect, the browser state in the cookie `__Secure-hodor_browser_state`, and the `check_session_iframe`, which discovery then names. `false` unless set."
+          }
+        }
+      },
       "Workload": {
         "type": "object",
         "required": [
@@ -16904,7 +18977,7 @@
             "minLength": 1,
             "maxLength": 255,
             "pattern": "^[a-z0-9._-]+$",
-            "description": "The trust domain's name, as in `spiffe://<name>/\u2026`. Unique in the tenant; it never changes."
+            "description": "The trust domain's name, as in `spiffe://<name>/…`. Unique in the tenant; it never changes."
           },
           "source": {
             "type": "string",
@@ -17601,7 +19674,8 @@
           "scopes",
           "token_endpoint_auth_methods",
           "subject_types",
-          "hosts"
+          "hosts",
+          "confidential_clients_without_pkce"
         ],
         "properties": {
           "grant_types": {
@@ -17610,7 +19684,8 @@
               "type": "string",
               "enum": [
                 "authorization_code",
-                "refresh_token"
+                "refresh_token",
+                "urn:openid:params:grant-type:ciba"
               ]
             },
             "description": "The grants a registration may name; `authorization_code` unless given."
@@ -17620,10 +19695,13 @@
             "items": {
               "type": "string",
               "enum": [
-                "code"
+                "code",
+                "id_token",
+                "code id_token",
+                "none"
               ]
             },
-            "description": "The response types a registration may name, among those Hodor answers; `code` unless given."
+            "description": "The response types a registration may name, among those Hodor answers; `code` unless given. Never one that returns an access token, which needs an administrator's mark (`oauth.client_registration_policy_invalid`)."
           },
           "scopes": {
             "type": "array",
@@ -17665,6 +19743,10 @@
               "type": "string"
             },
             "description": "`null` for any host, or 1 to 50 hosts that every address of a registration must name; `null` unless given."
+          },
+          "confidential_clients_without_pkce": {
+            "type": "boolean",
+            "description": "Whether a confidential client that registers itself goes without PKCE; a public client always uses it. `false` unless given."
           }
         }
       },
@@ -17678,7 +19760,8 @@
               "type": "string",
               "enum": [
                 "authorization_code",
-                "refresh_token"
+                "refresh_token",
+                "urn:openid:params:grant-type:ciba"
               ]
             },
             "description": "The grants a registration may name; `authorization_code` unless given."
@@ -17688,10 +19771,13 @@
             "items": {
               "type": "string",
               "enum": [
-                "code"
+                "code",
+                "id_token",
+                "code id_token",
+                "none"
               ]
             },
-            "description": "The response types a registration may name, among those Hodor answers; `code` unless given."
+            "description": "The response types a registration may name, among those Hodor answers; `code` unless given. Never one that returns an access token, which needs an administrator's mark (`oauth.client_registration_policy_invalid`)."
           },
           "scopes": {
             "type": "array",
@@ -17733,6 +19819,10 @@
               "type": "string"
             },
             "description": "`null` for any host, or 1 to 50 hosts that every address of a registration must name; `null` unless given."
+          },
+          "confidential_clients_without_pkce": {
+            "type": "boolean",
+            "description": "Whether a confidential client that registers itself goes without PKCE; a public client always uses it. `false` unless given."
           }
         },
         "description": "Any member left out takes its default."
@@ -17947,6 +20037,396 @@
             "description": "1 unless given."
           }
         }
+      },
+      "SoftwareStatementIssuer": {
+        "type": "object",
+        "required": [
+          "id",
+          "issuer",
+          "name",
+          "keys",
+          "jwks_uri",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "issuer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "The `iss` its statements hold, compared exactly."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "keys": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "object"
+            },
+            "description": "Its public keys, as JSON Web Keys; empty when it has a `jwks_uri`."
+          },
+          "jwks_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its key set address, in place of keys."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "NewSoftwareStatementIssuer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "issuer",
+          "name"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "keys": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "items": {
+              "type": "object"
+            },
+            "description": "Its public keys, each a JSON Web Key with a `kid`. Never with `jwks_uri`."
+          },
+          "jwks_uri": {
+            "type": "string",
+            "description": "Its key set address, an HTTPS address. Never with `keys`."
+          }
+        }
+      },
+      "BrowserAccessTokens": {
+        "type": "object",
+        "description": "The mark for access tokens through the browser, as the server keeps it: the scopes the token may carry beyond `openid`, `profile`, `email`, `address` and `phone`, who set it and when. A change that keeps the same scopes keeps who set it.",
+        "required": [
+          "scopes",
+          "marked_by",
+          "marked_at"
+        ],
+        "properties": {
+          "scopes": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string"
+            }
+          },
+          "marked_by": {
+            "type": "object",
+            "description": "Who set it, written as the actor of an audit record is: `{\"kind\": \"user\", \"id\": \"…\"}` for an administrator, `{\"kind\": \"system\"}` for the command-line tool.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              }
+            }
+          },
+          "marked_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "BrowserAccessTokensInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The mark for access tokens through the browser, as an administrator gives it. Only for a client with `authorization_code` and without `tls_client_certificate_bound_access_tokens` or `dpop_bound_access_tokens`; otherwise `oauth.client_browser_access_tokens_invalid`.",
+        "properties": {
+          "scopes": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string"
+            },
+            "description": "The scopes the access token through the browser may carry beyond those of OpenID Connect, never `offline_access`; none unless given."
+          }
+        }
+      },
+      "PostureFinding": {
+        "type": "object",
+        "required": [
+          "check",
+          "severity",
+          "summary",
+          "object",
+          "detail",
+          "set_by",
+          "since"
+        ],
+        "properties": {
+          "check": {
+            "type": "string",
+            "enum": [
+              "client_marked_for_browser_access_tokens"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "summary": {
+            "type": "string"
+          },
+          "object": {
+            "type": "object",
+            "description": "What the finding is about: for a client, its `type`, `id`, `application_id` and `name`.",
+            "required": [
+              "type",
+              "id"
+            ],
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "application_id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "detail": {
+            "type": "object",
+            "description": "For a marked client, the `scopes` of its mark."
+          },
+          "set_by": {
+            "type": "object",
+            "description": "Who made the setting found, written as the actor of an audit record is."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ClientCertificateAuthority": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "subject",
+          "issuer",
+          "not_before",
+          "not_after",
+          "fingerprint",
+          "certificate",
+          "added_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string",
+            "description": "As RFC 4514 writes it."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "As RFC 4514 writes it."
+          },
+          "not_before": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "not_after": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "The SHA-256 of the certificate's DER encoding, in lowercase hexadecimal."
+          },
+          "certificate": {
+            "type": "string",
+            "description": "The certificate, in PEM."
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "NewClientCertificateAuthority": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "certificate"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "certificate": {
+            "type": "string",
+            "description": "One authority's certificate, in PEM or as its DER encoding in base64, at most 16 kibibytes."
+          }
+        }
+      },
+      "BackchannelAuthentication": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "enabled",
+          "lifetime_seconds",
+          "interval_seconds"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the tenant offers client-initiated backchannel authentication. `false` unless set: the endpoint then answers `404`, the token endpoint answers its grant with `unsupported_grant_type`, and discovery names neither."
+          },
+          "lifetime_seconds": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 600,
+            "description": "How long a request lives at most, and the most a client may ask for with `requested_expiry`. `120` unless set."
+          },
+          "interval_seconds": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 60,
+            "description": "How long a client waits between two polls of the token endpoint. `5` unless set."
+          },
+          "approval_assurance": {
+            "type": "string",
+            "enum": [
+              "single_factor",
+              "multi_factor",
+              "phishing_resistant"
+            ],
+            "description": "The least an approval must reach, whatever the request asks: the approval must reach the stronger of this and the level the request's `acr_values` name. `multi_factor` unless set; left out of a change, `multi_factor`."
+          },
+          "email": {
+            "type": "boolean",
+            "description": "Whether the person a request names is sent a message by email when it arrives, naming the application and linking to the account page, never carrying the hint, the binding message or `auth_req_id`. `false` unless set; left out of a change, `false`."
+          },
+          "device_service_assurance": {
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "single_factor",
+                  "multi_factor",
+                  "phishing_resistant"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The most an authentication device service may vouch for when it approves a request through the administration interface. `null` unless set: no service may approve. Left out of a change, `null`."
+          }
+        }
+      },
+      "BackchannelAuthenticationRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "client_id",
+          "application",
+          "user_id",
+          "scopes",
+          "binding_message",
+          "acr_values",
+          "status",
+          "expires_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The request's identifier, never the `auth_req_id` the client holds."
+          },
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "application": {
+            "type": "string",
+            "description": "The client's application's name, or a registered client's own name."
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The person the request names."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "binding_message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The message the client asked to show the person with the request."
+          },
+          "acr_values": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The levels the request asks for, as given."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "denied"
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "A backchannel authentication request as the tenant's authentication device service reads it. Never the hint the client named the person with, nor `auth_req_id`."
       }
     }
   }

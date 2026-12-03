@@ -6,8 +6,10 @@
 //! and Decision 0045.
 
 use crate::domain::authorization::{AuthorizationParameters, Given};
-use crate::domain::client::{Client, RequestObjectAlgorithm};
+use crate::domain::client::{Client, EncryptionChoice, RequestObjectAlgorithm};
 use crate::domain::key::ClientKey;
+use crate::domain::profile::LONGEST_REQUEST_OBJECT_SPAN;
+use crate::domain::response::same_response_type;
 use crate::domain::token::{CLOCK_ALLOWANCE, KeyChoice, client_key_for, decode_json};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -20,6 +22,19 @@ pub const MAX_REQUEST_OBJECT_BYTES: usize = 16 * 1024;
 
 /// The claims that are the object's own, not parameters of the request.
 const OWN_CLAIMS: [&str; 6] = ["iss", "aud", "exp", "nbf", "iat", "jti"];
+
+/// How a request object arrived: in the clear, or encrypted to the tenant.
+/// See `docs/architecture/contexts/oauth.md`, "Encrypted request objects".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectEncryption {
+    /// Not encrypted, or no request object at all.
+    Clear,
+    /// Encrypted with these algorithms, and decrypted: what is checked is
+    /// the object it held.
+    Encrypted(EncryptionChoice),
+    /// Encrypted, and it does not decrypt, whatever the reason.
+    Undecryptable,
+}
 
 /// What a request object is checked against: the tenant it was sent to,
 /// the time, the keys of the client it names, and the signature checking
@@ -35,6 +50,8 @@ pub struct RequestObjectCheck<'a> {
     pub keys: &'a [ClientKey],
     /// Checks a signed object's signature.
     pub verifier: &'a dyn SignatureVerifier,
+    /// How the object arrived: in the clear, or encrypted.
+    pub encryption: ObjectEncryption,
 }
 
 impl std::fmt::Debug for RequestObjectCheck<'_> {
@@ -43,6 +60,7 @@ impl std::fmt::Debug for RequestObjectCheck<'_> {
             .field("issuer", &self.issuer)
             .field("now", &self.now)
             .field("keys", &self.keys.len())
+            .field("encryption", &self.encryption)
             .finish_non_exhaustive()
     }
 }
@@ -116,8 +134,17 @@ fn check_signature(
         .and_then(Value::as_str)
         .ok_or(invalid("the request object names no algorithm"))?;
     let chosen = client.snapshot().settings.request_object_algorithm;
+    let profile = client.security_profile();
+    if named == "none" && profile.is_some_and(|profile| profile.requires_request_objects()) {
+        return Err(invalid(
+            "this client's security profile asks for a signed request object",
+        ));
+    }
     if named == "none" {
-        if chosen != Some(RequestObjectAlgorithm::None) {
+        // A client that chose no algorithm may use any the provider offers,
+        // `none` among them (OpenID Connect Registration, section 2;
+        // Decision 0091).
+        if chosen.is_some_and(|chosen| chosen != RequestObjectAlgorithm::None) {
             return Err(invalid("this client's request objects must be signed"));
         }
         if !signature_part.is_empty() {
@@ -128,6 +155,11 @@ fn check_signature(
     let algorithm = SignatureAlgorithm::from_name(named).ok_or(invalid(
         "the request object names an algorithm that is not accepted",
     ))?;
+    if profile.is_some_and(|profile| !profile.accepts_client_signature(algorithm)) {
+        return Err(invalid(
+            "the request object is signed with an algorithm the client's security profile refuses",
+        ));
+    }
     if chosen.is_some_and(|chosen| chosen.signature() != Some(algorithm)) {
         return Err(invalid(
             "the request object is not signed with the client's algorithm",
@@ -147,7 +179,7 @@ fn check_signature(
     Ok(true)
 }
 
-fn moment(
+pub(crate) fn moment(
     claims: &Map<String, Value>,
     name: &str,
 ) -> Result<Option<Timestamp>, RequestObjectRefusal> {
@@ -198,11 +230,53 @@ fn check_claims(
     if !for_us {
         return Err(invalid("the request object is not for this server"));
     }
-    if moment(claims, "exp")?.is_some_and(|expires| expires + CLOCK_ALLOWANCE <= check.now) {
+    let expires = moment(claims, "exp")?;
+    let from = moment(claims, "nbf")?;
+    if expires.is_some_and(|expires| expires + CLOCK_ALLOWANCE <= check.now) {
         return Err(invalid("the request object has expired"));
     }
-    if moment(claims, "nbf")?.is_some_and(|from| from > check.now + CLOCK_ALLOWANCE) {
+    if from.is_some_and(|from| from > check.now + CLOCK_ALLOWANCE) {
         return Err(invalid("the request object is not valid yet"));
+    }
+    if client
+        .security_profile()
+        .is_some_and(|profile| profile.requires_request_objects())
+    {
+        check_bounds(claims, expires, from, check.now)?;
+    }
+    Ok(())
+}
+
+/// The bounds a client's security profile sets on its request objects:
+/// `exp`, `nbf` and `aud` given, `exp` at most 60 minutes after `nbf`, and
+/// `nbf` at most 60 minutes before `now`, without the allowance for
+/// clocks (FAPI 1.0 Advanced, section 5.2.2, clauses 13, 15 and 17).
+fn check_bounds(
+    claims: &Map<String, Value>,
+    expires: Option<Timestamp>,
+    from: Option<Timestamp>,
+    now: Timestamp,
+) -> Result<(), RequestObjectRefusal> {
+    let invalid = RequestObjectRefusal::Invalid;
+    let (Some(expires), Some(from)) = (expires, from) else {
+        return Err(invalid(
+            "this client's security profile asks for exp and nbf in its request objects",
+        ));
+    };
+    if !claims.contains_key("aud") {
+        return Err(invalid(
+            "this client's security profile asks for aud in its request objects",
+        ));
+    }
+    if expires - from > LONGEST_REQUEST_OBJECT_SPAN {
+        return Err(invalid(
+            "the request object's exp is more than 60 minutes after its nbf",
+        ));
+    }
+    if from + LONGEST_REQUEST_OBJECT_SPAN < now {
+        return Err(invalid(
+            "the request object's nbf is more than 60 minutes in the past",
+        ));
     }
     Ok(())
 }
@@ -211,7 +285,7 @@ fn check_claims(
 /// boolean as JSON writes it, an object as its JSON, a list once for each
 /// element. The object's own claims are not parameters, and `client_id`
 /// is the client's.
-fn parameters_of(
+pub(crate) fn parameters_of(
     claims: &Map<String, Value>,
     client: &Client,
 ) -> Result<Vec<(String, String)>, RequestObjectRefusal> {
@@ -259,7 +333,10 @@ fn check_outside(
     let contradicted = RequestObjectRefusal::Contradicted;
     match outside.given("response_type") {
         Given::Absent => {}
-        Given::Once(given) if inside.once("response_type") == Some(given) => {}
+        Given::Once(given)
+            if inside
+                .once("response_type")
+                .is_some_and(|within| same_response_type(within, given)) => {}
         Given::Once(_) | Given::Repeated => {
             return Err(contradicted(
                 "response_type outside the request object is not the one inside",
@@ -279,6 +356,27 @@ fn check_outside(
         }
     }
     Ok(())
+}
+
+/// Checks how the object arrived against what the client chose: a client
+/// that names `request_object_encryption_alg` sends its objects encrypted
+/// with it and its `_enc`; any other may send them either way.
+fn check_encryption(
+    client: &Client,
+    encryption: ObjectEncryption,
+) -> Result<(), RequestObjectRefusal> {
+    let invalid = RequestObjectRefusal::Invalid;
+    let chosen = client.snapshot().settings.request_object_encryption;
+    match (encryption, chosen) {
+        (ObjectEncryption::Undecryptable, _) => Err(invalid("the request object does not decrypt")),
+        (ObjectEncryption::Clear, Some(_)) => {
+            Err(invalid("this client's request objects must be encrypted"))
+        }
+        (ObjectEncryption::Encrypted(used), Some(chosen)) if used != chosen => Err(invalid(
+            "the request object is not encrypted with the client's algorithms",
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Checks a request object for `client`, the client the request names in
@@ -305,6 +403,7 @@ pub fn check_request_object(
             "the request object is larger than 16 kibibytes",
         ));
     }
+    check_encryption(client, check.encryption)?;
     let parts: Vec<&str> = object.split('.').collect();
     let [header_part, claims_part, signature_part] = parts.as_slice() else {
         return Err(RequestObjectRefusal::Invalid(

@@ -37,6 +37,14 @@ pub struct Leaf {
     pub authority: bool,
     /// Whether it names only `serverAuth` among its extended key usages.
     pub server_only: bool,
+    /// Its subject's attributes, as `(type, value)` with the types `CN`,
+    /// `O`, `OU` and `C`, in the order of the encoding; `CN=workload`
+    /// when there are none.
+    pub subject: Vec<(String, String)>,
+    /// Its IP addresses.
+    pub ip_addresses: Vec<std::net::IpAddr>,
+    /// Its email addresses.
+    pub emails: Vec<String>,
 }
 
 impl Leaf {
@@ -256,9 +264,23 @@ pub fn bundle(elements: &[Value]) -> Value {
 fn leaf_parameters(leaf: &Leaf) -> (CertificateParams, KeyPair) {
     let key = KeyPair::generate().expect("a key");
     let mut parameters = CertificateParams::default();
-    parameters
-        .distinguished_name
-        .push(DnType::CommonName, "workload");
+    // Not `rcgen`'s own common name, which would come first.
+    parameters.distinguished_name = rcgen::DistinguishedName::new();
+    if leaf.subject.is_empty() {
+        parameters
+            .distinguished_name
+            .push(DnType::CommonName, "workload");
+    }
+    for (kind, value) in &leaf.subject {
+        let kind = match kind.as_str() {
+            "CN" => DnType::CommonName,
+            "O" => DnType::OrganizationName,
+            "OU" => DnType::OrganizationalUnitName,
+            "C" => DnType::CountryName,
+            other => panic!("the type {other} is not one tests write"),
+        };
+        parameters.distinguished_name.push(kind, value.as_str());
+    }
     parameters.subject_alt_names = leaf
         .uris
         .iter()
@@ -267,6 +289,16 @@ fn leaf_parameters(leaf: &Leaf) -> (CertificateParams, KeyPair) {
             leaf.dns_names
                 .iter()
                 .map(|name| SanType::DnsName(name.as_str().try_into().expect("ASCII"))),
+        )
+        .chain(
+            leaf.ip_addresses
+                .iter()
+                .map(|address| SanType::IpAddress(*address)),
+        )
+        .chain(
+            leaf.emails
+                .iter()
+                .map(|email| SanType::Rfc822Name(email.as_str().try_into().expect("ASCII"))),
         )
         .collect();
     parameters.key_usages = vec![KeyUsagePurpose::DigitalSignature];
@@ -287,6 +319,28 @@ fn leaf_parameters(leaf: &Leaf) -> (CertificateParams, KeyPair) {
         parameters.not_after = now - Duration::days(1);
     }
     (parameters, key)
+}
+
+/// A certificate of `leaf` that signs itself with a new key on P-256, in
+/// DER, and the public key as a JSON Web Key with `kid`: what a client of
+/// `self_signed_tls_client_auth` presents and registers.
+///
+/// # Panics
+///
+/// If a name is not ASCII, or `rcgen` cannot make it.
+#[must_use]
+pub fn self_signed(leaf: &Leaf, kid: &str) -> (Vec<u8>, Value) {
+    let (parameters, key) = leaf_parameters(leaf);
+    let certificate = parameters.self_signed(&key).expect("a certificate");
+    let point = key.public_key_raw();
+    let jwk = json!({
+        "kty": "EC",
+        "crv": "P-256",
+        "kid": kid,
+        "x": URL_SAFE_NO_PAD.encode(&point[1..33]),
+        "y": URL_SAFE_NO_PAD.encode(&point[33..65]),
+    });
+    (certificate.der().to_vec(), jwk)
 }
 
 /// A workload certificate under a tenant's certificate authority, in DER,
