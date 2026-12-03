@@ -1,6 +1,6 @@
-# Decision 0098: A client held to FAPI 2.0 Message Signing keeps every rule of the FAPI 2.0 Security Profile, pushes each request as a signed request object that names the issuer and lives at most 60 minutes, and is answered with JARM when it asks
+# Decision 0098: A client held to FAPI 2.0 Message Signing keeps every rule of the FAPI 2.0 Security Profile, pushes each request as a signed request object that names the issuer and lives at most 60 minutes, and is answered with JARM when it asks; a refresh token of either FAPI 2.0 profile is bound as any confidential client's
 
-Status: Proposed (requested by the project owner, who asked for every OpenID certification profile). It builds part of [Decision 0052](0052-security-profiles.md), on [Decision 0092](0092-the-fapi-2-0-security-profile-as-built-first.md) and [Decision 0093](0093-signed-authorization-responses.md).
+Status: Proposed (requested by the project owner, who asked for every OpenID certification profile). It builds part of [Decision 0052](0052-security-profiles.md), on [Decision 0092](0092-the-fapi-2-0-security-profile-as-built-first.md) and [Decision 0093](0093-signed-authorization-responses.md), and amends what Decision 0092 bound a refresh token to.
 
 ## Context
 
@@ -12,6 +12,7 @@ Status: Proposed (requested by the project owner, who asked for every OpenID cer
 - **The audience of a request object.** The specification asks for `aud` to be, or to be a list holding, the issuer. Today a request object without `aud` is accepted from any client. A client assertion of a client held to `fapi2_security` must name the issuer as a string alone ([Decision 0092](0092-the-fapi-2-0-security-profile-as-built-first.md)).
 - **The algorithms of a JARM answer.** [Decision 0093](0093-signed-authorization-responses.md) said FAPI 2.0 Message Signing would accept `PS256` and `ES256` only. Message Signing does not name algorithms of its own: it holds every signature to the cryptography of the Security Profile, which allows `PS256`, `ES256` and `EdDSA` with Ed25519, as [Decision 0052](0052-security-profiles.md) wrote in its table.
 - **JARM always, or when asked.** The specification asks the server to support JARM. A client asks for it with `response_mode`.
+- **What a refresh token of the profile is bound to.** [Decision 0092](0092-the-fapi-2-0-security-profile-as-built-first.md) bound the family of a client held to the Security Profile to the client's DPoP key or certificate, and kept it only while bound. Running the conformance suite's plan showed the suite refreshing with a DPoP key it made for the refresh, and expecting new tokens: [RFC 9449, section 5](https://www.rfc-editor.org/rfc/rfc9449#section-5) binds a confidential client's refresh tokens by its authentication, not by its DPoP key, and every client of a profile is confidential.
 - **What else Message Signing holds.** Signed introspection answers ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)), which Issue-149 builds for every resource server, and HTTP message signatures ([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421)) between a client and a resource server.
 
 ## Decision
@@ -45,6 +46,14 @@ At the pushed request endpoint, for a client held to `fapi2_message_signing`:
 - **A client asks for JARM with `response_mode`**, `query.jwt`, `fragment.jwt`, `form_post.jwt` or `jwt`, as any client does ([Decision 0093](0093-signed-authorization-responses.md)). A client held to the profile that asks for a plain mode is answered in it: the specification asks the server to support JARM, not every client to use it.
 - **`fapi2_message_signing` accepts `PS256`, `ES256` and `EdDSA` for the answer**, as `fapi2_security` does. This amends [Decision 0093](0093-signed-authorization-responses.md), which expected `PS256` and `ES256` alone for Message Signing; FAPI 1.0 Advanced, when Issue-151 adds it, still accepts those two alone, as its specification says. The check is made when the client is saved, at every request with the other rules, and again when the answer is signed, as for every profile.
 
+### A refresh token of a FAPI 2.0 profile is bound as any confidential client's
+
+This amends [Decision 0092](0092-the-fapi-2-0-security-profile-as-built-first.md), for both FAPI 2.0 profiles: FAPI 1.0 Advanced rotates its refresh tokens and binds no family ([Decision 0099](0099-fapi-1-0-advanced-as-a-profile-of-a-client.md)).
+
+- **A family is not bound to the DPoP key.** A client held to a profile is confidential, and its refresh tokens are bound by its authentication, `private_key_jwt` or its certificate, as every confidential client's are. A refresh may come with a proof of another key: the access token it gets is bound to the key of that proof, as at every token request.
+- **A family is still bound to the certificate** of a client that asks for certificate-bound tokens, as Decision 0092 decided: the suite refreshes with the certificate it redeemed the code with.
+- **A family is kept whenever its client is held to one of the two.** The answer carries the presented refresh token again, whether or not the family is bound to anything: the client's authentication protects it. A family that started before its client was held to the profile is kept from its next refresh too. A client taken out of the profile moves its families again.
+
 ### Not yet
 
 - **Signed introspection answers** belong to Message Signing and are built for every resource server by Issue-149. A resource server asks for one with `Accept: application/token-introspection+jwt`; nothing of it is a client's setting, so the profile adds no rule. Until Issue-149 is merged, introspection answers JSON only.
@@ -56,9 +65,11 @@ At the pushed request endpoint, for a client held to `fapi2_message_signing`:
 - A request of such a client can be attributed to it: every one was signed by one of its keys, for this issuer, within the last hour.
 - The profile is one more value of one setting: nothing is stored that was not stored before, and every endpoint that reads the profile reads the new value the same way.
 - A client of the profile cannot send a pushed request whose object is unsigned or open-ended, even when its settings name no request object algorithm.
+- A client of either FAPI 2.0 profile can refresh with a new DPoP key, and its refresh token is never rotated: a copy of the token is of no use without the client's own key or certificate to authenticate with.
 
 ## Alternatives considered
 
+- **Keeping a family bound to the DPoP key, as Decision 0092 decided.** One more check on a token that is not rotated. Set aside: RFC 9449 does not bind a confidential client's refresh tokens to its key, the conformance plan refreshes with a new key and fails otherwise, and the client's authentication is required at every refresh already.
 - **Requiring `request_object_signing_alg` in the client's settings.** It would make the signing visible on the client. Set aside: the request object check already refuses `none` and `RS256` for the client, and the rule belongs to the request, which is what the specification describes.
 - **`invalid_request_object` for a pushed request without an object.** One error for every rule. Set aside: there is no object to be invalid, and the conformance plan expects `invalid_request`.
 - **Applying the 60 seconds for clocks to the 60-minute bounds.** Kinder to a client whose clock runs ahead. Set aside: the bound is a lifetime the client chose, measured on its own clock, which the allowance does not concern.
