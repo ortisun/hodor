@@ -73,6 +73,37 @@ At the project owner's request, signing in with external identities is built bef
 
 [Decision 0044](../decisions/0044-what-0.5.0-and-0.6.0-hold.md) says why two versions, what is left out and why, and which decisions settle the design. [The conformance page](../operations/conformance.md#the-target) lists, profile by profile, what each requires and where Hodor stands; [how certification is obtained](../operations/certification.md) says what the owner does.
 
+0.7.0, 0.8.0, 0.9.0 and 1.0.0 hold everything else that the phases and the requirements ask, as the project owner asked after 0.6.0: a complete 1.0.0 with no pending task, generally available when Phase 9's exit criteria are met. 0.7.0 is Milestones 20 to 23 in [the epics](epics.md#milestone-20-limits-origins-and-breached-passwords), what Phases 1, 2 and 5 left, built in this order:
+
+1. Limits on requests, the origins of a client, breached passwords.
+2. The administration interface completed: its conventions, people, custom attributes, the audit log, deleting a tenant.
+3. The console protects itself: administrators' sessions, break-glass accounts, support grants, the security posture, alerts.
+4. The consoles completed, and a person's data.
+
+0.8.0 is Milestones 24 to 27, what Phases 3 and 4 left:
+
+1. Every provider, routing by domain, and linking with proof.
+2. Tenants of their own: hosts, branding, messages.
+3. Adaptive authentication: more factors, flow editing, risk signals, session limits.
+4. The device grant, the JWT bearer grant and rich authorization requests.
+
+0.9.0 is Milestones 28 to 32, what Phase 6 left, Phase 7, and Phase 5's stretch:
+
+1. The SAML identity provider.
+2. Directories, and accounts that move.
+3. Delegated administration.
+4. Reviews, approvals, quotas and monitoring.
+5. Relationships.
+
+1.0.0 is Milestones 33 to 36, Phases 8 and 9:
+
+1. Plugins.
+2. Building on Hodor: the kits, Terraform, the command-line tool, the Model Context Protocol profile, the portal.
+3. Keys held elsewhere, and high availability.
+4. Proven: the campaigns, the hardening review, the penetration test, conformance published, and general availability.
+
+[Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md) says why this order, what stays out of 1.0.0 (one Optional requirement), what only the owner can do, and when 1.0.0 is released.
+
 ## Console delivery
 
 The consoles trail their APIs by one phase so that the API is settled first.
@@ -106,6 +137,9 @@ The consoles trail their APIs by one phase so that the API is settled first.
 | The implicit grant | A non-goal | 0.5.0, Milestone 14, only for a client an administrator marks | The Implicit, Hybrid and Dynamic profiles need it ([Decision 0046](../decisions/0046-responses-through-the-browser.md)) |
 | FAPI 1.0 Advanced, FAPI 2.0 and FAPI-CIBA | A conformance target suggested for Phase 4 by the [competitive analysis](competitive-analysis.md#gaps-to-decide-on) | 0.6.0 | Certified programmes of their own; they stand on mutual TLS from 0.4.0 and on what 0.5.0 builds |
 | Full conformance and its publication | Phase 9 | Every plan in continuous integration from 0.5.0, certification asked for at 0.5.0 and 0.6.0 | [Decision 0051](../decisions/0051-conformance-runs-and-certification.md) |
+| Short-lived certificates for workloads (Requirement-Key-05) | Phase 6, Optional | Not in 1.0.0 | Hodor is not a public key infrastructure ([Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md#what-is-out-of-100)) |
+| A report-only mode for authentication flows | A gap of the [competitive analysis](competitive-analysis.md#gaps-to-decide-on) | 0.8.0, Milestone 26, with flow simulation | It answers what a draft would have done on live sign-ins ([Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md)) |
+| Self-service pages for an organization's own administrators | A gap of the competitive analysis | 0.9.0, Milestone 30, with delegated administration | Delegation needs somewhere to be used ([Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md)) |
 
 ## Sizing
 

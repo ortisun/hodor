@@ -400,6 +400,30 @@ Planned in [the epics](epics.md#milestone-13-requests-that-say-what-they-need); 
 |---|---|---|
 | Issue-148 JWT Secured Authorization Response Mode | Done | The four modes of JARM at the authorization endpoint, for every client ([signed answers](../architecture/contexts/oauth.md#signed-answers), [Decision 0093](../decisions/0093-signed-authorization-responses.md)). `ResponseMode` gains `query.jwt`, `fragment.jwt`, `form_post.jwt` and `jwt`; `jwt` is read as the default of the response type, `query.jwt` for `code` and `none`, `fragment.jwt` otherwise, when the request is checked, and `query.jwt` is refused for a type that returns a token, answered in `fragment.jwt`; an error comes in the mode the answer would have had, and every error at the redirect address names its client. A client has an authorization response algorithm, `authorization_signed_response_alg`, `ES256` unless chosen, or `RS256`, `PS256` or `EdDSA`, stored in `oauth.client.authorization_signed_response_alg` (migration 0133), set through the administration interface, `hodor-cli client add --authorization-signed-response-alg` and the registration endpoint, where it is `RS256` unless named. The domain module `signed_response` writes the answer: `alg` and `kid`, `iss`, `aud` the client, `exp` five minutes after it is signed, and every parameter as a string; `TokenService::signed_authorization_response` signs it with the tenant's active key of the client's algorithm, and the endpoint answers `response` alone in the query, the fragment or the page of `form_post`. When it cannot sign, nothing is sent: Hodor's own page, `oauth.authorization_response_unsigned`. `SecurityProfile::accepts_answer_signature` names the algorithms of each profile, `PS256`, `ES256` and `EdDSA` for `fapi2_security`, checked when the client is saved, at every request and when the answer is signed; FAPI 1.0 Advanced and FAPI 2.0 Message Signing answer `PS256` and `ES256` there when Issues 150 and 151 add them. Discovery names the seven modes and `authorization_signing_alg_values_supported`. Tested in the domain, and against the real server in `apps/hodor-server/tests/signed_answers.rs`, whose answers and errors are checked with `jsonwebtoken` against the published key set; the cross-tenant suite tries the four modes at the other tenant. Encryption waits for Issue-152 |
 
+## Milestones 20 to 36: what 0.7.0 to 1.0.0 hold
+
+Planned in [the epics](epics.md#milestone-20-limits-origins-and-breached-passwords); [Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md) says what each version holds, what stays out of 1.0.0, what only the owner can do, and when 1.0.0 is released.
+
+| Version | Milestone | Slices | Done | Total |
+|---|---|---|---|---|
+| 0.7.0 | 20 — Limits, origins and breached passwords | Limits; breached passwords | 0 | 4 |
+| 0.7.0 | 21 — The administration interface completed | The interface; audit and the life of a tenant | 0 | 6 |
+| 0.7.0 | 22 — The console protects itself | Administrators; alerts | 0 | 5 |
+| 0.7.0 | 23 — The consoles completed | The admin console; the account pages | 0 | 5 |
+| 0.8.0 | 24 — Every provider, and the way to the right one | Domains and connectors; linking and routing | 0 | 7 |
+| 0.8.0 | 25 — Tenants of their own | A tenant's host and appearance | 0 | 4 |
+| 0.8.0 | 26 — Adaptive authentication | Factors; flows, risk and sessions | 0 | 5 |
+| 0.8.0 | 27 — Devices, assertions and detailed requests | Grants | 0 | 4 |
+| 0.9.0 | 28 — The SAML identity provider | Identity provider | 0 | 5 |
+| 0.9.0 | 29 — Directories, and accounts that move | Directories and provisioning; accounts that move | 0 | 7 |
+| 0.9.0 | 30 — Delegated administration | Governance of administrators | 0 | 5 |
+| 0.9.0 | 31 — Reviews, approvals, quotas and monitoring | Approvals and reviews; monitoring and the canvas | 0 | 6 |
+| 0.9.0 | 32 — Relationships | Relationships | 0 | 3 |
+| 1.0.0 | 33 — Plugins | The runtime | 0 | 4 |
+| 1.0.0 | 34 — Building on Hodor | What developers and operators use | 0 | 6 |
+| 1.0.0 | 35 — Keys held elsewhere, and high availability | Keys; running on | 0 | 6 |
+| 1.0.0 | 36 — Proven, and general availability | Measured; hardened; shown to others | 0 | 9 |
+
 ## Admin console
 
 The first part of Epic 12, built ahead of Phase 2 on what the server can answer today ([Decision 0020](../decisions/0020-console-on-the-hodor-session.md)). What it lacks is listed in [the admin console](../architecture/admin-console.md#what-is-not-built-yet).
