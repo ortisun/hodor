@@ -53,6 +53,12 @@ Addresses where a person is sent after signing out are a list of their own, with
 
 See [redirect addresses](../../architecture/contexts/oauth.md#redirect-addresses).
 
+## Allowed origin
+
+An allowed origin is a site a program running in a browser calls Hodor from: a scheme, a host and a port, such as `https://billing.example.com`, with no path. A client lists at most 10. The token endpoint, the revocation endpoint and UserInfo let a page read their answers only when it runs on an origin a client of the tenant listed; discovery and the key set may be read from any origin.
+
+See [calls from a browser on another origin](../../architecture/contexts/oauth.md#calls-from-a-browser-on-another-origin).
+
 ## Scopes
 
 A scope names what a client asks for. A client may ask only for the scopes it is registered with, at most 50. These are the scopes it may be registered with:

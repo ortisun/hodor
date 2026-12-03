@@ -17,6 +17,7 @@ These are the limits on applications, clients and the requests that use them. Th
 | Scopes a client may ask for | 50 |
 | Public keys a client keeps | 5 |
 | Request object addresses of a client | 10 |
+| Allowed origins of a client | 10 |
 | Exchange rules of a client with the token exchange grant | 20 |
 | Authorities for client certificates in a tenant | 20 |
 | Secrets of a client that work at the same time | 2: the newest, and the one before it for at most 30 days |

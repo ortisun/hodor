@@ -307,6 +307,7 @@ nav:
       - decisions/0102-finishing-dpop-security-profiles-and-encryption.md
       - decisions/0104-fapi-ciba-as-a-profile-of-a-client.md
       - decisions/0105-limits-on-requests.md
+      - decisions/0106-the-origins-of-a-client.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

@@ -52,6 +52,7 @@ Every endpoint an application calls is limited per address, per client and per t
 - [ ] Keep PKCE on for confidential clients. It is on unless turned off, and always on for public clients.
 - [ ] Prefer `private_key_jwt` or mutual TLS to a secret for a confidential client, as Threat-OAuth-08 does: Hodor keeps only the public key, and nothing the client sends can be replayed as its credential.
 - [ ] Rotate each secret before it expires, and end the previous one once the application uses the new one ([rotate a client's secret](rotate-a-client-secret.md)).
+- [ ] List only the origins an application's pages really run on among its client's allowed origins, and never a site you do not control: the origins of every enabled client of the tenant are answered at the token endpoint, the revocation endpoint and UserInfo (Threat-OpenID-86 and Threat-OpenID-87 of [the threat model](../../security/threat-model.md#openid-certification-profiles)).
 - [ ] Make an application first party only when the tenant runs it: people are not asked for consent for it.
 - [ ] Keep access token lifetimes short, and let a resource server that must see a revocation at once use introspection.
 - [ ] Disable clients and applications that are no longer used.
