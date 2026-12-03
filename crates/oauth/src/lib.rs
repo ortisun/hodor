@@ -229,6 +229,9 @@ pub mod api {
     pub use crate::domain::secret::{
         ClientSecret, ClientSecretHash, ClientSecretId, ClientSecretValue,
     };
+    pub use crate::domain::signed_response::{
+        SIGNED_ANSWER_LIFETIME, SIGNED_ANSWER_PARAMETER, signed_answer_algorithm,
+    };
     pub use crate::domain::software_statement::{
         IssuerKeys, MAX_ISSUER_LENGTH, MAX_SOFTWARE_STATEMENT_BYTES,
         MAX_SOFTWARE_STATEMENT_ISSUERS, NewSoftwareStatementIssuer, SoftwareStatementIssuer,

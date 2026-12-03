@@ -191,6 +191,37 @@ fn rs256_is_refused_for_what_hodor_signs() {
 }
 
 #[test]
+fn signed_answers_of_the_authorization_endpoint_are_never_rs256() {
+    let profile = SecurityProfile::Fapi2Security;
+    assert!(!profile.accepts_answer_signature(IdTokenAlgorithm::Rs256));
+    let mut settings = kept();
+    settings.authorization_algorithm = IdTokenAlgorithm::Rs256;
+    let rule = refused(ClientType::Confidential, settings);
+    assert!(rule.contains("`PS256`, `ES256` or `EdDSA`"), "{rule}");
+    for algorithm in [
+        IdTokenAlgorithm::Ps256,
+        IdTokenAlgorithm::Es256,
+        IdTokenAlgorithm::EdDsa,
+    ] {
+        assert!(profile.accepts_answer_signature(algorithm), "{algorithm:?}");
+        let mut settings = kept();
+        settings.authorization_algorithm = algorithm;
+        settings
+            .checked(ClientType::Confidential)
+            .expect("an algorithm of the profile");
+    }
+    // A client stored with `RS256` before the rule is refused at every
+    // request.
+    let mut stored = create(kept()).snapshot().clone();
+    stored.settings.authorization_algorithm = IdTokenAlgorithm::Rs256;
+    assert!(
+        Client::from_snapshot(stored)
+            .profile_breach()
+            .is_some_and(|rule| rule.contains("`PS256`, `ES256` or `EdDSA`"))
+    );
+}
+
+#[test]
 fn request_objects_signed_with_rs256_or_unsigned_are_refused() {
     for algorithm in [RequestObjectAlgorithm::Rs256, RequestObjectAlgorithm::None] {
         let mut settings = kept();

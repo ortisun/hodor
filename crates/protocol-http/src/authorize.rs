@@ -1,7 +1,8 @@
 //! The authorization endpoint of OAuth 2.x: where a client sends a
 //! person's browser to ask for an authorization code, an ID token, or
 //! both, answered in the query, in the fragment or with the page of
-//! `form_post`.
+//! `form_post`, each plain or signed as JWT Secured Authorization Response
+//! Mode writes it.
 //!
 //! Specified in `docs/architecture/contexts/oauth.md`, "Authorization
 //! endpoint". These handlers translate between HTTP and the OAuth and
@@ -25,8 +26,9 @@ use hodor_authentication::api::{AuthenticationService, StepUp, StepUpRequest};
 use hodor_kernel::{Actor, Caller, CorrelationId, TenantContext, Timestamp};
 use hodor_oauth::api::{
     AuthorizationCodeService, AuthorizationError, AuthorizationParameters, AuthorizationRefusal,
-    AuthorizationRequest, ConsentAnswer, ConsentService, PENDING_LIFETIME, PendingAuthorizationId,
-    Proof, ResponseMode, SessionDecision, SignedInPerson, TokenService,
+    AuthorizationRequest, ClientId, ConsentAnswer, ConsentService, PENDING_LIFETIME,
+    PendingAuthorizationId, Proof, ResponseMode, SIGNED_ANSWER_PARAMETER, SessionDecision,
+    SignedInPerson, TokenService,
 };
 use hodor_session::api::{Assurance, ClientInfo, Session, SessionService};
 use hodor_tenant::api::{AssuranceLevels, AssuranceRequirement, RegistrationPolicy, TenantService};
@@ -51,9 +53,10 @@ pub struct AuthorizationState {
     /// The address people reach this installation at, without a path. The
     /// issuer of a tenant is this address followed by `/t/{slug}`.
     pub public_url: String,
-    /// Signs the ID tokens that come through the browser. Without it, as
+    /// Signs the ID tokens that come through the browser, and the signed
+    /// answers of JWT Secured Authorization Response Mode. Without it, as
     /// without tenants' keys, a request for a type that returns one is
-    /// answered `server_error`.
+    /// answered `server_error`, and a signed answer is never sent.
     pub id_tokens: Option<TokenService>,
 }
 
@@ -112,16 +115,17 @@ pub(crate) fn redirect_to(uri: &str, parameters: &[(&str, &str)]) -> Response {
     answer_at(uri, ResponseMode::Query, parameters)
 }
 
-/// Gives the client `parameters` at `uri` in the response mode `mode`:
-/// added to its query or as its fragment, written as a form is, by a
-/// redirect, or posted by the page of `form_post`. A registered address
-/// has no fragment of its own.
+/// Gives the client `parameters` at `uri` as the response mode `mode`
+/// carries them: added to its query or as its fragment, written as a form
+/// is, by a redirect, or posted by the page of `form_post`. A registered
+/// address has no fragment of its own. A signed mode carries what it is
+/// given as its plain mode does: see [`respond`].
 pub(crate) fn answer_at(uri: &str, mode: ResponseMode, parameters: &[(&str, &str)]) -> Response {
-    let separator = match mode {
+    let separator = match mode.carrier() {
         ResponseMode::FormPost => return form_post_page(uri, parameters),
         ResponseMode::Query if uri.contains('?') => '&',
-        ResponseMode::Query => '?',
         ResponseMode::Fragment => '#',
+        _ => '?',
     };
     let mut query = form_urlencoded::Serializer::new(String::new());
     for (name, value) in parameters {
@@ -139,7 +143,53 @@ pub(crate) fn answer_at(uri: &str, mode: ResponseMode, parameters: &[(&str, &str
     }
 }
 
-fn redirect_error(error: &AuthorizationError, issuer: &str) -> Response {
+/// Gives `client_id` the answer `parameters` at `uri` in the response mode
+/// `mode`: as they are in a plain mode; in a mode of JWT Secured
+/// Authorization Response Mode, as one JSON Web Token signed by the tenant
+/// for the client, in `response` alone. When the answer cannot be signed,
+/// nothing is sent to the client: Hodor's own page says so, and the logs
+/// say why. See `docs/architecture/contexts/oauth.md`, "Signed answers".
+async fn respond(
+    state: &AuthorizationState,
+    tenant: &TenantContext,
+    slug: &str,
+    client_id: ClientId,
+    uri: &str,
+    mode: ResponseMode,
+    parameters: &[(&str, &str)],
+) -> Response {
+    if !mode.is_signed() {
+        return answer_at(uri, mode, parameters);
+    }
+    let Some(signer) = &state.id_tokens else {
+        tracing::error!("no signed answer was sent: nothing signs here");
+        return error_page(UNSIGNED_ANSWER);
+    };
+    match signer
+        .signed_authorization_response(tenant, &issuer(state, slug), client_id, parameters)
+        .await
+    {
+        Ok(Ok(signed)) => answer_at(uri, mode, &[(SIGNED_ANSWER_PARAMETER, &signed)]),
+        Ok(Err(reason)) => {
+            tracing::error!(reason, "no signed answer was sent");
+            error_page(UNSIGNED_ANSWER)
+        }
+        Err(error) => Problem::from(error).into_response(),
+    }
+}
+
+/// The reason on Hodor's own page when a signed answer could not be made.
+const UNSIGNED_ANSWER: &str = "oauth.authorization_response_unsigned";
+
+/// Sends `error` back to its client, in its mode, signed when the mode is
+/// one of JWT Secured Authorization Response Mode.
+async fn redirect_error(
+    state: &AuthorizationState,
+    tenant: &TenantContext,
+    slug: &str,
+    error: &AuthorizationError,
+) -> Response {
+    let issuer = issuer(state, slug);
     let mut parameters = vec![
         ("error", error.error),
         ("error_description", error.description),
@@ -147,8 +197,34 @@ fn redirect_error(error: &AuthorizationError, issuer: &str) -> Response {
     if let Some(state) = &error.state {
         parameters.push(("state", state));
     }
-    parameters.push(("iss", issuer));
-    answer_at(&error.redirect_uri, error.mode, &parameters)
+    parameters.push(("iss", &issuer));
+    respond(
+        state,
+        tenant,
+        slug,
+        error.client_id,
+        &error.redirect_uri,
+        error.mode,
+        &parameters,
+    )
+    .await
+}
+
+/// Sends `access_denied` back to the client of `request`.
+async fn deny(
+    state: &AuthorizationState,
+    tenant: &TenantContext,
+    slug: &str,
+    request: &AuthorizationRequest,
+    description: &'static str,
+) -> Response {
+    redirect_error(
+        state,
+        tenant,
+        slug,
+        &error_for(request, "access_denied", description),
+    )
+    .await
 }
 
 fn error_for(
@@ -157,6 +233,7 @@ fn error_for(
     description: &'static str,
 ) -> AuthorizationError {
     AuthorizationError {
+        client_id: request.client_id,
         redirect_uri: request.redirect_uri.clone(),
         error,
         description,
@@ -294,7 +371,7 @@ async fn issue(
     ) {
         (true, None) => {
             let error = error_for(request, "server_error", "tokens cannot be signed here");
-            return redirect_error(&error, &issuer);
+            return redirect_error(state, tenant, slug, &error).await;
         }
         (_, signer) => signer,
     };
@@ -302,7 +379,7 @@ async fn issue(
     // client is still marked as it was: nothing is made otherwise.
     match state.authorization.still_answerable(tenant, request).await {
         Ok(None) => {}
-        Ok(Some(error)) => return redirect_error(&error, &issuer),
+        Ok(Some(error)) => return redirect_error(state, tenant, slug, &error).await,
         Err(error) => return Problem::from(error).into_response(),
     }
     let answer = match state
@@ -330,7 +407,7 @@ async fn issue(
             Ok(Err(refusal)) => {
                 tracing::error!(reason = refusal.reason, "no access token was signed");
                 let error = error_for(request, refusal.error, refusal.description);
-                return redirect_error(&error, &issuer);
+                return redirect_error(state, tenant, slug, &error).await;
             }
             Err(error) => return Problem::from(error).into_response(),
         },
@@ -355,7 +432,7 @@ async fn issue(
             Ok(Err(refusal)) => {
                 tracing::error!(reason = refusal.reason, "no ID token was signed");
                 let error = error_for(request, "server_error", "the ID token was not signed");
-                return redirect_error(&error, &issuer);
+                return redirect_error(state, tenant, slug, &error).await;
             }
             Err(error) => return Problem::from(error).into_response(),
         },
@@ -382,7 +459,16 @@ async fn issue(
         parameters.push(("state", value));
     }
     parameters.push(("iss", &issuer));
-    answer_at(&request.redirect_uri, request.response_mode, &parameters)
+    respond(
+        state,
+        tenant,
+        slug,
+        request.client_id,
+        &request.redirect_uri,
+        request.response_mode,
+        &parameters,
+    )
+    .await
 }
 
 /// Issues a code for a person whose session is enough, or, when they must
@@ -411,7 +497,7 @@ async fn proceed(
                 "access_denied",
                 "the person is not a member of the organization",
             );
-            return (redirect_error(&error, &issuer(state, slug)), false);
+            return (redirect_error(state, tenant, slug, &error).await, false);
         }
         Err(error) => return (Problem::from(error).into_response(), false),
     }
@@ -428,7 +514,7 @@ async fn proceed(
             "consent_required",
             "the person must be asked for consent",
         );
-        return (redirect_error(&error, &issuer(state, slug)), false);
+        return (redirect_error(state, tenant, slug, &error).await, false);
     }
     let location = consent_address(slug, &request);
     match state.consents.hold(tenant, request, person).await {
@@ -545,13 +631,16 @@ async fn step_up(
         }
         Ok(StepUp::Unreachable) => {
             let mut response = redirect_error(
+                state,
+                tenant,
+                slug,
                 &error_for(
                     &request,
                     "unmet_authentication_requirements",
                     "the person cannot reach the assurance asked for",
                 ),
-                &issuer(state, slug),
-            );
+            )
+            .await;
             forget_authorization(&mut response, slug);
             response
         }
@@ -583,7 +672,7 @@ async fn check_against_tenant(
             Err(error) => return Err(Box::new(Problem::from(error).into_response())),
         };
         if let Some(error) = request.registration_refusal(open) {
-            return Err(Box::new(redirect_error(&error, &issuer(state, slug))));
+            return Err(Box::new(redirect_error(state, tenant, slug, &error).await));
         }
     }
     match state
@@ -597,7 +686,7 @@ async fn check_against_tenant(
             Err(Box::new(match refusal {
                 AuthorizationRefusal::NotRedirectable(code) => error_page(code),
                 AuthorizationRefusal::Redirect(error) => {
-                    redirect_error(&error, &issuer(state, slug))
+                    redirect_error(state, tenant, slug, &error).await
                 }
             }))
         }
@@ -640,7 +729,7 @@ async fn authorize(
         Ok(Ok(request)) => request,
         Ok(Err(AuthorizationRefusal::NotRedirectable(code))) => return error_page(code),
         Ok(Err(AuthorizationRefusal::Redirect(error))) => {
-            return redirect_error(&error, &issuer(state, slug));
+            return redirect_error(state, tenant, slug, &error).await;
         }
         Err(error) => return Problem::from(error).into_response(),
     };
@@ -659,13 +748,16 @@ async fn authorize(
             Ok(true) => Some(session),
             Ok(false) if request.prompts("none") => {
                 return redirect_error(
+                    state,
+                    tenant,
+                    slug,
                     &error_for(
                         &request,
                         "login_required",
                         "the person signed in is not the one id_token_hint names",
                     ),
-                    &issuer(state, slug),
-                );
+                )
+                .await;
             }
             Ok(false) => None,
             Err(response) => return *response,
@@ -720,10 +812,15 @@ async fn authorize(
             | SessionDecision::StepUp { .. },
             _,
             _,
-        ) => redirect_error(
-            &error_for(&request, "login_required", "the person is not signed in"),
-            &issuer(state, slug),
-        ),
+        ) => {
+            redirect_error(
+                state,
+                tenant,
+                slug,
+                &error_for(&request, "login_required", "the person is not signed in"),
+            )
+            .await
+        }
     }
 }
 
@@ -832,12 +929,6 @@ async fn resume(
     };
     let now = state.authorization.now();
     let request = resumed.request;
-    let denied = |state: &AuthorizationState, description: &'static str| {
-        redirect_error(
-            &error_for(&request, "access_denied", description),
-            &issuer(state, &slug),
-        )
-    };
     let (mut response, kept) = match (resumed.consent, session) {
         // A request that waited for consent is answered by the answer, for
         // the session it was asked in.
@@ -851,11 +942,31 @@ async fn resume(
                     Err(response) => (*response, false),
                 }
             }
-            Some(ConsentAnswer::Refused) => (denied(&state, "the person refused"), false),
-            None => (denied(&state, "the person did not answer"), false),
+            Some(ConsentAnswer::Refused) => (
+                deny(&state, &tenant, &slug, &request, "the person refused").await,
+                false,
+            ),
+            None => (
+                deny(
+                    &state,
+                    &tenant,
+                    &slug,
+                    &request,
+                    "the person did not answer",
+                )
+                .await,
+                false,
+            ),
         },
         (Some(_), _) => (
-            denied(&state, "the person is not signed in as they were asked"),
+            deny(
+                &state,
+                &tenant,
+                &slug,
+                &request,
+                "the person is not signed in as they were asked",
+            )
+            .await,
             false,
         ),
         (None, Some(session))
@@ -866,13 +977,16 @@ async fn resume(
                 // Signed in, but as someone else than the hint names.
                 Ok(false) => {
                     let mut response = redirect_error(
+                        &state,
+                        &tenant,
+                        &slug,
                         &error_for(
                             &request,
                             "login_required",
                             "the person signed in is not the one id_token_hint names",
                         ),
-                        &issuer(&state, &slug),
-                    );
+                    )
+                    .await;
                     forget_authorization(&mut response, &slug);
                     return response;
                 }
@@ -887,10 +1001,14 @@ async fn resume(
                 // Signed in, but as someone else than the `sub` the request
                 // asked for through `claims`.
                 Ok(true) => {
-                    let mut response = denied(
+                    let mut response = deny(
                         &state,
+                        &tenant,
+                        &slug,
+                        &request,
                         "the person signed in is not the one the request names",
-                    );
+                    )
+                    .await;
                     forget_authorization(&mut response, &slug);
                     return response;
                 }
@@ -931,7 +1049,17 @@ async fn resume(
                 }
             }
         }
-        (None, _) => (denied(&state, "the person did not sign in"), false),
+        (None, _) => (
+            deny(
+                &state,
+                &tenant,
+                &slug,
+                &request,
+                "the person did not sign in",
+            )
+            .await,
+            false,
+        ),
     };
     if !kept {
         forget_authorization(&mut response, &slug);

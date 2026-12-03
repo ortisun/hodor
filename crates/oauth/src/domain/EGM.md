@@ -19,11 +19,14 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `IdTokenAlgorithm`
   (`Es256` by default, `Rs256`, `Ps256` or `EdDsa`; `key_algorithm`,
   `signature`, `from_name`, `parse` with
-  `oauth.client_id_token_algorithm_invalid` and `parse_for_userinfo` with
-  `oauth.client_userinfo_algorithm_invalid`; listed by `ALL` in discovery
-  for ID tokens and UserInfo), kept as `ClientSettings::id_token_algorithm`
-  and, for signed UserInfo answers, `ClientSettings::userinfo_algorithm`,
-  none by default; `RequestObjectAlgorithm` (`Es256`, `Rs256`, `Ps256`, `None`;
+  `oauth.client_id_token_algorithm_invalid`, `parse_for_userinfo` with
+  `oauth.client_userinfo_algorithm_invalid` and `parse_for_authorization`
+  with `oauth.client_authorization_algorithm_invalid`; listed by `ALL` in
+  discovery for ID tokens, UserInfo and signed answers), kept as
+  `ClientSettings::id_token_algorithm`, for signed UserInfo answers as
+  `ClientSettings::userinfo_algorithm`, none by default, and for the signed
+  answers of the authorization endpoint as
+  `ClientSettings::authorization_algorithm`, `Es256` by default; `RequestObjectAlgorithm` (`Es256`, `Rs256`, `Ps256`, `None`;
   `parse`, `as_str`, `signature`, listed by `ALL` in discovery), kept as
   `ClientSettings::request_object_algorithm`, none chosen by default;
   `TokenPolicy` with
@@ -133,14 +136,21 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `oauth.client_response_types_invalid`; `as_str`, `ALL`, the eight in
   that order; `returns_code`, `returns_id_token`, `returns_access_token`;
   `default_mode` is the fragment for a type that returns a token and the
-  query otherwise; `allows(mode)` refuses the query for a type that
-  returns a token; `makes_grant` is false for `none` alone), `ResponseMode`
-  (`Query`, the default, `Fragment` and `FormPost`, serialized as `query`,
-  `fragment` and `form_post`; `read` answers `None` for any other name;
-  `as_str`, `ALL`, which discovery lists),
+  query otherwise; `allows(mode)` refuses the query, plain or signed, for
+  a type that returns a token; `mode_for(asked)` reads `jwt` as the signed
+  form of the type's default; `makes_grant` is false for `none` alone),
+  `ResponseMode` (`Query`, the default, `Fragment` and `FormPost`, and
+  since Issue-148 `QueryJwt`, `FragmentJwt`, `FormPostJwt` and `Jwt`,
+  serialized as `query`, `fragment`, `form_post`, `query.jwt`,
+  `fragment.jwt`, `form_post.jwt` and `jwt`; `read` answers `None` for any
+  other name; `as_str`, `ALL`, which discovery lists; `is_signed`;
+  `carrier`, the plain mode that carries it; `read_against(default)`,
+  `jwt` as `fragment.jwt` or `query.jwt`),
   `error_mode(response_type, response_mode)`: the mode an error goes back
-  in, the one named when offered and allowed by the type, else the type's
-  default, else the query; and `response_types_kept(current, grants,
+  in, the one named when offered and allowed by the type, `jwt` read
+  against the type and the signed query turned into the signed fragment
+  for a type that returns a token, else the type's default, else the
+  query; and `response_types_kept(current, grants,
   marked)`, what a change that does not name them leaves: none without
   `authorization_code`, none that returns an access token without the
   mark, and `code` when nothing remains. Its cases are in the module's own
@@ -249,9 +259,19 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `profile_unkept` (`oauth.client_security_profile_unkept`) and
   `Client::profile_breach` reads at every request,
   `accepts_client_signature` (never `RS256`) for assertions and request
-  objects, and `pushed_lifetime`, at most
-  `LONGEST_PROFILE_PUSHED_LIFETIME` (599 seconds). Its cases are in
-  `profile/tests.rs`.
+  objects, `accepts_answer_signature` (Decision 0093: `PS256`, `ES256` or
+  `EdDSA` for `fapi2_security`, the one place each profile names the
+  algorithms of its signed answers, also part of its `breach`), and
+  `pushed_lifetime`, at most `LONGEST_PROFILE_PUSHED_LIFETIME` (599
+  seconds). Its cases are in `profile/tests.rs`.
+- `signed_response.rs`: the signed answers of JWT Secured Authorization
+  Response Mode (Issue-148, Decision 0093). `signed_answer_algorithm(client)`,
+  the client's `authorization_algorithm` unless its security profile does
+  not accept it; inside the crate, `signed_answer_header` (`alg` and `kid`,
+  no `typ`) and `signed_answer_claims(issuer, client_id, parameters, now)`,
+  every parameter as a string, then `iss`, `aud` and `exp`,
+  `SIGNED_ANSWER_LIFETIME` (five minutes) later; `SIGNED_ANSWER_PARAMETER`,
+  `response`. Its cases are in the module's own tests.
 - `pushed.rs`: pushed authorization requests (RFC 9126).
   `PushedRequestPolicy { lifetime, required }` (the tenant's, read by the
   HTTP layer; `requires(client)` adds the client's
@@ -352,8 +372,9 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   the revocation and introspection endpoints and their methods, the
   response types and modes of `ResponseType::ALL` and `ResponseMode::ALL`,
   `display_values_supported`, and the four `IdTokenAlgorithm`s as
-  `id_token_signing_alg_values_supported` and
-  `userinfo_signing_alg_values_supported`; `with_registration(document, open)`
+  `id_token_signing_alg_values_supported`,
+  `userinfo_signing_alg_values_supported` and
+  `authorization_signing_alg_values_supported`; `with_registration(document, open)`
   and `prompt_values_supported(open)` add `create` for a tenant open to
   registration. Its cases, with `every_claim`, a person with every standard
   claim that the claim mapper cases share, are in `openid/tests.rs`. It also

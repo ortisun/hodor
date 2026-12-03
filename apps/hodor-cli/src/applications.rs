@@ -133,6 +133,11 @@ pub(crate) enum ClientCommand {
         /// or `EdDSA`. Answered in JSON, unsigned, unless given.
         #[arg(long)]
         userinfo_signed_response_alg: Option<String>,
+        /// How the authorization endpoint's signed answers to it, in the
+        /// modes of JWT Secured Authorization Response Mode, are signed:
+        /// `ES256` unless given, or `RS256`, `PS256` or `EdDSA`.
+        #[arg(long)]
+        authorization_signed_response_alg: Option<String>,
         /// How it signs its request objects: `ES256`, `RS256` or `PS256`,
         /// which accepts only that one, or `none`, which accepts only
         /// unsigned objects. Any of the three unless given.
@@ -565,6 +570,7 @@ pub(crate) async fn run_client(
             without_pkce,
             id_token_algorithm,
             userinfo_signed_response_alg,
+            authorization_signed_response_alg,
             request_object_signing_alg,
             require_pushed_authorization_requests,
             request_uris,
@@ -633,6 +639,10 @@ pub(crate) async fn run_client(
             if let Some(algorithm) = userinfo_signed_response_alg {
                 settings.userinfo_algorithm =
                     Some(IdTokenAlgorithm::parse_for_userinfo(&algorithm)?);
+            }
+            if let Some(algorithm) = authorization_signed_response_alg {
+                settings.authorization_algorithm =
+                    IdTokenAlgorithm::parse_for_authorization(&algorithm)?;
             }
             if let Some(algorithm) = request_object_signing_alg {
                 settings.request_object_algorithm =

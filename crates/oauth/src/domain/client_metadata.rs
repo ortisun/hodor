@@ -362,6 +362,12 @@ pub fn read_client_metadata(
         .text("userinfo_signed_response_alg")?
         .map(|name| IdTokenAlgorithm::parse_for_userinfo(&name))
         .transpose()?;
+    // JWT Secured Authorization Response Mode's default, where an
+    // administrator's client gets Hodor's.
+    settings.authorization_algorithm = match members.text("authorization_signed_response_alg")? {
+        None => IdTokenAlgorithm::Rs256,
+        Some(name) => IdTokenAlgorithm::parse_for_authorization(&name)?,
+    };
     settings.request_object_algorithm = members
         .text("request_object_signing_alg")?
         .map(|name| RequestObjectAlgorithm::parse(&name))
@@ -507,6 +513,10 @@ pub fn registration_answer(
     put(
         "userinfo_signed_response_alg",
         json!(settings.userinfo_algorithm.map(IdTokenAlgorithm::as_str)),
+    );
+    put(
+        "authorization_signed_response_alg",
+        json!(settings.authorization_algorithm.as_str()),
     );
     put(
         "request_object_signing_alg",

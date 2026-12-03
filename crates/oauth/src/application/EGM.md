@@ -500,6 +500,12 @@ at its address.
     `id_token` alone, with the grant's `GrantClaims::id_token`, within the
     bound, then the mappers' claims of the ID token, signed as above. A
     client the tenant no longer has is `server_error`.
+  - `signed_authorization_response(tenant, issuer, client_id, parameters)`:
+    the signed answer of JWT Secured Authorization Response Mode
+    (Issue-148), `signed_answer_claims` signed with the tenant's active key
+    of `signed_answer_algorithm`, made at once when the tenant has none;
+    the inner error is the reason nothing may be sent: the client is gone,
+    its security profile does not accept its algorithm, or no key signs.
   - The register: every access token issued is recorded with
     `AccessTokenRecordStore::record` in the unit of work of its event: the
     code's with its grant, a refresh's with its grant and family, client

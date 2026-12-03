@@ -626,7 +626,15 @@ fn discovery_names_only_what_is_built() {
     );
     assert_eq!(
         document["response_modes_supported"],
-        json!(["query", "fragment", "form_post"])
+        json!([
+            "query",
+            "fragment",
+            "form_post",
+            "query.jwt",
+            "fragment.jwt",
+            "form_post.jwt",
+            "jwt"
+        ])
     );
     assert_eq!(document["claims_parameter_supported"], json!(true));
     assert_eq!(document["request_parameter_supported"], json!(true));
@@ -695,6 +703,7 @@ fn discovery_names_only_what_is_built() {
     for member in [
         "id_token_signing_alg_values_supported",
         "userinfo_signing_alg_values_supported",
+        "authorization_signing_alg_values_supported",
     ] {
         assert_eq!(
             document[member],

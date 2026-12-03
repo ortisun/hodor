@@ -55,8 +55,11 @@ const MAX_ACR_VALUE_LENGTH: usize = 128;
 const MAX_ACR_VALUES_LENGTH: usize = 255;
 
 /// How Hodor signs what it answers a client: its ID tokens, its
-/// `id_token_signed_response_alg` of OpenID Connect Registration, and its
-/// UserInfo answers, its `userinfo_signed_response_alg`. Every one is an
+/// `id_token_signed_response_alg` of OpenID Connect Registration, its
+/// UserInfo answers, its `userinfo_signed_response_alg`, and the signed
+/// answers of the authorization endpoint, its
+/// `authorization_signed_response_alg` of JWT Secured Authorization
+/// Response Mode. Every one is an
 /// algorithm each tenant can sign with: both key providers make keys of
 /// all four. See `docs/architecture/contexts/oauth.md`, "The ID token".
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -142,6 +145,24 @@ impl IdTokenAlgorithm {
                 "oauth.client_userinfo_algorithm_invalid",
                 "a client's UserInfo answers are signed with `ES256`, `RS256`, `PS256` or \
                  `EdDSA`, or not signed at all",
+            )
+        })
+    }
+
+    /// Reads the name JSON Web Signature gives it, for the signed answers
+    /// of the authorization endpoint. `none` is not one: JWT Secured
+    /// Authorization Response Mode never allows it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_authorization_algorithm_invalid` for any other
+    /// name.
+    pub fn parse_for_authorization(value: &str) -> Result<Self, DomainError> {
+        Self::from_name(value).ok_or_else(|| {
+            DomainError::invalid(
+                "oauth.client_authorization_algorithm_invalid",
+                "a client's signed answers of the authorization endpoint are signed with \
+                 `ES256`, `RS256`, `PS256` or `EdDSA`",
             )
         })
     }
@@ -755,6 +776,10 @@ pub struct ClientSettings {
     pub id_token_algorithm: IdTokenAlgorithm,
     /// How its UserInfo answers are signed, or `None` for answers in JSON.
     pub userinfo_algorithm: Option<IdTokenAlgorithm>,
+    /// How the authorization endpoint's signed answers to it are signed,
+    /// when a request asks for a mode of JWT Secured Authorization Response
+    /// Mode: its `authorization_signed_response_alg`.
+    pub authorization_algorithm: IdTokenAlgorithm,
     /// How it signs its request objects, if it named an algorithm.
     pub request_object_algorithm: Option<RequestObjectAlgorithm>,
     /// Whether every request of it must be pushed first, its
@@ -1066,6 +1091,7 @@ impl ClientSettings {
             require_pkce: true,
             id_token_algorithm: IdTokenAlgorithm::default(),
             userinfo_algorithm: None,
+            authorization_algorithm: IdTokenAlgorithm::default(),
             request_object_algorithm: None,
             require_pushed_requests: false,
             request_uris: Vec::new(),
@@ -1400,6 +1426,7 @@ impl ClientSettings {
             require_pkce: self.require_pkce,
             id_token_algorithm: self.id_token_algorithm,
             userinfo_algorithm: self.userinfo_algorithm,
+            authorization_algorithm: self.authorization_algorithm,
             request_object_algorithm: self.request_object_algorithm,
             require_pushed_requests: self.require_pushed_requests,
             request_uris,
@@ -2552,6 +2579,31 @@ mod tests {
                     .expect_err("refused")
                     .code(),
                 "oauth.client_userinfo_algorithm_invalid"
+            );
+            assert_eq!(
+                IdTokenAlgorithm::parse_for_authorization(refused)
+                    .expect_err("refused")
+                    .code(),
+                "oauth.client_authorization_algorithm_invalid"
+            );
+        }
+    }
+
+    #[test]
+    fn signed_answers_are_es256_unless_another_of_the_four_is_chosen() {
+        assert_eq!(web().authorization_algorithm, IdTokenAlgorithm::Es256);
+        for algorithm in IdTokenAlgorithm::ALL {
+            assert_eq!(
+                IdTokenAlgorithm::parse_for_authorization(algorithm.as_str()),
+                Ok(algorithm)
+            );
+            let mut settings = web();
+            settings.authorization_algorithm = algorithm;
+            let (client, _) = create(ClientType::Confidential, settings).expect("valid");
+            assert_eq!(
+                client.snapshot().settings.authorization_algorithm,
+                algorithm,
+                "kept as chosen"
             );
         }
     }

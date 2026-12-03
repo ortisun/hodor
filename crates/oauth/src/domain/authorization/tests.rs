@@ -351,7 +351,7 @@ fn every_malformed_request_is_refused_for_its_own_reason() {
         ),
         (
             "a response mode not offered",
-            with(base.clone(), "response_mode", Some("form_post.jwt")),
+            with(base.clone(), "response_mode", Some("form_post.jwe")),
             "invalid_request",
         ),
         (
@@ -525,18 +525,25 @@ fn a_request_is_answered_in_the_mode_it_names_or_in_the_query() {
     assert_eq!(named(Some("query")), ResponseMode::Query);
     assert_eq!(named(Some("form_post")), ResponseMode::FormPost);
     assert_eq!(named(Some("fragment")), ResponseMode::Fragment);
+    // The modes of JWT Secured Authorization Response Mode, `jwt` read as
+    // the signed default of `code`.
+    assert_eq!(named(Some("query.jwt")), ResponseMode::QueryJwt);
+    assert_eq!(named(Some("fragment.jwt")), ResponseMode::FragmentJwt);
+    assert_eq!(named(Some("form_post.jwt")), ResponseMode::FormPostJwt);
+    assert_eq!(named(Some("jwt")), ResponseMode::QueryJwt);
 }
 
 #[test]
 fn a_mode_hodor_does_not_offer_is_refused_in_the_mode_of_the_type() {
     let setting = setting();
     let base = good(&setting.client);
-    for mode in ["jwt", "query.jwt", "form_post.jwt", "FORM_POST", "anything"] {
+    for mode in ["JWT", "query.jwe", "form_post.JWT", "FORM_POST", "anything"] {
         match check(&setting, with(base.clone(), "response_mode", Some(mode))) {
             Err(AuthorizationRefusal::Redirect(error)) => {
                 assert_eq!(error.error, "invalid_request", "{mode}");
                 assert_eq!(
-                    error.description, "the response modes are query, fragment and form_post",
+                    error.description,
+                    "the response modes are query, fragment, form_post, query.jwt, fragment.jwt, form_post.jwt and jwt",
                     "{mode}"
                 );
                 assert_eq!(error.mode, ResponseMode::Query, "{mode}");
@@ -1280,6 +1287,55 @@ fn each_registered_type_is_answered_in_its_default_mode_unless_another_is_named(
 }
 
 #[test]
+fn a_token_is_signed_into_the_fragment_and_never_into_the_query() {
+    let setting = every_type();
+    // `jwt` is the signed form of the type's default, kept as read.
+    let request = check(
+        &setting,
+        with(asking(&setting, "id_token"), "response_mode", Some("jwt")),
+    )
+    .expect("jwt");
+    assert_eq!(request.response_mode, ResponseMode::FragmentJwt);
+    let request = check(
+        &setting,
+        with(
+            asking(&setting, "id_token"),
+            "response_mode",
+            Some("form_post.jwt"),
+        ),
+    )
+    .expect("form_post.jwt");
+    assert_eq!(request.response_mode, ResponseMode::FormPostJwt);
+    // `query.jwt` for a type that returns a token is refused, signed into
+    // the fragment.
+    let pairs = with(
+        asking(&setting, "id_token"),
+        "response_mode",
+        Some("query.jwt"),
+    );
+    let refusal = check(&setting, pairs);
+    assert_eq!(
+        mode_of(refusal.clone()),
+        ("invalid_request", ResponseMode::FragmentJwt)
+    );
+    let Err(AuthorizationRefusal::Redirect(error)) = refusal else {
+        panic!("an error at the redirect address");
+    };
+    assert_eq!(
+        error.client_id,
+        setting.client.id(),
+        "the error names its client"
+    );
+    // `none` and `code` may come signed in the query.
+    let none = check(
+        &setting,
+        with(asking(&setting, "none"), "response_mode", Some("query.jwt")),
+    )
+    .expect("none in query.jwt");
+    assert_eq!(none.response_mode, ResponseMode::QueryJwt);
+}
+
+#[test]
 fn a_type_without_a_code_reads_no_challenge() {
     let setting = every_type();
     // A public client must send a challenge for a code, and need not for
@@ -1373,10 +1429,23 @@ fn an_error_goes_back_in_the_mode_the_answer_would_have_had() {
     assert_eq!(
         mode_of(check(
             &setting,
-            with(base.clone(), "response_mode", Some("fragment.jwt"))
+            with(base.clone(), "response_mode", Some("fragment.jwe"))
         )),
         ("invalid_request", ResponseMode::Fragment),
         "a mode not offered falls back to the type's"
+    );
+    assert_eq!(
+        mode_of(check(
+            &setting,
+            with(
+                with(base.clone(), "response_type", Some("code code")),
+                "response_mode",
+                Some("jwt")
+            )
+        )),
+        ("unsupported_response_type", ResponseMode::QueryJwt),
+        "an error is signed when a signed mode is asked, `jwt` the signed query for a type \
+         that cannot be read"
     );
     // A type that returns an ID token may come as a form, its errors too.
     assert_eq!(

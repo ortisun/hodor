@@ -868,6 +868,7 @@ fn an_object_for_an_unknown_client_is_never_checked() {
         ),
         Err(AuthorizationRefusal::Redirect(
             crate::domain::authorization::AuthorizationError {
+                client_id: other.id(),
                 redirect_uri: REDIRECT.to_owned(),
                 error: "invalid_request_object",
                 description: "the request object's signature does not verify",

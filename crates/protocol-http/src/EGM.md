@@ -202,7 +202,15 @@ mode, parameters)`, in the request's `response_mode` (an error in its
 to the address's query (`redirect_to`, which logout uses too, is
 `answer_at` in the query); `Fragment` is a `302` with them as the
 address's fragment, written as a form is; `FormPost` is the page of
-`form_post::form_post_page`. Every other answer is a `302`. The issuer sent as `iss` is
+`form_post::form_post_page`. A signed mode (`query.jwt`, `fragment.jwt`,
+`form_post.jwt`) goes through `respond`, which asks
+`TokenService::signed_authorization_response` for one JSON Web Token
+holding the parameters and sends it as `response` alone in the mode's
+`carrier`; when nothing may be signed, or `id_tokens` is absent, it answers
+Hodor's own page `oauth.authorization_response_unsigned` and sends nothing
+to the client. Errors go through `redirect_error(state, tenant, slug,
+error)`, signed for the client `AuthorizationError::client_id` names. Every
+other answer is a `302`. The issuer sent as `iss` is
 `{public_url}/t/{slug}`. The cookie `__Secure-hodor_authorization` is
 `Path=/t/{slug}`, `SameSite=Strict`, ten minutes; a completed sign-in of
 the interaction interface adds `"continue":

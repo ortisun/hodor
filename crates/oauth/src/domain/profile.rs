@@ -81,6 +81,28 @@ impl SecurityProfile {
         }
     }
 
+    /// Whether the authorization endpoint's signed answers to the client,
+    /// in the modes of JWT Secured Authorization Response Mode, may be
+    /// signed with `algorithm`. Checked when the client is saved, at every
+    /// request with the other rules, and again when an answer is signed:
+    /// an answer the profile does not accept is never sent.
+    ///
+    /// Each profile answers here for itself. FAPI 1.0 Advanced and FAPI 2.0
+    /// Message Signing, when Issues 150 and 151 add them, accept `PS256` and
+    /// `ES256` alone; the match below makes adding a profile without its
+    /// answer a compiler error. See Decision 0093.
+    #[must_use]
+    pub const fn accepts_answer_signature(self, algorithm: IdTokenAlgorithm) -> bool {
+        match self {
+            // The algorithms of the FAPI 2.0 Security Profile, for every
+            // signature Hodor makes for the client.
+            Self::Fapi2Security => matches!(
+                algorithm,
+                IdTokenAlgorithm::Ps256 | IdTokenAlgorithm::Es256 | IdTokenAlgorithm::EdDsa
+            ),
+        }
+    }
+
     /// The longest a pushed request of the client may live, given the
     /// tenant's `lifetime`.
     #[must_use]
@@ -157,6 +179,8 @@ fn fapi2_security_breach(
     }
     if settings.id_token_algorithm == IdTokenAlgorithm::Rs256
         || settings.userinfo_algorithm == Some(IdTokenAlgorithm::Rs256)
+        || !SecurityProfile::Fapi2Security
+            .accepts_answer_signature(settings.authorization_algorithm)
     {
         return Some(
             "Hodor signs for a client held to the FAPI 2.0 Security Profile with `PS256`, \

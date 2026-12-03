@@ -152,9 +152,13 @@ follows is `docs/architecture/contexts/oauth.md`.
     `CODE_LIFETIME`, `PENDING_LIFETIME`, `MAX_RESOURCES`.
   - Response types and modes: `ResponseType` (`read` into
     `ReadResponseType`, `parse`, `returns_code`, `returns_id_token`,
-    `returns_access_token`, `makes_grant`, `default_mode`, `allows`),
-    `ResponseMode` (`query`, `fragment`, `form_post`), `error_mode`, and
-    `response_types_kept`; `still_answerable`, whether a kept request for
+    `returns_access_token`, `makes_grant`, `default_mode`, `allows`,
+    `mode_for`), `ResponseMode` (`query`, `fragment`, `form_post`, and the
+    signed `query.jwt`, `fragment.jwt`, `form_post.jwt` and `jwt`;
+    `is_signed`, `carrier`, `read_against`), `error_mode`, and
+    `response_types_kept`; the signed answers of JWT Secured Authorization
+    Response Mode: `signed_answer_algorithm`, `SIGNED_ANSWER_LIFETIME`,
+    `SIGNED_ANSWER_PARAMETER`; `still_answerable`, whether a kept request for
     an access token may still be answered to its client.
   - The mark for access tokens through the browser: `BrowserAccessTokens`,
     `OPENID_CONNECT_SCOPES`, `LONGEST_BROWSER_ACCESS_TOKEN_LIFETIME`,

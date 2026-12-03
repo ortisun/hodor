@@ -9095,12 +9095,40 @@ async fn an_answer_through_one_tenants_browser_in_any_response_type_or_mode_is_n
         .await;
     assert_eq!((status, location), (StatusCode::OK, None), "{page}");
     let posted_code = posted(&page)["code"].clone();
+    // And a signed answer, in the query, signed by a key of Acme's.
+    let (status, location, body) = acme_browser
+        .navigate(
+            Method::GET,
+            &browser_request(acme.slug, &acme_client.0, "code", Some("jwt")),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::FOUND, "{body}");
+    let location = location.expect("a redirect");
+    let signed_answer = form_urlencoded::parse(
+        location
+            .split_once('?')
+            .map_or("", |(_, query)| query)
+            .as_bytes(),
+    )
+    .find(|(name, _)| name == "response")
+    .map(|(_, value)| value.into_owned())
+    .expect("a signed answer");
 
     // Acme's client is unknown at Globex's authorization endpoint, in every
     // response type and every mode: Hodor's own page, nothing sent to the
     // client's address and nothing posted to it, whatever its mark.
     for response_type in EVERY_RESPONSE_TYPE {
-        for mode in [None, Some("query"), Some("fragment"), Some("form_post")] {
+        for mode in [
+            None,
+            Some("query"),
+            Some("fragment"),
+            Some("form_post"),
+            Some("query.jwt"),
+            Some("fragment.jwt"),
+            Some("form_post.jwt"),
+            Some("jwt"),
+        ] {
             let (status, location, page) = globex_browser
                 .navigate(
                     Method::GET,
@@ -9171,6 +9199,23 @@ async fn an_answer_through_one_tenants_browser_in_any_response_type_or_mode_is_n
     assert!(!any_key_verifies(
         &in_globex,
         &identity,
+        jsonwebtoken::Algorithm::ES256
+    ));
+    // The signed answer names a key of Acme's too, which no key of
+    // Globex's checks.
+    let answer_kid = jsonwebtoken::decode_header(&signed_answer)
+        .expect("a header")
+        .kid
+        .expect("kid");
+    assert!(in_globex.find(&answer_kid).is_none());
+    assert!(!any_key_verifies(
+        &in_globex,
+        &signed_answer,
+        jsonwebtoken::Algorithm::ES256
+    ));
+    assert!(any_key_verifies(
+        &key_set(&world, acme).await,
+        &signed_answer,
         jsonwebtoken::Algorithm::ES256
     ));
 

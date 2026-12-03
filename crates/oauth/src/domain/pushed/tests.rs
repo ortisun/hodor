@@ -617,7 +617,8 @@ fn a_pushed_request_is_answered_in_its_own_mode_and_a_refused_reference_in_the_m
     // redirect address, and the query without one.
     for (outside, mode) in [
         (Some("form_post"), ResponseMode::FormPost),
-        (Some("fragment.jwt"), ResponseMode::Query),
+        (Some("fragment.jwt"), ResponseMode::FragmentJwt),
+        (Some("fragment.jwe"), ResponseMode::Query),
         (None, ResponseMode::Query),
     ] {
         let mut given = vec![
