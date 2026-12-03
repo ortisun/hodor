@@ -8,6 +8,7 @@ use crate::domain::authorization::AuthorizationCode;
 use crate::domain::client::{AuthenticationMethod, Client, ClientId};
 use crate::domain::forwarded::ForwardedIdentity;
 use crate::domain::key::ClientKey;
+use crate::domain::profile::SecurityProfile;
 use crate::domain::spiffe::SPIFFE_ASSERTION_TYPE;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -808,7 +809,9 @@ pub fn check_assertion(
     }
     // The FAPI 2.0 Security Profile accepts the issuer alone, as a string:
     // never another address of the server, nor a list.
-    if profile.is_some() && claims.get("aud").and_then(Value::as_str) != Some(audience.issuer) {
+    if profile.is_some_and(SecurityProfile::issuer_audience_only)
+        && claims.get("aud").and_then(Value::as_str) != Some(audience.issuer)
+    {
         return Err(
             "the assertion's audience is not the issuer alone, as its security profile asks",
         );

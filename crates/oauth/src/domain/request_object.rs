@@ -8,6 +8,7 @@
 use crate::domain::authorization::{AuthorizationParameters, Given};
 use crate::domain::client::{Client, RequestObjectAlgorithm};
 use crate::domain::key::ClientKey;
+use crate::domain::profile::LONGEST_REQUEST_OBJECT_SPAN;
 use crate::domain::response::same_response_type;
 use crate::domain::token::{CLOCK_ALLOWANCE, KeyChoice, client_key_for, decode_json};
 use base64::Engine as _;
@@ -117,6 +118,12 @@ fn check_signature(
         .and_then(Value::as_str)
         .ok_or(invalid("the request object names no algorithm"))?;
     let chosen = client.snapshot().settings.request_object_algorithm;
+    let profile = client.security_profile();
+    if named == "none" && profile.is_some_and(|profile| profile.requires_request_objects()) {
+        return Err(invalid(
+            "this client's security profile asks for a signed request object",
+        ));
+    }
     if named == "none" {
         // A client that chose no algorithm may use any the provider offers,
         // `none` among them (OpenID Connect Registration, section 2;
@@ -132,10 +139,7 @@ fn check_signature(
     let algorithm = SignatureAlgorithm::from_name(named).ok_or(invalid(
         "the request object names an algorithm that is not accepted",
     ))?;
-    if client
-        .security_profile()
-        .is_some_and(|profile| !profile.accepts_client_signature(algorithm))
-    {
+    if profile.is_some_and(|profile| !profile.accepts_client_signature(algorithm)) {
         return Err(invalid(
             "the request object is signed with an algorithm the client's security profile refuses",
         ));
@@ -210,11 +214,53 @@ fn check_claims(
     if !for_us {
         return Err(invalid("the request object is not for this server"));
     }
-    if moment(claims, "exp")?.is_some_and(|expires| expires + CLOCK_ALLOWANCE <= check.now) {
+    let expires = moment(claims, "exp")?;
+    let from = moment(claims, "nbf")?;
+    if expires.is_some_and(|expires| expires + CLOCK_ALLOWANCE <= check.now) {
         return Err(invalid("the request object has expired"));
     }
-    if moment(claims, "nbf")?.is_some_and(|from| from > check.now + CLOCK_ALLOWANCE) {
+    if from.is_some_and(|from| from > check.now + CLOCK_ALLOWANCE) {
         return Err(invalid("the request object is not valid yet"));
+    }
+    if client
+        .security_profile()
+        .is_some_and(|profile| profile.requires_request_objects())
+    {
+        check_bounds(claims, expires, from, check.now)?;
+    }
+    Ok(())
+}
+
+/// The bounds a client's security profile sets on its request objects:
+/// `exp`, `nbf` and `aud` given, `exp` at most 60 minutes after `nbf`, and
+/// `nbf` at most 60 minutes before `now`, without the allowance for
+/// clocks (FAPI 1.0 Advanced, section 5.2.2, clauses 13, 15 and 17).
+fn check_bounds(
+    claims: &Map<String, Value>,
+    expires: Option<Timestamp>,
+    from: Option<Timestamp>,
+    now: Timestamp,
+) -> Result<(), RequestObjectRefusal> {
+    let invalid = RequestObjectRefusal::Invalid;
+    let (Some(expires), Some(from)) = (expires, from) else {
+        return Err(invalid(
+            "this client's security profile asks for exp and nbf in its request objects",
+        ));
+    };
+    if !claims.contains_key("aud") {
+        return Err(invalid(
+            "this client's security profile asks for aud in its request objects",
+        ));
+    }
+    if expires - from > LONGEST_REQUEST_OBJECT_SPAN {
+        return Err(invalid(
+            "the request object's exp is more than 60 minutes after its nbf",
+        ));
+    }
+    if from + LONGEST_REQUEST_OBJECT_SPAN < now {
+        return Err(invalid(
+            "the request object's nbf is more than 60 minutes in the past",
+        ));
     }
     Ok(())
 }

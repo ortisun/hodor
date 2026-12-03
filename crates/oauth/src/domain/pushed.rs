@@ -8,11 +8,12 @@
 
 use crate::domain::application::Application;
 use crate::domain::authorization::{
-    AuthorizationError, AuthorizationParameters, AuthorizationRefusal, AuthorizationRequest, Given,
-    MAX_OPAQUE_LENGTH, PendingAuthorizationId, TOKEN_LENGTH, check_request, is_base64url,
-    is_printable, random_token,
+    Arrival, AuthorizationError, AuthorizationParameters, AuthorizationRefusal,
+    AuthorizationRequest, Given, MAX_OPAQUE_LENGTH, PendingAuthorizationId, TOKEN_LENGTH,
+    check_arrived, is_base64url, is_printable, random_token,
 };
 use crate::domain::client::Client;
+use crate::domain::profile::SecurityProfile;
 use crate::domain::request_object::RequestObjectCheck;
 use crate::domain::resource_server::ResourceServer;
 use crate::domain::response::{error_mode, same_response_type};
@@ -59,14 +60,16 @@ impl Default for PushedRequestPolicy {
 }
 
 impl PushedRequestPolicy {
-    /// Whether `client` must push its requests: when it says so, when it
-    /// is held to a security profile, or when its tenant does.
+    /// Whether `client` must push its requests: when it says so, when its
+    /// security profile does, or when its tenant does.
     #[must_use]
     pub fn requires(&self, client: Option<&Client>) -> bool {
         self.required
             || client.is_some_and(|client| {
                 client.snapshot().settings.require_pushed_requests
-                    || client.security_profile().is_some()
+                    || client
+                        .security_profile()
+                        .is_some_and(SecurityProfile::requires_pushed_requests)
             })
     }
 }
@@ -439,13 +442,17 @@ pub fn check_pushed_request(
         ));
     }
     let parameters = parameters.naming(client.id());
-    check_request(
+    check_arrived(
         &parameters,
         Some(client),
         Some(application),
         servers,
         objects,
-        false,
+        Arrival {
+            pushed_only: false,
+            pushed: true,
+            object: false,
+        },
     )
     .map_err(|refusal| match refusal {
         AuthorizationRefusal::NotRedirectable("oauth.authorization_client_unknown") => {

@@ -192,7 +192,8 @@ pub mod api {
         SubjectType, check_sector_document, check_sector_identifier_uri, host_of, sector_of,
     };
     pub use crate::domain::profile::{
-        LONGEST_PROFILE_PUSHED_LIFETIME, SecurityProfile, profile_unkept,
+        LONGEST_PROFILE_PUSHED_LIFETIME, LONGEST_REQUEST_OBJECT_SPAN, RequestShape,
+        SecurityProfile, profile_unkept,
     };
     pub use crate::domain::pushed::{
         DEFAULT_PUSHED_LIFETIME, LONGEST_PUSHED_LIFETIME, MAX_PUSHED_PER_CLIENT, PushedAnswer,

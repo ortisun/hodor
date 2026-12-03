@@ -432,7 +432,8 @@ at its address.
     opened and the next token derived. A move is `RefreshTokenStore::advance`
     from the family's generation, with `oauth.refresh_token_rotated`; a move
     lost to another refresh looks the token up again, at most twice. A
-    bound family of a client held to a security profile is kept instead:
+    bound family of a client held to a security profile that
+    `keeps_refresh_tokens` is kept instead:
     `RefreshTokenStore::touch` at its generation, no event, and the answer
     carries the presented token (Decision 0092). A retry
     answers the derived token only if `RefreshFamily::is_newest`, otherwise

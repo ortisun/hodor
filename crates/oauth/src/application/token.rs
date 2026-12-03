@@ -29,6 +29,7 @@ use crate::domain::openid::{
     IdTokenHashes, IdTokenNames, PersonClaims, SignInFacts, asks_for_openid, claims_of_scopes,
     id_token_claims, id_token_claims_for, id_token_header, left_half_hash,
 };
+use crate::domain::profile::SecurityProfile;
 use crate::domain::refresh::{
     DEFAULT_RETRY_WINDOW, FAMILY_SECRET_PURPOSE, FamilySecret, LONGEST_RETRY_WINDOW,
     RefreshDecision, RefreshFamily, RefreshRefusal, RefreshTokenHash,
@@ -1360,10 +1361,12 @@ impl TokenService {
             // A public client's refresh tokens are bound to its certificate
             // and its key too (RFC 8705, section 4, and RFC 9449, section
             // 5); a confidential client's are bound to its authentication
-            // already, but for one held to a security profile, whose
-            // refresh tokens are not rotated (Decision 0092).
+            // already, but for one held to a security profile whose refresh
+            // tokens are not rotated (Decision 0092).
             let family = if client.client_type() == ClientType::Public
-                || client.security_profile().is_some()
+                || client
+                    .security_profile()
+                    .is_some_and(SecurityProfile::keeps_refresh_tokens)
             {
                 family.bound_to(bound)
             } else {
@@ -1641,10 +1644,13 @@ impl TokenService {
                 correlation_id,
             };
             let mut uow = self.ports.units_of_work.begin(tenant).await?;
-            // A bound family of a client held to a security profile is
-            // kept: the refresh answers the presented token again
-            // (Decision 0092).
-            let kept = client.security_profile().is_some() && family.is_bound();
+            // A bound family of a client held to a security profile that
+            // keeps refresh tokens is kept: the refresh answers the
+            // presented token again (Decision 0092).
+            let kept = client
+                .security_profile()
+                .is_some_and(SecurityProfile::keeps_refresh_tokens)
+                && family.is_bound();
             let asked = match decision {
                 RefreshDecision::Move(asked) if kept => {
                     let touched = self

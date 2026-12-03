@@ -262,12 +262,7 @@ fn only_the_built_profile_is_read() {
         SecurityProfile::parse("fapi2_security").expect("built"),
         SecurityProfile::Fapi2Security
     );
-    for unknown in [
-        "fapi1_advanced",
-        "fapi2_message_signing",
-        "FAPI2_SECURITY",
-        "",
-    ] {
+    for unknown in ["fapi2_message_signing", "FAPI2_SECURITY", ""] {
         let error = SecurityProfile::parse(unknown).expect_err("not built");
         assert_eq!(error.code(), "oauth.client_security_profile_invalid");
     }

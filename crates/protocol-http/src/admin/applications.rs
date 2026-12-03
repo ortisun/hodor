@@ -461,7 +461,8 @@ struct ClientBody {
     /// Whether every token request must come with a DPoP proof, binding
     /// its tokens to the proof's key (RFC 9449).
     dpop_bound_access_tokens: bool,
-    /// The security profile it is held to, `fapi2_security`, or `null`.
+    /// The security profile it is held to, `fapi2_security` or
+    /// `fapi1_advanced`, or `null`.
     security_profile: Option<&'static str>,
     /// `web` or `native`, as a registration named it, or `null`.
     application_type: Option<&'static str>,

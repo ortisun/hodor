@@ -833,7 +833,29 @@ async fn a_client_is_stored_with_its_security_profile(ports: Ports<'_>) {
         "the profile reads back"
     );
 
-    let mut released = held.clone();
+    // Held to FAPI 1.0 Advanced instead, which the store takes too.
+    let mut advanced = held.clone();
+    let mut settings = advanced.snapshot().settings.clone();
+    settings.certificate_bound_access_tokens = true;
+    settings.security_profile = Some(SecurityProfile::Fapi1Advanced);
+    advanced
+        .change(settings, MOMENT + Duration::seconds(30))
+        .expect("held to FAPI 1.0 Advanced");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    ports
+        .clients
+        .update(uow.as_mut(), &advanced)
+        .await
+        .expect("update");
+    uow.commit().await.expect("commit");
+    let found = load_client(ports, &tenant, held.id()).await.expect("there");
+    assert_eq!(
+        found.security_profile(),
+        Some(SecurityProfile::Fapi1Advanced),
+        "FAPI 1.0 Advanced reads back"
+    );
+
+    let mut released = found;
     let mut settings = released.snapshot().settings.clone();
     settings.security_profile = None;
     released
