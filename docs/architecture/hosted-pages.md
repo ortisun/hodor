@@ -18,8 +18,9 @@ All paths are relative to the tenant: `https://{host}/t/{slug}`.
 | `/account` | Sees that they are signed in, approves or denies the sign-ins applications asked for through the backchannel, sees which applications they agreed to, withdraws an agreement, starts a sign-in at an application that offers one, goes to their profile or their factors, and signs out | `GET` and `DELETE /interaction/session`, [`GET` and `POST /interaction/backchannel-requests`](../api/interaction-api.md#backchannel-authentication-requests), [`GET` and `DELETE /interaction/consents`](../api/interaction-api.md#the-persons-consents) |
 | `/account/sign-out` | Is asked whether to sign out, when an application asked Hodor to sign them out | `GET` and `DELETE /interaction/session` |
 | `/account/signed-out` | Waits, at most five seconds, while the applications they signed in to are told through hidden frames that they signed out | [`GET /interaction/signed-out`](../api/interaction-api.md#the-frames-of-a-sign-out) |
-| `/account/security` | Manages their second factors and recovery codes | [The factor routes](../api/interaction-api.md#managing-ones-factors) and the WebAuthn registration routes |
-| `/account/profile` | Sees and changes their name and their [standard claims](contexts/identity.md#standard-claims): names, nickname, addresses of pages and picture, gender, birth date, time zone, telephone number and postal address | [`GET` and `PUT /interaction/profile`](../api/interaction-api.md#the-persons-profile) |
+| `/account/security` | Manages their second factors and recovery codes, and changes their password | [The factor routes](../api/interaction-api.md#managing-ones-factors), the WebAuthn registration routes and [`PUT /interaction/password`](../api/interaction-api.md#changing-ones-password) |
+| `/account/profile` | Sees and changes their name and their [standard claims](contexts/identity.md#standard-claims): names, nickname, addresses of pages and picture, gender, birth date, time zone, telephone number and postal address; asks to change their email address | [`GET` and `PUT /interaction/profile`](../api/interaction-api.md#the-persons-profile) and [`POST /interaction/email`](../api/interaction-api.md#changing-ones-email-address) |
+| `/account/confirm-email` | Arrives from the link sent to a new address, and makes it the account's address | [`POST /interaction/email/confirm`](../api/interaction-api.md#changing-ones-email-address) |
 | `/account/consent` | Is asked whether an application may have the access it asks for | [`GET` and `POST /interaction/consent`](../api/interaction-api.md#consent) |
 | `/account/accept-invitation` | Arrives from the link of an invitation, and joins the organization | [`POST /interaction/invitations/describe` and `/accept`](../api/interaction-api.md#accepting-an-invitation), and `GET /interaction/session` |
 | `/account/providers/{alias}/callback` | Arrives back from an identity provider | The sign-in routes, to [finish](../api/interaction-api.md#signing-in-through-an-identity-provider) |
@@ -37,7 +38,7 @@ All paths are relative to the tenant: `https://{host}/t/{slug}`.
 
 **Coming back from a provider to a second factor.** When the provider is accepted and the sign-in asks for a second factor next, the page the provider sends the person back to goes to `/account/sign-in`, which asks for it, with nothing said against the provider.
 
-**Signing in again.** `/account/sign-in?continue=security` starts a sign-in even when someone is signed in already, as `continue=authorization` does, and goes back to `/account/security` when it completes. The security page sends the person there when a change needs [a recent sign-in](contexts/authentication.md#proving-oneself-again).
+**Signing in again.** `/account/sign-in?continue=security` starts a sign-in even when someone is signed in already, as `continue=authorization` does, and goes back to `/account/security` when it completes; `continue=profile` does the same for `/account/profile`. The security page sends the person there when a change needs [a recent sign-in](contexts/authentication.md#proving-oneself-again).
 
 **Stepping up to approve.** `/account/sign-in?continue=account` goes on with the sign-in in progress, or starts one, even when someone is signed in already, as `continue=authorization` does, and goes back to `/account` when it completes. The account page sends the person there when approving a backchannel authentication request [started a step-up](contexts/oauth.md#on-the-account-page): the sign-in page shows the step the step-up waits for.
 
@@ -59,6 +60,7 @@ The page is a renderer for the answer of the interaction interface:
 - "Use another address" on the password step abandons the sign-in and starts a new one.
 - The `identifier` step also offers a code or a link by email when the tenant [offers them](../api/interaction-api.md#signing-in-with-a-code-or-a-link-by-email), as [the next section](#signing-in-with-a-code-or-a-link-by-email) says.
 - The `enrollment` step, for a person whose tenant requires a second factor and who has none, sets one up, as [its own section](#enrolling-a-second-factor-during-a-sign-in) says.
+- The `new_password` step, for a person who signed in with a temporary password, asks for a new one, as [its own section](#choosing-a-new-password-at-a-sign-in) says.
 - A sign-in that expired while the person was typing is started again, and the page says so.
 
 ### Signing in with a code or a link by email
@@ -85,6 +87,10 @@ When the answer names the `enrollment` step, the sign-in page says that the orga
 - **A security key or a passkey.** The page asks for a name, as the security page does, then begins the registration and asks the authenticator through the browser. When the authenticator gives no answer, nothing is sent and the page says the key did not answer; a rejected answer shows "that did not work", and pressing the button again begins a new registration.
 - **The recovery codes.** When the answer that completes the sign-in holds recovery codes, the page shows them once, in a list the person can copy, as the security page does, with a button the person presses once they have kept them. Only then does it go on, to `continue` or the account page. Leaving the page forgets them; the person can make a new set from the security page.
 - `authentication.enrollment_not_needed` means the person has a factor by now: the page says so and starts the sign-in again, which asks for it.
+
+### Choosing a new password at a sign-in
+
+When the answer names `new_password`, the person signed in with a [temporary password](contexts/credential.md#temporary-passwords) an administrator gave them. The page says so, "Your password was given to you by an administrator. Choose your own to go on", and shows one field for the new password, with `autocomplete="new-password"`, and a button. What is wrong with a password, the policy's length, the temporary one used again or a breached one, is said next to the field, and the person types another; the sign-in still waits. Once accepted, the page goes on as for any completed sign-in. There is no way past the step but choosing; "start again" abandons the sign-in.
 
 ### Signing in through an identity provider
 
@@ -154,6 +160,18 @@ Recovery codes made with the first factor, or on request, are shown once in a li
 
 The QR code is drawn in the page from the `otpauth://` address as an SVG of squares, with the `qrcode-generator` library (MIT, no dependencies): no image is fetched, no markup is made from text, so the [Content Security Policy](#content-security-policy) is unchanged. The address never leaves the page.
 
+### A person's account
+
+The person changes their own email address and password, by the rules of [the authentication context](contexts/authentication.md#a-persons-address-and-password):
+
+| Part | Page | What the person sees and does |
+|---|---|---|
+| Email address | `/account/profile` | Their primary address, from the profile, and "Change address": a field for the new address. A change needs a recent sign-in, as a change of factors does: without one, a notice and a button to sign in again, which comes back to the profile page. After asking, the page says "if this address can be used, a link is on its way to it; your address stays as it is until you follow it", the same whatever the address |
+| Confirming the address | `/account/confirm-email` | Opened from the link in the message, signed in or not, on any device. It reads the token from after `#`, sends it at once, and says the address is now the account's, or that the link no longer works, in the same words whatever the reason |
+| Password | `/account/security` | "Change password": the current password and the new one, with `autocomplete="current-password"` and `"new-password"`. A wrong current password is said next to its field; what is wrong with the new one, next to its own. Once changed, the page says the person's other sessions were ended |
+
+The token of the link never goes into storage, into another address or into a log, as for recovery.
+
 ### What a person is told when something goes wrong
 
 The pages show their own words, chosen by the `code` of the [problem document](../api/api-spec.md#conventions-for-the-json-apis), never the server's `detail`. A code the pages have no words for is shown as "something went wrong", with the request identifier to quote.
@@ -168,6 +186,9 @@ The pages show their own words, chosen by the `code` of the [problem document](.
 | `credential.password_too_short`, `credential.password_too_long`, `credential.password_is_own_name`, `credential.password_reused`, `credential.password_breached` | What is wrong with the password, next to the field |
 | `credential.breach_check_unavailable` | The password could not be checked; try again in a moment |
 | `identity.display_name_invalid` | The name cannot be used, next to the field |
+| `credential.current_password_wrong` | The current password is not right, next to its field |
+| `identity.email_invalid` | That is not an email address, next to the field |
+| `identity.identifier_duplicate` | That is the address the account has already, next to the field |
 | `credential.hashing_overloaded` | The server is busy; try again in a moment |
 | `authentication.recent_sign_in_required` | Sign in again to make this change, with a button to do it |
 | `authentication.last_second_factor` | This is the last second factor and the organization requires one; add another first |

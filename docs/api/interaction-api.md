@@ -26,6 +26,7 @@ All paths are relative to the tenant: `https://{host}/t/{slug}`. Requests and re
 | `GET /interaction/sign-in/steps/enrollment/kinds` | What a person may set up at the enrollment step in this installation |
 | `POST /interaction/sign-in/steps/enrollment/options` | Begin setting up a second factor, at the enrollment step |
 | `POST /interaction/sign-in/steps/enrollment` | Finish setting it up: the code of the application, or what the authenticator answered |
+| `POST /interaction/sign-in/steps/new_password` | Choose a new password in place of a temporary one, at the end of a sign-in |
 | `DELETE /interaction/sign-in` | Abandon the sign-in |
 | `GET /interaction/session` | Say who is signed in |
 
@@ -77,6 +78,7 @@ While the sign-in waits for `webauthn` or for `totp`, a recovery code can be sub
 | `passkey` | The same as `webauthn`, and `user_handle` is needed: an answer without it is a rejection |
 | `email_code` | `{ "code": "123456" }` |
 | `email_link` | `{ "token": "…" }`, the 64 hexadecimal characters after `#token=` in the link |
+| `new_password` | `{ "password": "…" }` |
 | `enrollment` | `{ "code": "123456" }` for an authenticator application; for a security key or a passkey, what `navigator.credentials.create` answered, as when [registering a WebAuthn credential](#registering-a-webauthn-credential): `{ "client_data": "…", "attestation_object": "…", "transports": ["usb"], "discoverable": true, "name": "Blue key" }` |
 
 Submitting a step other than the one the sign-in is waiting for, or than one of its substitutes, is an error (`422`, `authentication.unexpected_step`), and changes nothing.
@@ -220,6 +222,25 @@ Beginning again replaces what was begun: a new secret, or a new registration. A 
 | The body is not of the expected shape | `400`, `415` or `422` | — |
 
 A wrong code, an enrollment older than ten minutes or begun again by something else since, nothing begun, a body for the other kind, an answer that fails [the checks of a registration](../architecture/contexts/credential.md#registering-a-credential), and a person who may no longer sign in are all a rejection: `200` with `"status": "rejected"`. After a rejected code the same code can be typed again; after a rejected answer of a key, the page begins again. Five rejections end the sign-in. There is no request that passes over the step.
+
+### Choosing a new password
+
+A person who signed in with a [temporary password](../architecture/contexts/credential.md#temporary-passwords), given by an administrator, chooses a new one before the sign-in completes ([choosing a new password at a sign-in](../architecture/contexts/authentication.md#choosing-a-new-password-at-a-sign-in)). Once every step is satisfied, second factors included, the answer names the step `new_password` instead of completing:
+
+```json
+{ "status": "pending", "step": "new_password", "csrf_token": "9f2c…" }
+```
+
+`POST /interaction/sign-in/steps/new_password`, with the sign-in cookie, the CSRF token and `{ "password": "…" }`, sets the new password and answers as a completed sign-in does: `completed`, with the session cookie and `continue` when an application waits.
+
+| Situation | Status | Code |
+|---|---|---|
+| The password is not acceptable, or is the temporary one; the sign-in still waits for `new_password`, and nothing is counted as a rejection | `422` | the credential context's code, such as `credential.password_too_short`, `credential.password_reused` or `credential.password_breached` |
+| The list of breached passwords could not be read and the tenant refuses then | `503` | `credential.breach_check_unavailable` |
+| The sign-in is not waiting for `new_password` | `422` | `authentication.unexpected_step` |
+| The server is too busy to hash it | `503`, with `Retry-After` when known | `credential.hashing_overloaded` |
+
+There is no request that passes over the step: the person can only abandon the sign-in. A person who may no longer sign in by then, suspended in the meantime, gets `failed`, as at every completion.
 
 ### Errors
 
@@ -388,6 +409,8 @@ On a host that serves several tenants by path, cookies are separated by `Path`, 
 | `POST /interaction/factors/recovery-codes` | Generate a new set of recovery codes |
 | `GET /interaction/profile` | Read the person's display name and standard claims |
 | `PUT /interaction/profile` | Replace them |
+| `PUT /interaction/password` | Change the person's own password |
+| `POST /interaction/email` | Ask to change the person's email address: a link goes to the new one |
 
 Every one of them needs a valid session cookie. Without one the answer is `401` with `session.not_authenticated`, whatever the reason: no cookie, an unknown token, an expired or a revoked session.
 
@@ -602,6 +625,7 @@ The pages show `uri` as a QR code and `secret` as text, for an application that 
 ```json
 {
   "display_name": "Ana Silva",
+  "email": "ana@example.com",
   "claims": {
     "given_name": "Ana",
     "family_name": "Silva",
@@ -614,11 +638,63 @@ The pages show `uri` as a QR code and `secret` as text, for an application that 
 
 `PUT /interaction/profile` with the same body replaces both: a claim left out, `null` or empty is removed. It needs no recent sign-in. The answer is `200` with the profile as it is kept.
 
+- **`email` is the person's primary address, shown only.** A `PUT` may send it back and it is ignored; the address changes by [its own request](#changing-ones-email-address), which proves it first.
 - **The person cannot vouch for their telephone number.** `phone_number_verified` in the body is ignored: the number stays verified when it is the same as before, and a new one is not verified ([who vouches](../architecture/contexts/identity.md#who-vouches-for-a-telephone-number)).
 - **The locale is not changed here**; the pages follow the browser's language, and messages the one the person registered with.
 - A display name or a claim that breaks its rule is `422` with `identity.display_name_invalid` or `identity.claim_invalid`, whose message names the claim and never the value. A change made at the same moment elsewhere is `409` with `identity.user_modified_concurrently`. A body of another shape, or with a member that is not a claim, is `422` with `request.invalid_body`.
 
 The audit log records `identity.profile_changed`, with the person's identifier only.
+
+### A person's address and password
+
+A signed-in person changes their own password and email address on the [account page](../architecture/hosted-pages.md#a-persons-account), by the rules of [the authentication context](../architecture/contexts/authentication.md#a-persons-address-and-password).
+
+#### Changing one's password
+
+`PUT /interaction/password` with the current password and the new one:
+
+```json
+{ "current_password": "…", "new_password": "…" }
+```
+
+answers `204`. Every other session of the person ends; this one stays. A message tells the person, at their primary address, that their password was changed. No recent sign-in is needed: the current password is the proof, and a wrong one is counted against the person's lockout as a wrong password at sign-in is.
+
+| Situation | Status | Code |
+|---|---|---|
+| The current password is wrong | `401` | `credential.current_password_wrong` |
+| Too many wrong current passwords | `429`, with `Retry-After` | `authentication.too_many_attempts` |
+| The new password is not acceptable | `422` | the credential context's code, such as `credential.password_too_short`, `credential.password_reused` or `credential.password_breached` |
+| The list of breached passwords could not be read and the tenant refuses then | `503` | `credential.breach_check_unavailable` |
+| The server is too busy to hash a password | `503` | `credential.hashing_overloaded` |
+| A body of another shape | `422` | `request.invalid_body` |
+
+The audit log records `credential.password_changed` and `authentication.password_changed`, with the person as the actor.
+
+#### Changing one's email address
+
+`POST /interaction/email` with the new address and, optionally, the language the page is shown in:
+
+```json
+{ "email": "ana.souza@example.com", "locale": "pt-BR" }
+```
+
+answers `202` with `{ "status": "accepted" }`, the same whether the address is free or another person's. A link is sent to a free address, which the person follows within 24 hours; an address another person has receives a note saying so, with no link. Nothing changes until the link is followed: the new address is not a login identifier, and the previous one keeps working. Asking needs a [recent sign-in](#a-recent-sign-in).
+
+| Situation | Status | Code |
+|---|---|---|
+| The sign-in is not recent | `403` | `authentication.recent_sign_in_required` |
+| Not an email address | `422` | `identity.email_invalid` |
+| It is the person's own address already | `409` | `identity.identifier_duplicate` |
+| Too many requests about this address or from this address | `429`, with `Retry-After` | `authentication.too_many_attempts` |
+| A body of another shape | `422` | `request.invalid_body` |
+
+**Following the link.** The link opens `/account/confirm-email#token=…`, which sends, signed in or not, `POST /interaction/email/confirm` with `{ "token": "…" }`. The answer is `200` with the new address, `{ "email": "ana.souza@example.com" }`: it is now the person's primary address, verified, and the previous one is removed and told. This request carries no session cookie and no CSRF token, like those of [recovery](#registering-and-recovering-a-password), and the origin check applies.
+
+| Situation | Status | Code |
+|---|---|---|
+| The token is unknown, used, replaced or expired, the person was removed, or another person took the address meanwhile | `404` | `authentication.verification_token_invalid` |
+
+The audit log records `authentication.email_change_requested` when a link is sent, and `authentication.email_changed` with the identity context's events when it is followed, never an address.
 
 ### Protection for these requests
 

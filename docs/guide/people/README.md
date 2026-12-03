@@ -1,0 +1,52 @@
+# People and their accounts
+
+The people of a tenant are its users who sign in: they register or are created by an administrator, sign in on the tenant's hosted pages, and keep their own name, address, password and second factors on the account pages. This guide is for the administrators who look after those people, and for the people themselves.
+
+**Topics**
+
+- [Manage a person: suspend, reactivate, change and remove](manage-a-person.md)
+- [Change an email address](change-an-email-address.md)
+- [Give a temporary password](give-a-temporary-password.md)
+- [Set the tenant's policies for people](set-the-policies-for-people.md)
+- [Security of people's accounts](security.md)
+- [Troubleshooting](troubleshooting.md)
+
+The pages on how signing in works, its concepts, a first sign-in, and the limits and monitoring of people are not written yet; until they are, [the authentication context](../../architecture/contexts/authentication.md) and [the identity context](../../architecture/contexts/identity.md) specify them, and [the quick-start](../../operations/quick-start.md) signs a first person in.
+
+## Features of people's accounts
+
+**A life an administrator manages**
+:   Suspend a person, let them back in, change their name or username, and remove them for good, their sessions and tokens ended at once. [Manage a person](manage-a-person.md)
+
+**Addresses proved before they are used**
+:   A new email address, asked for by the person or by an administrator, becomes the account's only once the link sent to it is followed. [Change an email address](change-an-email-address.md)
+
+**A way back in without email**
+:   An administrator gives a temporary password, which the person replaces with their own before they are signed in. [Give a temporary password](give-a-temporary-password.md)
+
+**The tenant's rules for everyone**
+:   The length and history of passwords, how long sessions last, whether a second factor is required and whether anyone may register. [Set the tenant's policies for people](set-the-policies-for-people.md)
+
+**Everything in the audit log**
+:   Each change is recorded with who made it: the administrator, the person, or the system for `hodor-cli`. [The audit context](../../architecture/contexts/audit.md)
+
+## Common uses
+
+- An employee leaves: remove them, or suspend them while their manager decides.
+- A person married and changed their address: they change it on their profile page, or you do it for them.
+- A person's mail does not arrive and they cannot recover their password: give them a temporary password over the telephone.
+- Your security team asks for 15 characters at least and a second factor for everyone: set the password and second factor policies.
+
+## What is not built yet
+
+The console's screens for these tasks come with Issue-175 ([the epics](../../product/epics.md#milestone-23-the-consoles-completed)); until then use the administration interface or `hodor-cli`. Custom attributes of a person come with Issue-165, and the export and erasure of a person's data with Issue-177.
+
+## How to start
+
+Get a token of an administrator of the tenant with [`hodor-cli admin bootstrap`](../../api/admin-api.md#the-first-administrator), then follow [manage a person](manage-a-person.md).
+
+## Related
+
+- [The administration interface](../../api/admin-api.md)
+- [The hosted pages](../../architecture/hosted-pages.md)
+- [Applications](../applications/README.md)

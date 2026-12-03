@@ -142,6 +142,14 @@ nav:
       - Tenants:
           - guide/tenants/README.md
           - guide/tenants/delete-a-tenant.md
+      - People:
+          - guide/people/README.md
+          - guide/people/manage-a-person.md
+          - guide/people/change-an-email-address.md
+          - guide/people/give-a-temporary-password.md
+          - guide/people/set-the-policies-for-people.md
+          - guide/people/security.md
+          - guide/people/troubleshooting.md
   - Get started:
       - Quick-start: operations/quick-start.md
       - Local setup: development/local-setup.md
@@ -316,6 +324,7 @@ nav:
       - decisions/0108-diagrams-are-drawn-with-d2.md
       - decisions/0109-the-conventions-of-the-administration-interface.md
       - decisions/0110-deleting-a-tenant.md
+      - decisions/0111-managing-people.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md
