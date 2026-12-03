@@ -297,6 +297,7 @@ nav:
       - decisions/0097-what-0.7.0-to-1.0.0-hold.md
       - decisions/0099-fapi-1-0-advanced-as-a-profile-of-a-client.md
       - decisions/0100-approving-a-backchannel-authentication-request.md
+      - decisions/0101-ping-and-push-notifications-from-the-worker.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

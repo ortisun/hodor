@@ -135,7 +135,7 @@ Explicit prohibitions:
 - `hodor-cert-manager-issuer` depends on no crate of the workspace but `hodor-observability`. It reaches Hodor over its token endpoint and the signing operation of the administration interface, as any program of the tenant would, and is released and run apart, in the clusters of the meshes ([Decision 0074](../decisions/0074-hodor-cert-manager-issuer.md)).
 - Only `saml` depends on an XML library. It holds what Hodor does with SAML as computation on text, with no input or output: reading and checking a response, writing a request and metadata. When Hodor becomes a SAML identity provider, in Phase 6, that side is added to it.
 
-`federation`, `authorization-opa`, `webhooks` and `oauth` need outbound HTTP, the last to send logout tokens. They use the `HttpClient` port defined in `kernel`, and `webhooks` and `oauth` also its `DestinationCheck`; `adapters-http` is its only implementation and enforces SSRF protection, timeouts and response size limits in one place.
+`federation`, `authorization-opa`, `webhooks` and `oauth` need outbound HTTP, the last to send logout tokens and backchannel notifications. They use the `HttpClient` port defined in `kernel`, and `webhooks` and `oauth` also its `DestinationCheck`; `adapters-http` is its only implementation and enforces SSRF protection, timeouts and response size limits in one place.
 
 ## Automated checks
 

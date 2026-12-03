@@ -139,7 +139,8 @@ Slug lookup goes through `platform.tenant_directory`, a routing table outside ro
 | `refresh_token_family` | `id`, `grant_id`, `generation`, `absolute_expires_at`, `revoked_at`, `revoke_reason` | — |
 | `refresh_token` | `token_hash`, `family_id`, `generation`, `issued_at`, `idle_expires_at`, `consumed_at`, `cnf_jkt` | Lookup by `(tenant_id, token_hash)` |
 | `pushed_request` | Built as rows of `authorization_request` with a `reference_hash` instead of a browser's `secret_hash` ([pushed authorization requests](contexts/oauth.md#pushed-authorization-requests), Decision 0045) | — |
-| `backchannel_authentication_request` | `request_hash`, `client_id`, `user_id`, `scopes`, `status`, `interval_seconds`, `last_polled_at`, `expires_at`, `grant_id` | The [backchannel authentication requests](contexts/oauth.md#client-initiated-backchannel-authentication); lookup by `(tenant_id, request_hash)` |
+| `backchannel_authentication_request` | `request_hash`, `client_id`, `user_id`, `scopes`, `status`, `interval_seconds`, `last_polled_at`, `expires_at`, `grant_id` | The [backchannel authentication requests](contexts/oauth.md#client-initiated-backchannel-authentication); lookup by `(tenant_id, request_hash)`. For a ping or push client, `delivery_mode` and the sealed `client_notification_token` and `auth_req_id` |
+| `backchannel_notification` | `request_id`, `client_id`, `mode`, `status`, `attempts`, `next_attempt_at`, `leased_until` | The [notifications of ping and push](contexts/oauth.md#ping-and-push), one per request; the worker's search by `next_attempt_at` across tenants |
 | `device_code` | `device_code_hash`, `user_code_hash`, `client_id`, `status`, `expires_at` | — |
 | `revoked_jti` | `jti`, `expires_at` | Deny-list for JWT access tokens; mirrored in Redis when present |
 

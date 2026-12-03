@@ -73,9 +73,9 @@ flowchart TB
 
 ## The worker
 
-`hodor-worker` runs background work: delivering outbox events to their handlers ([Decision 0003](../decisions/0003-context-communication.md)), delivering queued messages to the mail server ([the notification context](../architecture/contexts/notification.md)), the cleanup jobs, rotating the tenants' signing keys ([the keys context](../architecture/contexts/keys.md#rotation)), sending webhooks ([the webhooks context](../architecture/contexts/webhooks.md)), sending logout tokens to the clients of a session that ended ([back-channel logout](../architecture/contexts/oauth.md#back-channel-logout)), fetching the bundles of the tenants' trust domains from their endpoints again ([trust domains](../architecture/contexts/keys.md#keeping-a-fetched-bundle-current)), and checking, testing and simulating policy versions for Open Policy Agent ([the policy lifecycle](../architecture/contexts/authorization.md#the-policy-lifecycle)).
+`hodor-worker` runs background work: delivering outbox events to their handlers ([Decision 0003](../decisions/0003-context-communication.md)), delivering queued messages to the mail server ([the notification context](../architecture/contexts/notification.md)), the cleanup jobs, rotating the tenants' signing keys ([the keys context](../architecture/contexts/keys.md#rotation)), sending webhooks ([the webhooks context](../architecture/contexts/webhooks.md)), sending logout tokens to the clients of a session that ended ([back-channel logout](../architecture/contexts/oauth.md#back-channel-logout)), notifying a client of the ping or push mode that a backchannel authentication request was answered, and sending it its tokens in push mode ([ping and push](../architecture/contexts/oauth.md#ping-and-push)), fetching the bundles of the tenants' trust domains from their endpoints again ([trust domains](../architecture/contexts/keys.md#keeping-a-fetched-bundle-current)), and checking, testing and simulating policy versions for Open Policy Agent ([the policy lifecycle](../architecture/contexts/authorization.md#the-policy-lifecycle)).
 
-Two handlers hear every event. The [audit log](../architecture/contexts/audit.md) makes every event an audit record; the [webhooks context](../architecture/contexts/webhooks.md#how-an-event-reaches-an-endpoint) makes one delivery for each endpoint subscribed to the event's type. A third hears `session.revoked` only: the [OAuth context](../architecture/contexts/oauth.md#which-sessions-which-clients) makes one logout delivery for each client signed in to with the session. All three write in the transaction that marks the event dispatched. An installation without a running worker loses nothing, but its audit log, its webhooks and its logout tokens fall behind until a worker runs.
+Two handlers hear every event. The [audit log](../architecture/contexts/audit.md) makes every event an audit record; the [webhooks context](../architecture/contexts/webhooks.md#how-an-event-reaches-an-endpoint) makes one delivery for each endpoint subscribed to the event's type. A third hears `session.revoked` only: the [OAuth context](../architecture/contexts/oauth.md#which-sessions-which-clients) makes one logout delivery for each client signed in to with the session. A fourth hears `oauth.backchannel_authentication_approved` and `oauth.backchannel_authentication_denied` only: the OAuth context makes [one notification](../architecture/contexts/oauth.md#when-a-client-is-notified) for a request of the ping or push mode. All four write in the transaction that marks the event dispatched. An installation without a running worker loses nothing, but its audit log, its webhooks, its logout tokens and its notifications fall behind until a worker runs.
 
 Delivering events and messages works the same way:
 
@@ -133,6 +133,15 @@ Logout tokens are sent the same way, by a loop of their own, only when both `HOD
 | `hodor.backchannel_logout.passes` | Counter | `outcome`: `ok`, `error` |
 
 A growing count of `set_aside` means a client's back-channel logout address keeps failing; `oauth.backchannel_logout_set_aside` in the audit log names the client, and the `last_error` column of `oauth.logout_delivery` says why.
+
+The notifications of backchannel authentication are sent by a loop of their own beside it, with the same settings, under the same conditions, and with the same route out: a client's notification endpoint is on the internet too. In push mode the worker issues the client's tokens itself, with the tenant's keys, as the server's token endpoint would ([push](../architecture/contexts/oauth.md#push)). A notification that a client refuses, with a redirect or a status from `400` to `499` but `408` and `429`, is set aside at once, not tried again.
+
+| Metric | Kind | Labels |
+|---|---|---|
+| `hodor.backchannel_notification.attempts` | Counter | `outcome`: `delivered`, `retrying`, `set_aside`, `skipped` |
+| `hodor.backchannel_notification.passes` | Counter | `outcome`: `ok`, `error` |
+
+`oauth.backchannel_notification_set_aside` in the audit log names the client and the request, and the `last_error` column of `oauth.backchannel_notification` says why.
 
 ### Cleanup
 
