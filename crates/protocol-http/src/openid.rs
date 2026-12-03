@@ -22,7 +22,7 @@ use hodor_oauth::api::{
     BearerRefusal, ClientRegistrationService, DpopPresentation, ForwardedIdentity, OPENID_SCOPE,
     UserInfoAnswer, UserInfoService, advertise_certificate_bound_tokens,
     advertise_forwarded_methods, advertise_mtls_endpoint_aliases, discovery_document,
-    with_registration, with_registration_endpoint,
+    with_check_session_iframe, with_registration, with_registration_endpoint,
 };
 use hodor_tenant::api::{RegistrationPolicy, TenantService};
 
@@ -92,17 +92,19 @@ async fn discovery(
     Extension(tenant): Extension<TenantContext>,
     Extension(TenantSlug(slug)): Extension<TenantSlug>,
 ) -> Response {
-    let (levels, registration_open, pushed_required) = match state.tenants.get(&tenant).await {
-        Ok(found) => {
-            let settings = &found.snapshot().settings;
-            (
-                settings.authentication.assurance_levels.clone(),
-                settings.registration == RegistrationPolicy::Open,
-                settings.pushed_requests.required,
-            )
-        }
-        Err(error) => return crate::problem::Problem::from(error).into_response(),
-    };
+    let (levels, registration_open, pushed_required, session_management) =
+        match state.tenants.get(&tenant).await {
+            Ok(found) => {
+                let settings = &found.snapshot().settings;
+                (
+                    settings.authentication.assurance_levels.clone(),
+                    settings.registration == RegistrationPolicy::Open,
+                    settings.pushed_requests.required,
+                    settings.session_management.enabled,
+                )
+            }
+            Err(error) => return crate::problem::Problem::from(error).into_response(),
+        };
     let names: Vec<&str> = levels
         .levels()
         .iter()
@@ -116,13 +118,17 @@ async fn discovery(
         None => false,
     };
     let issuer = issuer(&state.public_url, &slug);
-    let mut document = with_registration_endpoint(
-        with_registration(
-            discovery_document(&issuer, &names, pushed_required),
-            registration_open,
+    let mut document = with_check_session_iframe(
+        with_registration_endpoint(
+            with_registration(
+                discovery_document(&issuer, &names, pushed_required),
+                registration_open,
+            ),
+            &issuer,
+            clients_register,
         ),
         &issuer,
-        clients_register,
+        session_management,
     );
     if let Some(header) = state.identity_header {
         advertise_forwarded_methods(&mut document, header.methods());

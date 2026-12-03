@@ -113,6 +113,18 @@ impl Site {
         self.scheme == other.scheme && self.host == other.host && self.port() == other.port()
     }
 
+    /// The origin, as a browser writes it: the scheme, the host and the
+    /// port only when it is not the scheme's own, such as
+    /// `https://payroll.example.com` or `https://payroll.example.com:8443`.
+    pub(crate) fn origin(&self) -> String {
+        let default = if self.scheme == "https" { 443 } else { 80 };
+        if self.port() == default {
+            format!("{}://{}", self.scheme, self.host)
+        } else {
+            format!("{}://{}:{}", self.scheme, self.host, self.port())
+        }
+    }
+
     /// The site as a source of a content security policy, such as
     /// `https://payroll.example.com:8443`.
     pub(crate) fn source(&self) -> String {

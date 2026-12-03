@@ -202,6 +202,13 @@ memberships, verifier, digest, random, clock })`:
   grant of a person, for every client, in the caller's unit of work, with
   `oauth.grant_revoked` for each; answers how many. Their families and
   access tokens stop being in force with them. SCIM deprovisioning uses it.
+- Session management (Decision 0088): `browser_state(signed_in,
+  presented)`, the `BrowserStateAnswer` of an answer with the service's
+  random source; `session_state(request, browser)`, the `session_state` of
+  an answer to `request`, `None` unless its scopes hold `openid`; and
+  `is_client_origin(tenant, client_id, origin)`, `false` for an identifier
+  that is not a client's, a client or application that is disabled, or an
+  origin of none of its redirect addresses.
 
 ### Client registration (`registration.rs`)
 

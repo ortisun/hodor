@@ -57,9 +57,12 @@ if (group === "--version") {
   state.tenants[slug] = {
     id: randomUUID(), name: one("name"), status: "active",
     applications: {}, clients: {}, keys: [key("ES256"), key("RS256")], users: {}, admins: {},
-    registration: "off",
+    registration: "off", sessionManagement: "off",
   };
   output = `tenant ${state.tenants[slug].id}`;
+} else if (group === "tenant" && command === "session-management") {
+  tenant(one("slug")).sessionManagement = one("enabled");
+  output = `${one("slug")} session-management enabled ${one("enabled")}`;
 } else if (group === "tenant" && command === "suspend") {
   tenant(one("slug")).status = "suspended";
   output = `${one("slug")} suspended`;

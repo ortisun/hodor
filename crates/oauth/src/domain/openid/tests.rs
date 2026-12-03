@@ -558,6 +558,22 @@ fn every_claim_of_the_person_has_its_scope_and_its_value() {
 }
 
 #[test]
+fn discovery_names_the_check_session_iframe_only_while_session_management_is_on() {
+    let document = discovery_document(ISSUER, &[], false);
+    assert!(
+        document.get("check_session_iframe").is_none(),
+        "off by default"
+    );
+    let off = with_check_session_iframe(document.clone(), ISSUER, false);
+    assert!(off.get("check_session_iframe").is_none());
+    let on = with_check_session_iframe(document, ISSUER, true);
+    assert_eq!(
+        on["check_session_iframe"],
+        format!("{ISSUER}/oauth2/check-session")
+    );
+}
+
+#[test]
 fn discovery_names_only_what_is_built() {
     let document = discovery_document(ISSUER, &["urn:example:one", "urn:example:two"], false);
     assert_eq!(document["issuer"], ISSUER);

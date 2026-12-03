@@ -31,9 +31,10 @@ about. The domain is pure; time is passed in. All modules are `pub(crate)` in
 
 ### `settings.rs`
 
-- `TenantSettings { password, session, lockout, registration, authentication, groups, provisioning, pushed_requests }` with
+- `TenantSettings { password, session, lockout, registration, authentication, groups, provisioning, pushed_requests, dpop, session_management }` with
   `validate()`; `Default`, `Serialize`, `Deserialize`. `authentication`,
-  `groups`, `provisioning`, `pushed_requests` and `dpop` are `#[serde(default)]`,
+  `groups`, `provisioning`, `pushed_requests`, `dpop` and
+  `session_management` are `#[serde(default)]`,
   so settings stored before they existed still read.
 - `PushedRequestPolicy { lifetime_seconds: u16, required: bool }`, 60 and
   `false` by default, the life 10 to 600 (`SHORTEST_LIFETIME_SECONDS`,
@@ -42,6 +43,9 @@ about. The domain is pure; time is passed in. All modules are `pub(crate)` in
   waits and whether every client must push.
 - `DpopPolicy { nonces_required: bool }`, `false` by default: whether
   every DPoP proof sent to the tenant must carry a nonce (Decision 0090).
+- `SessionManagementPolicy { enabled: bool }`, `false` by default: whether
+  the tenant answers with `session_state`, keeps a browser state and serves
+  the `check_session_iframe` (Decision 0088).
 - `ProvisioningPolicy { deprovisioning: Deprovisioning }`, where
   `Deprovisioning` is `Deactivate` (the default) or `Delete`, stored as
   `deactivate` and `delete`: what SCIM deprovisioning does.

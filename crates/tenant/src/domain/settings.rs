@@ -472,6 +472,17 @@ pub struct DpopPolicy {
     pub nonces_required: bool,
 }
 
+/// Whether the tenant offers session management to its clients' pages:
+/// `session_state`, the browser state and the `check_session_iframe`.
+/// Specified in `docs/architecture/contexts/tenant.md`, "Session
+/// management policy", and Decision 0088.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SessionManagementPolicy {
+    /// Whether session management is on. Off unless the tenant turns it
+    /// on.
+    pub enabled: bool,
+}
+
 /// All the policies of one tenant.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct TenantSettings {
@@ -504,6 +515,10 @@ pub struct TenantSettings {
     /// policy existed read as the default.
     #[serde(default)]
     pub dpop: DpopPolicy,
+    /// Whether session management is on. Settings stored before this
+    /// policy existed read as the default.
+    #[serde(default)]
+    pub session_management: SessionManagementPolicy,
 }
 
 impl TenantSettings {
@@ -622,6 +637,27 @@ mod tests {
         assert_eq!(
             read.dpop,
             DpopPolicy::default(),
+            "settings stored before the policy read as the default"
+        );
+    }
+
+    #[test]
+    fn session_management_is_off_unless_the_tenant_turns_it_on() {
+        let settings = TenantSettings::default();
+        assert!(!settings.session_management.enabled);
+        let mut stored = serde_json::to_value(&settings).expect("serializes");
+        assert_eq!(
+            stored["session_management"],
+            serde_json::json!({ "enabled": false })
+        );
+        stored
+            .as_object_mut()
+            .expect("an object")
+            .remove("session_management");
+        let read: TenantSettings = serde_json::from_value(stored).expect("older settings read");
+        assert_eq!(
+            read.session_management,
+            SessionManagementPolicy::default(),
             "settings stored before the policy read as the default"
         );
     }

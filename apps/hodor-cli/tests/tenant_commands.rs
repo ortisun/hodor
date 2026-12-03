@@ -294,6 +294,49 @@ async fn a_tenant_asks_for_dpop_nonces_or_does_not() {
 }
 
 #[tokio::test]
+async fn a_tenant_turns_session_management_on_and_off() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+    let read = || async {
+        let (policy,): (Option<String>,) =
+            sqlx::query_as("SELECT (settings -> 'session_management')::text FROM tenant.tenant")
+                .fetch_one(database.owner())
+                .await
+                .expect("the setting");
+        policy
+    };
+    assert_eq!(
+        read().await.as_deref(),
+        Some(r#"{"enabled": false}"#),
+        "off unless the tenant turns it on"
+    );
+    let set = cli(
+        &database,
+        &["session-management", "--slug", "acme", "--enabled", "on"],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(stdout(&set), "acme session-management enabled on");
+    assert_eq!(read().await.as_deref(), Some(r#"{"enabled": true}"#));
+    let set = cli(
+        &database,
+        &["session-management", "--slug", "acme", "--enabled", "off"],
+    );
+    assert_eq!(stdout(&set), "acme session-management enabled off");
+    assert_eq!(read().await.as_deref(), Some(r#"{"enabled": false}"#));
+    let refused = cli(
+        &database,
+        &["session-management", "--slug", "acme", "--enabled", "yes"],
+    );
+    assert!(!refused.status.success(), "an unknown value was accepted");
+    let unknown = cli(
+        &database,
+        &["session-management", "--slug", "nowhere", "--enabled", "on"],
+    );
+    assert!(!unknown.status.success(), "an unknown tenant was accepted");
+}
+
+#[tokio::test]
 async fn the_scim_deprovisioning_policy_is_set_by_name() {
     let database = TestDatabase::start().await;
     let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);

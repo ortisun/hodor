@@ -183,7 +183,8 @@ pub mod api {
         scope_of_claim, userinfo_claims, userinfo_claims_with,
     };
     pub use crate::domain::openid::{
-        prompt_values_supported, with_registration, with_registration_endpoint,
+        prompt_values_supported, with_check_session_iframe, with_registration,
+        with_registration_endpoint,
     };
     pub use crate::domain::pairwise::{
         HmacSha256, MAX_SECTOR_DOCUMENT_BYTES, MAX_SECTOR_IDENTIFIER_URI_LENGTH,
@@ -231,6 +232,11 @@ pub mod api {
     };
     pub use crate::domain::secret::{
         ClientSecret, ClientSecretHash, ClientSecretId, ClientSecretValue,
+    };
+    pub use crate::domain::session_management::{
+        BROWSER_STATE_BYTES, BrowserState, BrowserStateAnswer, BrowserStateCookie,
+        SESSION_STATE_SALT_BYTES, browser_state_for, is_client_origin, origin_of, session_state,
+        session_state_with,
     };
     pub use crate::domain::signed_response::{
         SIGNED_ANSWER_LIFETIME, SIGNED_ANSWER_PARAMETER, signed_answer_algorithm,

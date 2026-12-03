@@ -887,7 +887,7 @@ Issue-129, with the fragment of Issue-127. The **response mode** says how the an
 - **Any other mode is refused**, `invalid_request`.
 - **The mode is chosen once**, when the request is checked, and kept with it: a request kept while the person signs in, steps up or is asked for consent is answered in its mode when the browser comes back. `jwt` is kept as the mode it was read as. A request kept before modes existed reads as the query.
 - **An error comes in the mode the answer would have had**, as Form Post asks of a server that offers it: the mode the request names, when Hodor offers it and the response type allows it; otherwise the default of the response type; and the query when the response type cannot be read either. A refused [request object](#request-objects) is answered in the mode named beside the redirect address it is answered at, outside the object or inside it. A refused [pushed reference](#using-the-reference) is answered in the mode named outside, beside the `redirect_uri`; once a pushed request is taken, its own mode is the one. An error answered with Hodor's own page, before the redirect address is trusted, is never sent to the client in any mode. In a mode of JARM the error is signed as an answer is.
-- **The parameters are the same in every mode**: those the [response type](#response-types-and-modes) answers with, `code`, `access_token`, `token_type`, `expires_in`, `scope`, `id_token`, `state` when the request had one, and `iss`; or `error`, `error_description`, `state` and `iss`. In a mode of JARM they are the claims of the [signed answer](#signed-answers), and `response` alone reaches the redirect address.
+- **The parameters are the same in every mode**: those the [response type](#response-types-and-modes) answers with, `code`, `access_token`, `token_type`, `expires_in`, `scope`, `id_token`, `state` when the request had one, and `iss`; or `error`, `error_description`, `state` and `iss`. In a tenant that turns [session management](#session-management) on, an answer to a request of OpenID Connect also carries `session_state`, last. In a mode of JARM they are the claims of the [signed answer](#signed-answers), and `response` alone reaches the redirect address.
 
 #### The page of `form_post`
 
@@ -1843,12 +1843,13 @@ It names only what is built:
 | `require_pushed_authorization_requests` | Whether the tenant [requires pushed requests](#requiring-pushed-requests) of every client: `false` unless it does |
 | `backchannel_logout_supported`, `backchannel_logout_session_supported` | `true`: [back-channel logout](#back-channel-logout) is offered, and every logout token carries `sid` |
 | `frontchannel_logout_supported`, `frontchannel_logout_session_supported` | `true`: [front-channel logout](#front-channel-logout) is offered, and the address of every frame carries `iss` and `sid` |
+| `check_session_iframe` | `{issuer}/oauth2/check-session`, only while the tenant turns [session management](#session-management) on. Left out otherwise, and the address answers `404` |
 | `tls_client_certificate_bound_access_tokens` | `true` when the operator names a header that forwards certificates, `client-cert` or `x-forwarded-client-cert`: [certificate-bound access tokens](#certificate-bound-access-tokens) are offered (RFC 8705, section 3.3). Left out otherwise |
 | `mtls_endpoint_aliases` | When the operator gives [the endpoints for mutual TLS](#the-endpoints-for-mutual-tls) a second address: `token_endpoint`, `pushed_authorization_request_endpoint`, `revocation_endpoint`, `introspection_endpoint` and `userinfo_endpoint` at that address (RFC 8705, section 5). Left out otherwise |
 
 **`spiffe_jwt` follows draft-ietf-oauth-spiffe-client-auth-03**, the version of the Internet-Draft Hodor implements ([checking a JWT-SVID](#checking-a-jwt-svid)). The draft is not yet a standard and may change; a change of the version Hodor follows is a change to Hodor, written in the changelog ([Decision 0029](../../decisions/0029-hodor-in-a-service-mesh.md#consequences)). `spiffe_x509` follows the same version, section 3.3 ([an identity forwarded by a proxy](#an-identity-forwarded-by-a-proxy)); the draft's `spiffe_wit` is not offered.
 
-The document may be kept by caches for five minutes and carries `Access-Control-Allow-Origin: *`, as the key set does: it is public. It names the tenant's own assurance levels, through `create` its own registration policy, and through `registration_endpoint` whether clients may register themselves, so a change of any of them may take five minutes to reach a client that keeps it.
+The document may be kept by caches for five minutes and carries `Access-Control-Allow-Origin: *`, as the key set does: it is public. It names the tenant's own assurance levels, through `create` its own registration policy, through `registration_endpoint` whether clients may register themselves, and through `check_session_iframe` whether session management is on, so a change of any of them may take five minutes to reach a client that keeps it.
 
 ### Ports
 
@@ -1905,7 +1906,7 @@ A `POST` always asks. A form that another site posts does not carry the session 
 
 The person is asked whenever the request does not prove that it comes from the session it ends, as the specification requires: otherwise any site could sign a person out of Hodor by sending their browser to this address.
 
-**Ending the session** is what signing out does ([the interaction interface](../../api/interaction-api.md#routes-for-a-signed-in-person)): the session is revoked, with the reason `relying_party_logout` in its event and so in the audit log, and the browser is told to forget the session cookie. With it ends every refresh token family made in that session without `offline_access` (Issue-57). Access tokens already issued live out their few minutes; revoking them is Issue-58. Grants are not revoked: access the person gave with `offline_access` goes on. Every client the person signed in to with the session, the one that asked included, is then told through [back-channel logout](#back-channel-logout) if it has an address for it, and through [front-channel logout](#front-channel-logout) if it has an address for that.
+**Ending the session** is what signing out does ([the interaction interface](../../api/interaction-api.md#routes-for-a-signed-in-person)): the session is revoked, with the reason `relying_party_logout` in its event and so in the audit log, and the browser is told to forget the session cookie. With it ends every refresh token family made in that session without `offline_access` (Issue-57). Access tokens already issued live out their few minutes; revoking them is Issue-58. Grants are not revoked: access the person gave with `offline_access` goes on. Every client the person signed in to with the session, the one that asked included, is then told through [back-channel logout](#back-channel-logout) if it has an address for it, and through [front-channel logout](#front-channel-logout) if it has an address for that. The browser is told to forget its [browser state](#the-browser-state) too, so that the `check_session_iframe` of every client answers `changed`.
 
 **When the session ends at once** and a client of the session has a front-channel logout address, the browser is not sent back yet: the return address and `state` are kept in the cookie `__Secure-hodor_logout`, as when the person is [asked](#asking-the-person), and the browser is sent to the [signed-out page](#the-signed-out-page), `/t/{slug}/account/signed-out?continue=logout`, with `ui_locales` when the request had it. The page loads the frames and then goes on to the [finish](#finishing). When no client has such an address, the request finishes at once, as before.
 
@@ -2228,6 +2229,132 @@ The HTTP layer ends the session through the session context, then asks the OAuth
 | `created_at`, `expires_at` | `timestamptz` | `expires_at` is 120 seconds after `created_at`, by a check constraint |
 
 An index on `expires_at` serves the cleanup.
+
+## Session management
+
+Issue-140. An application whose page signed a person in through Hodor can watch, from that page, whether the person's session at Hodor is still the one it signed in with, without asking Hodor's server every time ([OpenID Connect Session Management 1.0](https://openid.net/specs/openid-connect-session-1_0.html)). Every authorization answer carries `session_state`. The application's page loads Hodor's `check_session_iframe` in a hidden frame and posts it, now and then, its client identifier and that `session_state`. The iframe answers `unchanged` while the browser's session is the one the value was made for, and `changed` once the person signed out, or signed in again. The application then asks again with `prompt=none`. Why it is built this way is [Decision 0050](../../decisions/0050-logout-and-session-state-in-the-browser.md), with the choices of [Decision 0088](../../decisions/0088-session-management-as-built.md).
+
+```mermaid
+sequenceDiagram
+    participant Page as The application's page
+    participant Frame as The check_session_iframe, in a hidden frame
+    participant Server as hodor-server
+
+    Page->>Server: the authorization request, in the browser
+    Server->>Page: the answer with session_state, and the browser state in a cookie
+    Page->>Frame: load {issuer}/oauth2/check-session
+    Page->>Frame: postMessage "client_id session_state"
+    Frame->>Server: is the caller's origin one of the client's? (once)
+    Server->>Frame: {"registered": true}
+    Frame->>Frame: the SHA-256 of client, origin, browser state and salt
+    Frame->>Page: postMessage "unchanged" or "changed"
+```
+
+**Off unless the tenant turns it on**, with its [session management policy](tenant.md#session-management-policy). While it is off, discovery leaves out `check_session_iframe`, both addresses of the iframe answer `404`, no answer carries `session_state`, and Hodor writes no browser state. The setting applies to every client of the tenant: the specification has no setting of a client for it.
+
+**It fails in browsers that block cookies of other sites in frames**: the iframe then reads no browser state and answers `changed` every time, and the application asks again with `prompt=none` every time. An application that must be told a session ended is told through [back-channel logout](#back-channel-logout), which no browser can stop.
+
+### The browser state
+
+The browser state is a value of 32 random bytes the browser keeps in a cookie of its own, which says only which of its sessions at the tenant it is in. It is **not the session**: the session's token stays in its own cookie, `HttpOnly`, where no script reads it, and the browser state grants nothing.
+
+| Attribute | Value | Why |
+|---|---|---|
+| Name | `__Secure-hodor_browser_state` | The prefix that Hodor's other cookies carry: a browser accepts the cookie only over HTTPS |
+| Value | 32 random bytes in base64url, 43 characters | Anything else is read as no browser state |
+| `Path` | `/t/{slug}` | One per tenant: the browser sends it only to the tenant's own addresses, the iframe among them |
+| `Max-Age` | Up to the session's absolute end | The cookie never outlives the session it was made for |
+| `SameSite` | `None` | The iframe reads it in a frame of another site |
+| `Secure` | Always | |
+| `HttpOnly` | Not set | The iframe's script reads it |
+
+**Made at the authorization endpoint.** In a tenant that turns session management on, every answer of the endpoint, at `/authorize` and at `/authorize/resume`, looks at the browser's session, the one its session cookie names, valid now, and at its browser state:
+
+| The browser has | The browser state of the answer | The cookie |
+|---|---|---|
+| A session of the tenant, and a browser state | That browser state | Left as it is |
+| A session of the tenant, and no browser state | A new browser state | Set, with a `Max-Age` up to the session's absolute end |
+| No session, and a browser state | None | Forgotten |
+| No session, and no browser state | None | Not written |
+
+A session that a request does not use, because its `id_token_hint` names another person, still counts: the browser is in it.
+
+**Forgotten at every sign-in and every sign-out.** A completed sign-in, whether it makes a new session or steps one up, and every way a person ends a session in their browser, the sign-out of [the interaction interface](../../api/interaction-api.md#routes-for-a-signed-in-person), ending that same session from the list of their sessions, and the [end-session endpoint](#what-happens), tell the browser to forget the cookie when the request carried one. The next authorization answer makes a new one. So a person who signs out, or another person who signs in, changes it; a step-up of the same session changes it too, and the application asks again for nothing worse than a new `session_state` of the same session.
+
+**A session that ends without the browser**, ended by an administrator, by a password reset or by a directory, or run out idle, keeps its browser state until the browser next reaches the authorization endpoint, which forgets it. Until then the iframe answers `unchanged`. A session that reaches its absolute end takes its cookie with it.
+
+### `session_state`
+
+**Which answers.** Every answer at the redirect address to a request whose scopes hold `openid`, once the request has been read in full: the answer with what it asked for, in every [response type](#response-types-and-modes) and [mode](#response-modes), and every error after that, `login_required`, `consent_required`, `access_denied` and `unmet_authentication_requirements` among them. It is the last parameter. A request refused by its checks, before it is read in full, gets none: until then it is not known to be a request of OpenID Connect. Nor does an answer at a redirect address that is not an `https://` or `http://` address, such as the private-use scheme of a native application: no page of the client can ask the iframe about it.
+
+**The value** is made by the server for each answer, never stored:
+
+```text
+session_state = hex(SHA-256(client_id + " " + origin + " " + browser_state + " " + salt)) + "." + salt
+```
+
+| Part | What it is |
+|---|---|
+| `client_id` | The request's client |
+| `origin` | The origin of the request's redirect address, as a browser writes it: the scheme, `://`, the host in lowercase, and `:` and the port only when the port is not the scheme's own, such as `https://app.example.com` or `https://app.example.com:8443` |
+| `browser_state` | The browser state of the answer, as the cookie holds it; the empty text when there is none |
+| `salt` | 16 random bytes in base64url, 22 characters, made for each answer |
+| `hex` | Lowercase hexadecimal, 64 characters |
+
+The text is encoded as UTF-8. The value holds no space, as the specification requires, and only one `.`.
+
+### The `check_session_iframe`
+
+`GET /t/{slug}/oauth2/check-session` answers a page of Hodor's with one script, which waits for messages:
+
+1. **It reads the message**, a text of the client's identifier, one space and a `session_state`, split at the last space; the salt is what follows the last `.` of the `session_state`. A message that is not text, or that has no space, no `.` or an empty part, is answered `error`.
+2. **It checks the caller's origin**, the origin the browser gives the message, against the client: it asks `GET /t/{slug}/oauth2/check-session/origin` with the parameters `client_id` and `origin`, once for each pair while the page is loaded. A caller that is not the client's, or an answer that fails, is answered `error`, and nothing is computed for it.
+3. **It computes** the same SHA-256 the server did, with the browser's SubtleCrypto, from the client's identifier, the caller's origin, the browser state its cookie holds now, or the empty text, and the salt.
+4. **It answers** the caller, at the caller's origin, `unchanged` when the result equals the `session_state`, and `changed` otherwise.
+
+It does not check that the caller is the page that holds it: a relying party may ask from a frame of its own beside the iframe, as the conformance suite's does, and only the caller's origin decides.
+
+**The page loads nothing** besides its one script: no style, no image, nothing of another origin. It is answered with status `200`, `Content-Type: text/html; charset=utf-8`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, and no `X-Frame-Options`:
+
+| Directive of its `Content-Security-Policy` | Why |
+|---|---|
+| `default-src 'none'` | Nothing loads but what follows |
+| `script-src 'sha256-…'`, the base64 of the SHA-256 of the script | Only that script runs, as on [the page of `form_post`](#the-page-of-form_post) |
+| `connect-src 'self'` | The script asks Hodor's own address about an origin, and nothing else |
+| `base-uri 'none'`, `form-action 'none'` | The page has no base and no form |
+| `frame-ancestors https:` | Any site served over HTTPS may frame it, which is what it is for. A page that is not served over HTTPS is not a secure context, where the browser's SubtleCrypto is missing, so it could not use the iframe anyway |
+| `require-trusted-types-for 'script'`, `trusted-types 'none'` | The script writes no markup |
+
+Every other page of Hodor's refuses to be framed; this one holds nothing else, and answers nothing but whether a value it is given matches.
+
+### Whether an origin is the client's
+
+`GET /t/{slug}/oauth2/check-session/origin?client_id=…&origin=…` answers the iframe:
+
+```json
+{ "registered": true }
+```
+
+`true` when the client is a client of the tenant, enabled, its application enabled, and `origin` is exactly the origin, written as above, of one of its redirect addresses; `false` otherwise, for a client that does not exist as for one of another tenant. A request without each parameter exactly once is answered `400` with `oauth.check_session_request_invalid`. The answer carries `Cache-Control: no-store` and no `Access-Control-Allow-Origin`, so only a page of Hodor's own, the iframe, can read it: another site cannot use it to learn a client's addresses.
+
+### Bounds
+
+| What | Bound |
+|---|---|
+| The browser state | 32 random bytes; one per browser and tenant |
+| The salt of a `session_state` | 16 random bytes, new for each answer |
+| The life of the cookie | Up to the session's absolute end |
+| Asking whether an origin is the client's | Once per client and origin while the iframe is loaded |
+
+### Ports
+
+| Port | Purpose |
+|---|---|
+| `ClientStore`, `ApplicationStore` | Whether a client and its application are enabled, and the origins of its redirect addresses |
+| `Digest` (kernel) | The SHA-256 of `session_state` |
+| `RandomSource` (kernel) | A new browser state, and the salt of each `session_state` |
+
+The HTTP layer finds the browser's session through the session context, as the authorization endpoint does, and reads and writes the cookie. Nothing is stored: the browser keeps the browser state, and the server computes `session_state` from it.
 
 ## Pairwise subject identifiers
 
@@ -2951,7 +3078,9 @@ A registered client is a row of `oauth.client`, with `registered` true and `regi
 
 | Item | Planned in |
 |---|---|
-| Front-channel logout: telling the applications of a session that it ended through the person's browser | 0.5.0, [Milestone 16](../../product/epics.md#milestone-16-sign-out-and-session-state-through-the-browser-and-the-openid-connect-certification), with session management ([Decision 0050](../../decisions/0050-logout-and-session-state-in-the-browser.md)) |
+| Turning [session management](#session-management) on from the console: it is set through the administration interface and the command-line tool | With the console pages of the tenant's settings |
+| Session management for a client whose page is not served over HTTPS: the iframe may be framed only by a page served over HTTPS ([Decision 0088](../../decisions/0088-session-management-as-built.md)) | Not planned |
+| The iframe seeing at once a session that ends without the browser, by an administrator, a password reset, a directory or running out idle: it sees it at the browser's next authorization request or at the session's absolute end | Not planned: back-channel logout tells applications then ([Decision 0088](../../decisions/0088-session-management-as-built.md)) |
 | A logout token when a session runs out by itself, idle or at its absolute end: only a session that is ended on purpose is told | When an application needs it ([Decision 0037](../../decisions/0037-back-channel-logout.md)) |
 | Listing logout deliveries and delivering a set-aside one again, from the administration interface | Not scheduled |
 | The back-channel logout address in the console's client screens: it is set through the administration interface and the command-line tool | Not scheduled |

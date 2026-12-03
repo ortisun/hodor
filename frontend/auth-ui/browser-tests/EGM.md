@@ -155,6 +155,23 @@ watched page and the steps a person repeats.
     application, continue.", and its `Continue` button, reached by `Tab` and pressed with `Enter`, posts the
     same three. A scope the client may not ask for is posted back as
     `invalid_scope` with the state.
+  - `session-management.spec.ts` - a tenant of its own that turns session
+    management on (`newTenant(["session-management", "--enabled", "on"])`),
+    a person registered and signed in there, and a public client whose
+    redirect address is `https://localhost:9443/callback`. The test answers
+    that site and `https://localhost:9444` itself (`page.route`) with a page
+    that frames the tenant's `check_session_iframe`: served over HTTPS, as
+    `frame-ancestors https:` asks, and on `localhost`, so that the browser
+    lets it frame a server on the same machine; both are granted
+    `local-network-access`, as the browser takes a page the test answers for
+    one of the public Internet. The test reads the redirect from the request
+    the browser sends and opens it itself, in a tab of its own. The answer at the redirect
+    address carries a code and a `session_state` of 64 hexadecimal digits,
+    `.` and a salt; the iframe is answered with its policy and no
+    `X-Frame-Options`. Asked by the client's page, it answers `unchanged`
+    to that `session_state`, `changed` to one altered and `error` to a
+    message of another shape; asked by the page of the other site, `error`;
+    once the person signs out on the account page, `changed`.
   - `step-up.spec.ts` - an application of the tenant, registered with
     `hodor-cli application add --first-party` and `client add` after
     `keys rotate`, waits for the browser at a page of its own on
@@ -203,7 +220,7 @@ watched page and the steps a person repeats.
   `HODOR_TENANT` with open registration that offers the three development
   providers (commands in `stack.ts:HELP`). Otherwise `checkTheStack` stops
   the run before any test. `totp.spec.ts`, `consent.spec.ts`,
-  `form-post.spec.ts`, `step-up.spec.ts`, `email-sign-in.spec.ts` and `enrollment.spec.ts` also
+  `form-post.spec.ts`, `session-management.spec.ts`, `step-up.spec.ts`, `email-sign-in.spec.ts` and `enrollment.spec.ts` also
   need `docker compose` on the machine that runs the
   tests, to run `hodor-cli` in the stack.
 - A test reads the messages to an address by their number, `mailTo(address,

@@ -1061,6 +1061,16 @@ enum TenantCommand {
         #[arg(long, value_enum)]
         nonces: OnOffArg,
     },
+    /// Set whether the tenant offers session management to its clients'
+    /// pages: `session_state` and the `check_session_iframe`.
+    SessionManagement {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Whether session management is on.
+        #[arg(long, value_enum)]
+        enabled: OnOffArg,
+    },
     /// Set what deprovisioning a person through SCIM does: `DELETE` of a
     /// user or `active: false`. Either way their sessions and grants end.
     ScimDeprovisioning {
@@ -1263,6 +1273,18 @@ async fn run_tenant(
                 "{} dpop nonces {}",
                 entry.slug,
                 on_off(changed.snapshot().settings.dpop.nonces_required)
+            ))
+        }
+        TenantCommand::SessionManagement { slug, enabled } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            settings.session_management.enabled = enabled.is_on();
+            let changed = service.change_settings(&tenant, settings, caller()).await?;
+            Ok(format!(
+                "{} session-management enabled {}",
+                entry.slug,
+                on_off(changed.snapshot().settings.session_management.enabled)
             ))
         }
         TenantCommand::ScimDeprovisioning { slug, policy } => {

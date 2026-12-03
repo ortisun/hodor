@@ -33,6 +33,7 @@ pub(crate) mod request_uri;
 pub(crate) mod resource_server;
 pub(crate) mod response;
 pub(crate) mod secret;
+pub(crate) mod session_management;
 pub(crate) mod signed_response;
 pub(crate) mod software_statement;
 pub(crate) mod spiffe;

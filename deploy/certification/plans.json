@@ -21,11 +21,12 @@
       "what": "front-channel logout"
     },
     "session-management": {
-      "built": false,
+      "built": true,
       "issue": "Issue-140",
+      "pullRequest": 206,
       "what": "session management",
-      "$comment": "When built, tenantCommands takes the command of `hodor-cli` that turns session management on for a tenant.",
-      "tenantCommands": []
+      "$comment": "tenantCommands turns session management on for each tenant that needs it.",
+      "tenantCommands": [["tenant", "session-management", "--slug", "{tenant}", "--enabled", "on"]]
     },
     "registration-endpoint": {
       "built": true,

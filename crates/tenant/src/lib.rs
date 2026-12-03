@@ -20,7 +20,7 @@ pub mod api {
         ACR_MULTI_FACTOR, ACR_SINGLE_FACTOR, AssuranceLevel, AssuranceLevels, AssuranceRequirement,
         AuthenticationPolicy, Deprovisioning, DpopPolicy, EmailSignInPolicy, GroupPolicy,
         LockoutPolicy, PasswordPolicy, ProvisioningPolicy, PushedRequestPolicy, RegistrationPolicy,
-        SecondFactorPolicy, SessionPolicy, TenantSettings,
+        SecondFactorPolicy, SessionManagementPolicy, SessionPolicy, TenantSettings,
     };
     pub use crate::domain::slug::Slug;
     pub use crate::domain::tenant::{Tenant, TenantSnapshot, TenantStatus};

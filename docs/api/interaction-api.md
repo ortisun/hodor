@@ -364,6 +364,8 @@ When a sign-in completes, the response sets the session cookie and the browser i
 
 The cookie holds nothing but the token. Whether the session is still valid is decided on the server every time, never by the cookie's age.
 
+**The browser state.** In a tenant that turns [session management](../architecture/contexts/oauth.md#session-management) on, the browser also keeps the cookie `__Secure-hodor_browser_state`, which the authorization endpoint writes and a script may read ([the browser state](../architecture/contexts/oauth.md#the-browser-state)). It is not the session and holds nothing of its token. A completed sign-in, `DELETE /interaction/session` and ending the current session from the list of sessions tell the browser to forget it, when the request carried it, so that the applications that watch the session see it change.
+
 On a host that serves several tenants by path, cookies are separated by `Path`, which is a convenience and not a security boundary between tenants; see [multi-tenancy](../architecture/multi-tenancy.md#shared-host-caveat). On a tenant's own host the cookies use the stricter `__Host-` prefix. That variant comes with custom domains in Phase 3.
 
 ### Routes for a signed-in person
