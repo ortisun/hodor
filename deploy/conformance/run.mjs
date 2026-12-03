@@ -519,8 +519,10 @@ async function fapi2Clients(browser, auth, binding) {
     const pair = [];
     // The first client's key is RSA, so that the suite can sign an
     // assertion with `RS256` and see it refused; the second's is P-256.
+    // A client of mutual TLS has one too: the suite starts no plan whose
+    // clients have no private key in its configuration.
     for (const [index, algorithm] of [[0, "PS256"], [1, "ES256"]]) {
-      const key = auth === "private-key" ? signingKey(algorithm, `${name}-${index + 1}`) : undefined;
+      const key = signingKey(algorithm, `${name}-${index + 1}`);
       const certificate = seeded.certificates[index];
       pair.push(await seeded.client(`FAPI 2.0, ${auth}, ${binding}, ${index + 1}`, {
         grant_types: ["authorization_code", "refresh_token", "client_credentials"],
