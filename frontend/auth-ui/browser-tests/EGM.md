@@ -162,7 +162,10 @@ watched page and the steps a person repeats.
     that site and `https://localhost:9444` itself (`page.route`) with a page
     that frames the tenant's `check_session_iframe`: served over HTTPS, as
     `frame-ancestors https:` asks, and on `localhost`, so that the browser
-    lets it frame a server on the same machine. The answer at the redirect
+    lets it frame a server on the same machine; both are granted
+    `local-network-access`, as the browser takes a page the test answers for
+    one of the public Internet. The test reads the redirect from the request
+    the browser sends and opens it itself. The answer at the redirect
     address carries a code and a `session_state` of 64 hexadecimal digits,
     `.` and a salt; the iframe is answered with its policy and no
     `X-Frame-Options`. Asked by the client's page, it answers `unchanged`

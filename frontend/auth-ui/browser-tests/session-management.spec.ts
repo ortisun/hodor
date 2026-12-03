@@ -110,16 +110,25 @@ test("the iframe tells the client's page whether the session it was given goes o
   await expect(page.getByRole("heading", { name: en.accountTitle })).toBeVisible();
   const client = firstPartyClient(tenant);
 
+  // The browser takes the test's pages for pages of the public Internet,
+  // and asks the person before one reaches a server on this machine: the
+  // person allows it.
+  await page.context().grantPermissions(["local-network-access"], { origin: SITE });
+  await page.context().grantPermissions(["local-network-access"], { origin: OTHER_SITE });
   for (const site of [SITE, OTHER_SITE]) {
     await page.route(`${site}/**`, (route) =>
       route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: relyingPartyPage(tenant) }),
     );
   }
 
-  // Back at the client's page, with a code and a `session_state`.
-  await page.goto(authorizeAddress(tenant, client));
-  await expect(page).toHaveURL(new RegExp(`^${REDIRECT}\\?`));
-  const answer = new URL(page.url()).searchParams;
+  // Sent back to the client with a code and a `session_state`. The browser
+  // does not let the test answer a redirect, so the test reads where it
+  // was sent and opens that address itself.
+  const sent = page.waitForRequest((request) => request.url().startsWith(REDIRECT));
+  await page.goto(authorizeAddress(tenant, client)).catch(() => undefined);
+  const back = (await sent).url();
+  await page.goto(back);
+  const answer = new URL(back).searchParams;
   expect(answer.get("code")).toMatch(/^[A-Za-z0-9_-]{43}$/);
   const sessionState = answer.get("session_state") ?? "";
   expect(sessionState).toMatch(/^[0-9a-f]{64}\.[A-Za-z0-9_-]{22}$/);
