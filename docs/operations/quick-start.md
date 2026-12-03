@@ -61,7 +61,7 @@ The tenant's pages are now at <http://localhost:8080/t/acme/account>.
 
 1. Open <http://localhost:8080/t/acme/account/register> and give an email address. Any address works: nothing leaves the machine.
 2. Open the mail server at <http://localhost:8025>, read the message and follow its link.
-3. Choose a password of 12 characters or more.
+3. Choose a password of 12 characters or more. One found in a list of breached passwords is refused: the development stack reads a short list of its own, `deploy/docker/breached-passwords.txt`, where `passwordpassword` is, instead of asking a service outside.
 4. Sign in with the address and the password.
 
 Try a wrong password as well. After five, the address is locked out for a minute, whether or not it belongs to anyone.
