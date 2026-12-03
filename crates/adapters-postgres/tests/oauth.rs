@@ -1193,6 +1193,38 @@ async fn the_database_keeps_signing_algorithms_of_answers_to_those_named() {
     .await
     .expect("count");
     assert_eq!(json, 4);
+    // Introspection answers are signed with ES256 for every client made
+    // before the column existed, and only with one of the four.
+    let es256: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM oauth.client WHERE introspection_signed_response_alg = 'ES256'",
+    )
+    .fetch_one(database.owner())
+    .await
+    .expect("count");
+    assert_eq!(es256, 8);
+    let set = |algorithm: &str| {
+        sqlx::query(
+            "UPDATE oauth.client SET introspection_signed_response_alg = $2 WHERE tenant_id = $1",
+        )
+        .bind(tenant)
+        .bind(algorithm.to_owned())
+        .execute(database.owner())
+    };
+    for algorithm in ["ES256", "RS256", "PS256", "EdDSA"] {
+        set(algorithm)
+            .await
+            .expect("a known introspection algorithm");
+    }
+    for refused in ["HS256", "none", "ES384", "Ed25519", "eddsa", ""] {
+        assert!(set(refused).await.is_err(), "introspection {refused}");
+    }
+    let unset = sqlx::query(
+        "UPDATE oauth.client SET introspection_signed_response_alg = NULL WHERE tenant_id = $1",
+    )
+    .bind(tenant)
+    .execute(database.owner())
+    .await;
+    assert!(unset.is_err(), "never null");
 }
 
 #[tokio::test]

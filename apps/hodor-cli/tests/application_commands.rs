@@ -720,9 +720,9 @@ async fn a_client_is_told_how_its_id_tokens_userinfo_and_signed_answers_are_sign
     let stored = |id: String| {
         let database = &database;
         async move {
-            sqlx::query_as::<_, (String, Option<String>, String)>(
+            sqlx::query_as::<_, (String, Option<String>, String, String)>(
                 "SELECT id_token_algorithm, userinfo_signed_response_alg,
-                        authorization_signed_response_alg
+                        authorization_signed_response_alg, introspection_signed_response_alg
                  FROM oauth.client WHERE id = $1::uuid",
             )
             .bind(id)
@@ -737,14 +737,19 @@ async fn a_client_is_told_how_its_id_tokens_userinfo_and_signed_answers_are_sign
     assert!(plain.status.success(), "{plain:?}");
     assert_eq!(
         stored(value(&plain, "client")).await,
-        ("ES256".to_owned(), None, "ES256".to_owned())
+        (
+            "ES256".to_owned(),
+            None,
+            "ES256".to_owned(),
+            "ES256".to_owned()
+        )
     );
 
-    for (id_token, userinfo, authorization) in [
-        ("RS256", "PS256", "EdDSA"),
-        ("PS256", "EdDSA", "RS256"),
-        ("EdDSA", "ES256", "PS256"),
-        ("ES256", "RS256", "ES256"),
+    for (id_token, userinfo, authorization, introspection) in [
+        ("RS256", "PS256", "EdDSA", "ES256"),
+        ("PS256", "EdDSA", "RS256", "RS256"),
+        ("EdDSA", "ES256", "PS256", "EdDSA"),
+        ("ES256", "RS256", "ES256", "PS256"),
     ] {
         let made = client(&[
             "--id-token-algorithm",
@@ -753,6 +758,8 @@ async fn a_client_is_told_how_its_id_tokens_userinfo_and_signed_answers_are_sign
             userinfo,
             "--authorization-signed-response-alg",
             authorization,
+            "--introspection-signed-response-alg",
+            introspection,
         ]);
         assert!(made.status.success(), "{made:?}");
         assert_eq!(
@@ -760,7 +767,8 @@ async fn a_client_is_told_how_its_id_tokens_userinfo_and_signed_answers_are_sign
             (
                 id_token.to_owned(),
                 Some(userinfo.to_owned()),
-                authorization.to_owned()
+                authorization.to_owned(),
+                introspection.to_owned(),
             )
         );
     }
@@ -787,6 +795,11 @@ async fn a_client_is_told_how_its_id_tokens_userinfo_and_signed_answers_are_sign
             "--authorization-signed-response-alg",
             "none",
             "oauth.client_authorization_algorithm_invalid",
+        ),
+        (
+            "--introspection-signed-response-alg",
+            "none",
+            "oauth.client_introspection_algorithm_invalid",
         ),
     ] {
         let refused = client(&[option, name]);

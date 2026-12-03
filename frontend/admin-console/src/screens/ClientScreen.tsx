@@ -233,6 +233,11 @@ export function ClientScreen({ id, client, me, text, go, path, say }: ScreenProp
             <MetadataListItem label={text.certificateBoundTitle}>
               {found.certificateBoundAccessTokens ? text.certificateBound : text.certificateNotBound}
             </MetadataListItem>
+            {found.type === "public" ? null : (
+              <MetadataListItem label={text.introspectionAlgorithmLabel}>
+                <span className="console-mono">{found.introspectionAlgorithm}</span>
+              </MetadataListItem>
+            )}
             <MetadataListItem label={text.created}>{moment(found.createdAt, text)}</MetadataListItem>
             <MetadataListItem label={text.changed}>{moment(found.updatedAt, text)}</MetadataListItem>
           </MetadataList>

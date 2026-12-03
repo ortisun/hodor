@@ -138,6 +138,10 @@ pub(crate) enum ClientCommand {
         /// `ES256` unless given, or `RS256`, `PS256` or `EdDSA`.
         #[arg(long)]
         authorization_signed_response_alg: Option<String>,
+        /// How its introspection answers are signed when it asks for them
+        /// signed: `ES256` unless given, or `RS256`, `PS256` or `EdDSA`.
+        #[arg(long)]
+        introspection_signed_response_alg: Option<String>,
         /// How it signs its request objects: `ES256`, `RS256` or `PS256`,
         /// which accepts only that one, or `none`, which accepts only
         /// unsigned objects. Any of the three unless given.
@@ -571,6 +575,7 @@ pub(crate) async fn run_client(
             id_token_algorithm,
             userinfo_signed_response_alg,
             authorization_signed_response_alg,
+            introspection_signed_response_alg,
             request_object_signing_alg,
             require_pushed_authorization_requests,
             request_uris,
@@ -643,6 +648,10 @@ pub(crate) async fn run_client(
             if let Some(algorithm) = authorization_signed_response_alg {
                 settings.authorization_algorithm =
                     IdTokenAlgorithm::parse_for_authorization(&algorithm)?;
+            }
+            if let Some(algorithm) = introspection_signed_response_alg {
+                settings.introspection_algorithm =
+                    IdTokenAlgorithm::parse_for_introspection(&algorithm)?;
             }
             if let Some(algorithm) = request_object_signing_alg {
                 settings.request_object_algorithm =

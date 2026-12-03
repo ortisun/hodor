@@ -821,7 +821,7 @@ pub(crate) fn signed_userinfo_claims(claims: Value, issuer: &str, client_id: &st
 /// `create` through [`with_registration`].
 #[must_use]
 pub fn discovery_document(issuer: &str, acr_values: &[&str], pushed_required: bool) -> Value {
-    json!({
+    let mut document = json!({
         "issuer": issuer,
         "authorization_endpoint": format!("{issuer}/oauth2/authorize"),
         "token_endpoint": format!("{issuer}/oauth2/token"),
@@ -904,7 +904,13 @@ pub fn discovery_document(issuer: &str, acr_values: &[&str], pushed_required: bo
         // `sid`.
         "frontchannel_logout_supported": true,
         "frontchannel_logout_session_supported": true,
-    })
+    });
+    // Signed introspection answers (RFC 9701, section 7); nothing of
+    // encryption, which is not offered yet. Added apart from the members
+    // above, which are as many as one `json!` can expand.
+    document["introspection_signing_alg_values_supported"] =
+        json!(IdTokenAlgorithm::ALL.map(IdTokenAlgorithm::as_str));
+    document
 }
 
 #[cfg(test)]

@@ -176,6 +176,10 @@ fn rs256_is_refused_for_what_hodor_signs() {
     let mut userinfo = kept();
     userinfo.userinfo_algorithm = Some(IdTokenAlgorithm::Rs256);
     refused(ClientType::Confidential, userinfo);
+    let mut introspection = kept();
+    introspection.introspection_algorithm = IdTokenAlgorithm::Rs256;
+    let rule = refused(ClientType::Confidential, introspection);
+    assert!(rule.contains("`PS256`, `ES256` or `EdDSA`"), "{rule}");
     for algorithm in [
         IdTokenAlgorithm::Ps256,
         IdTokenAlgorithm::Es256,
@@ -184,6 +188,7 @@ fn rs256_is_refused_for_what_hodor_signs() {
         let mut settings = kept();
         settings.id_token_algorithm = algorithm;
         settings.userinfo_algorithm = Some(algorithm);
+        settings.introspection_algorithm = algorithm;
         settings
             .checked(ClientType::Confidential)
             .expect("an algorithm of the profile");

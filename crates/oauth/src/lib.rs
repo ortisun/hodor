@@ -44,7 +44,9 @@ pub mod api {
     pub use crate::application::frontchannel::{
         FrontChannelLogoutPorts, FrontChannelLogoutService, FrontChannelLogoutStore,
     };
-    pub use crate::application::introspection::{AccessTokenRegister, WorkloadTokens};
+    pub use crate::application::introspection::{
+        AccessTokenRegister, IntrospectionAnswer, WorkloadTokens,
+    };
     pub use crate::application::logout::{LogoutPorts, LogoutRefusal, LogoutService};
     pub use crate::application::pairwise::{PairwisePorts, PairwiseSubjects};
     pub use crate::application::ports::{
@@ -158,8 +160,9 @@ pub mod api {
         SHORTEST_INITIAL_ACCESS_TOKEN_LIFETIME, looks_like_initial_access_token,
     };
     pub use crate::domain::introspection::{
-        AccessTokenRecord, ActiveRefreshToken, REVOKED_BY_CLIENT, TokenQuery, TokenTypeHint,
-        active_access_token, active_refresh_token, inactive,
+        AccessTokenRecord, ActiveRefreshToken, REVOKED_BY_CLIENT, SIGNED_INTROSPECTION_MEDIA_TYPE,
+        SIGNED_INTROSPECTION_TYPE, TokenQuery, TokenTypeHint, active_access_token,
+        active_refresh_token, asks_for_signed_answer, inactive, signed_introspection_claims,
     };
     pub use crate::domain::key::{ClientKey, MAX_KEYS};
     pub use crate::domain::key_set::{

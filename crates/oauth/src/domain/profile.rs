@@ -181,6 +181,8 @@ fn fapi2_security_breach(
         || settings.userinfo_algorithm == Some(IdTokenAlgorithm::Rs256)
         || !SecurityProfile::Fapi2Security
             .accepts_answer_signature(settings.authorization_algorithm)
+        || !SecurityProfile::Fapi2Security
+            .accepts_answer_signature(settings.introspection_algorithm)
     {
         return Some(
             "Hodor signs for a client held to the FAPI 2.0 Security Profile with `PS256`, \

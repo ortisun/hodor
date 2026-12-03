@@ -14591,6 +14591,7 @@
           "id_token_signed_response_alg",
           "userinfo_signed_response_alg",
           "authorization_signed_response_alg",
+          "introspection_signed_response_alg",
           "request_object_signing_alg",
           "require_pushed_authorization_requests",
           "request_uris",
@@ -14748,6 +14749,16 @@
               "EdDSA"
             ],
             "description": "How the authorization endpoint's signed answers to the client are signed, when a request asks for a mode of JWT Secured Authorization Response Mode (`authorization_signed_response_alg`). ES256 unless given; any other name, none among them, is refused with oauth.client_authorization_algorithm_invalid."
+          },
+          "introspection_signed_response_alg": {
+            "type": "string",
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256",
+              "EdDSA"
+            ],
+            "description": "How the client's signed introspection answers are signed (`introspection_signed_response_alg` of RFC 9701), when it asks the introspection endpoint for one with Accept: application/token-introspection+jwt."
           },
           "request_object_signing_alg": {
             "type": [
@@ -15210,6 +15221,16 @@
             ],
             "description": "How the authorization endpoint's signed answers to the client are signed, when a request asks for a mode of JWT Secured Authorization Response Mode (`authorization_signed_response_alg`). ES256 unless given; any other name, none among them, is refused with oauth.client_authorization_algorithm_invalid."
           },
+          "introspection_signed_response_alg": {
+            "type": "string",
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256",
+              "EdDSA"
+            ],
+            "description": "How the client's signed introspection answers are signed (`introspection_signed_response_alg` of RFC 9701), when it asks the introspection endpoint for one with Accept: application/token-introspection+jwt. ES256 unless given; any other name, none among them, is refused with oauth.client_introspection_algorithm_invalid."
+          },
           "request_object_signing_alg": {
             "type": "string",
             "enum": [
@@ -15478,6 +15499,16 @@
               "EdDSA"
             ],
             "description": "How the authorization endpoint's signed answers to the client are signed, when a request asks for a mode of JWT Secured Authorization Response Mode (`authorization_signed_response_alg`). ES256 unless given; any other name, none among them, is refused with oauth.client_authorization_algorithm_invalid."
+          },
+          "introspection_signed_response_alg": {
+            "type": "string",
+            "enum": [
+              "ES256",
+              "RS256",
+              "PS256",
+              "EdDSA"
+            ],
+            "description": "How the client's signed introspection answers are signed (`introspection_signed_response_alg` of RFC 9701), when it asks the introspection endpoint for one with Accept: application/token-introspection+jwt. Left out, it stays as it is; any other name, none among them, is refused with oauth.client_introspection_algorithm_invalid."
           },
           "request_object_signing_alg": {
             "type": [

@@ -56,10 +56,11 @@ const MAX_ACR_VALUES_LENGTH: usize = 255;
 
 /// How Hodor signs what it answers a client: its ID tokens, its
 /// `id_token_signed_response_alg` of OpenID Connect Registration, its
-/// UserInfo answers, its `userinfo_signed_response_alg`, and the signed
+/// UserInfo answers, its `userinfo_signed_response_alg`, the signed
 /// answers of the authorization endpoint, its
 /// `authorization_signed_response_alg` of JWT Secured Authorization
-/// Response Mode. Every one is an
+/// Response Mode, and its signed introspection answers, its
+/// `introspection_signed_response_alg` of RFC 9701. Every one is an
 /// algorithm each tenant can sign with: both key providers make keys of
 /// all four. See `docs/architecture/contexts/oauth.md`, "The ID token".
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -163,6 +164,24 @@ impl IdTokenAlgorithm {
                 "oauth.client_authorization_algorithm_invalid",
                 "a client's signed answers of the authorization endpoint are signed with \
                  `ES256`, `RS256`, `PS256` or `EdDSA`",
+            )
+        })
+    }
+
+    /// Reads the name JSON Web Signature gives it, for a client's signed
+    /// introspection answers. `none` is not one: an unsigned answer is the
+    /// JSON one.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_introspection_algorithm_invalid` for any other
+    /// name.
+    pub fn parse_for_introspection(value: &str) -> Result<Self, DomainError> {
+        Self::from_name(value).ok_or_else(|| {
+            DomainError::invalid(
+                "oauth.client_introspection_algorithm_invalid",
+                "a client's introspection answers are signed with `ES256`, `RS256`, `PS256` \
+                 or `EdDSA`",
             )
         })
     }
@@ -780,6 +799,9 @@ pub struct ClientSettings {
     /// when a request asks for a mode of JWT Secured Authorization Response
     /// Mode: its `authorization_signed_response_alg`.
     pub authorization_algorithm: IdTokenAlgorithm,
+    /// How its introspection answers are signed when it asks for them
+    /// signed, its `introspection_signed_response_alg` of RFC 9701.
+    pub introspection_algorithm: IdTokenAlgorithm,
     /// How it signs its request objects, if it named an algorithm.
     pub request_object_algorithm: Option<RequestObjectAlgorithm>,
     /// Whether every request of it must be pushed first, its
@@ -1092,6 +1114,7 @@ impl ClientSettings {
             id_token_algorithm: IdTokenAlgorithm::default(),
             userinfo_algorithm: None,
             authorization_algorithm: IdTokenAlgorithm::default(),
+            introspection_algorithm: IdTokenAlgorithm::default(),
             request_object_algorithm: None,
             require_pushed_requests: false,
             request_uris: Vec::new(),
@@ -1427,6 +1450,7 @@ impl ClientSettings {
             id_token_algorithm: self.id_token_algorithm,
             userinfo_algorithm: self.userinfo_algorithm,
             authorization_algorithm: self.authorization_algorithm,
+            introspection_algorithm: self.introspection_algorithm,
             request_object_algorithm: self.request_object_algorithm,
             require_pushed_requests: self.require_pushed_requests,
             request_uris,
@@ -2586,6 +2610,12 @@ mod tests {
                     .code(),
                 "oauth.client_authorization_algorithm_invalid"
             );
+            assert_eq!(
+                IdTokenAlgorithm::parse_for_introspection(refused)
+                    .expect_err("refused")
+                    .code(),
+                "oauth.client_introspection_algorithm_invalid"
+            );
         }
     }
 
@@ -2604,6 +2634,21 @@ mod tests {
                 client.snapshot().settings.authorization_algorithm,
                 algorithm,
                 "kept as chosen"
+            );
+        }
+    }
+
+    #[test]
+    fn introspection_answers_are_signed_with_es256_unless_another_is_chosen() {
+        assert_eq!(web().introspection_algorithm, IdTokenAlgorithm::Es256);
+        for name in ["ES256", "RS256", "PS256", "EdDSA"] {
+            let mut settings = web();
+            settings.introspection_algorithm =
+                IdTokenAlgorithm::parse_for_introspection(name).expect("one of the four");
+            let (client, _) = create(ClientType::Confidential, settings).expect("valid");
+            assert_eq!(
+                client.snapshot().settings.introspection_algorithm.as_str(),
+                name
             );
         }
     }

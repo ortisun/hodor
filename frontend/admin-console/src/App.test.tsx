@@ -516,6 +516,8 @@ describe("the applications", () => {
       "https://billing.example.com/frontchannel-logout",
     );
     await user.click(within(dialog).getByRole("switch", { name: en.frontchannelLogoutSessionRequiredLabel }));
+    expect(within(dialog).getByText(en.introspectionAlgorithmHint)).toBeTruthy();
+    await user.click(within(dialog).getByRole("radio", { name: "PS256" }));
     await user.click(within(dialog).getByRole("button", { name: en.addClient }));
 
     const shown = await screen.findByTestId("shown-once");
@@ -531,6 +533,7 @@ describe("the applications", () => {
       frontchannel_logout_session_required: true,
       allowed_scopes: ["openid"],
       tls_client_certificate_bound_access_tokens: false,
+      introspection_signed_response_alg: "PS256",
     });
     await user.click(screen.getByRole("button", { name: en.secretKept }));
     await waitFor(() => expect(go).toHaveBeenCalledWith({ name: "client", id: WEB }));
@@ -550,6 +553,8 @@ describe("the applications", () => {
     await user.click(within(dialog).getByRole("radio", { name: en.clientTypes["public"] ?? "" }));
     expect(within(dialog).queryByText(en.methodLabel)).toBeNull();
     expect(within(dialog).queryByText(en.grants["client_credentials"] ?? "")).toBeNull();
+    // A public client may not introspect: no algorithm to choose.
+    expect(within(dialog).queryByText(en.introspectionAlgorithmLabel)).toBeNull();
   });
 
   it("are disabled only with the name typed in full", async () => {
@@ -725,6 +730,7 @@ describe("the page of a client", () => {
       principal: EXPORT,
       spiffe_id: SPIFFE_ID,
       tls_client_certificate_bound_access_tokens: false,
+      introspection_signed_response_alg: "ES256",
     });
   });
 
@@ -781,6 +787,7 @@ describe("the page of a client", () => {
       principal: EXPORT,
       linkerd_identity: LINKERD,
       tls_client_certificate_bound_access_tokens: true,
+      introspection_signed_response_alg: "ES256",
     });
   });
 });

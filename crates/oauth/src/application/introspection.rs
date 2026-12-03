@@ -16,11 +16,11 @@ use crate::domain::event::OauthEvent;
 use crate::domain::exchange::MAX_ACTORS;
 use crate::domain::introspection::{
     AccessTokenRecord, ActiveRefreshToken, REVOKED_BY_CLIENT, TokenQuery, active_access_token,
-    active_refresh_token, inactive,
+    active_refresh_token, inactive, signed_introspection_claims, signed_introspection_header,
 };
 use crate::domain::openid::read_access_token;
 use crate::domain::refresh::{FamilyStatus, RefreshTokenHash};
-use crate::domain::token::TokenError;
+use crate::domain::token::{TokenError, compact, signing_input};
 use hodor_kernel::{
     Actor, Caller, Clock, CorrelationId, DomainError, EventEnvelope, EventMetadata, TenantContext,
     UnitOfWork, UnitOfWorkFactory, UserId,
@@ -28,6 +28,18 @@ use hodor_kernel::{
 use serde_json::Value;
 use std::fmt;
 use std::sync::Arc;
+
+/// What introspection answers a client that proved who it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IntrospectionAnswer {
+    /// The answer as JSON, RFC 7662's.
+    Json(Value),
+    /// The same answer inside a compact JSON Web Signature signed by the
+    /// tenant with the caller's introspection algorithm, for a caller that
+    /// asked for one, answered as `application/token-introspection+jwt`
+    /// (RFC 9701).
+    Signed(String),
+}
 
 /// Whether access tokens are still in force: the register, and the grants,
 /// refresh token families and workloads its records name.
@@ -424,6 +436,75 @@ impl TokenService {
         endpoint: &str,
         query: TokenQuery,
     ) -> Result<Result<Value, TokenError>, DomainError> {
+        Ok(self
+            .introspection(tenant, issuer, endpoint, query)
+            .await?
+            .map(|(_, answer)| answer))
+    }
+
+    /// Answers a request to the introspection endpoint at `endpoint`, as
+    /// JSON, or, when `signed`, as a JSON Web Token signed by the tenant
+    /// with the caller's introspection algorithm, holding the JSON answer
+    /// whole under `token_introspection` (RFC 9701). What the caller may
+    /// learn about is decided before the answer is signed, so a token it may
+    /// not learn about is `{"active": false}` either way. Refusals are the
+    /// same either way.
+    ///
+    /// # Errors
+    ///
+    /// The outer error is a failure of storage, or of the key provider asked
+    /// to sign: never answered with the JSON answer in place of the signed
+    /// one. The inner one is the refusal, to be answered as it says.
+    pub async fn introspect_answer(
+        &self,
+        tenant: &TenantContext,
+        issuer: Issuer<'_>,
+        endpoint: &str,
+        query: TokenQuery,
+        signed: bool,
+    ) -> Result<Result<IntrospectionAnswer, TokenError>, DomainError> {
+        let (client, answer) = match self.introspection(tenant, issuer, endpoint, query).await? {
+            Ok(found) => found,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        if !signed {
+            return Ok(Ok(IntrospectionAnswer::Json(answer)));
+        }
+        let algorithm = client.snapshot().settings.introspection_algorithm;
+        let claims = signed_introspection_claims(
+            answer,
+            issuer.issuer,
+            &client.id().to_string(),
+            self.ports.clock.now(),
+        );
+        let signed = self
+            .signed(tenant, algorithm.key_algorithm(), |key_id| {
+                let header = signed_introspection_header(algorithm.as_str(), &key_id.to_string());
+                signing_input(&header, &claims).into_bytes()
+            })
+            .await?;
+        match signed {
+            Some((message, signature)) => Ok(Ok(IntrospectionAnswer::Signed(compact(
+                &message,
+                &signature.bytes,
+            )))),
+            // Never the JSON answer in place of the signed one.
+            None => Err(DomainError::internal(
+                "oauth.introspection_not_signed",
+                "the tenant has no key to sign the introspection answer with",
+            )),
+        }
+    }
+
+    /// The client that proved who it is, and the JSON answer about the
+    /// token it asks about.
+    async fn introspection(
+        &self,
+        tenant: &TenantContext,
+        issuer: Issuer<'_>,
+        endpoint: &str,
+        query: TokenQuery,
+    ) -> Result<Result<(Client, Value), TokenError>, DomainError> {
         let client = match self
             .authenticate(tenant, issuer, endpoint, &query.client)
             .await?
@@ -445,7 +526,7 @@ impl TokenService {
             self.introspect_access_token(tenant, issuer, &client, presented)
                 .await?
         };
-        Ok(Ok(answer.unwrap_or_else(inactive)))
+        Ok(Ok((client, answer.unwrap_or_else(inactive))))
     }
 
     async fn introspect_refresh_token(

@@ -1191,8 +1191,9 @@ impl TokenService {
     }
 
     /// Signs `message` with the tenant's active key of `algorithm`, as
-    /// [`signed_with_active_key`] does.
-    async fn signed<F>(
+    /// [`signed_with_active_key`] does: the signing of JWT Secured
+    /// Authorization Response Mode and of RFC 9701 alike.
+    pub(crate) async fn signed<F>(
         &self,
         tenant: &TenantContext,
         algorithm: KeyAlgorithm,

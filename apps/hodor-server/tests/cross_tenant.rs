@@ -7080,6 +7080,152 @@ async fn a_signed_userinfo_answer_or_id_token_of_one_tenant_verifies_with_no_key
     }
 }
 
+/// A signed introspection answer of `tenant`'s endpoint, asked for with
+/// `Accept: application/token-introspection+jwt` by `client`: its status,
+/// its `Content-Type` and its body.
+async fn signed_introspection(
+    world: &World,
+    tenant: &Tenant,
+    client: (&str, &str),
+    token: &str,
+) -> (StatusCode, String, String) {
+    use base64::Engine as _;
+    let basic =
+        base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", client.0, client.1));
+    let response = Client::new()
+        .post(format!(
+            "{}/t/{}/oauth2/introspect",
+            world.server.base, tenant.slug
+        ))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("accept", "application/token-introspection+jwt")
+        .header("authorization", format!("Basic {basic}"))
+        .body(
+            form_urlencoded::Serializer::new(String::new())
+                .extend_pairs([("token", token)])
+                .finish(),
+        )
+        .send()
+        .await
+        .expect("response");
+    let status = response.status();
+    let kind = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    (status, kind, response.text().await.expect("body"))
+}
+
+/// The claims of `answer`, checked against `set` as `tenant` signs them:
+/// `typ` `token-introspection+jwt`, `ES256`, a key of the set, `iss` the
+/// tenant's issuer and `aud` the caller.
+fn introspection_claims(
+    tenant: &Tenant,
+    set: &jsonwebtoken::jwk::JwkSet,
+    answer: &str,
+    caller: &str,
+) -> Option<serde_json::Value> {
+    let header = jsonwebtoken::decode_header(answer).expect("a JSON Web Token");
+    assert_eq!(header.typ.as_deref(), Some("token-introspection+jwt"));
+    assert_eq!(header.alg, jsonwebtoken::Algorithm::ES256);
+    let jwk = set.find(header.kid.as_deref()?)?;
+    let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::ES256);
+    validation.set_audience(&[caller]);
+    validation.set_issuer(&[format!("http://localhost:8080/t/{}", tenant.slug)]);
+    validation.set_required_spec_claims(&["iss", "aud", "iat"]);
+    validation.validate_exp = false;
+    jsonwebtoken::decode::<serde_json::Value>(
+        answer,
+        &jsonwebtoken::DecodingKey::from_jwk(jwk).ok()?,
+        &validation,
+    )
+    .ok()
+    .map(|data| data.claims)
+}
+
+#[tokio::test]
+async fn a_signed_introspection_answer_about_another_tenants_token_is_inactive_and_signed_by_the_callers_tenant()
+ {
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let (acme_client, acme_secret) = first_party_client(&world, acme).await;
+    let (globex_client, globex_secret) = first_party_client(&world, globex).await;
+    let acme_pair = (acme_client.as_str(), acme_secret.as_str());
+    let globex_pair = (globex_client.as_str(), globex_secret.as_str());
+
+    // Acme's client gets an access token and a refresh token.
+    let mut browser = Browser::not_following(&world.server);
+    let (_, body) = browser.sign_in(acme.slug, EMAIL, PASSWORD).await;
+    assert_eq!(body["status"], "completed", "{body}");
+    let back = authorized(&mut browser, &authorize_path(acme.slug, &acme_client)).await;
+    let (status, tokens) = oauth_form(
+        &world,
+        acme,
+        "token",
+        acme_pair,
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", back.get("code").expect("a code")),
+            ("redirect_uri", REDIRECT),
+            ("code_verifier", VERIFIER),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    let access = tokens["access_token"].as_str().expect("access").to_owned();
+    let refresh = tokens["refresh_token"]
+        .as_str()
+        .expect("refresh")
+        .to_owned();
+
+    for token in [&access, &refresh] {
+        // Where it belongs, the signed answer says it is active, signed by
+        // Acme's key and by none of Globex's.
+        let (status, kind, answer) = signed_introspection(&world, acme, acme_pair, token).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(kind, "application/token-introspection+jwt");
+        let (in_acme, in_globex) = (key_set(&world, acme).await, key_set(&world, globex).await);
+        let claims = introspection_claims(acme, &in_acme, &answer, &acme_client)
+            .expect("checks against Acme's key set");
+        assert_eq!(claims["token_introspection"]["active"], true);
+        assert!(
+            introspection_claims(acme, &in_globex, &answer, &acme_client).is_none(),
+            "no key of Globex's checks it"
+        );
+        assert!(!any_key_verifies(
+            &in_globex,
+            &answer,
+            jsonwebtoken::Algorithm::ES256
+        ));
+
+        // At Globex, by Globex's client: not active, as the plain answer
+        // says, signed by Globex for its own client.
+        assert!(!active(&world, globex, globex_pair, token).await);
+        let (status, kind, answer) = signed_introspection(&world, globex, globex_pair, token).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(kind, "application/token-introspection+jwt");
+        let in_globex = key_set(&world, globex).await;
+        let claims = introspection_claims(globex, &in_globex, &answer, &globex_client)
+            .expect("checks against Globex's key set");
+        assert_eq!(
+            claims["token_introspection"],
+            serde_json::json!({ "active": false }),
+            "nothing more"
+        );
+        assert!(!any_key_verifies(
+            &key_set(&world, acme).await,
+            &answer,
+            jsonwebtoken::Algorithm::ES256
+        ));
+
+        // Acme's client named at Globex is no client there.
+        let (status, _, _) = signed_introspection(&world, globex, acme_pair, token).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+}
+
 /// What a tenant's discovery document says of registration, and what its
 /// registration address answers.
 async fn registration_reachable(world: &World, tenant: &Tenant) -> (serde_json::Value, StatusCode) {

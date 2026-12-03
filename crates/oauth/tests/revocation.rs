@@ -15,9 +15,9 @@ use hodor_oauth::api::{
     AccessTokenRegister, ApplicationId, ApplicationPorts, ApplicationService, ApplicationSettings,
     AuthenticationMethod, AuthorizationCodePorts, AuthorizationCodeService,
     AuthorizationParameters, BasicCredentials, ClientId, ClientSettings, ClientType, CreateClient,
-    CreateResourceServer, FamilyStatus, GrantStatus, GrantType, IssuedTokens, Issuer,
-    ResourceServerSettings, ScopeDefinition, SignedInPerson, TokenError, TokenPorts, TokenQuery,
-    TokenRequest, TokenService, s256_challenge,
+    CreateResourceServer, FamilyStatus, GrantStatus, GrantType, IntrospectionAnswer, IssuedTokens,
+    Issuer, ResourceServerSettings, ScopeDefinition, SignedInPerson, TokenError, TokenPorts,
+    TokenQuery, TokenRequest, TokenService, s256_challenge,
 };
 use hodor_oauth::testing::{
     AccessTokenRecordStorePorts, DistinctRandom, FakeVerifier, InMemoryAccessTokenRecords,
@@ -425,6 +425,117 @@ async fn active(world: &World, tenant: &TenantContext, client: &Credentials, tok
         }
         other => panic!("not an introspection answer: {other:?}"),
     }
+}
+
+/// The header and claims of a signed introspection answer asked for by
+/// `client`, read without checking the signature, which the fake key
+/// provider makes.
+async fn signed_answer(
+    world: &World,
+    tenant: &TenantContext,
+    client: &Credentials,
+    token: &str,
+) -> (Value, Value) {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let answer = world
+        .tokens
+        .introspect_answer(
+            tenant,
+            ISSUER_OF,
+            INTROSPECTION,
+            query(client, token, None),
+            true,
+        )
+        .await
+        .expect("storage")
+        .expect("answered");
+    let IntrospectionAnswer::Signed(compact) = answer else {
+        panic!("not signed: {answer:?}");
+    };
+    let parts: Vec<&str> = compact.split('.').collect();
+    assert_eq!(parts.len(), 3, "a compact JSON Web Signature");
+    let read = |part: &str| -> Value {
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(part).expect("base64")).expect("JSON")
+    };
+    (read(parts[0]), read(parts[1]))
+}
+
+#[tokio::test]
+async fn a_signed_answer_holds_the_plain_one_and_tells_no_more() {
+    let world = world();
+    let tenant = tenant(&world).await;
+    let owner = confidential(&world, &tenant).await;
+    let other = confidential(&world, &tenant).await;
+    let tokens = signed_in(&world, &tenant.context, &owner, "openid read").await;
+    let issued_at = world.clock.now().unix_timestamp();
+
+    for token in [access(&tokens), refresh_token_of(&tokens)] {
+        let plain = introspect(&world, &tenant.context, &owner, &token)
+            .await
+            .expect("answered");
+        assert_eq!(plain["active"], true);
+        let (header, claims) = signed_answer(&world, &tenant.context, &owner, &token).await;
+        assert_eq!(header["typ"], "token-introspection+jwt");
+        assert_eq!(
+            header["alg"], "ES256",
+            "the client's algorithm unless chosen"
+        );
+        assert!(header["kid"].is_string());
+        assert_eq!(
+            claims,
+            json!({
+                "iss": ISSUER,
+                "aud": owner.id.to_string(),
+                "iat": issued_at,
+                "token_introspection": plain,
+            })
+        );
+        // Another client is told nothing more signed than plain.
+        let (_, claims) = signed_answer(&world, &tenant.context, &other, &token).await;
+        assert_eq!(claims["token_introspection"], json!({"active": false}));
+        assert_eq!(claims["aud"], other.id.to_string());
+    }
+    let (_, claims) = signed_answer(&world, &tenant.context, &owner, "not-a-token").await;
+    assert_eq!(claims["token_introspection"], json!({"active": false}));
+
+    // Without asking, the plain answer.
+    let answer = world
+        .tokens
+        .introspect_answer(
+            &tenant.context,
+            ISSUER_OF,
+            INTROSPECTION,
+            query(&owner, &access(&tokens), None),
+            false,
+        )
+        .await
+        .expect("storage")
+        .expect("answered");
+    assert!(matches!(answer, IntrospectionAnswer::Json(ref body) if body["active"] == true));
+}
+
+#[tokio::test]
+async fn a_signed_answer_refuses_as_the_plain_one_does() {
+    let world = world();
+    let tenant = tenant(&world).await;
+    let owner = confidential(&world, &tenant).await;
+    let tokens = signed_in(&world, &tenant.context, &owner, "openid read").await;
+    let mut wrong = owner.clone();
+    wrong.secret = Some("not-its-secret".to_owned());
+    let refused = world
+        .tokens
+        .introspect_answer(
+            &tenant.context,
+            ISSUER_OF,
+            INTROSPECTION,
+            query(&wrong, &access(&tokens), None),
+            true,
+        )
+        .await
+        .expect("storage")
+        .expect_err("refused");
+    assert!(refused.is_invalid_client());
 }
 
 async fn revoke(world: &World, tenant: &TenantContext, client: &Credentials, token: &str) {

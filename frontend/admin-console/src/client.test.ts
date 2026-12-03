@@ -361,6 +361,7 @@ describe("the client of the console interface", () => {
     expect(found.linkerdIdentity).toBe("web.shop.serviceaccount.identity.linkerd.cluster.local");
     expect(found.spiffeId).toBeNull();
     expect(found.certificateBoundAccessTokens).toBe(false);
+    expect(found.introspectionAlgorithm).toBe("ES256");
     const settings = {
       name: "Nightly export",
       authenticationMethod: "spiffe_x509",
@@ -374,6 +375,7 @@ describe("the client of the console interface", () => {
       spiffeId: " spiffe://prod.example.com/ns/payroll/sa/nightly-export ",
       linkerdIdentity: null,
       certificateBoundAccessTokens: true,
+      introspectionAlgorithm: "PS256",
     };
     await client.changeClient(WEB, settings);
     // A client of a secret sends no principal nor identity, which leaves its principal as it is.
@@ -383,6 +385,7 @@ describe("the client of the console interface", () => {
       principal: null,
       spiffeId: null,
       certificateBoundAccessTokens: false,
+      introspectionAlgorithm: null,
     });
 
     expect(sent[2]?.body).toEqual({
@@ -397,8 +400,10 @@ describe("the client of the console interface", () => {
       principal: EXPORT,
       spiffe_id: "spiffe://prod.example.com/ns/payroll/sa/nightly-export",
       tls_client_certificate_bound_access_tokens: true,
+      introspection_signed_response_alg: "PS256",
     });
     expect(sent[3]?.body).not.toHaveProperty("principal");
+    expect(sent[3]?.body).not.toHaveProperty("introspection_signed_response_alg");
     expect(sent[3]?.body).not.toHaveProperty("spiffe_id");
     expect(sent[3]?.body).not.toHaveProperty("linkerd_identity");
   });

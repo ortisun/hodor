@@ -25,7 +25,7 @@ const ASSERTION_ALGORITHMS: [&str; 3] = ["ES256", "RS256", "PS256"];
 
 /// The members Hodor would need and does not have yet, refused so that a
 /// client that relies on one is not made without it.
-const NOT_SUPPORTED: [&str; 8] = [
+const NOT_SUPPORTED: [&str; 10] = [
     "id_token_encrypted_response_alg",
     "id_token_encrypted_response_enc",
     "userinfo_encrypted_response_alg",
@@ -34,6 +34,8 @@ const NOT_SUPPORTED: [&str; 8] = [
     "request_object_encryption_enc",
     "authorization_encrypted_response_alg",
     "authorization_encrypted_response_enc",
+    "introspection_encrypted_response_alg",
+    "introspection_encrypted_response_enc",
 ];
 
 fn metadata_invalid(detail: impl Into<String>) -> DomainError {
@@ -368,6 +370,11 @@ pub fn read_client_metadata(
         None => IdTokenAlgorithm::Rs256,
         Some(name) => IdTokenAlgorithm::parse_for_authorization(&name)?,
     };
+    // RFC 9701's default, where an administrator's client gets Hodor's.
+    settings.introspection_algorithm = match members.text("introspection_signed_response_alg")? {
+        None => IdTokenAlgorithm::Rs256,
+        Some(name) => IdTokenAlgorithm::parse_for_introspection(&name)?,
+    };
     settings.request_object_algorithm = members
         .text("request_object_signing_alg")?
         .map(|name| RequestObjectAlgorithm::parse(&name))
@@ -517,6 +524,10 @@ pub fn registration_answer(
     put(
         "authorization_signed_response_alg",
         json!(settings.authorization_algorithm.as_str()),
+    );
+    put(
+        "introspection_signed_response_alg",
+        json!(settings.introspection_algorithm.as_str()),
     );
     put(
         "request_object_signing_alg",
