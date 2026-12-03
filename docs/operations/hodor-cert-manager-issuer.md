@@ -108,7 +108,7 @@ To make a key and the JSON Web Key Hodor keeps for it:
 
 ```bash
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out issuer-key.pem
-docker run --rm --volume "$PWD:/keys:ro" ghcr.io/ortisun/hodor-cert-manager-issuer:0.4.0 \
+docker run --rm --volume "$PWD:/keys:ro" ghcr.io/ortisun/hodor-cert-manager-issuer:0.5.0 \
   jwk --key /keys/issuer-key.pem --key-id issuer-2026
 kubectl create secret generic hodor-cert-manager-issuer-key --namespace cert-manager --from-file=key.pem=issuer-key.pem
 ```
@@ -192,7 +192,7 @@ It reads no Secret, and cannot create, change or approve a request. Each change 
 The image is `ghcr.io/ortisun/hodor-cert-manager-issuer:<version>`, published and signed with each release beside Hodor's own ([what a release publishes](../security/supply-chain.md#what-a-release-publishes)). It holds the one binary, distroless, as a user that is not root. To build it:
 
 ```bash
-docker build --file deploy/docker/cert-manager-issuer.Dockerfile --tag registry.example.com/hodor-cert-manager-issuer:0.4.0 .
+docker build --file deploy/docker/cert-manager-issuer.Dockerfile --tag registry.example.com/hodor-cert-manager-issuer:0.5.0 .
 ```
 
 The chart installs it with `certManagerIssuer.enabled`, beside Hodor, or alone with `certManagerIssuer.only` in a cluster where Hodor does not run: the two kinds, a Deployment, its own Kubernetes service account, the ClusterRole above and its binding, and a ConfigMap with the configuration file written from the values. cert-manager must be installed first, with the feature gate of [what it signs](#what-it-signs). [Installing on Kubernetes](install-on-kubernetes.md#cert-managers-issuer) lists the values.
