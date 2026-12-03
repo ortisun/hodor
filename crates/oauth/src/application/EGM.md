@@ -603,7 +603,11 @@ in the caller's unit of work, with one `oauth.access_token_revoked` each.
   `introspection_algorithm` through `TokenService::signed`, the helper the
   signed answers of the authorization endpoint use, which makes a key when
   the tenant has none. Refusals are the same either way; when no key
-  signs, `oauth.introspection_not_signed`, never the JSON answer.
+  signs, `oauth.introspection_not_signed`, never the JSON answer. For a
+  caller that chose `introspection_encryption`, the signed answer is then
+  encrypted to its key with `encrypted_to_client`, `cty` `JWT`, still
+  `IntrospectionAnswer::Signed`; when no key of the caller fits,
+  `oauth.introspection_not_encrypted`, never the signed answer alone.
 
 ### Consent (`consent.rs`)
 

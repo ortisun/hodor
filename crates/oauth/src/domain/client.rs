@@ -352,6 +352,10 @@ fn check_encryption_keys(settings: &ClientSettings, keys: &[ClientKey]) -> Resul
             "authorization_encrypted_response_alg",
             settings.authorization_encryption,
         ),
+        (
+            "introspection_encrypted_response_alg",
+            settings.introspection_encryption,
+        ),
     ] {
         if let Some(choice) = choice
             && recipient_among(keys, choice.key_management).is_none()
@@ -1040,6 +1044,10 @@ pub struct ClientSettings {
     /// it, if they are: its `authorization_encrypted_response_alg` and
     /// `_enc` of JWT Secured Authorization Response Mode.
     pub authorization_encryption: Option<EncryptionChoice>,
+    /// How its signed introspection answers are encrypted to it, if they
+    /// are: its `introspection_encrypted_response_alg` and `_enc` of
+    /// RFC 9701.
+    pub introspection_encryption: Option<EncryptionChoice>,
     /// How it encrypts its request objects to the tenant, if it named an
     /// algorithm: its `request_object_encryption_alg` and `_enc`.
     pub request_object_encryption: Option<EncryptionChoice>,
@@ -1368,6 +1376,7 @@ impl ClientSettings {
             id_token_encryption: None,
             userinfo_encryption: None,
             authorization_encryption: None,
+            introspection_encryption: None,
             request_object_encryption: None,
             require_pushed_requests: false,
             backchannel_delivery_mode,
@@ -1698,6 +1707,10 @@ impl ClientSettings {
                 "authorization_encrypted_response",
                 self.authorization_encryption,
             ),
+            (
+                "introspection_encrypted_response",
+                self.introspection_encryption,
+            ),
             ("request_object_encryption", self.request_object_encryption),
         ];
         for (prefix, choice) in encrypts {
@@ -1762,6 +1775,7 @@ impl ClientSettings {
             id_token_encryption: self.id_token_encryption,
             userinfo_encryption: self.userinfo_encryption,
             authorization_encryption: self.authorization_encryption,
+            introspection_encryption: self.introspection_encryption,
             request_object_encryption: self.request_object_encryption,
             require_pushed_requests: self.require_pushed_requests,
             backchannel_delivery_mode,
@@ -3916,6 +3930,14 @@ mod tests {
         let mut jarm = asking.clone();
         jarm.authorization_encryption = choice(KeyManagement::EcdhEsA128Kw);
         client.change(jarm, NOW).expect("a key on P-256 fits");
+        // And its introspection answers.
+        let mut introspection = asking.clone();
+        introspection.introspection_encryption = choice(KeyManagement::RsaOaep);
+        let refused = client.change(introspection, NOW).expect_err("no RSA key");
+        assert_eq!(
+            refused.detail(),
+            Some("`introspection_encrypted_response_alg`")
+        );
         // Its last key cannot be removed while it asks.
         assert_eq!(
             client

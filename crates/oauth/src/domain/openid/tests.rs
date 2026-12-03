@@ -733,6 +733,7 @@ fn discovery_names_only_what_is_built() {
         "id_token_encryption_alg_values_supported",
         "userinfo_encryption_alg_values_supported",
         "authorization_encryption_alg_values_supported",
+        "introspection_encryption_alg_values_supported",
     ] {
         assert_eq!(
             document[member],
@@ -750,6 +751,7 @@ fn discovery_names_only_what_is_built() {
         "id_token_encryption_enc_values_supported",
         "userinfo_encryption_enc_values_supported",
         "authorization_encryption_enc_values_supported",
+        "introspection_encryption_enc_values_supported",
         "request_object_encryption_enc_values_supported",
     ] {
         assert_eq!(document[member], contents, "{member}");
@@ -766,12 +768,7 @@ fn discovery_names_only_what_is_built() {
     assert_eq!(document["request_uri_parameter_supported"], json!(true));
     assert_eq!(document["require_request_uri_registration"], json!(true));
     assert_eq!(document["claims_parameter_supported"], json!(true));
-    for absent in [
-        "registration_endpoint",
-        "device_authorization_endpoint",
-        "introspection_encryption_alg_values_supported",
-        "introspection_encryption_enc_values_supported",
-    ] {
+    for absent in ["registration_endpoint", "device_authorization_endpoint"] {
         assert!(document.get(absent).is_none(), "{absent} is not built");
     }
 }

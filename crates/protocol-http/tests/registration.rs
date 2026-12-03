@@ -342,11 +342,12 @@ async fn each_refusal_of_the_metadata_has_its_error_of_rfc_7591() {
     for (body, error) in [
         (json!(["an array"]), "invalid_client_metadata"),
         (
+            // Introspection answers encrypted to a client with no key.
             with("introspection_encrypted_response_alg", json!("RSA-OAEP")),
             "invalid_client_metadata",
         ),
         (
-            with("introspection_encrypted_response_alg", json!("RSA-OAEP")),
+            with("introspection_encrypted_response_enc", json!("A128GCM")),
             "invalid_client_metadata",
         ),
         (

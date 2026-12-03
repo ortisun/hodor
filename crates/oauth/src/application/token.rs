@@ -216,7 +216,7 @@ pub struct TokenService {
     pub(crate) client_certificate_authorities: Option<Arc<dyn ClientCertificateAuthorityStore>>,
     endpoint_aliases: Option<EndpointAliases>,
     pub(crate) backchannel: Option<BackchannelPorts>,
-    encryption: Option<Arc<dyn hodor_kernel::JsonWebEncryption>>,
+    pub(crate) encryption: Option<Arc<dyn hodor_kernel::JsonWebEncryption>>,
 }
 
 /// The second public address the web server in front asks for client

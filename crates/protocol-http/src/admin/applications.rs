@@ -431,6 +431,9 @@ struct ClientBody {
     /// it, or `null`.
     authorization_encrypted_response_alg: Option<&'static str>,
     authorization_encrypted_response_enc: Option<&'static str>,
+    /// How its signed introspection answers are encrypted to it, or `null`.
+    introspection_encrypted_response_alg: Option<&'static str>,
+    introspection_encrypted_response_enc: Option<&'static str>,
     /// Whether every request of it must be pushed first.
     require_pushed_authorization_requests: bool,
     /// Where it keeps request objects Hodor may fetch.
@@ -544,6 +547,8 @@ impl From<&Client> for ClientBody {
             request_object_encryption_enc: content_of(settings.request_object_encryption),
             authorization_encrypted_response_alg: algorithm_of(settings.authorization_encryption),
             authorization_encrypted_response_enc: content_of(settings.authorization_encryption),
+            introspection_encrypted_response_alg: algorithm_of(settings.introspection_encryption),
+            introspection_encrypted_response_enc: content_of(settings.introspection_encryption),
             require_pushed_authorization_requests: settings.require_pushed_requests,
             request_uris: settings.request_uris.clone(),
             backchannel_logout_uri: settings.backchannel_logout_uri.clone(),
@@ -667,6 +672,8 @@ struct NewClientBody {
     request_object_encryption_enc: Option<String>,
     authorization_encrypted_response_alg: Option<String>,
     authorization_encrypted_response_enc: Option<String>,
+    introspection_encrypted_response_alg: Option<String>,
+    introspection_encrypted_response_enc: Option<String>,
     require_pushed_authorization_requests: Option<bool>,
     request_uris: Option<Vec<String>>,
     backchannel_logout_uri: Option<String>,
@@ -771,6 +778,10 @@ struct ClientChangesBody {
     authorization_encrypted_response_alg: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     authorization_encrypted_response_enc: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    introspection_encrypted_response_alg: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    introspection_encrypted_response_enc: Option<Option<String>>,
     require_pushed_authorization_requests: Option<bool>,
     request_uris: Option<Vec<String>>,
     /// Left out: unchanged; `null`: removed; an address: replaced.
@@ -1142,6 +1153,12 @@ async fn create_client(
                 new.authorization_encrypted_response_enc.as_deref(),
             )
             .map_err(failed)?;
+            settings.introspection_encryption = EncryptionChoice::parse(
+                "introspection_encrypted_response",
+                new.introspection_encrypted_response_alg.as_deref(),
+                new.introspection_encrypted_response_enc.as_deref(),
+            )
+            .map_err(failed)?;
             settings.require_pushed_requests =
                 new.require_pushed_authorization_requests.unwrap_or(false);
             settings.request_uris = new.request_uris.unwrap_or_default();
@@ -1359,9 +1376,16 @@ async fn change_client(
                 changes.authorization_encrypted_response_alg,
                 changes.authorization_encrypted_response_enc,
             )?;
+            let introspection_encryption = changed_encryption(
+                "introspection_encrypted_response",
+                now.introspection_encryption,
+                changes.introspection_encrypted_response_alg,
+                changes.introspection_encrypted_response_enc,
+            )?;
             let encrypted_answers = id_token_encryption.is_some()
                 || userinfo_encryption.is_some()
-                || authorization_encryption.is_some();
+                || authorization_encryption.is_some()
+                || introspection_encryption.is_some();
             let settings = ClientSettings {
                 name: changes.name.unwrap_or(now.name),
                 authentication_method: method,
@@ -1416,6 +1440,7 @@ async fn change_client(
                 id_token_encryption,
                 userinfo_encryption,
                 authorization_encryption,
+                introspection_encryption,
                 request_object_encryption,
                 require_pushed_requests: changes
                     .require_pushed_authorization_requests

@@ -14836,6 +14836,8 @@
           "userinfo_encrypted_response_enc",
           "authorization_encrypted_response_alg",
           "authorization_encrypted_response_enc",
+          "introspection_encrypted_response_alg",
+          "introspection_encrypted_response_enc",
           "request_object_encryption_alg",
           "request_object_encryption_enc",
           "require_pushed_authorization_requests",
@@ -15108,6 +15110,35 @@
               null
             ],
             "description": "The content encryption of its encrypted authorization answers; A128CBC-HS256 when the algorithm is given without it. Refused without `authorization_encrypted_response_alg`."
+          },
+          "introspection_encrypted_response_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW",
+              null
+            ],
+            "description": "How the client's signed introspection answers (RFC 9701) are encrypted to a key of its own (`introspection_encrypted_response_alg`), signed first; the key is chosen as for ID tokens. null, the default, encrypts nothing."
+          },
+          "introspection_encrypted_response_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted introspection answers; A128CBC-HS256 when the algorithm is given without it. Refused without `introspection_encrypted_response_alg`."
           },
           "request_object_encryption_alg": {
             "type": [
@@ -15691,6 +15722,27 @@
             ],
             "description": "The content encryption of its encrypted authorization answers; A128CBC-HS256 when the algorithm is given without it. Refused without `authorization_encrypted_response_alg`."
           },
+          "introspection_encrypted_response_alg": {
+            "type": "string",
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW"
+            ],
+            "description": "How the client's signed introspection answers (RFC 9701) are encrypted to a key of its own (`introspection_encrypted_response_alg`), signed first; the key is chosen as for ID tokens. null, the default, encrypts nothing."
+          },
+          "introspection_encrypted_response_enc": {
+            "type": "string",
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM"
+            ],
+            "description": "The content encryption of its encrypted introspection answers; A128CBC-HS256 when the algorithm is given without it. Refused without `introspection_encrypted_response_alg`."
+          },
           "request_object_encryption_alg": {
             "type": "string",
             "enum": [
@@ -16096,6 +16148,35 @@
               null
             ],
             "description": "The content encryption of its encrypted authorization answers; A128CBC-HS256 when the algorithm is given without it. Refused without `authorization_encrypted_response_alg`."
+          },
+          "introspection_encrypted_response_alg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "RSA-OAEP",
+              "RSA-OAEP-256",
+              "ECDH-ES",
+              "ECDH-ES+A128KW",
+              "ECDH-ES+A256KW",
+              null
+            ],
+            "description": "How the client's signed introspection answers (RFC 9701) are encrypted to a key of its own (`introspection_encrypted_response_alg`), signed first; the key is chosen as for ID tokens. null, the default, encrypts nothing."
+          },
+          "introspection_encrypted_response_enc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A128CBC-HS256",
+              "A256CBC-HS512",
+              "A128GCM",
+              "A256GCM",
+              null
+            ],
+            "description": "The content encryption of its encrypted introspection answers; A128CBC-HS256 when the algorithm is given without it. Refused without `introspection_encrypted_response_alg`."
           },
           "request_object_encryption_alg": {
             "type": [

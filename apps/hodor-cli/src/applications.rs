@@ -214,6 +214,13 @@ pub(crate) enum ClientCommand {
         /// The content encryption of its signed authorization answers.
         #[arg(long)]
         authorization_encrypted_response_enc: Option<String>,
+        /// Has its signed introspection answers (RFC 9701) encrypted, as
+        /// `--id-token-encrypted-response-alg` does its ID tokens.
+        #[arg(long)]
+        introspection_encrypted_response_alg: Option<String>,
+        /// The content encryption of its signed introspection answers.
+        #[arg(long)]
+        introspection_encrypted_response_enc: Option<String>,
         /// How it encrypts its request objects to the tenant: `RSA-OAEP-256`
         /// or `ECDH-ES`; its objects are then refused unless so encrypted.
         #[arg(long)]
@@ -628,6 +635,8 @@ pub(crate) async fn run_client(
             userinfo_encrypted_response_enc,
             authorization_encrypted_response_alg,
             authorization_encrypted_response_enc,
+            introspection_encrypted_response_alg,
+            introspection_encrypted_response_enc,
             request_object_encryption_alg,
             request_object_encryption_enc,
             principal,
@@ -729,6 +738,11 @@ pub(crate) async fn run_client(
                 "authorization_encrypted_response",
                 authorization_encrypted_response_alg.as_deref(),
                 authorization_encrypted_response_enc.as_deref(),
+            )?;
+            settings.introspection_encryption = EncryptionChoice::parse(
+                "introspection_encrypted_response",
+                introspection_encrypted_response_alg.as_deref(),
+                introspection_encrypted_response_enc.as_deref(),
             )?;
             settings.request_object_encryption = EncryptionChoice::parse(
                 "request_object_encryption",

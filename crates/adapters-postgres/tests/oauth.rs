@@ -2789,6 +2789,11 @@ async fn a_client_keeps_how_its_answers_and_its_request_objects_are_encrypted_on
         "ECDH-ES+A256KW",
         "A256CBC-HS512",
     );
+    settings.introspection_encryption = choice(
+        "introspection_encrypted_response",
+        "ECDH-ES+A128KW",
+        "A256GCM",
+    );
     settings.request_object_encryption =
         choice("request_object_encryption", "RSA-OAEP-256", "A128GCM");
     let (client, _) = applications
@@ -2813,6 +2818,10 @@ async fn a_client_keeps_how_its_answers_and_its_request_objects_are_encrypted_on
         read.snapshot().settings.authorization_encryption,
         settings.authorization_encryption
     );
+    assert_eq!(
+        read.snapshot().settings.introspection_encryption,
+        settings.introspection_encryption
+    );
 
     // Each choice removed alone.
     settings.authorization_encryption = None;
@@ -2831,12 +2840,18 @@ async fn a_client_keeps_how_its_answers_and_its_request_objects_are_encrypted_on
         read.snapshot().settings.userinfo_encryption,
         settings.userinfo_encryption
     );
+    assert_eq!(
+        read.snapshot().settings.introspection_encryption,
+        settings.introspection_encryption
+    );
 
     // The database holds each pair to its names, together, and to a
     // confidential client.
     for (column, value) in [
         ("authorization_encrypted_response_alg", "RSA1_5"),
         ("authorization_encrypted_response_enc", "A192GCM"),
+        ("introspection_encrypted_response_alg", "RSA1_5"),
+        ("introspection_encrypted_response_enc", "A192CBC-HS384"),
         ("id_token_encrypted_response_alg", "dir"),
         ("request_object_encryption_alg", "RSA-OAEP"),
     ] {
@@ -2867,6 +2882,8 @@ async fn a_client_keeps_how_its_answers_and_its_request_objects_are_encrypted_on
              jwks_uri = NULL, userinfo_encrypted_response_alg = NULL,
              userinfo_encrypted_response_enc = NULL, request_object_encryption_alg = NULL,
              request_object_encryption_enc = NULL,
+             introspection_encrypted_response_alg = NULL,
+             introspection_encrypted_response_enc = NULL,
              authorization_encrypted_response_alg = 'ECDH-ES',
              authorization_encrypted_response_enc = 'A128GCM'
          WHERE id = $1::uuid",

@@ -25,7 +25,8 @@ use hodor_keys::api::{KeyAlgorithm, KeyService, RotationPolicy};
 use hodor_oauth::api::{
     ASSERTION_TYPE, ApplicationId, ApplicationPorts, ApplicationService, ApplicationSettings,
     AuthenticationMethod, ClientId, ClientSettings, ClientType, CreateClient, CreateResourceServer,
-    GrantType, IdTokenAlgorithm, ResourceServerSettings, ScopeDefinition, s256_challenge,
+    EncryptionChoice, GrantType, IdTokenAlgorithm, ResourceServerSettings, ScopeDefinition,
+    s256_challenge,
 };
 use hodor_tenant::api::{CreateTenant, TenantService};
 use jsonwebtoken::jwk::JwkSet;
@@ -1836,4 +1837,147 @@ async fn a_resource_server_asks_for_a_signed_introspection_answer_and_checks_it_
     );
     let body: Value = serde_json::from_str(&body).expect("JSON");
     assert_eq!(body["error"], "invalid_client");
+}
+
+/// The settings of the caller of the encrypted introspection test.
+fn introspecting(encryption: Option<EncryptionChoice>) -> ClientSettings {
+    let mut settings = ClientSettings::new(
+        "Payroll",
+        ClientType::Confidential,
+        vec![GrantType::ClientCredentials],
+        Vec::new(),
+    );
+    settings.authentication_method = AuthenticationMethod::ClientSecretBasic;
+    settings.allowed_scopes = vec!["openid".to_owned(), "payroll:read".to_owned()];
+    settings.introspection_encryption = encryption;
+    settings
+}
+
+#[tokio::test]
+async fn a_resource_server_asks_for_its_introspection_answer_encrypted_and_opens_it() {
+    let database = TestDatabase::start().await;
+    let acme = tenant(&database, "acme").await;
+    let (client, secret) = client_configured(
+        &acme,
+        ClientType::Confidential,
+        AuthenticationMethod::ClientSecretBasic,
+        vec![GrantType::ClientCredentials],
+        |_| {},
+    )
+    .await;
+    let secret = secret.expect("a secret");
+    // Its key on P-256 for encryption, whose private half is kept here.
+    let receiving =
+        EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
+            .expect("key")
+            .as_ref()
+            .to_vec();
+    let point = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &receiving)
+        .expect("pair")
+        .public_key()
+        .as_ref()
+        .to_vec();
+    acme.applications
+        .add_client_key(
+            &acme.context,
+            client,
+            &json!({
+                "kty": "EC", "crv": "P-256", "kid": "receiving", "use": "enc",
+                "x": URL_SAFE_NO_PAD.encode(&point[1..33]),
+                "y": URL_SAFE_NO_PAD.encode(&point[33..65]),
+            })
+            .to_string(),
+            Caller::system(),
+        )
+        .await
+        .expect("a key for encryption");
+    let choice = EncryptionChoice::parse("introspection_encrypted_response", Some("ECDH-ES"), None)
+        .expect("read");
+    acme.applications
+        .change_client(
+            &acme.context,
+            client,
+            introspecting(choice),
+            Caller::system(),
+        )
+        .await
+        .expect("its introspection answers encrypted");
+    let server = server(&database).await;
+    let id = client.to_string();
+    let caller = (id.as_str(), secret.as_str());
+    let issued = token(
+        &server,
+        "acme",
+        Some(caller),
+        &[("grant_type", "client_credentials")],
+    )
+    .await;
+    assert_eq!(issued.status, StatusCode::OK, "{}", issued.body);
+    let access = issued.body["access_token"].as_str().expect("access");
+
+    // Without asking for a JSON Web Token, the plain answer, as before.
+    let (status, _, plain) = introspect_accepting(&server, "acme", caller, access, None).await;
+    assert_eq!(status, StatusCode::OK, "{plain}");
+    let plain: Value = serde_json::from_str(&plain).expect("JSON");
+    assert_eq!(plain["active"], true);
+
+    // Asked for, the signed answer nested in an encryption to its key,
+    // opened by `josekit` and checked against the tenant's key set.
+    let (status, headers, encrypted) = introspect_accepting(
+        &server,
+        "acme",
+        caller,
+        access,
+        Some("application/token-introspection+jwt"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{encrypted}");
+    assert_eq!(
+        headers["content-type"],
+        "application/token-introspection+jwt"
+    );
+    assert_eq!(encrypted.split('.').count(), 5, "encrypted: {encrypted}");
+    let (inside, header) = josekit::jwe::deserialize_compact(
+        &encrypted,
+        &josekit::jwe::ECDH_ES
+            .decrypter_from_der(&receiving)
+            .expect("key"),
+    )
+    .expect("josekit opens it");
+    assert_eq!(header.algorithm(), Some("ECDH-ES"));
+    assert_eq!(header.content_encryption(), Some("A128CBC-HS256"));
+    assert_eq!(header.key_id(), Some("receiving"));
+    assert_eq!(header.content_type(), Some("JWT"), "a signed token inside");
+    let signed = String::from_utf8(inside).expect("text");
+    let claims = checked_introspection(&server, "acme", &signed, Algorithm::ES256, &id).await;
+    assert_eq!(claims["token_introspection"], plain);
+
+    // Stored with `RSA-OAEP`, which no key of the client fits: `500`,
+    // never the signed answer alone nor the JSON one.
+    sqlx::query(
+        "UPDATE oauth.client SET introspection_encrypted_response_alg = 'RSA-OAEP'
+         WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .execute(database.owner())
+    .await
+    .expect("changed in storage");
+    let (status, headers, body) = introspect_accepting(
+        &server,
+        "acme",
+        caller,
+        access,
+        Some("application/token-introspection+jwt"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert!(
+        headers["content-type"]
+            .to_str()
+            .expect("text")
+            .starts_with("application/json")
+    );
+    let body: Value = serde_json::from_str(&body).expect("JSON");
+    assert_eq!(body["error"], "server_error");
+    assert!(body.get("active").is_none(), "nothing about the token");
 }

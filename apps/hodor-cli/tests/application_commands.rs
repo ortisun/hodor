@@ -460,17 +460,26 @@ async fn a_client_asks_for_its_answers_encrypted_to_its_key_set_address() {
         "A256GCM",
         "--userinfo-encrypted-response-alg",
         "RSA-OAEP-256",
+        "--introspection-encrypted-response-alg",
+        "ECDH-ES",
+        "--introspection-encrypted-response-enc",
+        "A128GCM",
     ]);
     assert!(made.status.success(), "{made:?}");
     let id = value(&made, "client");
-    let stored: (
+    // Three pairs of algorithm and content encryption, as stored.
+    type Stored = (
         Option<String>,
         Option<String>,
         Option<String>,
         Option<String>,
-    ) = sqlx::query_as(
+        Option<String>,
+        Option<String>,
+    );
+    let stored: Stored = sqlx::query_as(
         "SELECT authorization_encrypted_response_alg, authorization_encrypted_response_enc,
-                    userinfo_encrypted_response_alg, userinfo_encrypted_response_enc
+                    userinfo_encrypted_response_alg, userinfo_encrypted_response_enc,
+                    introspection_encrypted_response_alg, introspection_encrypted_response_enc
              FROM oauth.client WHERE id = $1::uuid",
     )
     .bind(&id)
@@ -484,6 +493,8 @@ async fn a_client_asks_for_its_answers_encrypted_to_its_key_set_address() {
             Some("A256GCM".to_owned()),
             Some("RSA-OAEP-256".to_owned()),
             Some("A128CBC-HS256".to_owned()),
+            Some("ECDH-ES".to_owned()),
+            Some("A128GCM".to_owned()),
         ),
         "the default content encryption written"
     );

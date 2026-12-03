@@ -381,7 +381,7 @@ async fn a_refused_registration_spends_nothing_and_stores_nothing() {
         ),
         (
             with("introspection_encrypted_response_alg", json!("RSA-OAEP")),
-            "oauth.registration_member_not_supported",
+            "oauth.client_encryption_key_required",
         ),
         (
             with("userinfo_encrypted_response_alg", json!("RSA-OAEP")),

@@ -24,15 +24,6 @@ pub const DEFAULT_REGISTERED_CLIENT_NAME: &str = "Registered client";
 /// `token_endpoint_auth_signing_alg` may name.
 const ASSERTION_ALGORITHMS: [&str; 3] = ["ES256", "RS256", "PS256"];
 
-/// The members Hodor would need and does not have yet, refused so that a
-/// client that relies on one is not made without it.
-/// Encrypted introspection answers wait for JWT introspection answers
-/// (Decision 0096).
-const NOT_SUPPORTED: [&str; 2] = [
-    "introspection_encrypted_response_alg",
-    "introspection_encrypted_response_enc",
-];
-
 fn metadata_invalid(detail: impl Into<String>) -> DomainError {
     DomainError::invalid(
         "oauth.client_metadata_invalid",
@@ -40,14 +31,6 @@ fn metadata_invalid(detail: impl Into<String>) -> DomainError {
          give them",
     )
     .with_detail(detail)
-}
-
-fn not_supported(member: &str) -> DomainError {
-    DomainError::invalid(
-        "oauth.registration_member_not_supported",
-        "the registration names a member Hodor does not support yet",
-    )
-    .with_detail(format!("`{member}`"))
 }
 
 /// A client's registration, read: what the client asks to be, not yet
@@ -188,10 +171,8 @@ pub(crate) fn client_secret_mismatch() -> DomainError {
 /// # Errors
 ///
 /// `oauth.client_metadata_invalid` for a body that is not an object or a
-/// member of the wrong kind or value, and
-/// `oauth.registration_member_not_supported` for a member Hodor would need
-/// and does not have; the errors of the names of grants, methods, subject
-/// types, algorithms and application types.
+/// member of the wrong kind or value; the errors of the names of grants,
+/// methods, subject types, algorithms and application types.
 pub fn read_client_metadata(
     body: &Value,
     policy: &RegistrationPolicy,
@@ -204,12 +185,6 @@ pub fn read_client_metadata(
         return Err(metadata_invalid(
             "`jwks` and `jwks_uri` are never given together",
         ));
-    }
-    if let Some(member) = NOT_SUPPORTED
-        .iter()
-        .find(|member| members.get(member).is_some())
-    {
-        return Err(not_supported(member));
     }
 
     // `implicit`, which OpenID Connect Registration names for a client of
@@ -399,6 +374,15 @@ pub fn read_client_metadata(
             .text("authorization_encrypted_response_enc")?
             .as_deref(),
     )?;
+    settings.introspection_encryption = EncryptionChoice::parse(
+        "introspection_encrypted_response",
+        members
+            .text("introspection_encrypted_response_alg")?
+            .as_deref(),
+        members
+            .text("introspection_encrypted_response_enc")?
+            .as_deref(),
+    )?;
     settings.request_object_encryption = EncryptionChoice::parse(
         "request_object_encryption",
         members.text("request_object_encryption_alg")?.as_deref(),
@@ -583,6 +567,10 @@ pub fn registration_answer(
         (
             "authorization_encrypted_response",
             settings.authorization_encryption,
+        ),
+        (
+            "introspection_encrypted_response",
+            settings.introspection_encryption,
         ),
         (
             "request_object_encryption",

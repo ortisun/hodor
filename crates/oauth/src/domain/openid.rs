@@ -970,8 +970,8 @@ pub fn discovery_document(issuer: &str, acr_values: &[&str], pushed_required: bo
 }
 
 /// `document` with the members of encryption: the algorithms of encrypted
-/// answers, ID tokens, UserInfo answers and JARM answers, to a key of the
-/// client's, and those of encrypted request
+/// answers, ID tokens, UserInfo answers, JARM answers and introspection
+/// answers, to a key of the client's, and those of encrypted request
 /// objects, to the tenant's encryption keys, each of which decrypts its
 /// own algorithm.
 fn with_encryption(mut document: Value) -> Value {
@@ -986,6 +986,8 @@ fn with_encryption(mut document: Value) -> Value {
             ("userinfo_encryption_enc_values_supported", &contents),
             ("authorization_encryption_alg_values_supported", &algorithms),
             ("authorization_encryption_enc_values_supported", &contents),
+            ("introspection_encryption_alg_values_supported", &algorithms),
+            ("introspection_encryption_enc_values_supported", &contents),
             (
                 "request_object_encryption_alg_values_supported",
                 &request_objects,
