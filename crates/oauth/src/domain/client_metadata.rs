@@ -26,9 +26,9 @@ const ASSERTION_ALGORITHMS: [&str; 3] = ["ES256", "RS256", "PS256"];
 
 /// The members Hodor would need and does not have yet, refused so that a
 /// client that relies on one is not made without it.
-const NOT_SUPPORTED: [&str; 4] = [
-    "authorization_encrypted_response_alg",
-    "authorization_encrypted_response_enc",
+/// Encrypted introspection answers wait for JWT introspection answers
+/// (Decision 0096).
+const NOT_SUPPORTED: [&str; 2] = [
     "introspection_encrypted_response_alg",
     "introspection_encrypted_response_enc",
 ];
@@ -390,6 +390,15 @@ pub fn read_client_metadata(
         members.text("userinfo_encrypted_response_alg")?.as_deref(),
         members.text("userinfo_encrypted_response_enc")?.as_deref(),
     )?;
+    settings.authorization_encryption = EncryptionChoice::parse(
+        "authorization_encrypted_response",
+        members
+            .text("authorization_encrypted_response_alg")?
+            .as_deref(),
+        members
+            .text("authorization_encrypted_response_enc")?
+            .as_deref(),
+    )?;
     settings.request_object_encryption = EncryptionChoice::parse(
         "request_object_encryption",
         members.text("request_object_encryption_alg")?.as_deref(),
@@ -571,6 +580,10 @@ pub fn registration_answer(
     for (prefix, choice) in [
         ("id_token_encrypted_response", settings.id_token_encryption),
         ("userinfo_encrypted_response", settings.userinfo_encryption),
+        (
+            "authorization_encrypted_response",
+            settings.authorization_encryption,
+        ),
         (
             "request_object_encryption",
             settings.request_object_encryption,

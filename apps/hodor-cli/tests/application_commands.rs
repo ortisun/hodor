@@ -399,6 +399,97 @@ async fn a_client_is_given_a_key_set_address_checked_and_not_fetched() {
 }
 
 #[tokio::test]
+async fn a_client_asks_for_its_answers_encrypted_to_its_key_set_address() {
+    let database = TestDatabase::start().await;
+    let created = run(
+        &database,
+        &["tenant", "create", "--slug", "acme", "--name", "Acme"],
+    );
+    assert!(created.status.success(), "{created:?}");
+    let added = run(
+        &database,
+        &[
+            "application",
+            "add",
+            "--tenant",
+            "acme",
+            "--name",
+            "Billing",
+            "--first-party",
+        ],
+    );
+    let application = value(&added, "application");
+    let client = |encryption: &[&str]| {
+        let mut args = vec![
+            "client",
+            "add",
+            "--tenant",
+            "acme",
+            "--application",
+            &application,
+            "--name",
+            "Billing web site",
+            "--type",
+            "confidential",
+            "--grant",
+            "authorization_code",
+            "--redirect-uri",
+            "https://billing.example.com/callback",
+            "--jwks-uri",
+            "http://127.0.0.1:9/jwks",
+        ];
+        args.extend_from_slice(encryption);
+        Command::new(env!("CARGO_BIN_EXE_hodor-cli"))
+            .args(args)
+            .env("HODOR_DATABASE_URL", database.app_url())
+            .env("HODOR_OUTBOUND_DEVELOPMENT_HOSTS", "127.0.0.1:9")
+            .output()
+            .expect("the command-line tool should run")
+    };
+
+    let refused = client(&["--authorization-encrypted-response-alg", "RSA1_5"]);
+    assert!(!refused.status.success());
+    assert!(
+        text(&refused.stderr).contains("oauth.client_encryption_invalid"),
+        "{refused:?}"
+    );
+    let made = client(&[
+        "--authorization-encrypted-response-alg",
+        "ECDH-ES+A256KW",
+        "--authorization-encrypted-response-enc",
+        "A256GCM",
+        "--userinfo-encrypted-response-alg",
+        "RSA-OAEP-256",
+    ]);
+    assert!(made.status.success(), "{made:?}");
+    let id = value(&made, "client");
+    let stored: (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = sqlx::query_as(
+        "SELECT authorization_encrypted_response_alg, authorization_encrypted_response_enc,
+                    userinfo_encrypted_response_alg, userinfo_encrypted_response_enc
+             FROM oauth.client WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(database.owner())
+    .await
+    .expect("client");
+    assert_eq!(
+        stored,
+        (
+            Some("ECDH-ES+A256KW".to_owned()),
+            Some("A256GCM".to_owned()),
+            Some("RSA-OAEP-256".to_owned()),
+            Some("A128CBC-HS256".to_owned()),
+        ),
+        "the default content encryption written"
+    );
+}
+
+#[tokio::test]
 async fn a_client_is_given_a_front_channel_logout_address_on_its_own_site() {
     let database = TestDatabase::start().await;
     let created = run(

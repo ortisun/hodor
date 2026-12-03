@@ -342,7 +342,7 @@ async fn each_refusal_of_the_metadata_has_its_error_of_rfc_7591() {
     for (body, error) in [
         (json!(["an array"]), "invalid_client_metadata"),
         (
-            with("authorization_encrypted_response_alg", json!("RSA-OAEP")),
+            with("introspection_encrypted_response_alg", json!("RSA-OAEP")),
             "invalid_client_metadata",
         ),
         (
@@ -406,13 +406,13 @@ async fn each_refusal_of_the_metadata_has_its_error_of_rfc_7591() {
     let reply = world
         .register(
             None,
-            &with("authorization_encrypted_response_alg", json!("RSA-OAEP")),
+            &with("introspection_encrypted_response_alg", json!("RSA-OAEP")),
         )
         .await;
     assert!(
         reply.body["error_description"]
             .as_str()
-            .is_some_and(|text| text.contains("`authorization_encrypted_response_alg`")),
+            .is_some_and(|text| text.contains("`introspection_encrypted_response_alg`")),
         "{}",
         reply.body
     );

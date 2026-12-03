@@ -304,8 +304,9 @@ Deleted, otherwise `422` `oauth.client_principal_invalid`; `PATCH` tells a
 `spiffe_id` is read with `SpiffeId::parse` (`422`
 `oauth.client_spiffe_id_invalid`), answered as text or `null`, and on
 `PATCH` left out, `null` (removed) or replaced alike. A client's body
-carries the six members of encryption, `id_token_encrypted_response_alg`
-and `_enc`, `userinfo_encrypted_response_alg` and `_enc`, and
+carries the eight members of encryption, `id_token_encrypted_response_alg`
+and `_enc`, `userinfo_encrypted_response_alg` and `_enc`,
+`authorization_encrypted_response_alg` and `_enc`, and
 `request_object_encryption_alg` and `_enc`, each `null` when none is
 chosen, read with `EncryptionChoice::parse`; on `PATCH`,
 `changed_encryption` keeps an `_alg` left out, removes it with its `_enc`

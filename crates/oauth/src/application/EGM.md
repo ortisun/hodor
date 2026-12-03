@@ -545,8 +545,11 @@ answered `server_error`, never an ID token unencrypted.
     the signed answer of JWT Secured Authorization Response Mode
     (Issue-148), `signed_answer_claims` signed with the tenant's active key
     of `signed_answer_algorithm`, made at once when the tenant has none;
+    then, for a client that chose `authorization_encryption`, the signed
+    token encrypted to its key with `encrypted_to_client`, `cty` `JWT`;
     the inner error is the reason nothing may be sent: the client is gone,
-    its security profile does not accept its algorithm, or no key signs.
+    its security profile does not accept its algorithm, no key signs, or
+    no key of the client fits its encryption.
   - The register: every access token issued is recorded with
     `AccessTokenRecordStore::record` in the unit of work of its event: the
     code's with its grant, a refresh's with its grant and family, client

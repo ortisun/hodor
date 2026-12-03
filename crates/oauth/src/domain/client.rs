@@ -348,6 +348,10 @@ fn check_encryption_keys(settings: &ClientSettings, keys: &[ClientKey]) -> Resul
             "userinfo_encrypted_response_alg",
             settings.userinfo_encryption,
         ),
+        (
+            "authorization_encrypted_response_alg",
+            settings.authorization_encryption,
+        ),
     ] {
         if let Some(choice) = choice
             && recipient_among(keys, choice.key_management).is_none()
@@ -1032,6 +1036,10 @@ pub struct ClientSettings {
     /// How its UserInfo answers are encrypted to it, if they are: its
     /// `userinfo_encrypted_response_alg` and `_enc`.
     pub userinfo_encryption: Option<EncryptionChoice>,
+    /// How the authorization endpoint's signed answers are encrypted to
+    /// it, if they are: its `authorization_encrypted_response_alg` and
+    /// `_enc` of JWT Secured Authorization Response Mode.
+    pub authorization_encryption: Option<EncryptionChoice>,
     /// How it encrypts its request objects to the tenant, if it named an
     /// algorithm: its `request_object_encryption_alg` and `_enc`.
     pub request_object_encryption: Option<EncryptionChoice>,
@@ -1359,6 +1367,7 @@ impl ClientSettings {
             request_object_algorithm: None,
             id_token_encryption: None,
             userinfo_encryption: None,
+            authorization_encryption: None,
             request_object_encryption: None,
             require_pushed_requests: false,
             backchannel_delivery_mode,
@@ -1685,6 +1694,10 @@ impl ClientSettings {
         let encrypts = [
             ("id_token_encrypted_response", self.id_token_encryption),
             ("userinfo_encrypted_response", self.userinfo_encryption),
+            (
+                "authorization_encrypted_response",
+                self.authorization_encryption,
+            ),
             ("request_object_encryption", self.request_object_encryption),
         ];
         for (prefix, choice) in encrypts {
@@ -1748,6 +1761,7 @@ impl ClientSettings {
             request_object_algorithm: self.request_object_algorithm,
             id_token_encryption: self.id_token_encryption,
             userinfo_encryption: self.userinfo_encryption,
+            authorization_encryption: self.authorization_encryption,
             request_object_encryption: self.request_object_encryption,
             require_pushed_requests: self.require_pushed_requests,
             backchannel_delivery_mode,
@@ -3890,6 +3904,18 @@ mod tests {
             client.change(rsa, NOW).expect_err("no RSA key").code(),
             "oauth.client_encryption_key_required"
         );
+        // Its JARM answers too, by the same rule.
+        let mut jarm = asking.clone();
+        jarm.authorization_encryption = choice(KeyManagement::RsaOaep256);
+        let refused = client.change(jarm, NOW).expect_err("no RSA key");
+        assert_eq!(refused.code(), "oauth.client_encryption_key_required");
+        assert_eq!(
+            refused.detail(),
+            Some("`authorization_encrypted_response_alg`")
+        );
+        let mut jarm = asking.clone();
+        jarm.authorization_encryption = choice(KeyManagement::EcdhEsA128Kw);
+        client.change(jarm, NOW).expect("a key on P-256 fits");
         // Its last key cannot be removed while it asks.
         assert_eq!(
             client
@@ -3925,6 +3951,15 @@ mod tests {
         let mut public = web();
         public.authentication_method = AuthenticationMethod::None;
         public.id_token_encryption = choice(KeyManagement::EcdhEs);
+        assert_eq!(
+            create(ClientType::Public, public)
+                .expect_err("a public client")
+                .code(),
+            "oauth.client_encryption_invalid"
+        );
+        let mut public = web();
+        public.authentication_method = AuthenticationMethod::None;
+        public.authorization_encryption = choice(KeyManagement::EcdhEs);
         assert_eq!(
             create(ClientType::Public, public)
                 .expect_err("a public client")

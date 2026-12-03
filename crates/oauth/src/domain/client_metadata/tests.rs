@@ -348,6 +348,8 @@ fn a_confidential_client_keeps_its_keys_for_encryption_whatever_its_method() {
         json!({ "keys": [p256("sign"), encryption.clone()] }),
     );
     body["id_token_encrypted_response_alg"] = json!("ECDH-ES");
+    body["authorization_encrypted_response_alg"] = json!("ECDH-ES+A256KW");
+    body["authorization_encrypted_response_enc"] = json!("A256GCM");
     let read = read(body.clone()).expect("read");
     assert_eq!(read.keys.len(), 1, "only the key of `use` `enc`");
     let (client, _) = registered(body);
@@ -360,6 +362,12 @@ fn a_confidential_client_keeps_its_keys_for_encryption_whatever_its_method() {
         "the default of OpenID Connect Registration"
     );
     assert!(answer.get("userinfo_encrypted_response_alg").is_none());
+    // The JARM answers, as JARM names them.
+    assert_eq!(
+        answer["authorization_encrypted_response_alg"],
+        "ECDH-ES+A256KW"
+    );
+    assert_eq!(answer["authorization_encrypted_response_enc"], "A256GCM");
 }
 
 #[test]
@@ -369,6 +377,8 @@ fn an_encryption_hodor_does_not_offer_or_without_a_key_is_refused() {
     for (member, value) in [
         ("id_token_encrypted_response_alg", "RSA1_5"),
         ("userinfo_encrypted_response_alg", "dir"),
+        ("authorization_encrypted_response_alg", "RSA1_5"),
+        ("authorization_encrypted_response_enc", "A256GCM"),
         ("id_token_encrypted_response_enc", "A128GCM"),
         ("request_object_encryption_alg", "RSA-OAEP"),
         ("request_object_encryption_alg", "ECDH-ES+A128KW"),

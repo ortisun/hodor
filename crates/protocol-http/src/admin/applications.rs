@@ -427,6 +427,10 @@ struct ClientBody {
     /// How it encrypts its request objects to the tenant, or `null`.
     request_object_encryption_alg: Option<&'static str>,
     request_object_encryption_enc: Option<&'static str>,
+    /// How the authorization endpoint's signed answers are encrypted to
+    /// it, or `null`.
+    authorization_encrypted_response_alg: Option<&'static str>,
+    authorization_encrypted_response_enc: Option<&'static str>,
     /// Whether every request of it must be pushed first.
     require_pushed_authorization_requests: bool,
     /// Where it keeps request objects Hodor may fetch.
@@ -538,6 +542,8 @@ impl From<&Client> for ClientBody {
             userinfo_encrypted_response_enc: content_of(settings.userinfo_encryption),
             request_object_encryption_alg: algorithm_of(settings.request_object_encryption),
             request_object_encryption_enc: content_of(settings.request_object_encryption),
+            authorization_encrypted_response_alg: algorithm_of(settings.authorization_encryption),
+            authorization_encrypted_response_enc: content_of(settings.authorization_encryption),
             require_pushed_authorization_requests: settings.require_pushed_requests,
             request_uris: settings.request_uris.clone(),
             backchannel_logout_uri: settings.backchannel_logout_uri.clone(),
@@ -659,6 +665,8 @@ struct NewClientBody {
     userinfo_encrypted_response_enc: Option<String>,
     request_object_encryption_alg: Option<String>,
     request_object_encryption_enc: Option<String>,
+    authorization_encrypted_response_alg: Option<String>,
+    authorization_encrypted_response_enc: Option<String>,
     require_pushed_authorization_requests: Option<bool>,
     request_uris: Option<Vec<String>>,
     backchannel_logout_uri: Option<String>,
@@ -759,6 +767,10 @@ struct ClientChangesBody {
     request_object_encryption_alg: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     request_object_encryption_enc: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    authorization_encrypted_response_alg: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    authorization_encrypted_response_enc: Option<Option<String>>,
     require_pushed_authorization_requests: Option<bool>,
     request_uris: Option<Vec<String>>,
     /// Left out: unchanged; `null`: removed; an address: replaced.
@@ -1124,6 +1136,12 @@ async fn create_client(
                 new.request_object_encryption_enc.as_deref(),
             )
             .map_err(failed)?;
+            settings.authorization_encryption = EncryptionChoice::parse(
+                "authorization_encrypted_response",
+                new.authorization_encrypted_response_alg.as_deref(),
+                new.authorization_encrypted_response_enc.as_deref(),
+            )
+            .map_err(failed)?;
             settings.require_pushed_requests =
                 new.require_pushed_authorization_requests.unwrap_or(false);
             settings.request_uris = new.request_uris.unwrap_or_default();
@@ -1335,7 +1353,15 @@ async fn change_client(
                 changes.request_object_encryption_alg,
                 changes.request_object_encryption_enc,
             )?;
-            let encrypted_answers = id_token_encryption.is_some() || userinfo_encryption.is_some();
+            let authorization_encryption = changed_encryption(
+                "authorization_encrypted_response",
+                now.authorization_encryption,
+                changes.authorization_encrypted_response_alg,
+                changes.authorization_encrypted_response_enc,
+            )?;
+            let encrypted_answers = id_token_encryption.is_some()
+                || userinfo_encryption.is_some()
+                || authorization_encryption.is_some();
             let settings = ClientSettings {
                 name: changes.name.unwrap_or(now.name),
                 authentication_method: method,
@@ -1389,6 +1415,7 @@ async fn change_client(
                 },
                 id_token_encryption,
                 userinfo_encryption,
+                authorization_encryption,
                 request_object_encryption,
                 require_pushed_requests: changes
                     .require_pushed_authorization_requests

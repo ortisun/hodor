@@ -293,7 +293,8 @@ const CLIENT_COLUMNS: &str = "id, application_id, name, client_type, authenticat
      backchannel_token_delivery_mode, backchannel_authentication_request_signing_alg, \
      id_token_encrypted_response_alg, id_token_encrypted_response_enc, \
      userinfo_encrypted_response_alg, userinfo_encrypted_response_enc, \
-     request_object_encryption_alg, request_object_encryption_enc";
+     request_object_encryption_alg, request_object_encryption_enc, \
+     authorization_encrypted_response_alg, authorization_encrypted_response_enc";
 
 /// A client's subject value, from its two columns.
 fn subject_of(row: &PgRow) -> Result<Option<CertificateSubject>, DomainError> {
@@ -454,6 +455,7 @@ async fn load_client(
             id_token_encryption: encryption_of(row, "id_token_encrypted_response")?,
             userinfo_encryption: encryption_of(row, "userinfo_encrypted_response")?,
             request_object_encryption: encryption_of(row, "request_object_encryption")?,
+            authorization_encryption: encryption_of(row, "authorization_encrypted_response")?,
             require_pushed_requests: row
                 .try_get("require_pushed_authorization_requests")
                 .map_err(get)?,
@@ -700,12 +702,14 @@ impl ClientStore for PgClientStore {
                   backchannel_token_delivery_mode, backchannel_authentication_request_signing_alg,
                   id_token_encrypted_response_alg, id_token_encrypted_response_enc,
                   userinfo_encrypted_response_alg, userinfo_encrypted_response_enc,
-                  request_object_encryption_alg, request_object_encryption_enc, version)
+                  request_object_encryption_alg, request_object_encryption_enc,
+                  authorization_encrypted_response_alg, authorization_encrypted_response_enc,
+                  version)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
                      $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
                      $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42,
                      $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56,
-                     $57, $58, $59, $60, $61, $62, $63, $64, 0)",
+                     $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, 0)",
         )
         .bind(tenant)
         .bind(state.id.as_uuid())
@@ -803,6 +807,8 @@ impl ClientStore for PgClientStore {
         .bind(encryption_columns(settings.userinfo_encryption).1)
         .bind(encryption_columns(settings.request_object_encryption).0)
         .bind(encryption_columns(settings.request_object_encryption).1)
+        .bind(encryption_columns(settings.authorization_encryption).0)
+        .bind(encryption_columns(settings.authorization_encryption).1)
         .execute(&mut *connection)
         .await;
         match inserted {
@@ -857,6 +863,8 @@ impl ClientStore for PgClientStore {
                  id_token_encrypted_response_alg = $55, id_token_encrypted_response_enc = $56,
                  userinfo_encrypted_response_alg = $57, userinfo_encrypted_response_enc = $58,
                  request_object_encryption_alg = $59, request_object_encryption_enc = $60,
+                 authorization_encrypted_response_alg = $61,
+                 authorization_encrypted_response_enc = $62,
                  version = version + 1
              WHERE tenant_id = $1 AND id = $2 AND version = $17",
         )
@@ -947,6 +955,8 @@ impl ClientStore for PgClientStore {
         .bind(encryption_columns(settings.userinfo_encryption).1)
         .bind(encryption_columns(settings.request_object_encryption).0)
         .bind(encryption_columns(settings.request_object_encryption).1)
+        .bind(encryption_columns(settings.authorization_encryption).0)
+        .bind(encryption_columns(settings.authorization_encryption).1)
         .execute(&mut *connection)
         .await
         .map_err(get)?;

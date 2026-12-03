@@ -3,11 +3,14 @@
 //! database: every answer and every error at the redirect address is one
 //! JSON Web Token, checked here with a library of its own against the
 //! tenant's published key set, signed with the algorithm the client chose,
-//! and never sent unsigned. Specified in
-//! `docs/architecture/contexts/oauth.md`, "Response modes" and "Signed
-//! answers", and Decision 0093.
+//! and never sent unsigned; for a client that asks for it, encrypted to a
+//! key of its own and opened here with `josekit`. Specified in
+//! `docs/architecture/contexts/oauth.md`, "Response modes", "Signed
+//! answers" and "Encrypted answers", and Decisions 0093 and 0096.
 
 use aws_lc_rs::digest::{SHA256, digest};
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hodor_adapters_crypto::{
@@ -25,10 +28,11 @@ use hodor_kernel::{Caller, Secret, SystemClock, TenantContext};
 use hodor_keys::api::{KeyAlgorithm, KeyService, RotationPolicy};
 use hodor_oauth::api::{
     ApplicationPorts, ApplicationService, ApplicationSettings, AuthenticationMethod, ClientId,
-    ClientSettings, ClientType, CreateClient, GrantType, IdTokenAlgorithm, ResponseType,
-    SecurityProfile, s256_challenge,
+    ClientSettings, ClientType, CreateClient, EncryptionChoice, GrantType, IdTokenAlgorithm,
+    ResponseType, SecurityProfile, s256_challenge,
 };
 use hodor_tenant::api::{CreateTenant, TenantService};
+use josekit::jwe;
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use reqwest::{Method, StatusCode};
@@ -55,14 +59,17 @@ fn issuer() -> String {
 
 /// The clients of the tenant: public clients of `code`, `id_token`,
 /// `code id_token` and `none`, one for each algorithm of their signed
-/// answers, and a confidential client held to the FAPI 2.0 Security
-/// Profile.
+/// answers, a confidential client held to the FAPI 2.0 Security Profile,
+/// and a confidential client whose signed answers are encrypted to its
+/// key on P-256, `receiving`, whose private key is kept here.
 struct Clients {
     es256: ClientId,
     rs256: ClientId,
     ps256: ClientId,
     eddsa: ClientId,
     fapi: ClientId,
+    encrypting: ClientId,
+    receiving: Vec<u8>,
 }
 
 /// A tenant with Ana, who has a password, an active signing key, and the
@@ -225,12 +232,58 @@ async fn tenant(database: &TestDatabase) -> Clients {
                 .id()
         }
     };
+    // A client of a secret, given its key for encryption, then asking for
+    // its answers encrypted with it.
+    let mut secret = ClientSettings::new(
+        "Payroll on the server",
+        ClientType::Confidential,
+        vec![GrantType::AuthorizationCode],
+        vec![REDIRECT.to_owned()],
+    );
+    secret.allowed_scopes = vec!["openid".to_owned()];
+    let encrypting = make((ClientType::Confidential, secret.clone())).await;
+    let receiving =
+        EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
+            .expect("key")
+            .as_ref()
+            .to_vec();
+    let point = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &receiving)
+        .expect("pair")
+        .public_key()
+        .as_ref()
+        .to_vec();
+    applications
+        .add_client_key(
+            &context,
+            encrypting,
+            &serde_json::json!({
+                "kty": "EC", "crv": "P-256", "kid": "receiving", "use": "enc",
+                "x": URL_SAFE_NO_PAD.encode(&point[1..33]),
+                "y": URL_SAFE_NO_PAD.encode(&point[33..65]),
+            })
+            .to_string(),
+            Caller::system(),
+        )
+        .await
+        .expect("a key for encryption");
+    secret.authorization_encryption = EncryptionChoice::parse(
+        "authorization_encrypted_response",
+        Some("ECDH-ES+A256KW"),
+        Some("A256GCM"),
+    )
+    .expect("read");
+    applications
+        .change_client(&context, encrypting, secret, Caller::system())
+        .await
+        .expect("its answers encrypted");
     Clients {
         es256: make(public(IdTokenAlgorithm::Es256)).await,
         rs256: make(public(IdTokenAlgorithm::Rs256)).await,
         ps256: make(public(IdTokenAlgorithm::Ps256)).await,
         eddsa: make(public(IdTokenAlgorithm::EdDsa)).await,
         fapi: make((ClientType::Confidential, fapi)).await,
+        encrypting,
+        receiving,
     }
 }
 
@@ -693,4 +746,110 @@ async fn a_client_of_the_fapi_2_0_security_profile_is_answered_only_with_an_algo
     assert_eq!(status, StatusCode::FOUND);
     let (query, _) = sent_back(&location.expect("a redirect"));
     assert_eq!(query["error"], "unauthorized_client");
+}
+
+/// The signed answer inside `token`, an encryption to the client's key
+/// `receiving`, opened by `josekit`: its header names the client's choice,
+/// the key, and `cty` `JWT`.
+fn opened(token: &str, receiving: &[u8]) -> String {
+    assert_eq!(token.split('.').count(), 5, "encrypted: {token}");
+    let (inside, header) = jwe::deserialize_compact(
+        token,
+        &jwe::ECDH_ES_A256KW
+            .decrypter_from_der(receiving)
+            .expect("key"),
+    )
+    .expect("josekit opens it");
+    assert_eq!(header.algorithm(), Some("ECDH-ES+A256KW"));
+    assert_eq!(header.content_encryption(), Some("A256GCM"));
+    assert_eq!(header.key_id(), Some("receiving"));
+    assert_eq!(header.content_type(), Some("JWT"), "a signed token inside");
+    String::from_utf8(inside).expect("text")
+}
+
+#[tokio::test]
+async fn an_answer_is_signed_then_encrypted_to_a_client_that_asks_for_it() {
+    let database = TestDatabase::start().await;
+    let clients = tenant(&database).await;
+    let server = server(&database).await;
+    let mut browser = Browser::not_following(&server);
+    let client = clients.encrypting;
+
+    // An error is encrypted as an answer is.
+    let (status, location, body) = browser
+        .navigate(
+            Method::GET,
+            &authorize_path(
+                client,
+                "code",
+                &[("response_mode", "jwt"), ("prompt", "none")],
+            ),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::FOUND, "{body}");
+    let (query, _) = sent_back(&location.expect("a redirect"));
+    let signed = opened(&only_response(&query), &clients.receiving);
+    let claims = checked(&server, client, &signed, Algorithm::ES256).await;
+    assert_eq!(claims["error"], "login_required");
+    assert_eq!(claims["state"], STATE);
+
+    // A code, in each mode, encrypted and still the one parameter.
+    browser.sign_in(SLUG, "ana@example.com", PASSWORD).await;
+    for mode in ["query.jwt", "fragment.jwt", "form_post.jwt"] {
+        let (status, location, body) = browser
+            .navigate(
+                Method::GET,
+                &authorize_path(client, "code", &[("response_mode", mode)]),
+                None,
+            )
+            .await;
+        let token = if mode == "form_post.jwt" {
+            assert_eq!(status, StatusCode::OK, "{body}");
+            only_response(&posted_fields(&body).1)
+        } else {
+            assert_eq!(status, StatusCode::FOUND, "{mode}: {body}");
+            let (query, fragment) = sent_back(&location.expect("a redirect"));
+            only_response(if mode == "query.jwt" {
+                &query
+            } else {
+                &fragment
+            })
+        };
+        let signed = opened(&token, &clients.receiving);
+        let claims = checked(&server, client, &signed, Algorithm::ES256).await;
+        assert_eq!(
+            names(&claims),
+            ["aud", "code", "exp", "iss", "state"],
+            "{mode}"
+        );
+    }
+
+    // Stored with `RSA-OAEP`, which no key of the client fits: Hodor's
+    // own page, nothing sent, and never the signed answer alone.
+    sqlx::query(
+        "UPDATE oauth.client SET authorization_encrypted_response_alg = 'RSA-OAEP'
+         WHERE id = $1::uuid",
+    )
+    .bind(client.to_string())
+    .execute(database.owner())
+    .await
+    .expect("changed in storage");
+    let (status, location, body) = browser
+        .navigate(
+            Method::GET,
+            &authorize_path(client, "code", &[("response_mode", "form_post.jwt")]),
+            None,
+        )
+        .await;
+    assert_eq!(
+        (status, location),
+        (StatusCode::BAD_REQUEST, None),
+        "{body}"
+    );
+    assert!(
+        body.contains("oauth.authorization_response_unsigned"),
+        "{body}"
+    );
+    assert!(!body.contains("<form"), "nothing posted");
 }

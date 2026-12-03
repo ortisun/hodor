@@ -39,7 +39,9 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `encryption_invalid` (`oauth.client_encryption_invalid`, the detail
   naming the member) for a name Hodor does not offer or an `_enc` without
   its `_alg`; kept as `ClientSettings::id_token_encryption`,
-  `userinfo_encryption` and `request_object_encryption`, none by default;
+  `userinfo_encryption`, `authorization_encryption` (the JARM answers'
+  `authorization_encrypted_response_alg` and `_enc`) and
+  `request_object_encryption`, none by default;
   `TokenPolicy` with
   its default and `LONGEST_SIGNED_LIFETIME`, the keys context's bound on
   access and ID token lifetimes; `ClientSettings::new` and `checked(client_type)`; `Client`
@@ -684,7 +686,7 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   or without `private_key_jwt`, and `private_key_jwt` with neither `jwks`
   nor `jwks_uri`; keeps `response_types`, `request_uris`, `jwks_uri`,
   `initiate_login_uri` and `require_pushed_authorization_requests`; reads
-  the grant `implicit` as `authorization_code`; reads the six members of
+  the grant `implicit` as `authorization_code`; reads the eight members of
   encryption with `EncryptionChoice::parse` and writes them back in the
   answer; keeps of `jwks`, for a confidential client of any method but
   `private_key_jwt`, only the keys of `use` `enc`, ignoring the others and

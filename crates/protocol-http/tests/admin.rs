@@ -2999,6 +2999,8 @@ async fn a_client_names_how_its_answers_and_its_request_objects_are_encrypted() 
         ("id_token_encrypted_response_alg", "RSA1_5"),
         ("userinfo_encrypted_response_alg", "dir"),
         ("userinfo_encrypted_response_enc", "A128GCM"),
+        ("authorization_encrypted_response_alg", "RSA1_5"),
+        ("authorization_encrypted_response_enc", "A256GCM"),
         ("request_object_encryption_alg", "RSA-OAEP"),
     ] {
         let mut wrong = web_client();
@@ -3059,6 +3061,8 @@ async fn a_client_names_how_its_answers_and_its_request_objects_are_encrypted() 
                 "id_token_encrypted_response_alg": "ECDH-ES+A128KW",
                 "userinfo_encrypted_response_alg": "ECDH-ES",
                 "userinfo_encrypted_response_enc": "A256GCM",
+                "authorization_encrypted_response_alg": "ECDH-ES+A256KW",
+                "authorization_encrypted_response_enc": "A128GCM",
                 "request_object_encryption_alg": "RSA-OAEP-256",
             })),
         )
@@ -3073,6 +3077,14 @@ async fn a_client_names_how_its_answers_and_its_request_objects_are_encrypted() 
         "the default"
     );
     assert_eq!(changed.body["userinfo_encrypted_response_enc"], "A256GCM");
+    assert_eq!(
+        changed.body["authorization_encrypted_response_alg"],
+        "ECDH-ES+A256KW"
+    );
+    assert_eq!(
+        changed.body["authorization_encrypted_response_enc"],
+        "A128GCM"
+    );
     assert_eq!(
         changed.body["request_object_encryption_alg"],
         "RSA-OAEP-256"
@@ -3107,12 +3119,17 @@ async fn a_client_names_how_its_answers_and_its_request_objects_are_encrypted() 
             Some(serde_json::json!({
                 "id_token_encrypted_response_alg": null,
                 "userinfo_encrypted_response_alg": null,
+                "authorization_encrypted_response_alg": null,
             })),
         )
         .await;
     assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
     assert_eq!(
         removed.body["id_token_encrypted_response_enc"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        removed.body["authorization_encrypted_response_enc"],
         serde_json::Value::Null
     );
     assert_eq!(

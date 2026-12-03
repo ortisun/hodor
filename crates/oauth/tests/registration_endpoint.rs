@@ -380,7 +380,7 @@ async fn a_refused_registration_spends_nothing_and_stores_nothing() {
             "oauth.software_statement_unapproved",
         ),
         (
-            with("authorization_encrypted_response_alg", json!("RSA-OAEP")),
+            with("introspection_encrypted_response_alg", json!("RSA-OAEP")),
             "oauth.registration_member_not_supported",
         ),
         (

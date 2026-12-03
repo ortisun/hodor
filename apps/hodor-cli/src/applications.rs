@@ -207,6 +207,13 @@ pub(crate) enum ClientCommand {
         /// The content encryption of its UserInfo answers.
         #[arg(long)]
         userinfo_encrypted_response_enc: Option<String>,
+        /// Has the authorization endpoint's signed answers (JARM) encrypted,
+        /// as `--id-token-encrypted-response-alg` does its ID tokens.
+        #[arg(long)]
+        authorization_encrypted_response_alg: Option<String>,
+        /// The content encryption of its signed authorization answers.
+        #[arg(long)]
+        authorization_encrypted_response_enc: Option<String>,
         /// How it encrypts its request objects to the tenant: `RSA-OAEP-256`
         /// or `ECDH-ES`; its objects are then refused unless so encrypted.
         #[arg(long)]
@@ -619,6 +626,8 @@ pub(crate) async fn run_client(
             id_token_encrypted_response_enc,
             userinfo_encrypted_response_alg,
             userinfo_encrypted_response_enc,
+            authorization_encrypted_response_alg,
+            authorization_encrypted_response_enc,
             request_object_encryption_alg,
             request_object_encryption_enc,
             principal,
@@ -715,6 +724,11 @@ pub(crate) async fn run_client(
                 "userinfo_encrypted_response",
                 userinfo_encrypted_response_alg.as_deref(),
                 userinfo_encrypted_response_enc.as_deref(),
+            )?;
+            settings.authorization_encryption = EncryptionChoice::parse(
+                "authorization_encrypted_response",
+                authorization_encrypted_response_alg.as_deref(),
+                authorization_encrypted_response_enc.as_deref(),
             )?;
             settings.request_object_encryption = EncryptionChoice::parse(
                 "request_object_encryption",

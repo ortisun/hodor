@@ -732,6 +732,7 @@ fn discovery_names_only_what_is_built() {
     for member in [
         "id_token_encryption_alg_values_supported",
         "userinfo_encryption_alg_values_supported",
+        "authorization_encryption_alg_values_supported",
     ] {
         assert_eq!(
             document[member],
@@ -748,6 +749,7 @@ fn discovery_names_only_what_is_built() {
     for member in [
         "id_token_encryption_enc_values_supported",
         "userinfo_encryption_enc_values_supported",
+        "authorization_encryption_enc_values_supported",
         "request_object_encryption_enc_values_supported",
     ] {
         assert_eq!(document[member], contents, "{member}");

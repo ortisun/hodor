@@ -1194,13 +1194,18 @@ impl TokenService {
     /// response algorithm, read in `tenant`. Specified in
     /// `docs/architecture/contexts/oauth.md`, "Signed answers".
     ///
+    /// For a client that chose `authorization_encrypted_response_alg`, the
+    /// signed token is then encrypted to a key of the client's, `cty`
+    /// `JWT`, as JARM says, and is the answer.
+    ///
     /// # Errors
     ///
     /// The outer error is a failure of storage or of signing; the inner
     /// one the reason, for Hodor's logs, that nothing may be sent: the
     /// client is gone, its security profile does not accept its algorithm,
-    /// or the tenant has no key to sign with. An unsigned answer is never
-    /// sent in its place.
+    /// the tenant has no key to sign with, or no key of the client fits
+    /// its encryption. An unsigned answer, or one only signed in place of
+    /// encrypted, is never sent in its place.
     pub async fn signed_authorization_response(
         &self,
         tenant: &TenantContext,
@@ -1230,10 +1235,24 @@ impl TokenService {
                 signing_input(&header, &claims).into_bytes()
             })
             .await?;
-        Ok(match signed {
-            Some((message, signature)) => Ok(compact(&message, &signature.bytes)),
-            None => Err("the tenant has no key to sign the answer with"),
-        })
+        let Some((message, signature)) = signed else {
+            return Ok(Err("the tenant has no key to sign the answer with"));
+        };
+        let token = compact(&message, &signature.bytes);
+        let Some(choice) = client.snapshot().settings.authorization_encryption else {
+            return Ok(Ok(token));
+        };
+        Ok(encrypted_to_client(
+            self.encryption.as_deref(),
+            self.client_keys.as_ref(),
+            tenant,
+            &client,
+            choice,
+            token.as_bytes(),
+            Some("JWT"),
+        )
+        .await
+        .ok_or("no key of the client fits the encryption of its answers"))
     }
 
     /// Signs `message` with the tenant's active key of `algorithm`, as
