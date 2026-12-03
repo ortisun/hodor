@@ -162,7 +162,7 @@ The FAPI-CIBA plan has the person approve or deny each request through `automate
 - it lists the requests waiting for the stack's person with `GET /users/{user_id}/backchannel-authentication-requests`, with an API key of a service account holding `authentication_device_service`, and takes the newest of the suite's client, waiting up to ten seconds for one to appear;
 - it answers it with `POST /backchannel-authentication-requests/{request_id}:approve`, vouching for `multi_factor`, or `:deny`, and answers the suite `200` once Hodor has, or `502` with what Hodor said.
 
-It never reads or sends `auth_req_id` to Hodor, which no operation takes: the suite's plan runs one request at a time, so the newest request of its client is the one it asks about. `node --test deploy/conformance/test/ciba-approver.test.mjs` checks it against a fake administration interface. Running it in the stack, with its service account, its key and the tenant's policy, comes with the FAPI-CIBA plan, Issue-158.
+It never reads or sends `auth_req_id` to Hodor, which no operation takes: the suite's plan runs one request at a time, so the newest request of its client is the one it asks about. `node --test deploy/conformance/test/ciba-approver.test.mjs` checks it against a fake administration interface, in the workflow's first job, beside the tests of the choice of plans. It reads `HODOR_ADMIN_URL`, `HODOR_DEVICE_SERVICE_KEY`, `CIBA_USER_ID` and `CIBA_CLIENT_ID`, and listens on `CIBA_APPROVER_PORT`, 8090 unless given. Running it in the stack, with its service account, its key and the tenant's policy, comes with the FAPI-CIBA plan, Issue-158.
 
 ## How it runs
 

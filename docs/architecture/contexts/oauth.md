@@ -3261,7 +3261,7 @@ The endpoint is at `/t/{slug}/oauth2/bc-authorize` and answers `POST` with a for
 
 Nothing of the person is looked up for a request that fails an earlier check, so a malformed request tells nothing of who exists.
 
-**Errors** are JSON with `error` and `error_description`, as at the token endpoint ([section 13](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#auth_error_response)), with `Cache-Control: no-store`. Status `400`, but `invalid_client` with `401` and `WWW-Authenticate` as at the token endpoint, and a failure of storage with `500` and `server_error`. The reason is in Hodor's logs only.
+**Errors** are JSON with `error` and `error_description`, as at the token endpoint ([section 13](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#auth_error_response)), with `Cache-Control: no-store`. Status `400`, but `invalid_client` with `401` and `WWW-Authenticate` as at the token endpoint, `access_denied` with `403`, and a failure of storage with `500` and `server_error`. The reason is in Hodor's logs only.
 
 ### The person the hint names
 
@@ -3356,6 +3356,16 @@ Issue-155 ([Decision 0100](../../decisions/0100-approving-a-backchannel-authenti
 - **Deny** a pending request that has not expired, by its identifier, for the person it names. It becomes denied, with `oauth.backchannel_authentication_denied`. Denying demands no level.
 
 A request that is not pending, has expired, is of another tenant or names another person is refused, with `oauth.backchannel_request_not_waiting`, and nothing changes; an unknown identifier is answered alike. A request is found by its identifier, never by `auth_req_id`, which only the client holds. An approval is also the person's consent to the scopes it shows, for that request only: it records no consent that a later request would find.
+
+#### From the request to the tokens
+
+1. The client posts to the backchannel authentication endpoint, with a hint naming the person. Hodor finds the person, checks the [limits per client and person](#limits-per-client-and-person), stores the request, and, in the same unit of work, records `oauth.backchannel_authentication_requested` and, when the tenant turns the email on, enqueues the message to the person. The client gets `auth_req_id` and starts polling.
+2. The webhook carries the event to the tenant's authentication device service, if it has one; the email brings the person to the account page. Neither carries the hint, the binding message or `auth_req_id`.
+3. On the account page, the person signed in sees the request, its scopes and its binding message, and presses "Approve" or "Deny". Or the device service asks the person in its own way, and calls the operation `:approve` or `:deny` with the person's identifier.
+4. For an approval, Hodor computes the [level of the approval](#the-level-of-an-approval) and compares it with what the sign-in reached: the session's methods on the account page, or the assurance the service vouches for, within the tenant's bound.
+5. On the account page, a session below the level is stepped up: the person signs in with what is missing on the sign-in page, comes back to the account page and presses "Approve" again, checked as the first time. A person who cannot reach the level can only deny.
+6. The request becomes approved or denied, with who answered, `account_page` or `device_service`, and its event.
+7. The client's next poll gets the tokens of an approved request, or `access_denied` for a denied one.
 
 #### The level of an approval
 
