@@ -16,6 +16,7 @@ use crate::domain::claims_parameter::GrantClaims;
 use crate::domain::client::{BackchannelDeliveryMode, Client, ClientId};
 use crate::domain::event::OauthEvent;
 use crate::domain::key::ClientKey;
+use crate::domain::profile::{LONGEST_REQUEST_OBJECT_SPAN, SecurityProfile};
 use crate::domain::request_object::{moment, parameters_of};
 use crate::domain::token::{
     BasicCredentials, CLOCK_ALLOWANCE, KeyChoice, PresentedClient, TokenError, client_key_for,
@@ -1037,8 +1038,11 @@ fn required_moment(claims: &Map<String, Value>, name: &str) -> Result<Timestamp,
 /// specification writes it: its algorithm, `ES256`, `RS256` or `PS256`, the
 /// client's own when it chose one and one its security profile accepts;
 /// its signature, by one of the client's keys; `iss` the client, `aud`
-/// holding the issuer, `exp`, `iat`, `nbf` and `jti`. Nothing it says is
-/// read before its signature passed.
+/// holding the issuer, `exp`, `iat`, `nbf` and `jti`; and, for a client of
+/// a security profile, FAPI-CIBA's, `exp` at most 60 minutes after `nbf`
+/// and `nbf` at most 60 minutes before now, without the allowance for
+/// clocks (Decision 0104). Nothing it says is read before its signature
+/// passed.
 ///
 /// # Errors
 ///
@@ -1115,6 +1119,23 @@ pub fn check_signed_request(
     }
     if issued_at > check.now + CLOCK_ALLOWANCE || not_before > check.now + CLOCK_ALLOWANCE {
         return Err("the signed request is not valid yet");
+    }
+    if client
+        .security_profile()
+        .is_some_and(SecurityProfile::signs_backchannel_requests)
+    {
+        if expires_at - not_before > LONGEST_REQUEST_OBJECT_SPAN {
+            return Err(
+                "the signed request's exp is more than 60 minutes after its nbf, which the \
+                 client's profile refuses",
+            );
+        }
+        if not_before < check.now - LONGEST_REQUEST_OBJECT_SPAN {
+            return Err(
+                "the signed request's nbf is more than 60 minutes in the past, which the \
+                 client's profile refuses",
+            );
+        }
     }
     let request_id = match claims.get("jti") {
         Some(Value::String(jti))

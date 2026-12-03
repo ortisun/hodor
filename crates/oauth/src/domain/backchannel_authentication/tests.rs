@@ -731,6 +731,99 @@ fn a_signed_request_is_refused_for_each_rule_it_breaks() {
     check(&open, &object).expect("any of the three");
 }
 
+/// A client of a call centre held to FAPI-CIBA, which signs with `ES256`.
+fn fapi_ciba_desk() -> Client {
+    let client = call_centre(Some(BackchannelSigningAlgorithm::Es256));
+    let mut stored = client.snapshot().clone();
+    stored.settings.grant_types = vec![GrantType::Ciba, GrantType::RefreshToken];
+    stored.settings.certificate_bound_access_tokens = true;
+    stored.settings.security_profile = Some(crate::domain::profile::SecurityProfile::FapiCiba);
+    let client = Client::from_snapshot(stored);
+    assert_eq!(client.profile_breach(), None, "keeps the profile");
+    client
+}
+
+#[test]
+fn a_signed_request_of_fapi_ciba_is_written_for_an_hour_at_most() {
+    let desk = fapi_ciba_desk();
+    let with = |client: &Client, change: &dyn Fn(&mut Value)| {
+        let mut claims = request_claims(client);
+        change(&mut claims);
+        signed("ES256", SignatureAlgorithm::Es256, &claims)
+    };
+    let at = |moment: Timestamp| json!(moment.unix_timestamp());
+
+    // Exactly an hour, either way, is kept: the bounds are not widened,
+    // nor narrowed, by the allowance for clocks.
+    let hour = with(&desk, &|claims| {
+        claims["nbf"] = at(now() - Duration::minutes(60));
+        claims["iat"] = at(now() - Duration::minutes(60));
+        claims["exp"] = at(now());
+    });
+    check(&desk, &hour).expect("an hour, an hour ago");
+    let ahead = with(&desk, &|claims| {
+        claims["exp"] = at(now() + Duration::minutes(60));
+    });
+    check(&desk, &ahead).expect("an hour from now");
+
+    let seventy_ahead = with(&desk, &|claims| {
+        claims["exp"] = at(now() + Duration::minutes(70));
+    });
+    assert_eq!(
+        check(&desk, &seventy_ahead)
+            .expect_err("too long")
+            .to_owned(),
+        "the signed request's exp is more than 60 minutes after its nbf, which the client's \
+         profile refuses"
+    );
+    let a_second_more = with(&desk, &|claims| {
+        claims["exp"] = at(now() + Duration::minutes(60) + Duration::seconds(1));
+    });
+    assert!(
+        check(&desk, &a_second_more).is_err(),
+        "a second past the hour"
+    );
+    // Written for less than an hour, but begun more than an hour ago: its
+    // `exp` is within the allowance for clocks.
+    let begun_long_ago = with(&desk, &|claims| {
+        claims["nbf"] = at(now() - Duration::minutes(60) - Duration::seconds(30));
+        claims["iat"] = at(now() - Duration::minutes(60) - Duration::seconds(30));
+        claims["exp"] = at(now() - Duration::seconds(45));
+    });
+    assert_eq!(
+        check(&desk, &begun_long_ago)
+            .expect_err("too old")
+            .to_owned(),
+        "the signed request's nbf is more than 60 minutes in the past, which the client's \
+         profile refuses"
+    );
+
+    // A client of no profile is held to section 7.1.1 alone.
+    let open = call_centre(Some(BackchannelSigningAlgorithm::Es256));
+    check(
+        &open,
+        &with(&open, &|claims| {
+            claims["exp"] = at(now() + Duration::minutes(70));
+        }),
+    )
+    .expect("no profile, no bound");
+}
+
+#[test]
+fn a_signed_request_of_fapi_ciba_is_never_rs256() {
+    // As storage might hold it: the profile, and no algorithm of its own.
+    let mut stored = fapi_ciba_desk().snapshot().clone();
+    stored.settings.backchannel_signing_algorithm = None;
+    let desk = Client::from_snapshot(stored);
+    let object = signed("RS256", SignatureAlgorithm::Rs256, &request_claims(&desk));
+    assert_eq!(
+        check(&desk, &object).expect_err("RS256"),
+        "the signed request is signed with an algorithm the client's profile refuses"
+    );
+    let object = signed("ES256", SignatureAlgorithm::Es256, &request_claims(&desk));
+    check(&desk, &object).expect("ES256");
+}
+
 fn hint_claims() -> Map<String, Value> {
     let Value::Object(claims) = json!({
         "iss": "https://ecosystem.example.org",

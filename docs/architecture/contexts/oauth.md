@@ -473,7 +473,7 @@ Issue-157. A client held to **`fapi_ciba`** keeps the rules of [FAPI-CIBA](https
 
 | What the request does | Checked |
 |---|---|
-| It is not signed: its parameters are in the form, without `request`. Refused even when storage says the client named no algorithm | With the signed request, step 4 of [the checks](#the-backchannel-authentication-endpoint) |
+| It is not signed: its parameters are in the form, without `request`. A client whose stored settings no longer name an algorithm breaks the profile and is refused before, with `unauthorized_client`; the endpoint still requires the signature of a client of a profile whatever its settings say | With the signed request, step 4 of [the checks](#the-backchannel-authentication-endpoint) |
 | Its signed request is signed with an algorithm other than `PS256` and `ES256`, `RS256` among them | With the signed request's algorithm |
 | Its signed request's `exp` is more than 60 minutes after its `nbf`, or its `nbf` more than 60 minutes before now. The minute allowed for clocks does not widen either bound | With the signed request's claims, once `exp`, `iat` and `nbf` are read |
 

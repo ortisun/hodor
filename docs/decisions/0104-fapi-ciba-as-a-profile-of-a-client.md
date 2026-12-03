@@ -56,7 +56,7 @@ The client's settings are checked again wherever it is used, as for every profil
 
 | The request | Checked |
 |---|---|
-| Is not signed, even if the client named no algorithm in storage | Before any parameter is read |
+| Is not signed. A client whose stored settings no longer name an algorithm breaks the profile and is refused before, with `unauthorized_client`; the endpoint still requires the signature whatever the settings say | Before any parameter is read |
 | Is signed with an algorithm other than `PS256` and `ES256` | With the signed request's algorithm |
 | Has an `exp` more than 60 minutes after its `nbf`, or an `nbf` more than 60 minutes in the past | With the signed request's claims, after `exp`, `iat` and `nbf` are read |
 

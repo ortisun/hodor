@@ -1,7 +1,7 @@
 //! Security profiles a client may be held to: the rules of a specification
 //! of the OpenID Foundation that the client keeps, checked when it is saved
 //! and again at every request. See `docs/architecture/contexts/oauth.md`,
-//! "Security profiles", and Decisions 0092, 0098 and 0099.
+//! "Security profiles", and Decisions 0092, 0098, 0099 and 0104.
 
 use hodor_kernel::{DomainError, SignatureAlgorithm};
 use time::Duration;
@@ -13,6 +13,7 @@ use super::client::{
 use super::response::{ResponseMode, ResponseType};
 
 mod fapi1;
+mod fapi_ciba;
 
 /// The longest a request object of a client held to FAPI 1.0 Advanced or
 /// FAPI 2.0 Message Signing may be written for: its `exp` at most this
@@ -26,7 +27,7 @@ pub const LONGEST_REQUEST_OBJECT_SPAN: Duration = Duration::minutes(60);
 pub const LONGEST_PROFILE_PUSHED_LIFETIME: Duration = Duration::seconds(599);
 
 /// A profile a client may be held to: the FAPI 2.0 Security Profile, FAPI
-/// 2.0 Message Signing and FAPI 1.0 Advanced.
+/// 2.0 Message Signing, FAPI 1.0 Advanced and FAPI-CIBA.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecurityProfile {
     /// The FAPI 2.0 Security Profile.
@@ -36,6 +37,9 @@ pub enum SecurityProfile {
     Fapi2MessageSigning,
     /// FAPI 1.0 Advanced, in its final version (Decision 0099).
     Fapi1Advanced,
+    /// FAPI-CIBA, in its first implementer's draft: the profile of
+    /// backchannel authentication (Decision 0104).
+    FapiCiba,
 }
 
 /// What the authorization endpoint knows of a checked request when the
@@ -62,10 +66,11 @@ pub struct RequestShape {
 
 impl SecurityProfile {
     /// Every profile a client may be held to.
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 4] = [
         Self::Fapi2Security,
         Self::Fapi2MessageSigning,
         Self::Fapi1Advanced,
+        Self::FapiCiba,
     ];
 
     /// The stored name, which the administration interface uses too.
@@ -75,6 +80,7 @@ impl SecurityProfile {
             Self::Fapi2Security => "fapi2_security",
             Self::Fapi2MessageSigning => "fapi2_message_signing",
             Self::Fapi1Advanced => "fapi1_advanced",
+            Self::FapiCiba => "fapi_ciba",
         }
     }
 
@@ -91,8 +97,8 @@ impl SecurityProfile {
             .ok_or_else(|| {
                 DomainError::invalid(
                     "oauth.client_security_profile_invalid",
-                    "the security profile is `fapi2_security`, `fapi2_message_signing` or \
-                     `fapi1_advanced`, or none",
+                    "the security profile is `fapi2_security`, `fapi2_message_signing`, \
+                     `fapi1_advanced` or `fapi_ciba`, or none",
                 )
             })
     }
@@ -123,6 +129,7 @@ impl SecurityProfile {
                 fapi2_security_breach(self, client_type, settings)
             }
             Self::Fapi1Advanced => fapi1::breach(client_type, settings),
+            Self::FapiCiba => fapi_ciba::breach(client_type, settings),
         }
     }
 
@@ -138,6 +145,9 @@ impl SecurityProfile {
             // Signing adds the request object, checked with it.
             Self::Fapi2Security | Self::Fapi2MessageSigning => None,
             Self::Fapi1Advanced => fapi1::request_breach(request),
+            // Its client never reaches the authorization endpoint: it has
+            // neither the code grant nor a response type.
+            Self::FapiCiba => None,
         }
     }
 
@@ -147,8 +157,27 @@ impl SecurityProfile {
     #[must_use]
     pub const fn requires_request_objects(self) -> bool {
         match self {
-            Self::Fapi2Security => false,
+            // FAPI-CIBA's client never reaches the authorization endpoint;
+            // its backchannel requests are signed, as
+            // `signs_backchannel_requests` says.
+            Self::Fapi2Security | Self::FapiCiba => false,
             Self::Fapi2MessageSigning | Self::Fapi1Advanced => true,
+        }
+    }
+
+    /// Whether every backchannel authentication request of its client must
+    /// be signed, with `exp` at most [`LONGEST_REQUEST_OBJECT_SPAN`] after
+    /// `nbf` and `nbf` at most that before now, whatever the client's
+    /// settings say in storage. True of every profile, as Decision 0054
+    /// asks, though only a client of FAPI-CIBA may have the grant
+    /// (Decision 0104).
+    #[must_use]
+    pub const fn signs_backchannel_requests(self) -> bool {
+        match self {
+            Self::Fapi2Security
+            | Self::Fapi2MessageSigning
+            | Self::Fapi1Advanced
+            | Self::FapiCiba => true,
         }
     }
 
@@ -157,7 +186,7 @@ impl SecurityProfile {
     pub const fn requires_pushed_requests(self) -> bool {
         match self {
             Self::Fapi2Security | Self::Fapi2MessageSigning => true,
-            Self::Fapi1Advanced => false,
+            Self::Fapi1Advanced | Self::FapiCiba => false,
         }
     }
 
@@ -167,7 +196,9 @@ impl SecurityProfile {
     pub const fn issuer_audience_only(self) -> bool {
         match self {
             Self::Fapi2Security | Self::Fapi2MessageSigning => true,
-            Self::Fapi1Advanced => false,
+            // As FAPI 1.0, which FAPI-CIBA builds on: the plan names the
+            // token endpoint.
+            Self::Fapi1Advanced | Self::FapiCiba => false,
         }
     }
 
@@ -178,7 +209,7 @@ impl SecurityProfile {
     pub const fn keeps_refresh_tokens(self) -> bool {
         match self {
             Self::Fapi2Security | Self::Fapi2MessageSigning => true,
-            Self::Fapi1Advanced => false,
+            Self::Fapi1Advanced | Self::FapiCiba => false,
         }
     }
 
@@ -191,7 +222,7 @@ impl SecurityProfile {
                 algorithm,
                 SignatureAlgorithm::Ps256 | SignatureAlgorithm::Es256 | SignatureAlgorithm::EdDsa
             ),
-            Self::Fapi1Advanced => {
+            Self::Fapi1Advanced | Self::FapiCiba => {
                 matches!(
                     algorithm,
                     SignatureAlgorithm::Ps256 | SignatureAlgorithm::Es256
@@ -206,8 +237,8 @@ impl SecurityProfile {
     /// request with the other rules, and again when an answer is signed:
     /// an answer the profile does not accept is never sent.
     ///
-    /// Each profile answers here for itself. FAPI 1.0 Advanced accepts
-    /// `PS256` and `ES256` alone; FAPI 2.0 Message Signing takes the
+    /// Each profile answers here for itself. FAPI 1.0 Advanced and
+    /// FAPI-CIBA accept `PS256` and `ES256` alone; FAPI 2.0 Message Signing takes the
     /// Security Profile's algorithms (Decision 0098). The match below makes
     /// adding a profile without its answer a compiler error. See Decision
     /// 0093.
@@ -220,8 +251,9 @@ impl SecurityProfile {
                 algorithm,
                 IdTokenAlgorithm::Ps256 | IdTokenAlgorithm::Es256 | IdTokenAlgorithm::EdDsa
             ),
-            // FAPI 1.0 Advanced, section 8.6: `PS256` or `ES256`.
-            Self::Fapi1Advanced => {
+            // FAPI 1.0 Advanced, section 8.6: `PS256` or `ES256`, which
+            // FAPI-CIBA keeps.
+            Self::Fapi1Advanced | Self::FapiCiba => {
                 matches!(algorithm, IdTokenAlgorithm::Ps256 | IdTokenAlgorithm::Es256)
             }
         }
@@ -235,7 +267,7 @@ impl SecurityProfile {
             Self::Fapi2Security | Self::Fapi2MessageSigning => {
                 lifetime.min(LONGEST_PROFILE_PUSHED_LIFETIME)
             }
-            Self::Fapi1Advanced => lifetime,
+            Self::Fapi1Advanced | Self::FapiCiba => lifetime,
         }
     }
 }
@@ -333,3 +365,6 @@ mod tests;
 
 #[cfg(test)]
 mod fapi1_tests;
+
+#[cfg(test)]
+mod fapi_ciba_tests;
