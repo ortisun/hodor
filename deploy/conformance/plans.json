@@ -43,6 +43,8 @@
     { "name": "3rdparty-init", "core": false },
     { "name": "dynamic-code", "core": true },
     { "name": "dynamic-id-token", "core": false },
-    { "name": "dynamic-code-id-token", "core": false }
+    { "name": "dynamic-code-id-token", "core": false },
+    { "name": "fapi2-message-signing", "core": false },
+    { "name": "fapi2-message-signing-jarm", "core": false }
   ]
 }

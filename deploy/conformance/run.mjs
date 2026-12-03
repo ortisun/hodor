@@ -15,7 +15,9 @@
 // the Session plan in each of the six response types, or the 3rd Party-Init
 // and Dynamic plans, whose clients the suite registers itself, the Dynamic
 // plan once for each of `code` (in the core set), `id_token` and
-// `code id_token`. Continuous integration runs one plan in each job.
+// `code id_token`, or the FAPI 2.0 Message Signing plan with
+// `private_key_jwt` and DPoP, plain and with JARM, against clients of a
+// tenant of its own. Continuous integration runs one plan in each job.
 //
 // NOT FOR ANYTHING REAL: the person, the clients and their secrets are made
 // here for the run and written to the console.
@@ -35,6 +37,7 @@
 // those; the core set unless given).
 
 import { execFileSync } from "node:child_process";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -296,6 +299,126 @@ function seedRegistration() {
   );
 }
 
+// The tenant of the FAPI plans, whose clients are held to a security
+// profile: two clients of FAPI 2.0 Message Signing, as the plan needs two,
+// each proving who it is with `private_key_jwt`, binding its tokens with
+// DPoP and pushing its requests as signed request objects (Decision 0098).
+// Each has an RSA key of its own, made here for the run: the suite signs
+// with the private part, given in its configuration, and Hodor is given the
+// public part through the administration interface. An RSA key lets the
+// suite try `RS256` with it, which the profile refuses. Hodor signs their ID
+// tokens and their answers in JARM with `PS256`. Their application is not
+// first party, so that the person is asked for consent and can refuse it,
+// as one test of the plan wants.
+const FAPI_TENANT = "conformance-fapi";
+// The test of the FAPI plans in which the person refuses.
+const FAPI_REFUSAL = "fapi2-security-profile-final-user-rejects-authentication";
+// The test of the FAPI plans that sends the browser to the same request
+// twice, and wants nobody to sign in at the first visit.
+const FAPI_TWICE = "fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds";
+let fapiSeeded = null;
+// The administrator's token and the clients of the FAPI tenant.
+let fapiAdministration = null;
+
+/** An RSA key of a client of the FAPI plans: the private JWK for the suite, the public one for Hodor. */
+function fapiKey() {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const kid = randomUUID();
+  const named = { kid, alg: "PS256", use: "sig" };
+  return {
+    private: { ...privateKey.export({ format: "jwk" }), ...named },
+    public: { ...publicKey.export({ format: "jwk" }), ...named },
+  };
+}
+
+async function seedFapi(browser) {
+  if (fapiSeeded !== null) {
+    return fapiSeeded;
+  }
+  step(`The tenant ${FAPI_TENANT}, with two clients of FAPI 2.0 Message Signing`);
+  if (!cli("tenant", "list").split("\n").some((line) => line.startsWith(`${FAPI_TENANT} `))) {
+    cli("tenant", "create", "--slug", FAPI_TENANT, "--name", "Conformance, FAPI");
+  }
+  await makePerson(browser, FAPI_TENANT);
+  const application = printed(
+    cli("application", "add", "--tenant", FAPI_TENANT, "--name", "FAPI conformance suite"),
+    "application",
+  );
+  const token = printed(cli("admin", "bootstrap", "--tenant", FAPI_TENANT, "--email", OPERATOR), "token");
+  const client = async (name, redirect) => {
+    const output = cli(
+      "client", "add", "--tenant", FAPI_TENANT, "--application", application, "--name", name,
+      "--type", "confidential", "--method", "private_key_jwt",
+      "--grant", "authorization_code", "--grant", "refresh_token",
+      "--redirect-uri", redirect,
+      "--scope", "openid", "--scope", "profile", "--scope", "email", "--scope", "address",
+      "--scope", "phone", "--scope", "offline_access",
+      "--require-pushed-authorization-requests", "--dpop-bound-tokens",
+      "--id-token-algorithm", "PS256", "--authorization-signed-response-alg", "PS256",
+      "--security-profile", "fapi2_message_signing",
+    );
+    const clientId = printed(output, "client");
+    const key = fapiKey();
+    const added = await fetch(`${HODOR}/t/${FAPI_TENANT}/api/v1/admin/clients/${clientId}/keys`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ jwk: key.public }),
+    });
+    if (added.status !== 201) {
+      throw new Error(`the administration interface did not add a key to ${name}: ${added.status} ${await added.text()}`);
+    }
+    return { client_id: clientId, scope: "openid profile email address phone", jwks: { keys: [key.private] } };
+  };
+  const issuer = `${HODOR}/t/${FAPI_TENANT}`;
+  const first = await client("First FAPI client", CALLBACK);
+  // The suite sends the second client back to its address with a query,
+  // which the client must register as it is.
+  const second = await client("Second FAPI client", `${CALLBACK}?dummy1=lorem&dummy2=ipsum`);
+  fapiAdministration = { token, clients: [first.client_id, second.client_id] };
+  fapiSeeded = {
+    alias: ALIAS,
+    description: "Hodor, FAPI 2.0 Message Signing",
+    server: { discoveryUrl: `${issuer}/.well-known/openid-configuration` },
+    client: first,
+    client2: second,
+    // UserInfo is the resource the suite calls with the access token and a
+    // proof of its key.
+    resource: { resourceUrl: `${issuer}/oauth2/userinfo` },
+  };
+  return fapiSeeded;
+}
+
+/**
+ * Withdraws, as an administrator, the consents the person gave the clients
+ * of the FAPI tenant, so that the next sign-in asks again and the person
+ * can refuse.
+ */
+async function withdrawFapiConsents() {
+  const admin = `${HODOR}/t/${FAPI_TENANT}/api/v1/admin`;
+  const headers = { authorization: `Bearer ${fapiAdministration.token}` };
+  const users = await (await fetch(`${admin}/users?limit=200`, { headers })).json();
+  const person = users.items.find((user) => JSON.stringify(user).includes(PERSON));
+  for (const client of fapiAdministration.clients) {
+    const withdrawn = await fetch(`${admin}/users/${person.id}/consents/${client}`, { method: "DELETE", headers });
+    if (![204, 404].includes(withdrawn.status)) {
+      throw new Error(`the consent for ${client} was not withdrawn: ${withdrawn.status} ${await withdrawn.text()}`);
+    }
+  }
+}
+
+/** The variant of the FAPI 2.0 Message Signing plan, in the response mode `responseMode`. */
+function messageSigning(responseMode) {
+  return {
+    client_auth_type: "private_key_jwt",
+    sender_constrain: "dpop",
+    fapi_profile: "plain_fapi",
+    fapi_request_method: "signed_non_repudiation",
+    fapi_response_mode: responseMode,
+    openid: "openid_connect",
+    authorization_request_type: "simple",
+  };
+}
+
 /** The links of the messages sent to `address`, newest first. */
 async function messageLinks(address) {
   const found = await (await fetch(`${MAIL}/api/v1/search?query=${encodeURIComponent(`to:"${address}"`)}`)).json();
@@ -383,8 +506,9 @@ async function throughHodor(page, shown) {
   const identifier = page.locator('input[name="identifier"]').first();
   const password = page.locator('input[name="password"]').first();
   // The question a client that is not first party asks, as every client
-  // the suite registers is: allowed, once for each page that asks it.
-  const allow = page.getByRole("button", { name: "Allow" }).first();
+  // the suite registers is: allowed, once for each page that asks it, or
+  // refused in the one test that wants the person to refuse.
+  const allow = page.getByRole("button", { name: shown.refuse ? "Deny" : "Allow" }).first();
   let acted = "";
   const keep = async () => {
     if (acted === "") {
@@ -502,7 +626,12 @@ async function runModule(plan, entry, browser) {
   const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: "en-US" });
   const page = await context.newPage();
   const visited = new Set();
-  const shown = { shot: null };
+  // In the one test where the person refuses, consent is asked again and
+  // refused.
+  const shown = { shot: null, refuse: entry.testModule === FAPI_REFUSAL };
+  if (shown.refuse) {
+    await withdrawFapiConsents();
+  }
   try {
     let state = await waitForState(module, ["CONFIGURED", "WAITING", "FINISHED"], 120);
     if (state === "CONFIGURED" && entry.testModule === "oidcc-server-rotate-keys") {
@@ -524,6 +653,15 @@ async function runModule(plan, entry, browser) {
       for (const url of await unvisited()) {
         visited.add(url);
         await page.goto(url, { waitUntil: "domcontentloaded" }).catch(() => {});
+        if (entry.testModule === FAPI_TWICE && visited.size === 1) {
+          // The first visit stops at the sign-in page, and tells the suite
+          // it was made, which the test waits for: the test then sends the
+          // browser to the same request again, where the person signs in.
+          await page.locator('input[name="identifier"]').first().waitFor({ timeout: 15_000 }).catch(() => {});
+          shown.shot = await page.screenshot({ fullPage: true });
+          await suite("POST", `api/runner/browser/${module}/visit`, { query: { url } });
+          continue;
+        }
         // A test that sends the browser to the end-session endpoint is
         // signing the person out, not in.
         const where = url.startsWith(END_SESSION) ? await throughLogout(page) : await throughHodor(page, shown);
@@ -782,6 +920,16 @@ async function main() {
         }, { response_type: responseType }, browser,
         `oidcc-dynamic-certification-test-plan (${responseType})`);
       }])),
+      // Issue-150: the FAPI 2.0 Message Signing plan, with `private_key_jwt`
+      // and DPoP, against the clients of the FAPI tenant held to the
+      // profile; plain, and with every answer in JARM. The variants of
+      // mutual TLS need the stack's second address, Issue-147.
+      "fapi2-message-signing": async () => runPlan("fapi2-message-signing-final-test-plan",
+        await seedFapi(browser), messageSigning("plain_response"), browser,
+        "fapi2-message-signing-final-test-plan (plain)"),
+      "fapi2-message-signing-jarm": async () => runPlan("fapi2-message-signing-final-test-plan",
+        await seedFapi(browser), messageSigning("jarm"), browser,
+        "fapi2-message-signing-final-test-plan (JARM)"),
     };
     // Every plan of plans.json has its runner here, and every runner its
     // entry there, so that continuous integration never gives a job to a
