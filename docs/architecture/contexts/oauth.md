@@ -3196,7 +3196,7 @@ A registered client is a row of `oauth.client`, with `registered` true and `regi
 
 Issue-154. A client with no browser, a call centre or a shop's terminal, asks Hodor to have a person approve a sign-in on a device of theirs, and gets the person's tokens without ever seeing the person's browser ([OpenID Connect Client-Initiated Backchannel Authentication Flow - Core 1.0](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html), "the specification" in this section). How the person is reached and how the modes work is [Decision 0054](../../decisions/0054-backchannel-authentication.md); what Issue-154 builds of it, and how, is [Decision 0095](../../decisions/0095-backchannel-authentication-as-built-first.md).
 
-Issue-154 builds the request and the **poll** mode: the client posts its request to the backchannel authentication endpoint and polls the token endpoint until the person has answered. Reaching the person and their approval on the account page, by email or through the tenant's authentication device service are Issue-155; the ping and push modes Issue-156; the FAPI-CIBA profile Issue-157. Until Issue-155, nothing in Hodor approves or denies a request: the domain has both answers, and only the tests give them ([approving and denying](#approving-and-denying)).
+Issue-154 builds the request and the **poll** mode: the client posts its request to the backchannel authentication endpoint and polls the token endpoint until the person has answered. Issue-155 reaches the person and records their answer, on the account page, by email and through the tenant's authentication device service ([approving and denying](#approving-and-denying), [Decision 0100](../../decisions/0100-approving-a-backchannel-authentication-request.md)); the ping and push modes are Issue-156; the FAPI-CIBA profile Issue-157.
 
 ### Whether a tenant offers it
 
@@ -3239,7 +3239,7 @@ The endpoint is at `/t/{slug}/oauth2/bc-authorize` and answers `POST` with a for
 | `id_token_hint` | The person, by an ID token this tenant issued to this client, expired or not |
 | `login_hint_token` | The person, by a signed token of an issuer the tenant trusts; see [the person the hint names](#the-person-the-hint-names) |
 | `binding_message` | Optional: a message shown to the person with the request, so that they can tell it is the one the client's operator asked for. 1 to 64 characters, none of them a control character. Otherwise `invalid_binding_message` |
-| `acr_values` | Optional: the levels the sign-in that approves the request must reach, as at the authorization endpoint; at most 255 printable characters, kept as given, for Issue-155's approval |
+| `acr_values` | Optional: the levels the sign-in that approves the request must reach, as at the authorization endpoint; at most 255 printable characters, kept as given. The approval must reach the weakest level of the tenant it names ([the level of an approval](#the-level-of-an-approval)) |
 | `requested_expiry` | Optional: how many seconds the client wants the request to live, a whole number from 1, as text in the form, as text or a number in a signed request. Otherwise `invalid_request`. The request lives that long, or the tenant's life of a request when it asks for more or names none |
 | `user_code` | Refused with `invalid_request`: Hodor offers no user code |
 | `client_notification_token` | Not read: it is for the ping and push modes |
@@ -3256,7 +3256,8 @@ The endpoint is at `/t/{slug}/oauth2/bc-authorize` and answers `POST` with a for
 5. `client_id`, `user_code` and `request_uri`; then exactly one hint.
 6. `scope` and `resource`; then `binding_message`, `acr_values` and `requested_expiry`.
 7. Only now is the hint read, and the person it names found ([the person the hint names](#the-person-the-hint-names)).
-8. The request is stored, and answered.
+8. The [limits per client and person](#limits-per-client-and-person): `access_denied` when too many requests wait for the person.
+9. The request is stored, with the [message](#telling-the-person) to the person when the tenant sends one, and answered.
 
 Nothing of the person is looked up for a request that fails an earlier check, so a malformed request tells nothing of who exists.
 
@@ -3345,44 +3346,94 @@ stateDiagram-v2
 | Redeemed | `invalid_grant` | Nothing |
 | Any state but redeemed, past its life | `expired_token` | Nothing |
 
-A request is answered once: an approved or denied request cannot be answered again, and an expired one cannot be answered at all. The rules are the domain's (`BackchannelRequest`), so that the account page and the administration operation of Issue-155 use the same transitions.
+A request is answered once: an approved or denied request cannot be answered again, and an expired one cannot be answered at all. The rules are the domain's (`BackchannelRequest`), so that the account page and the operations of an authentication device service use the same transitions and the same check of the level.
 
 ### Approving and denying
 
-The domain's two answers, through the use case `BackchannelAnswers`:
+Issue-155 ([Decision 0100](../../decisions/0100-approving-a-backchannel-authentication-request.md)). A request waits for one answer of the person it names, given in one of two places: on Hodor's **account page**, by the person signed in, or through the tenant's own **authentication device service**, which reaches the person outside Hodor and reports their answer through the administration interface. Both go through the use case `BackchannelAnswers`, and through the domain's two answers:
 
-- **Approve** a pending request that has not expired, by its identifier, for the person it names, with the sign-in that approves it: the session, when the person signed in, the methods that count and the level they reach, as a code carries them ([what the code says](#assurance-and-step-up)). The request becomes approved, with `oauth.backchannel_authentication_approved`.
-- **Deny** a pending request that has not expired, by its identifier, for the person it names. It becomes denied, with `oauth.backchannel_authentication_denied`.
-- **List** the pending requests of a person that have not expired, newest first, with the client, the scopes, the binding message and when each expires: what Issue-155's account page shows.
+- **Approve** a pending request that has not expired, by its identifier, for the person it names, with the sign-in that approves it, once it [reaches the level](#the-level-of-an-approval) the approval demands. The request becomes approved, with `oauth.backchannel_authentication_approved`.
+- **Deny** a pending request that has not expired, by its identifier, for the person it names. It becomes denied, with `oauth.backchannel_authentication_denied`. Denying demands no level.
 
-A request that is not pending, has expired, is of another tenant or names another person is refused, with `oauth.backchannel_request_not_waiting`, and nothing changes. A request is found by its identifier, never by `auth_req_id`, which only the client holds.
+A request that is not pending, has expired, is of another tenant or names another person is refused, with `oauth.backchannel_request_not_waiting`, and nothing changes; an unknown identifier is answered alike. A request is found by its identifier, never by `auth_req_id`, which only the client holds. An approval is also the person's consent to the scopes it shows, for that request only: it records no consent that a later request would find.
 
-**In Issue-154 nothing in Hodor gives these answers**: no address of Hodor and no command approves or denies a request, and the tests call the use case directly. Issue-155 builds the account page, where the person approves after a sign-in that reaches the request's level, and the operation of the administration interface through which a tenant's authentication device service reports the answer ([Decision 0054](../../decisions/0054-backchannel-authentication.md#how-the-person-is-reached-and-approves)). An approval is also the person's consent until then: Issue-155 shows the scopes on the account page.
+#### The level of an approval
+
+An approval must reach the stronger of two [assurance requirements](tenant.md#assurance-levels):
+
+- **The request's**: the weakest level of the tenant its `acr_values` name, read as the authorization endpoint reads them ([assurance and step-up](#assurance-and-step-up)); none when it names none of the tenant's levels. The levels are read when the person answers, not when the request arrived.
+- **The tenant's**: the approval assurance of its [backchannel authentication policy](tenant.md#backchannel-authentication-policy), `multi_factor` unless it chooses `single_factor` or `phishing_resistant`. It names a requirement, not a level's name, so renaming a level never weakens it.
+
+The domain makes the check, whoever approves: `BackchannelRequest::approve` takes the requirement demanded and the assurance the approving sign-in reached, and refuses with `oauth.backchannel_assurance_unmet` when the second is below the first, or when the sign-in reached none. Nothing changes.
+
+#### On the account page
+
+The [account page](../hosted-pages.md#asking-for-consent) lists the requests waiting for the person signed in, through [the interaction interface](../../api/interaction-api.md#backchannel-authentication-requests): pending, not expired, newest first, each with the application's name, the scopes as the consent page words them, `offline_access` said apart, the binding message and when it expires. Beside each, "Approve" and "Deny".
+
+**Approving** is checked against the browser's session:
+
+| The session | What happens |
+|---|---|
+| Its methods reach the level of the approval | The request is approved, with the session's sign-in: its identifier, the time of its latest method, its methods, and the strongest level of the tenant they reach, as a code carries them ([what the code says](#assurance-and-step-up)) |
+| They do not, and the person can reach it with their factors | A [step-up](authentication.md#step-up) of the session is started, carrying every method of the session and demanding the level, as at the authorization endpoint; the browser is given the sign-in cookie of the step-up and sent to `/account/sign-in?continue=account`, which shows its step. When it completes, the browser comes back to the account page, where the request still waits, and the person approves again, with the raised session |
+| They do not, and the person cannot reach it | Refused, with `oauth.backchannel_assurance_unreachable`: the page says so, and the person can deny |
+
+Every method of the session counts, whenever it was proven: a backchannel request has no `max_age`. Nothing of the request is kept in the browser while the person steps up; the second approval is checked as the first was.
+
+#### Through an authentication device service
+
+A tenant that has its own application on people's telephones reaches them through it: its server, the **authentication device service**, learns of each request from the webhook `oauth.backchannel_authentication_requested` ([telling the person](#telling-the-person)), asks the person however it can, and reports the answer through [the administration interface](../../api/admin-api.md#backchannel-authentication-requests):
+
+- **Who may.** A service account given the built-in role `authentication_device_service`, which holds the permission `backchannel-authentication:answer` and nothing else ([roles](authorization.md#roles)), calling with an API key of that one scope. The tenant administrator holds the permission too.
+- **What it may do.** List the requests waiting for a person, approve one and deny one, naming the person the request names. Another tenant's key is not authenticated, and a request of another tenant is not waiting here.
+- **What it vouches for.** An approval names the assurance the service claims the person reached: `single_factor`, `multi_factor` or `phishing_resistant`. The tenant bounds it with the device service assurance of its policy, none unless it sets one: while it is none, no service may approve; an approval that claims more than the bound is refused with `oauth.backchannel_assurance_not_allowed`. The claim must also reach the level of the approval, or it is refused with `oauth.backchannel_assurance_unmet`. Denying names no assurance and is always allowed.
+- **The approving sign-in** has no session of Hodor and no method Hodor saw. It is recorded with a new session identifier that names no session, the time of the approval, no method, and as `acr` the strongest level of the tenant the claimed assurance reaches. Its tokens carry no `amr`, a `sid` that no session of Hodor holds, and that `acr`; a refresh token without `offline_access`, which lasts as long as its session, is refused at its first use, and back-channel logout never tells the client.
+
+#### Telling the person
+
+When a request is stored, the person is told in up to two ways, besides the account page they may open themselves:
+
+- **The webhook.** `oauth.backchannel_authentication_requested` is in [the catalog of webhooks](webhooks.md#which-events-are-published). It names the request, the client, the person by identifier and when it expires; never the hint, the binding message or `auth_req_id`.
+- **The email**, when the tenant turns it on in its policy. A message `backchannel_authentication_request` ([templates](notification.md#templates)) goes to the person's primary email address, if it is verified, in the person's language, else in English: the tenant's name, the application's name, when the request expires, and a link to the tenant's account page, `{public URL}/t/{slug}/account`. It carries no credential, and neither the hint, the binding message nor `auth_req_id`: the person signs in on the account page as anywhere else and reads the binding message there. The binding message stays out of the email because the client's operator writes it, and a message the tenant's own address sends must not carry a client's words. It is enqueued in the unit of work that stores the request, so a request and its message stand or fall together, and it expires with the request. A person with no verified address is sent nothing.
 
 ### Limits
 
-As at the token endpoint ([limits](#limits)), no limit on the number of requests per client or per address is built. What bounds a client: every request it makes names one person and lives at most the tenant's life of a request, ten minutes at most, and the cleanup removes it a day later; a poll faster than the interval is `slow_down`, and each such poll makes the next wait longer. Limits per client and per person, which stop a client from flooding a person with requests, are Issue-155's ([Decision 0054](../../decisions/0054-backchannel-authentication.md#consequences)).
+What bounds a client: every request it makes names one person and lives at most the tenant's life of a request, ten minutes at most, and the cleanup removes it a day later; a poll faster than the interval is `slow_down`, and each such poll makes the next wait longer. As at the token endpoint ([limits](#limits)), no limit on the number of requests per client or per address is built.
+
+#### Limits per client and person
+
+Issue-155 ([Decision 0100](../../decisions/0100-approving-a-backchannel-authentication-request.md)). Once the hint has named a person, and before the request is stored:
+
+| Limit | Beyond it |
+|---|---|
+| At most 5 requests of one client waiting for one person | `access_denied`, "too many requests wait for this person" |
+| At most 20 requests waiting for one person, of every client of the tenant | The same |
+
+A waiting request is pending and has not expired: a person who answers, or lets requests expire, can be asked again. A refused request is not stored, sends no message and records no event. The limits bound what a client can put on a person's account page, and in their mailbox when the tenant sends messages. The numbers are fixed. The answer tells a client nothing the request would not have: it is given only for a person the client could already ask.
 
 ### Events
 
 | Event type | When |
 |---|---|
 | `oauth.backchannel_authentication_requested` | The endpoint accepted a request. It carries the request's identifier, the client, the person it names and when it expires; never the hint, the binding message or `auth_req_id` |
-| `oauth.backchannel_authentication_approved` | The person approved; carries the request, the client and the person |
-| `oauth.backchannel_authentication_denied` | The person denied; carries the request, the client and the person |
+| `oauth.backchannel_authentication_approved` | The person approved; carries the request, the client, the person and `through`: `account_page`, or `device_service` for an authentication device service, whose service account is then the actor |
+| `oauth.backchannel_authentication_denied` | The person denied; carries the request, the client, the person and `through`, as above |
 
-The tokens of an approved request are recorded as a code's are, with `oauth.access_token_issued` and, with a refresh token, `oauth.refresh_token_family_started`. The events are recorded in the audit log; offering `oauth.backchannel_authentication_requested` to webhooks is Issue-155's.
+The tokens of an approved request are recorded as a code's are, with `oauth.access_token_issued` and, with a refresh token, `oauth.refresh_token_family_started`. The events are recorded in the audit log; `oauth.backchannel_authentication_requested` is also offered to webhooks.
 
 ### Ports
 
 | Port | Purpose |
 |---|---|
-| `BackchannelRequestStore` | Store a request; find one by the hash of its `auth_req_id` and lock its row for the rest of the unit of work; find one by its identifier, locked likewise; store its new state; list the pending requests of a person |
+| `BackchannelRequestStore` | Store a request; find one by the hash of its `auth_req_id` and lock its row for the rest of the unit of work; find one by its identifier, locked likewise; store its new state; list the pending requests of a person; count the requests waiting for a person, of one client and in all, for the [limits](#limits-per-client-and-person) |
+| `BackchannelNotices` | Enqueues the [message](#telling-the-person) to the person a request names, in the unit of work that stores the request, when the tenant sends one. The server implements it over the identity, tenant and notification contexts; the OAuth context depends on none of them. Given with the others in `BackchannelPorts`; without it, no message is sent |
 | `HintedPersons` | Finds the person a login identifier names, if one of the tenant may sign in. The server implements it over the identity context. Whether the person of an `id_token_hint`, and the person who approved, may still sign in is asked of `PersonStanding`, as for a refresh |
 | `SoftwareStatementIssuerStore` | The issuers the tenant trusts, to check a `login_hint_token`; given with the others as `BackchannelPorts` through `with_backchannel_authentication` on the token service. Without it, every `login_hint_token` is `invalid_request` |
 | `ClientAssertionStore` | Remembers the `jti` of a signed request, as `backchannel:` followed by it, so that it is never taken for an assertion's |
 
 Without `with_backchannel_authentication`, the token service answers the grant with `unsupported_grant_type` and the endpoint with `server_error`.
+
+`BackchannelAnswers`, the person's answer, works through `BackchannelAnswerPorts`: the units of work, the `BackchannelRequestStore`, the `ClientStore`, `ApplicationStore` and `ResourceServerStore`, for the names of what it lists, and the clock. What the tenant's levels and policy demand of an approval is read by the protocol layer, from the tenant context, and given to it.
 
 ### Storage
 
@@ -3402,6 +3453,7 @@ Without `with_backchannel_authentication`, the token service answers the grant w
 | `last_polled_at` | `timestamptz` | When the client last polled, or null |
 | `received_at`, `expires_at` | `timestamptz` | A check constraint keeps the life at 1 to 600 seconds |
 | `answered_at` | `timestamptz` | When the person approved or denied; null and only null while pending |
+| `answered_through` | `text` | `account_page` or `device_service`: where the answer came from; null and only null while pending, by a check constraint (migration 0143) |
 | `session_id`, `signed_in_at`, `methods`, `acr` | `uuid`, `timestamptz`, `text[]`, `text` | The approving sign-in: set for an approved or redeemed request and only then, by a check constraint; `acr` null when no level was reached |
 | `grant_id` | `uuid` | The grant made when the tokens were given; set for a redeemed request and only then |
 | `redeemed_at` | `timestamptz` | When the tokens were given |
@@ -3426,6 +3478,8 @@ Indexes: the hash, unique in the tenant; the pending requests of a person, for t
 | An `id_token_hint` at the authorization endpoint signed by a key that has left the tenant's key set: it is refused with `invalid_request`, and the application can send its request without the hint | When it matters |
 | Filling in the sign-in page from an `id_token_hint`, as from `login_hint`: the `sub` of a pairwise client names nobody the page could show | Not planned |
 | `display=wap` | Not planned: the pages need a modern browser |
+| Offering `oauth.backchannel_authentication_approved` and `…_denied` to webhooks, so that an authentication device service learns of an answer given on the account page: the request leaves its list | When a service needs it |
+| An authentication device service that reports the methods the person used, rather than an assurance | Not planned: Hodor cannot check them ([Decision 0100](../../decisions/0100-approving-a-backchannel-authentication-request.md)) |
 | The access token in the query at UserInfo ([RFC 6750, section 2.3](https://www.rfc-editor.org/rfc/rfc6750#section-2.3)) | Not planned: an address with a token ends up in logs and histories |
 | The default max age, default assurance levels and requiring the time of the sign-in from the command-line tool and the console: the administration interface sets them | With the console pages of clients |
 | Filling in the registration page's address from `login_hint` when an application sends `prompt=create` | When an application asks for it |
@@ -3491,7 +3545,6 @@ Indexes: the hash, unique in the tenant; the pending requests of a person, for t
 | The response types that return an access token through the browser, `token`, `id_token token`, `code token` and `code id_token token`, for a client an administrator marks | 0.5.0, [Issue-128](../../product/epics.md#slice-response-types-and-modes-epic-10) ([Decision 0046](../../decisions/0046-responses-through-the-browser.md)) |
 | The response modes of JWT Secured Authorization Response Mode | 0.6.0, [Milestone 18](../../product/epics.md#milestone-18-fapi-20-message-signing-and-fapi-10-advanced) |
 | Response types in the console's client screens: they are set through the administration interface and the command-line tool | With the console pages of clients |
-| Reaching the person named by a backchannel authentication request, and their approval: on the account page, by email, and through the tenant's authentication device service and the operation of the administration interface by which it reports the answer; the tenant's level for an approval; limits on requests per client and per person; `oauth.backchannel_authentication_requested` offered to webhooks | 0.6.0, Issue-155 ([Decision 0054](../../decisions/0054-backchannel-authentication.md)) |
 | The ping and push modes of backchannel authentication, and the client's notification endpoint | 0.6.0, Issue-156 |
 | FAPI-CIBA: backchannel authentication under a security profile, with signed requests required and bound tokens | 0.6.0, Issue-157 |
 | A backchannel authentication request whose `id_token_hint` was issued to a pairwise client: the `sub` names nobody Hodor can find, and the request is answered `unknown_user_id` | When a client needs it |

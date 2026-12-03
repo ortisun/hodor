@@ -152,6 +152,11 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /dpop` | `applications:write` | Set it |
 | `GET /session-management` | `applications:read` | Read whether the tenant offers session management to its clients' pages |
 | `PUT /session-management` | `applications:write` | Set it |
+| `GET /backchannel-authentication` | `applications:read` | Read whether the tenant offers client-initiated backchannel authentication, and its bounds |
+| `PUT /backchannel-authentication` | `applications:write` | Set it |
+| `GET /users/{user_id}/backchannel-authentication-requests` | `backchannel-authentication:answer` | List the backchannel authentication requests waiting for a person |
+| `POST /backchannel-authentication-requests/{request_id}:approve` | `backchannel-authentication:answer` | Approve one on the person's behalf, vouching for an assurance |
+| `POST /backchannel-authentication-requests/{request_id}:deny` | `backchannel-authentication:answer` | Deny one on the person's behalf |
 | `GET /assurance-levels` | `assurance-levels:read` | Read the tenant's assurance levels |
 | `PUT /assurance-levels` | `assurance-levels:write` | Replace the tenant's assurance levels |
 | `GET /decision-log` | `decisions:read` | Read the settings of the record of decisions |
@@ -1115,13 +1120,53 @@ The tenant's [session management policy](../architecture/contexts/tenant.md#sess
 
 ### Backchannel authentication
 
-The tenant's [backchannel authentication policy](../architecture/contexts/tenant.md#backchannel-authentication-policy): whether the tenant offers [client-initiated backchannel authentication](../architecture/contexts/oauth.md#client-initiated-backchannel-authentication), how long a request lives at most, in seconds, and how long a client waits between two polls, in seconds.
+The tenant's [backchannel authentication policy](../architecture/contexts/tenant.md#backchannel-authentication-policy): whether the tenant offers [client-initiated backchannel authentication](../architecture/contexts/oauth.md#client-initiated-backchannel-authentication), how long a request lives at most, in seconds, how long a client waits between two polls, in seconds, the least an approval must reach, whether the person is sent a message by email, and the most an authentication device service may vouch for, `null` for none.
 
 ```json
-{ "enabled": false, "lifetime_seconds": 120, "interval_seconds": 5 }
+{
+  "enabled": false,
+  "lifetime_seconds": 120,
+  "interval_seconds": 5,
+  "approval_assurance": "multi_factor",
+  "email": false,
+  "device_service_assurance": null
+}
 ```
 
-`GET /backchannel-authentication` answers the policy in force, off, `120` and `5` when none was set. `PUT /backchannel-authentication` takes the same document, every field required, and answers it as it is now; a change applies to requests that arrive after it, and is recorded as `tenant.settings_changed`. A life outside 10 to 600 seconds, or an interval outside 5 to 60, is `422` with `tenant.settings_invalid`; another body is `422` with `request.body_invalid`. Both need the permissions of clients, `applications:read` and `applications:write`.
+`GET /backchannel-authentication` answers the policy in force, off, `120`, `5`, `multi_factor`, `false` and `null` when none was set. `PUT /backchannel-authentication` takes the same document, `enabled`, `lifetime_seconds` and `interval_seconds` required and the three others taking the values above when left out, and answers it as it is now; a change applies to requests that arrive after it and to approvals given after it, and is recorded as `tenant.settings_changed`. A life outside 10 to 600 seconds, or an interval outside 5 to 60, is `422` with `tenant.settings_invalid`; an assurance other than `single_factor`, `multi_factor` and `phishing_resistant`, or another body, is `422` with `request.body_invalid`. Both need the permissions of clients, `applications:read` and `applications:write`.
+
+### Backchannel authentication requests
+
+What the tenant's [authentication device service](../architecture/contexts/oauth.md#through-an-authentication-device-service) calls to report a person's answer to a backchannel authentication request, the webhook `oauth.backchannel_authentication_requested` having told it of the request. Each operation needs `backchannel-authentication:answer`, which the tenant administrator holds, and so does the built-in role `authentication_device_service`, which holds nothing else: the role of the service account whose API key holds the one scope `backchannel-authentication:answer` ([Decision 0100](../decisions/0100-approving-a-backchannel-authentication-request.md)). A request is answered as:
+
+```json
+{
+  "id": "0193f3a1-…",
+  "client_id": "0193f1d0-…",
+  "application": "Call centre",
+  "user_id": "0193f1c2-…",
+  "scopes": ["openid", "profile"],
+  "binding_message": "Call 4471",
+  "acr_values": null,
+  "status": "pending",
+  "expires_at": "2026-12-03T14:05:00Z"
+}
+```
+
+`application` is the client's application's name, or a registered client's own name. `binding_message` and `acr_values` are `null` when the request has none. `status` is `pending`, `approved` or `denied`. Nothing answers the hint the client named the person with or `auth_req_id`, which Hodor does not keep.
+
+`GET /users/{user_id}/backchannel-authentication-requests` answers `{ "items": [ … ] }`: the requests waiting for the person, pending and not expired, newest first. A user who is not of the tenant has none.
+
+`POST /backchannel-authentication-requests/{request_id}:approve` takes `{ "user_id": "0193f1c2-…", "assurance": "multi_factor" }`, both required: the person the request names, and the assurance the service vouches the person reached, `single_factor`, `multi_factor` or `phishing_resistant`. It must be no more than the tenant's device service assurance, and at least the [level of the approval](../architecture/contexts/oauth.md#the-level-of-an-approval). The answer is `200` with the request, approved; the client's next poll gets the tokens. `POST /backchannel-authentication-requests/{request_id}:deny` takes `{ "user_id": "0193f1c2-…" }` and answers `200` with the request, denied; denying is allowed whatever the tenant's bound.
+
+| Situation | Status | Code |
+|---|---|---|
+| A request that is not pending, has expired, names another person, is of another tenant or does not exist, alike | `409` | `oauth.backchannel_request_not_waiting` |
+| An approval while the tenant lets no service vouch, or that claims more than it lets | `422` | `oauth.backchannel_assurance_not_allowed` |
+| An approval that claims less than the level of the approval | `422` | `oauth.backchannel_assurance_unmet` |
+| A body that is not that document, or an assurance that is not one of the three | `422` | `request.body_invalid` |
+
+Each answer is recorded as `oauth.backchannel_authentication_approved` or `…_denied` with `through` `device_service`, the service account as the actor.
 
 ### The record of decisions
 

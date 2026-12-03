@@ -94,6 +94,7 @@ A template is a subject and a body, in plain text, with named placeholders. Temp
 | `organization_invitation` | A person is invited to join an organization | `link`, `tenant_name`, `organization_name`, `expires_at` |
 | `sign_in_code` | A person asked for a code to sign in with | `code`, `tenant_name`, `expires_at` |
 | `sign_in_link` | A person asked for a link to sign in with | `link`, `tenant_name`, `expires_at` |
+| `backchannel_authentication_request` | An application asked, through the backchannel, for the person's approval of a sign-in, in a tenant that sends these messages ([telling the person](oauth.md#telling-the-person)) | `link`, `tenant_name`, `application_name`, `expires_at` |
 
 Rules:
 

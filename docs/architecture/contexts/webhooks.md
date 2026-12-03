@@ -53,7 +53,9 @@ The events of the catalog below, and no other. The catalog is a list of fixed na
 | Sign-ins | `authentication.succeeded`, `authentication.failed`, `authentication.locked_out`, `authentication.registration_completed`, `authentication.password_reset` |
 | Credentials | `credential.password_changed`, `credential.totp_enrolled`, `credential.totp_removed`, `credential.webauthn_registered`, `credential.webauthn_removed`, `credential.recovery_codes_generated` |
 | External identities | `federation.identity_linked`, `federation.identity_unlinked` |
-| Applications | `oauth.consent_given`, `oauth.consent_withdrawn`, `oauth.grant_revoked` |
+| Applications | `oauth.consent_given`, `oauth.consent_withdrawn`, `oauth.grant_revoked`, `oauth.backchannel_authentication_requested` |
+
+`oauth.backchannel_authentication_requested` is there for a tenant's [authentication device service](oauth.md#through-an-authentication-device-service), which learns from it that a client asked for a person's sign-in and asks the person on their telephone. It names the request, the client and the person by identifier and when the request expires, never the hint the client named the person with, the binding message or `auth_req_id` (Issue-155).
 
 Not in the catalog: the changes administrators make to configuration (identity providers, applications, keys, roles, policies, webhooks), which the audit log records; events about tokens being issued and refreshed, which are many and say little; and the events of this context.
 
