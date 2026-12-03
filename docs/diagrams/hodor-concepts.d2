@@ -1,0 +1,28 @@
+# How Hodor's main concepts relate: everything belongs to one tenant, and the
+# arrows say what each thing does to another. Shown in
+# docs/guide/how-hodor-works.md.
+...@../../site/diagrams/style.d2
+
+direction: down
+
+tenant: "A tenant, at https://<host>/t/<slug>" {
+  class: tenant-area
+
+  application: Application {class: box}
+  client: Client {class: box}
+  resource: Resource server {class: box}
+  person: Person and their account {class: box}
+  session: Session {class: box}
+  token: Tokens {class: box}
+  keys: Signing keys {class: box}
+  policy: Roles and policies {class: box}
+
+  application -> client: has {class: flow}
+  application -> resource: exposes {class: flow}
+  person -> session: signs in and starts {class: flow}
+  client -> token: asks for {class: flow}
+  session -> token: lets the client get {class: flow}
+  keys -> token: sign {class: flow}
+  token -> resource: are presented to {class: flow}
+  policy -> resource: decide for {class: flow}
+}

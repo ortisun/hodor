@@ -4,6 +4,14 @@ This directory holds the *First Assignment* (section 28 of the specification): t
 
 Start with the [critical review](architecture/critical-review.md): it lists where this design departs from the original specification and why.
 
+## User guide
+
+The user guide explains Hodor to the people who use it, one capability at a time. It starts with [what Hodor is](guide/README.md) and [how Hodor works](guide/how-hodor-works.md).
+
+| Guide | Pages |
+|---|---|
+| [Applications](guide/applications/README.md): applications that sign people in with OAuth 2.0 and OpenID Connect | [How it works](guide/applications/how-it-works.md), [concepts](guide/applications/concepts.md), [getting started](guide/applications/getting-started.md), [register a client](guide/applications/register-a-client.md), [rotate a client's secret](guide/applications/rotate-a-client-secret.md), [security](guide/applications/security.md), [quotas](guide/applications/quotas.md), [troubleshooting](guide/applications/troubleshooting.md) |
+
 ## Deliverable map
 
 | # | Deliverable | Document |
