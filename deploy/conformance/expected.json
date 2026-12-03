@@ -190,4 +190,11 @@
       "plans": ["fapi1-private-key-by-value-plain", "fapi1-private-key-by-value-jarm", "fapi1-mtls-by-value-plain", "fapi1-mtls-by-value-jarm"]
     }
   }
+,
+  "fapi-ciba-id1": {
+    "WARNING": {
+      "why": "The flow passes. The clients ask for `offline_access`, which the refresh tokens of a device service's approval need (Decision 0100); a tenant's discovery names in `scopes_supported` the scopes of OpenID Connect that carry claims, not `offline_access`, which the suite allows and warns of.",
+      "plans": ["fapi-ciba-poll-private-key", "fapi-ciba-ping-private-key", "fapi-ciba-poll-mtls", "fapi-ciba-ping-mtls"]
+    }
+  }
 }
