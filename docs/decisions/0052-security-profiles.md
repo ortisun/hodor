@@ -1,6 +1,6 @@
 # Decision 0052: A client is held to a security profile, FAPI 1.0 Advanced, FAPI 2.0 Security Profile or FAPI 2.0 Message Signing, whose rules are checked when the client is saved and at every request; under FAPI 2.0 its refresh tokens are not rotated
 
-Status: Proposed (requested by the project owner, who asked for every OpenID certification profile). The FAPI 2.0 Security Profile is built as [Decision 0092](0092-the-fapi-2-0-security-profile-as-built-first.md) says; FAPI 1.0 Advanced, FAPI 2.0 Message Signing and a tenant's default profile are not built yet.
+Status: Proposed (requested by the project owner, who asked for every OpenID certification profile). The FAPI 2.0 Security Profile is built as [Decision 0092](0092-the-fapi-2-0-security-profile-as-built-first.md) says, and FAPI 1.0 Advanced as [Decision 0099](0099-fapi-1-0-advanced-as-a-profile-of-a-client.md) says; FAPI 2.0 Message Signing and a tenant's default profile are not built yet.
 
 ## Context
 
