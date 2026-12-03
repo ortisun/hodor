@@ -1,0 +1,36 @@
+# OAuth 2.0 authorization code with PKCE, first part: the authorization
+# request, up to the moment Hodor creates the code. The numbers are the steps
+# of the numbered list under the diagram. Shown in
+# docs/protocols/sequences.md, section "2. OAuth 2.0 Authorization Code with
+# PKCE".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+client: Client {class: [actor; participant]; icon: ../../site/diagrams/icons/web-application.svg}
+browser: Browser {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+server: hodor-server {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+oauth: oauth {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+session: session {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+
+client."make the code verifier,\nits S256 challenge and the state" {class: note}
+client -> browser: "① redirect to /authorize" {class: flow}
+browser -> server: "② the authorization request" {class: flow}
+server -> oauth: "③ check the request" {class: flow}
+oauth."validate the client, the exact\nredirect address, PKCE,\nthe scopes and the resource" {class: note}
+oauth."an invalid client or redirect\naddress: an error page,\nnever a redirect" {class: note}
+oauth -> session: "④ get the session" {class: flow}
+
+signin: "No session, or acr, max_age or prompt not satisfied" {
+  class: sequence-group
+  server -> browser: "⑤ 302 to the sign-in page" {class: reply}
+  browser."sequence 1 runs, then\n/oauth2/authorize/resume" {class: note}
+}
+
+consent: "Consent missing for the requested scopes" {
+  class: sequence-group
+  server -> browser: "⑥ 302 to the consent screen" {class: reply}
+  browser -> server: "⑦ grant the scopes" {class: flow}
+}
+
+oauth."create the grant and the\nauthorization code: hash\nstored, 60 seconds to live" {class: note}

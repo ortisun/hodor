@@ -1,0 +1,31 @@
+# Step-up, first part: an application asks for a multi-factor level from a
+# person signed in with a password, and Hodor asks for a second factor or
+# answers that the level cannot be reached. The numbers are the steps of the
+# numbered list under the diagram. Shown in docs/protocols/sequences.md,
+# section "Step-up".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+browser: Browser {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+server: hodor-server {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+oauth: oauth {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+authentication: authentication {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+
+browser -> server: "① the authorization request,\nasking for multi-factor" {class: flow}
+server -> oauth: "② check the request" {class: flow}
+server -> authentication: "③ the session's assurance" {class: flow}
+server -> authentication: "④ start a step-up" {class: flow}
+
+none: "The person has no second factor" {
+  class: sequence-group
+  authentication -> server: "⑤ cannot be reached" {class: reply}
+  server -> browser: "⑥ 302 with an error" {class: reply}
+}
+
+waiting: "Otherwise" {
+  class: sequence-group
+  authentication -> server: "⑦ waiting for the security key" {class: reply}
+  server -> oauth: "⑧ keep the request pending" {class: flow}
+  server -> browser: "⑨ 302 to the sign-in page" {class: reply}
+}

@@ -1,0 +1,20 @@
+# Step-up, second part: the person answers with a security key, the session
+# is raised, and the authorization request resumes with a multi-factor code.
+# The numbers are the steps of the numbered list under the diagram. Shown in
+# docs/protocols/sequences.md, section "Step-up".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+browser: Browser {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+server: hodor-server {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+oauth: oauth {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+authentication: authentication {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+session: session {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+
+browser -> server: "① the security key's answer" {class: flow}
+authentication -> session: "② raise the session" {class: flow}
+server -> browser: "③ completed, continue" {class: reply}
+browser -> server: "④ resume the request" {class: flow}
+server -> oauth: "⑤ issue a multi-factor code" {class: flow}
+server -> browser: "⑥ 302 with the code" {class: reply}

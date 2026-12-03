@@ -1,0 +1,26 @@
+# The lifecycle of a single sign-on session, from the authentication
+# transaction to its end: the states and what moves between them. Shown in
+# docs/protocols/sequences.md, section "7. Session lifecycle".
+...@../../site/diagrams/style.d2
+
+direction: down
+
+start: "" {class: start}
+authenticating: Authenticating {class: box; width: 170}
+active: Active {class: box; width: 170}
+elevated: Elevated {class: box; width: 170}
+expired: Expired {class: box; width: 170}
+revoked: Revoked {class: box; width: 170}
+end: "" {class: end}
+
+start -> authenticating: "authentication\ntransaction started" {class: flow}
+authenticating -> active: "flow completed,\nsession created" {class: flow}
+authenticating -> end: "transaction expired\nor failed" {class: flow}
+active -> active: "activity\n(touch, throttled)" {class: flow}
+active -> elevated: "step-up: identifier rotated,\nassurance level raised" {class: flow}
+elevated -> active: "elevation window ends" {class: flow}
+active -> expired: "idle or\nabsolute timeout" {class: flow}
+active -> revoked: "logout, administrator revocation,\nglobal logout, password change,\naccount disabled" {class: flow}
+elevated -> revoked: "same triggers" {class: flow}
+expired -> end {class: flow}
+revoked -> end {class: flow}
