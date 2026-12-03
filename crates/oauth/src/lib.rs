@@ -223,6 +223,9 @@ pub mod api {
         prompt_values_supported, with_backchannel_authentication, with_check_session_iframe,
         with_registration, with_registration_endpoint,
     };
+    pub use crate::domain::origin::{
+        MAX_ALLOWED_ORIGIN_LENGTH, MAX_ALLOWED_ORIGINS, read_allowed_origin,
+    };
     pub use crate::domain::pairwise::{
         HmacSha256, MAX_SECTOR_DOCUMENT_BYTES, MAX_SECTOR_IDENTIFIER_URI_LENGTH,
         PAIRWISE_SECRET_BYTES, PAIRWISE_SECRET_PURPOSE, PairwiseSecret, SECTOR_DOCUMENT_TIME_LIMIT,

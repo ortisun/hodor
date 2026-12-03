@@ -94,6 +94,7 @@ fn addresses_of(client: &Client) -> Vec<&str> {
         .chain(settings.sector_identifier_uri.as_deref())
         .chain(settings.display_uris().into_iter().map(|(_, uri)| uri))
         .chain(settings.initiate_login_uri.as_deref())
+        .chain(settings.allowed_origins.iter().map(String::as_str))
         .collect()
 }
 

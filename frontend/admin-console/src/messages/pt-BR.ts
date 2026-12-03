@@ -441,6 +441,9 @@ export const ptBR: Messages = {
   frontchannelLogoutUriHint:
     "Opcional. Carregado num quadro oculto do navegador da pessoa quando ela sai por ali, no site de um dos endereços de retorno. Uma sessão que um administrador encerra não tem navegador para carregá-lo: a aplicação só é avisada pelo seu endereço de saída entre servidores.",
   frontchannelLogoutSessionRequiredLabel: "Exige iss e sid nesse endereço",
+  allowedOriginsLabel: "Origens permitidas",
+  allowedOriginsHint:
+    "Opcional. Uma por linha. As origens de onde um programa que roda no navegador chama o endpoint de tokens, a revogação e o UserInfo: um esquema, um host e uma porta, sem caminho, como https://app.example.com.",
   allowedScopesLabel: "Escopos que pode pedir",
   allowedScopesHint: "Separados por espaços, como openid email.",
   pkceLabel: "Desafio de código (PKCE)",
@@ -1006,6 +1009,8 @@ export const ptBR: Messages = {
       "Escolha ao menos uma permissão. Credenciais do cliente são só para clientes confidenciais, e o token de renovação vem com o código de autorização.",
     "oauth.client_redirect_uri_invalid":
       "Um endereço de retorno é HTTPS, HTTP simples para 127.0.0.1 ou [::1] ou, para um cliente público, um esquema como com.example.app:/callback; sem fragmento.",
+    "oauth.client_allowed_origin_invalid":
+      "Uma origem permitida é https:// e um host, com ou sem porta, ou HTTP simples para 127.0.0.1 ou [::1]; sem caminho, nem mesmo /, e sem *; no máximo 10.",
     "oauth.client_scope_invalid": "Um escopo é escrito sem espaços, aspas duplas ou barras invertidas; no máximo 50.",
     "oauth.client_pkce_required": "Um cliente público sempre usa PKCE.",
     "oauth.client_introspection_algorithm_invalid":

@@ -177,6 +177,12 @@ pub(crate) enum ClientCommand {
         /// frame; only with a front-channel logout address.
         #[arg(long)]
         frontchannel_logout_session_required: bool,
+        /// An origin a program running in a browser calls the token
+        /// endpoint, the revocation endpoint and UserInfo from: a scheme, a
+        /// host and a port, such as `https://app.example.com`, with no
+        /// path. Given once per origin, at most 10.
+        #[arg(long = "allowed-origin")]
+        allowed_origins: Vec<String>,
         /// How it knows a person: `public` unless given, or `pairwise`, by
         /// an identifier of its sector alone.
         #[arg(long)]
@@ -641,6 +647,7 @@ pub(crate) async fn run_client(
             backchannel_logout_session_required,
             frontchannel_logout_uri,
             frontchannel_logout_session_required,
+            allowed_origins,
             subject_type,
             sector_identifier_uri,
             jwks_uri,
@@ -736,6 +743,7 @@ pub(crate) async fn run_client(
             settings.backchannel_logout_session_required = backchannel_logout_session_required;
             settings.frontchannel_logout_uri = frontchannel_logout_uri;
             settings.frontchannel_logout_session_required = frontchannel_logout_session_required;
+            settings.allowed_origins = allowed_origins;
             if let Some(subject_type) = subject_type {
                 settings.subject_type = SubjectType::parse(&subject_type)?;
             }

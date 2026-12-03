@@ -326,6 +326,23 @@ impl ClientStore for InMemoryClients {
             .any(|((owner, _), client)| *owner == tenant && client.security_profile().is_some()))
     }
 
+    async fn with_allowed_origin(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        origin: &str,
+    ) -> Result<Vec<Client>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut found: Vec<Client> = lock(&self.rows)
+            .iter()
+            .filter(|((owner, _), client)| {
+                *owner == tenant && client.allowed_origins().iter().any(|kept| kept == origin)
+            })
+            .map(|(_, client)| client.clone())
+            .collect();
+        found.sort_by_key(|client| (client.snapshot().created_at, client.id()));
+        Ok(found)
+    }
+
     async fn list_for_application(
         &self,
         uow: &mut dyn UnitOfWork,
@@ -680,6 +697,7 @@ pub async fn run_contract(ports: Ports<'_>) {
     a_stale_application_is_not_stored(ports).await;
     a_client_is_stored_with_its_secrets_and_keys(ports).await;
     a_marked_client_is_stored_with_its_mark_and_found_in_its_tenant(ports).await;
+    the_clients_of_an_origin_are_found_in_their_tenant_alone(ports).await;
     a_client_is_stored_with_its_security_profile(ports).await;
     a_client_change_replaces_its_secrets_and_keys(ports).await;
     a_client_belongs_to_an_application_of_its_tenant(ports).await;
@@ -1048,6 +1066,97 @@ async fn a_marked_client_is_stored_with_its_mark_and_found_in_its_tenant(ports: 
             .is_empty()
     );
     uow.commit().await.expect("commit");
+}
+
+async fn the_clients_of_an_origin_are_found_in_their_tenant_alone(ports: Ports<'_>) {
+    let tenant = tenant();
+    let owner = application("Payroll", MOMENT);
+    store_application(ports, &tenant, &owner).await;
+    let with = |origins: &[&str], at| {
+        let mut made = client(owner.id(), at);
+        let mut settings = made.snapshot().settings.clone();
+        settings.allowed_origins = origins.iter().map(|origin| (*origin).to_owned()).collect();
+        made.change(settings, at).expect("origins");
+        made
+    };
+    let first = with(
+        &["https://app.example.com", "http://127.0.0.1:5173"],
+        MOMENT,
+    );
+    let second = with(
+        &["https://app.example.com:8443", "https://app.example.com"],
+        MOMENT + Duration::minutes(1),
+    );
+    let none = with(&[], MOMENT + Duration::minutes(2));
+    store_client(ports, &tenant, &first).await;
+    store_client(ports, &tenant, &second).await;
+    store_client(ports, &tenant, &none).await;
+
+    assert_eq!(
+        load_client(ports, &tenant, second.id()).await,
+        Some(second.clone()),
+        "the origins read back in order"
+    );
+    let found = |tenant: TenantContext, origin: &'static str| async move {
+        let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+        let found = ports
+            .clients
+            .with_allowed_origin(uow.as_mut(), origin)
+            .await
+            .expect("find");
+        drop(uow);
+        found.iter().map(Client::id).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        found(tenant.clone(), "https://app.example.com").await,
+        vec![first.id(), second.id()],
+        "oldest first"
+    );
+    assert_eq!(
+        found(tenant.clone(), "https://app.example.com:8443").await,
+        vec![second.id()]
+    );
+    assert_eq!(
+        found(tenant.clone(), "http://127.0.0.1:5173").await,
+        vec![first.id()]
+    );
+    // Compared exactly: another port, a path, another case or a prefix
+    // is another origin.
+    for other in [
+        "https://app.example.com:443",
+        "https://app.example.com/",
+        "https://APP.example.com",
+        "https://app.example.co",
+        "https://other.example.com",
+        "null",
+    ] {
+        assert!(found(tenant.clone(), other).await.is_empty(), "{other}");
+    }
+    assert!(
+        found(self::tenant(), "https://app.example.com")
+            .await
+            .is_empty(),
+        "another tenant finds none"
+    );
+
+    // A change that takes an origin away takes the client off its list.
+    let mut changed = load_client(ports, &tenant, first.id())
+        .await
+        .expect("stored");
+    let mut settings = changed.snapshot().settings.clone();
+    settings.allowed_origins = vec!["http://127.0.0.1:5173".to_owned()];
+    changed.change(settings, MOMENT).expect("changed");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    ports
+        .clients
+        .update(uow.as_mut(), &changed)
+        .await
+        .expect("update");
+    uow.commit().await.expect("commit");
+    assert_eq!(
+        found(tenant.clone(), "https://app.example.com").await,
+        vec![second.id()]
+    );
 }
 
 async fn a_client_change_replaces_its_secrets_and_keys(ports: Ports<'_>) {

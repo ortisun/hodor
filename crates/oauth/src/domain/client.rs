@@ -13,6 +13,7 @@ use crate::domain::forwarded::{LinkerdIdentity, WorkloadIdentity, linkerd_identi
 use crate::domain::frontchannel::check_frontchannel_logout_uri;
 use crate::domain::key::{ClientKey, MAX_KEYS, recipient_among};
 use crate::domain::key_set::{check_jwks_uri, jwks_uri_not_allowed};
+use crate::domain::origin::read_allowed_origins;
 use crate::domain::pairwise::{
     SubjectType, check_sector_identifier_uri, sector_of, sector_required, sector_uri_invalid,
     subject_type_invalid,
@@ -1105,6 +1106,10 @@ pub struct ClientSettings {
     /// Whether it needs `iss` and `sid` in the address of its frame. Every
     /// frame carries them; this records what the client relies on.
     pub frontchannel_logout_session_required: bool,
+    /// The origins a program running in a browser calls the token
+    /// endpoint, the revocation endpoint and UserInfo from, each as a
+    /// browser writes it.
+    pub allowed_origins: Vec<String>,
     /// How it knows a person: by the user identifier, or by an identifier
     /// of its sector alone.
     pub subject_type: SubjectType,
@@ -1414,6 +1419,7 @@ impl ClientSettings {
             backchannel_logout_session_required: false,
             frontchannel_logout_uri: None,
             frontchannel_logout_session_required: false,
+            allowed_origins: Vec::new(),
             subject_type: SubjectType::Public,
             sector_identifier_uri: None,
             jwks_uri: None,
@@ -1799,6 +1805,7 @@ impl ClientSettings {
         {
             return Err(certificate_bound_invalid());
         }
+        let allowed_origins = read_allowed_origins(self.allowed_origins)?;
         let default_acr_values = without_repeats(self.default_acr_values);
         check_sign_in_defaults(
             has_code,
@@ -1842,6 +1849,7 @@ impl ClientSettings {
             backchannel_logout_session_required: self.backchannel_logout_session_required,
             frontchannel_logout_uri: self.frontchannel_logout_uri,
             frontchannel_logout_session_required: self.frontchannel_logout_session_required,
+            allowed_origins,
             subject_type: self.subject_type,
             sector_identifier_uri: self.sector_identifier_uri,
             jwks_uri: self.jwks_uri,
@@ -2212,6 +2220,13 @@ impl Client {
     #[must_use]
     pub fn jwks_uri(&self) -> Option<&str> {
         self.state.settings.jwks_uri.as_deref()
+    }
+
+    /// The origins a program running in a browser calls Hodor from, each
+    /// as a browser writes it.
+    #[must_use]
+    pub fn allowed_origins(&self) -> &[String] {
+        &self.state.settings.allowed_origins
     }
 
     /// The address the signed-out page loads in a frame to tell it, if any.

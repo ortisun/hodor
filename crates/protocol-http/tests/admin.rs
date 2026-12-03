@@ -3666,6 +3666,103 @@ async fn a_client_gets_a_back_channel_logout_address_checked_as_a_webhook_endpoi
 }
 
 #[tokio::test]
+async fn a_client_lists_the_origins_a_browser_calls_from() {
+    let world = world().await;
+    let application = new_application(&world, "Billing", true).await;
+    let path = format!("/applications/{application}/clients");
+    let mut body = web_client();
+    body["allowed_origins"] = serde_json::json!([
+        "HTTPS://Billing.Example.com:443",
+        "https://billing.example.com",
+        "http://127.0.0.1:5173"
+    ]);
+    let created = world
+        .as_administrator(Method::POST, &path, Some(body))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(
+        created.body["allowed_origins"],
+        serde_json::json!(["https://billing.example.com", "http://127.0.0.1:5173"]),
+        "kept as a browser writes them, the repeat removed"
+    );
+    let client = created.body["id"].as_str().expect("client").to_owned();
+
+    // Unless given, a client has none.
+    let plain = world
+        .as_administrator(Method::POST, &path, Some(web_client()))
+        .await;
+    assert_eq!(plain.body["allowed_origins"], serde_json::json!([]));
+
+    // A wildcard, a path, plain HTTP to a name, or eleven are refused when
+    // saved, and nothing changes.
+    let eleven: Vec<String> = (0..11)
+        .map(|n| format!("https://app{n}.example.com"))
+        .collect();
+    for origins in [
+        serde_json::json!(["https://*.example.com"]),
+        serde_json::json!(["*"]),
+        serde_json::json!(["https://billing.example.com/"]),
+        serde_json::json!(["https://billing.example.com/app"]),
+        serde_json::json!(["http://localhost:5173"]),
+        serde_json::json!(["null"]),
+        serde_json::json!(eleven),
+    ] {
+        let refused = world
+            .as_administrator(
+                Method::PATCH,
+                &format!("/clients/{client}"),
+                Some(serde_json::json!({ "allowed_origins": origins })),
+            )
+            .await;
+        assert_eq!(
+            refused.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{origins}: {}",
+            refused.body
+        );
+        assert_eq!(
+            refused.code(),
+            "oauth.client_allowed_origin_invalid",
+            "{origins}"
+        );
+    }
+    let unchanged = world
+        .as_administrator(Method::GET, &format!("/clients/{client}"), None)
+        .await;
+    assert_eq!(
+        unchanged.body["allowed_origins"],
+        serde_json::json!(["https://billing.example.com", "http://127.0.0.1:5173"])
+    );
+
+    // A change replaces the list; a change that leaves it out keeps it.
+    let replaced = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(
+                serde_json::json!({ "allowed_origins": ["https://app.billing.example.com:8443"] }),
+            ),
+        )
+        .await;
+    assert_eq!(replaced.status, StatusCode::OK, "{}", replaced.body);
+    assert_eq!(
+        replaced.body["allowed_origins"],
+        serde_json::json!(["https://app.billing.example.com:8443"])
+    );
+    let renamed = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/clients/{client}"),
+            Some(serde_json::json!({ "name": "Billing in the browser" })),
+        )
+        .await;
+    assert_eq!(
+        renamed.body["allowed_origins"],
+        serde_json::json!(["https://app.billing.example.com:8443"])
+    );
+}
+
+#[tokio::test]
 async fn a_client_gets_a_front_channel_logout_address_on_the_site_of_a_redirect_address() {
     let world = world().await;
     let application = new_application(&world, "Billing", true).await;

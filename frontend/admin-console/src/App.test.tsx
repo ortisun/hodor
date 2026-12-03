@@ -528,6 +528,8 @@ describe("the applications", () => {
       "https://billing.example.com/frontchannel-logout",
     );
     await user.click(within(dialog).getByRole("switch", { name: en.frontchannelLogoutSessionRequiredLabel }));
+    expect(within(dialog).getByText(en.allowedOriginsHint)).toBeTruthy();
+    await user.type(within(dialog).getByLabelText(en.allowedOriginsLabel), "https://billing.example.com");
     expect(within(dialog).getByText(en.introspectionAlgorithmHint)).toBeTruthy();
     await user.click(within(dialog).getByRole("radio", { name: "PS256" }));
     await user.click(within(dialog).getByRole("button", { name: en.addClient }));
@@ -543,6 +545,7 @@ describe("the applications", () => {
       post_logout_redirect_uris: ["https://billing.example.com/signed-out"],
       frontchannel_logout_uri: "https://billing.example.com/frontchannel-logout",
       frontchannel_logout_session_required: true,
+      allowed_origins: ["https://billing.example.com"],
       allowed_scopes: ["openid"],
       tls_client_certificate_bound_access_tokens: false,
       introspection_signed_response_alg: "PS256",
@@ -748,6 +751,7 @@ describe("the page of a client", () => {
       post_logout_redirect_uris: [],
       frontchannel_logout_uri: null,
       frontchannel_logout_session_required: false,
+      allowed_origins: [],
       allowed_scopes: ["openid"],
       principal: EXPORT,
       spiffe_id: SPIFFE_ID,
@@ -838,6 +842,7 @@ describe("the page of a client", () => {
       post_logout_redirect_uris: [],
       frontchannel_logout_uri: null,
       frontchannel_logout_session_required: false,
+      allowed_origins: [],
       allowed_scopes: ["openid"],
       tls_client_certificate_bound_access_tokens: false,
       introspection_signed_response_alg: "ES256",
@@ -899,6 +904,7 @@ describe("the page of a client", () => {
       post_logout_redirect_uris: [],
       frontchannel_logout_uri: null,
       frontchannel_logout_session_required: false,
+      allowed_origins: [],
       allowed_scopes: ["openid"],
       principal: EXPORT,
       linkerd_identity: LINKERD,
