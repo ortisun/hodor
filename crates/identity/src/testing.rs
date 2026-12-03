@@ -1925,7 +1925,7 @@ type OwnerRows = BTreeMap<(TenantId, UserId), Vec<(Timestamp, UserId)>>;
 
 /// What a [`RecordingWorkloadAccess`] was asked to end: the tenant, the
 /// workload and the reason.
-type AccessCall = (TenantId, UserId, &'static str);
+pub type AccessCall = (TenantId, UserId, &'static str);
 
 /// The owners of service accounts and agents kept in memory, beside the
 /// users they list from.
@@ -2114,6 +2114,44 @@ impl crate::api::WorkloadAccess for RecordingWorkloadAccess {
             uow.tenant().tenant_id(),
             workload,
             "credentials",
+        ));
+        Ok(())
+    }
+}
+
+/// A [`crate::api::PersonAccess`] that remembers what it was asked to end,
+/// and records nothing else.
+#[derive(Debug, Clone, Default)]
+pub struct RecordingPersonAccess {
+    calls: Arc<Mutex<Vec<AccessCall>>>,
+}
+
+impl RecordingPersonAccess {
+    /// What it was asked to end: the tenant, the person and the reason, in
+    /// order.
+    ///
+    /// # Panics
+    ///
+    /// Never in practice: the lock is only poisoned by a panic elsewhere.
+    #[must_use]
+    pub fn calls(&self) -> Vec<AccessCall> {
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::api::PersonAccess for RecordingPersonAccess {
+    async fn revoke_access(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        person: UserId,
+        reason: &'static str,
+        _caller: hodor_kernel::Caller,
+    ) -> Result<(), DomainError> {
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).push((
+            uow.tenant().tenant_id(),
+            person,
+            reason,
         ));
         Ok(())
     }

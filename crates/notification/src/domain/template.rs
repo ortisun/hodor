@@ -27,11 +27,19 @@ pub enum Template {
     /// approval of a sign-in. Never carries the hint, the binding message
     /// or a credential.
     BackchannelAuthenticationRequest,
+    /// A person, or an administrator for them, asked to make this address
+    /// the account's.
+    EmailChangeVerification,
+    /// A person asked to move their account to this address, which another
+    /// account has. Carries no link.
+    EmailInUse,
+    /// The account's address was replaced; sent to the previous one.
+    EmailChanged,
 }
 
 impl Template {
     /// Every template.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::EmailVerification,
         Self::AlreadyRegistered,
         Self::PasswordRecovery,
@@ -40,6 +48,9 @@ impl Template {
         Self::SignInCode,
         Self::SignInLink,
         Self::BackchannelAuthenticationRequest,
+        Self::EmailChangeVerification,
+        Self::EmailInUse,
+        Self::EmailChanged,
     ];
 
     /// The name the template is stored and reported under.
@@ -54,6 +65,9 @@ impl Template {
             Self::SignInCode => "sign_in_code",
             Self::SignInLink => "sign_in_link",
             Self::BackchannelAuthenticationRequest => "backchannel_authentication_request",
+            Self::EmailChangeVerification => "email_change_verification",
+            Self::EmailInUse => "email_in_use",
+            Self::EmailChanged => "email_changed",
         }
     }
 
@@ -78,11 +92,15 @@ impl Template {
     #[must_use]
     pub const fn variables(self) -> &'static [&'static str] {
         match self {
-            Self::EmailVerification | Self::PasswordRecovery | Self::SignInLink => {
-                &["link", "tenant_name", "expires_at"]
-            }
+            Self::EmailVerification
+            | Self::PasswordRecovery
+            | Self::SignInLink
+            | Self::EmailChangeVerification => &["link", "tenant_name", "expires_at"],
             Self::SignInCode => &["code", "tenant_name", "expires_at"],
-            Self::AlreadyRegistered | Self::PasswordChanged => &["tenant_name"],
+            Self::AlreadyRegistered
+            | Self::PasswordChanged
+            | Self::EmailInUse
+            | Self::EmailChanged => &["tenant_name"],
             Self::OrganizationInvitation => {
                 &["link", "tenant_name", "organization_name", "expires_at"]
             }
@@ -163,6 +181,58 @@ impl Template {
                  Se foi você, não há nada a fazer.\n\n\
                  Se não foi você, escolha uma nova senha agora na página de entrada \
                  e avise as pessoas responsáveis por {tenant_name}.\n",
+            ),
+            (Self::EmailChangeVerification, Language::English) => (
+                "Confirm your new email address for {tenant_name}",
+                "Hello,\n\n\
+                 Someone, hopefully you, asked to make this the email address of an account at {tenant_name}.\n\n\
+                 To confirm that the address is yours, open this link:\n\n\
+                 {link}\n\n\
+                 The account keeps its current address until then. \
+                 The link works once and stops working on {expires_at}.\n\n\
+                 If it was not you, ignore this message and nothing will happen.\n",
+            ),
+            (Self::EmailChangeVerification, Language::Portuguese) => (
+                "Confirme seu novo endereço de email em {tenant_name}",
+                "Olá,\n\n\
+                 Alguém, esperamos que você, pediu para tornar este o endereço de email de uma conta em {tenant_name}.\n\n\
+                 Para confirmar que o endereço é seu, abra este link:\n\n\
+                 {link}\n\n\
+                 Até lá, a conta mantém o endereço atual. \
+                 O link funciona uma única vez e deixa de funcionar em {expires_at}.\n\n\
+                 Se não foi você, ignore esta mensagem e nada acontecerá.\n",
+            ),
+            (Self::EmailInUse, Language::English) => (
+                "This address already has an account at {tenant_name}",
+                "Hello,\n\n\
+                 Someone asked to move an account at {tenant_name} to this address, \
+                 but the address already belongs to an account there, so nothing was changed.\n\n\
+                 If it was you, sign in with this address as usual, or choose another address.\n\n\
+                 If it was not you, ignore this message. Your account was not changed.\n",
+            ),
+            (Self::EmailInUse, Language::Portuguese) => (
+                "Este endereço já tem uma conta em {tenant_name}",
+                "Olá,\n\n\
+                 Alguém pediu para mudar uma conta em {tenant_name} para este endereço, \
+                 mas o endereço já pertence a uma conta lá, então nada foi alterado.\n\n\
+                 Se foi você, entre com este endereço como de costume, ou escolha outro endereço.\n\n\
+                 Se não foi você, ignore esta mensagem. Sua conta não foi alterada.\n",
+            ),
+            (Self::EmailChanged, Language::English) => (
+                "The email address of your account at {tenant_name} was changed",
+                "Hello,\n\n\
+                 The email address of your account at {tenant_name} was just changed, \
+                 and this address is no longer the account's.\n\n\
+                 If it was you, there is nothing to do.\n\n\
+                 If it was not you, tell the people who run {tenant_name} at once.\n",
+            ),
+            (Self::EmailChanged, Language::Portuguese) => (
+                "O endereço de email da sua conta em {tenant_name} foi alterado",
+                "Olá,\n\n\
+                 O endereço de email da sua conta em {tenant_name} acaba de ser alterado, \
+                 e este endereço não é mais o da conta.\n\n\
+                 Se foi você, não há nada a fazer.\n\n\
+                 Se não foi você, avise imediatamente as pessoas responsáveis por {tenant_name}.\n",
             ),
             (Self::OrganizationInvitation, Language::English) => (
                 "You are invited to join {organization_name} at {tenant_name}",

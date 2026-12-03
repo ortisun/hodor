@@ -20,6 +20,11 @@ use hodor_tenant::api::{SecondFactorPolicy, TenantService};
 use std::sync::Arc;
 use time::Duration;
 
+/// The key a sign-in waits for once every step is satisfied when its
+/// password step proved a temporary password: the person chooses a new one
+/// before the sign-in completes.
+pub const NEW_PASSWORD: &str = "new_password";
+
 /// Where a sign-in stands after an operation.
 #[derive(Debug)]
 pub enum SignIn {
@@ -404,6 +409,16 @@ impl AuthenticationService {
                     .await?;
                 Ok(SignIn::Failed)
             }
+            // A temporary password was proved: the person chooses a new one
+            // before the sign-in completes.
+            Progress::ReadyToComplete if transaction.awaits_new_password(&self.flow) => {
+                self.store(tenant, &transaction, None).await?;
+                Ok(SignIn::Pending {
+                    transaction_id: transaction.id(),
+                    step: NEW_PASSWORD.to_owned(),
+                    recovery_codes,
+                })
+            }
             Progress::ReadyToComplete => match self.complete(tenant, transaction, step).await? {
                 SignIn::Completed { session, token, .. } => Ok(SignIn::Completed {
                     session,
@@ -412,6 +427,68 @@ impl AuthenticationService {
                 }),
                 other => Ok(other),
             },
+        }
+    }
+
+    /// The person a sign-in waiting for [`NEW_PASSWORD`] is for, so that
+    /// their new password can be set before the sign-in completes with
+    /// [`AuthenticationService::complete_with_new_password`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` if there is no such sign-in, `Conflict` if it is
+    /// not in progress, and `Invalid` with `authentication.unexpected_step`
+    /// if it is not waiting for a new password.
+    pub async fn awaiting_new_password(
+        &self,
+        tenant: &TenantContext,
+        id: TransactionId,
+        secret: &str,
+    ) -> Result<UserId, DomainError> {
+        let transaction = self.load(tenant, id, secret).await?;
+        self.waiting_for_new_password(&transaction)
+    }
+
+    /// Completes a sign-in that waited for [`NEW_PASSWORD`], once the
+    /// person's new password is set: as any sign-in completes, the person
+    /// loaded again and the assurance checked.
+    ///
+    /// # Errors
+    ///
+    /// As [`AuthenticationService::awaiting_new_password`], and `Conflict`
+    /// if another request advanced the sign-in meanwhile.
+    pub async fn complete_with_new_password(
+        &self,
+        tenant: &TenantContext,
+        id: TransactionId,
+        secret: &str,
+    ) -> Result<SignIn, DomainError> {
+        let mut transaction = self.load(tenant, id, secret).await?;
+        let user_id = self.waiting_for_new_password(&transaction)?;
+        transaction.record_new_password_chosen();
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.record(
+            uow.as_mut(),
+            &AuthenticationEvent::TemporaryPasswordReplaced { user_id },
+        )?;
+        uow.commit().await?;
+        self.complete(tenant, transaction, NEW_PASSWORD).await
+    }
+
+    fn waiting_for_new_password(
+        &self,
+        transaction: &AuthTransaction,
+    ) -> Result<UserId, DomainError> {
+        transaction.require_in_progress(self.clock.now())?;
+        match transaction.candidate() {
+            Some(user_id) if transaction.awaits_new_password(&self.flow) => Ok(user_id),
+            _ => Err(DomainError::invalid(
+                "authentication.unexpected_step",
+                format!(
+                    "this sign-in is waiting for the `{}` step",
+                    self.pending_step(transaction)?
+                ),
+            )),
         }
     }
 
@@ -635,6 +712,9 @@ impl AuthenticationService {
     }
 
     fn pending_step(&self, transaction: &AuthTransaction) -> Result<String, DomainError> {
+        if transaction.awaits_new_password(&self.flow) {
+            return Ok(NEW_PASSWORD.to_owned());
+        }
         self.flow
             .steps
             .get(transaction.snapshot().current_step)

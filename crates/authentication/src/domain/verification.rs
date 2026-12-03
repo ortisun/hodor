@@ -20,6 +20,9 @@ pub enum TokenPurpose {
     Registration,
     /// Choosing a new password for a user.
     PasswordRecovery,
+    /// Making a new email address a person's, in place of their previous
+    /// one.
+    EmailChange,
 }
 
 impl TokenPurpose {
@@ -29,6 +32,7 @@ impl TokenPurpose {
         match self {
             Self::Registration => "registration",
             Self::PasswordRecovery => "password_recovery",
+            Self::EmailChange => "email_change",
         }
     }
 
@@ -38,15 +42,19 @@ impl TokenPurpose {
     ///
     /// Returns `Invalid` if there is no such purpose.
     pub fn from_stored(value: &str) -> Result<Self, DomainError> {
-        [Self::Registration, Self::PasswordRecovery]
-            .into_iter()
-            .find(|purpose| purpose.as_str() == value)
-            .ok_or_else(|| {
-                DomainError::invalid(
-                    "authentication.unknown_token_purpose",
-                    "there is no such token purpose",
-                )
-            })
+        [
+            Self::Registration,
+            Self::PasswordRecovery,
+            Self::EmailChange,
+        ]
+        .into_iter()
+        .find(|purpose| purpose.as_str() == value)
+        .ok_or_else(|| {
+            DomainError::invalid(
+                "authentication.unknown_token_purpose",
+                "there is no such token purpose",
+            )
+        })
     }
 
     /// How long a token of this purpose is good for.
@@ -55,6 +63,7 @@ impl TokenPurpose {
         match self {
             Self::Registration => Duration::hours(24),
             Self::PasswordRecovery => Duration::hours(1),
+            Self::EmailChange => Duration::hours(24),
         }
     }
 }
@@ -294,7 +303,11 @@ mod tests {
 
     #[test]
     fn stored_purposes_round_trip() {
-        for purpose in [TokenPurpose::Registration, TokenPurpose::PasswordRecovery] {
+        for purpose in [
+            TokenPurpose::Registration,
+            TokenPurpose::PasswordRecovery,
+            TokenPurpose::EmailChange,
+        ] {
             assert_eq!(
                 TokenPurpose::from_stored(purpose.as_str()).ok(),
                 Some(purpose)

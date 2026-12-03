@@ -44,6 +44,9 @@ through `crate::api`.
 | `SignInCode` | `sign_in_code` | `code`, `tenant_name`, `expires_at` |
 | `SignInLink` | `sign_in_link` | `link`, `tenant_name`, `expires_at` |
 | `BackchannelAuthenticationRequest` | `backchannel_authentication_request` | `link`, `tenant_name`, `application_name`, `expires_at` |
+| `EmailChangeVerification` | `email_change_verification` | `link`, `tenant_name`, `expires_at` |
+| `EmailInUse` | `email_in_use` | `tenant_name` |
+| `EmailChanged` | `email_changed` | `tenant_name` |
 
 - `Email { recipient, subject, body }`; its `Debug` shows only the subject.
 

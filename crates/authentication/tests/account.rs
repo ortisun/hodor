@@ -1,7 +1,9 @@
 //! Registration and password recovery through the use cases, over the
 //! real contexts running on their in-memory ports.
 
-use hodor_authentication::api::{AccountRequest, AccountService, AttemptGuard, LockoutRules};
+use hodor_authentication::api::{
+    AccountRequest, AccountService, AttemptGuard, LockoutRules, OwnPasswordChange,
+};
 use hodor_authentication::testing::{
     InMemoryAttempts, InMemoryVerificationTokens, VerificationTokenPorts,
     run_verification_token_contract,
@@ -18,7 +20,9 @@ use hodor_kernel::{
 };
 use hodor_notification::api::{Message, Notifier, Template};
 use hodor_notification::testing::InMemoryMessages;
-use hodor_session::api::{Assurance, ClientInfo, SessionService, SessionTimeouts, StartSession};
+use hodor_session::api::{
+    Assurance, ClientInfo, SessionId, SessionService, SessionTimeouts, SessionToken, StartSession,
+};
 use hodor_session::testing::{InMemorySessions, SequentialRandom};
 use hodor_tenant::api::{CreateTenant, TenantService};
 use hodor_tenant::testing::InMemoryTenants;
@@ -752,4 +756,406 @@ async fn finishing_clears_the_count_of_how_often_the_address_was_asked_about() {
         .ask_to_recover("ana@example.com")
         .await
         .expect("counted from nothing again");
+}
+
+impl World {
+    async fn sign_in(&self, user: UserId) -> (SessionId, SessionToken) {
+        let (session, token) = self
+            .sessions
+            .start(
+                &self.open,
+                StartSession {
+                    user_id: user,
+                    assurance: Assurance::SingleFactor,
+                    methods: vec!["password".to_owned()],
+                    timeouts: SessionTimeouts {
+                        idle: Duration::minutes(30),
+                        absolute: Duration::hours(12),
+                    },
+                    client: ClientInfo {
+                        address: None,
+                        description: None,
+                    },
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("session");
+        (session.id(), token)
+    }
+
+    async fn still_signed_in(&self, token: &SessionToken) -> bool {
+        self.sessions
+            .find_by_token(&self.open, token.expose())
+            .await
+            .expect("find")
+            .is_some()
+    }
+
+    async fn ask_to_change_email(&self, user: UserId, email: &str) -> Result<(), DomainError> {
+        self.accounts
+            .request_own_email_change(&self.open, user, request(email), Caller::system())
+            .await
+    }
+
+    async fn confirm_email(&self, token: &str) -> Result<String, DomainError> {
+        self.accounts
+            .confirm_email_change(&self.open, token, Caller::system())
+            .await
+    }
+}
+
+#[tokio::test]
+async fn asking_to_change_an_address_sends_a_link_and_changes_nothing_yet() {
+    let world = world().await;
+    let ana = world.register("ana@example.com").await;
+
+    world
+        .ask_to_change_email(ana, "Ana.Souza@Example.com")
+        .await
+        .expect("asked");
+
+    let message = world.last_message();
+    assert_eq!(
+        message.snapshot().template,
+        Template::EmailChangeVerification
+    );
+    assert_eq!(message.snapshot().recipient, "Ana.Souza@Example.com");
+    assert!(
+        message.snapshot().variables["link"]
+            .starts_with("https://login.example.com/t/acme/account/confirm-email#token=")
+    );
+    assert_eq!(
+        message.snapshot().expires_at,
+        Timestamp::UNIX_EPOCH + Duration::hours(24)
+    );
+    assert!(
+        world.user("ana.souza@example.com").await.is_none(),
+        "the new address is not a login identifier before it is verified"
+    );
+    assert_eq!(
+        world.user("ana@example.com").await.map(|user| user.id()),
+        Some(ana)
+    );
+    assert!(
+        world
+            .announced()
+            .contains(&"authentication.email_change_requested".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn following_the_link_makes_the_new_address_the_persons_and_tells_the_previous_one() {
+    let world = world().await;
+    let ana = world.register("ana@example.com").await;
+    world
+        .ask_to_change_email(ana, "ana.souza@example.com")
+        .await
+        .expect("asked");
+    let token = token_in(&world.last_message());
+
+    let email = world.confirm_email(&token).await.expect("confirmed");
+
+    assert_eq!(email, "ana.souza@example.com");
+    let user = world
+        .user("ana.souza@example.com")
+        .await
+        .expect("found by the new address");
+    assert_eq!(user.id(), ana);
+    assert!(
+        user.primary_identifier(hodor_identity::api::IdentifierKind::Email)
+            .expect("an address")
+            .is_verified()
+    );
+    assert!(world.user("ana@example.com").await.is_none());
+    let notice = world.last_message();
+    assert_eq!(notice.snapshot().template, Template::EmailChanged);
+    assert_eq!(notice.snapshot().recipient, "ana@example.com");
+    assert!(
+        world
+            .announced()
+            .contains(&"authentication.email_changed".to_owned())
+    );
+    // The link works once.
+    let error = world.confirm_email(&token).await.expect_err("used");
+    assert_eq!(error.code(), "authentication.verification_token_invalid");
+}
+
+#[tokio::test]
+async fn an_address_another_person_has_gets_a_note_and_nothing_changes() {
+    let world = world().await;
+    let ana = world.register("ana@example.com").await;
+    world.register("bia@example.com").await;
+    let events = world.announced().len();
+
+    world
+        .ask_to_change_email(ana, "bia@example.com")
+        .await
+        .expect("answered the same");
+
+    let notice = world.last_message();
+    assert_eq!(notice.snapshot().template, Template::EmailInUse);
+    assert_eq!(notice.snapshot().recipient, "bia@example.com");
+    assert!(!notice.snapshot().variables.contains_key("link"));
+    assert_eq!(world.announced().len(), events, "nothing recorded");
+}
+
+#[tokio::test]
+async fn an_address_taken_while_the_link_waited_is_refused_and_the_link_spent() {
+    let world = world().await;
+    let ana = world.register("ana@example.com").await;
+    world
+        .ask_to_change_email(ana, "shared@example.com")
+        .await
+        .expect("asked");
+    let token = token_in(&world.last_message());
+    world.register("shared@example.com").await;
+
+    let error = world.confirm_email(&token).await.expect_err("taken");
+
+    assert_eq!(error.code(), "authentication.verification_token_invalid");
+    assert_eq!(
+        world.user("ana@example.com").await.map(|user| user.id()),
+        Some(ana)
+    );
+}
+
+#[tokio::test]
+async fn asking_again_replaces_the_earlier_link_whatever_its_address() {
+    let world = world().await;
+    let ana = world.register("ana@example.com").await;
+    world
+        .ask_to_change_email(ana, "first@example.com")
+        .await
+        .expect("asked");
+    let first = token_in(&world.last_message());
+    world
+        .ask_to_change_email(ana, "second@example.com")
+        .await
+        .expect("asked again");
+    let second = token_in(&world.last_message());
+
+    let error = world.confirm_email(&first).await.expect_err("replaced");
+    assert_eq!(error.code(), "authentication.verification_token_invalid");
+    assert_eq!(
+        world.confirm_email(&second).await.expect("good"),
+        "second@example.com"
+    );
+}
+
+#[tokio::test]
+async fn the_persons_own_address_or_something_else_is_refused() {
+    let world = world().await;
+    let ana = world.register("ana@example.com").await;
+
+    let error = world
+        .ask_to_change_email(ana, "ANA@example.com")
+        .await
+        .expect_err("own");
+    assert_eq!(error.code(), "identity.identifier_duplicate");
+    let error = world
+        .ask_to_change_email(ana, "not an address")
+        .await
+        .expect_err("malformed");
+    assert_eq!(error.code(), "identity.email_invalid");
+}
+
+#[tokio::test]
+async fn an_administrator_is_told_when_the_address_is_taken() {
+    let world = world().await;
+    let ana = world.register("ana@example.com").await;
+    world.register("bia@example.com").await;
+
+    let error = world
+        .accounts
+        .request_email_change(&world.open, ana, "bia@example.com", Caller::system())
+        .await
+        .expect_err("taken");
+    assert_eq!(error.code(), "identity.identifier_taken");
+
+    let expires_at = world
+        .accounts
+        .request_email_change(&world.open, ana, "ana.souza@example.com", Caller::system())
+        .await
+        .expect("sent");
+    assert_eq!(expires_at, Timestamp::UNIX_EPOCH + Duration::hours(24));
+    assert_eq!(
+        world.last_message().snapshot().template,
+        Template::EmailChangeVerification
+    );
+}
+
+#[tokio::test]
+async fn a_link_of_one_tenant_does_nothing_in_another() {
+    let world = world().await;
+    let ana = world.register("ana@example.com").await;
+    world
+        .ask_to_change_email(ana, "ana.souza@example.com")
+        .await
+        .expect("asked");
+    let token = token_in(&world.last_message());
+
+    let error = world
+        .accounts
+        .confirm_email_change(&world.closed, &token, Caller::system())
+        .await
+        .expect_err("another tenant");
+
+    assert_eq!(error.code(), "authentication.verification_token_invalid");
+    assert_eq!(
+        world.confirm_email(&token).await.expect("still good here"),
+        "ana.souza@example.com"
+    );
+}
+
+#[tokio::test]
+async fn changing_ones_password_ends_the_other_sessions_and_tells_the_person() {
+    let world = world().await;
+    let ana = world.register("ana@example.com").await;
+    let (this, this_token) = world.sign_in(ana).await;
+    let (_, other_token) = world.sign_in(ana).await;
+
+    world
+        .accounts
+        .change_own_password(
+            &world.open,
+            OwnPasswordChange {
+                user: ana,
+                session: this,
+                current: &secret(PASSWORD),
+                new: &secret(NEW_PASSWORD),
+                address: Some("203.0.113.1"),
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("changed");
+
+    assert!(world.verifies(ana, NEW_PASSWORD).await);
+    assert!(world.still_signed_in(&this_token).await);
+    assert!(!world.still_signed_in(&other_token).await);
+    assert_eq!(
+        world.last_message().snapshot().template,
+        Template::PasswordChanged
+    );
+    let announced = world.announced();
+    assert!(announced.contains(&"credential.password_changed".to_owned()));
+    assert!(announced.contains(&"authentication.password_changed".to_owned()));
+}
+
+#[tokio::test]
+async fn a_wrong_current_password_is_refused_and_counted() {
+    let world = world().await;
+    let ana = world.register("ana@example.com").await;
+    let (this, _) = world.sign_in(ana).await;
+    let (wrong, new) = (secret("wrong password here"), secret(NEW_PASSWORD));
+    let change = OwnPasswordChange {
+        user: ana,
+        session: this,
+        current: &wrong,
+        new: &new,
+        address: Some("203.0.113.1"),
+    };
+
+    let mut last = None;
+    for _ in 0..10 {
+        let error = world
+            .accounts
+            .change_own_password(&world.open, change, Caller::system())
+            .await
+            .expect_err("wrong");
+        last = Some(error.code().to_owned());
+        if error.kind() == ErrorKind::RateLimited {
+            break;
+        }
+        assert_eq!(error.code(), "credential.current_password_wrong");
+    }
+
+    assert_eq!(last.as_deref(), Some("authentication.too_many_attempts"));
+    assert!(world.verifies(ana, PASSWORD).await);
+}
+
+#[tokio::test]
+async fn a_temporary_password_ends_every_session_and_is_marked() {
+    let world = world().await;
+    let ana = world.register("ana@example.com").await;
+    let (_, token) = world.sign_in(ana).await;
+
+    world
+        .accounts
+        .give_temporary_password(&world.open, ana, &secret(NEW_PASSWORD), Caller::system())
+        .await
+        .expect("given");
+
+    assert!(!world.still_signed_in(&token).await);
+    let check = world
+        .credentials
+        .verify_password(&world.open, Some(ana), &secret(NEW_PASSWORD))
+        .await
+        .expect("verify");
+    assert_eq!(check, PasswordCheck::Verified { must_change: true });
+    assert_eq!(
+        world.last_message().snapshot().template,
+        Template::PasswordChanged
+    );
+    assert!(
+        world
+            .announced()
+            .contains(&"authentication.temporary_password_given".to_owned())
+    );
+
+    // The person's own choice clears the mark, and cannot be the
+    // temporary one.
+    let error = world
+        .accounts
+        .replace_temporary_password(&world.open, ana, &secret(NEW_PASSWORD), Caller::system())
+        .await
+        .expect_err("reused");
+    assert_eq!(error.code(), "credential.password_reused");
+    world
+        .accounts
+        .replace_temporary_password(
+            &world.open,
+            ana,
+            &secret("my very own passphrase"),
+            Caller::system(),
+        )
+        .await
+        .expect("chosen");
+    let check = world
+        .credentials
+        .verify_password(&world.open, Some(ana), &secret("my very own passphrase"))
+        .await
+        .expect("verify");
+    assert_eq!(check, PasswordCheck::Verified { must_change: false });
+}
+
+#[tokio::test]
+async fn a_temporary_password_breaks_no_rule_of_the_policy() {
+    let world = world().await;
+    let ana = world.register("ana@example.com").await;
+
+    let error = world
+        .accounts
+        .give_temporary_password(&world.open, ana, &secret("short"), Caller::system())
+        .await
+        .expect_err("too short");
+
+    assert_eq!(error.code(), "credential.password_too_short");
+    assert!(world.verifies(ana, PASSWORD).await);
+}
+
+#[tokio::test]
+async fn a_temporary_password_is_given_to_nobody_of_another_tenant() {
+    let world = world().await;
+    let ana = world.register("ana@example.com").await;
+
+    let error = world
+        .accounts
+        .give_temporary_password(&world.closed, ana, &secret(NEW_PASSWORD), Caller::system())
+        .await
+        .expect_err("another tenant");
+
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+    assert!(world.verifies(ana, PASSWORD).await);
 }

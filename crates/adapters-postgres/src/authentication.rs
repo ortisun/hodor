@@ -201,6 +201,7 @@ fn to_transaction(row: &PgRow) -> Result<AuthTransaction, DomainError> {
             .map(|challenge| bytes_32(challenge, "challenge is not 32 bytes"))
             .transpose()?,
         enrollment,
+        new_password_required: row.try_get("new_password_required").map_err(get)?,
         rejections: unsigned(rejections, "negative rejections")?,
         status: TransactionStatus::from_stored(&status)?,
         started_at: row.try_get("started_at").map_err(get)?,
@@ -228,9 +229,10 @@ impl TransactionStore for PgTransactionStore {
                  (tenant_id, id, flow_name, flow_version, current_step, identified, candidate_user_id,
                   identifier_key, satisfied_methods, rejections, status, started_at, expires_at,
                   client_address, client_description, binding, version, challenge, carried_methods,
-                  demanded_assurance, raised_session_id, enrollment_kind, enrollment_id)
+                  demanded_assurance, raised_session_id, enrollment_kind, enrollment_id,
+                  new_password_required)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                     $18, $19, $20, $21, $22, $23)",
+                     $18, $19, $20, $21, $22, $23, $24)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -255,6 +257,7 @@ impl TransactionStore for PgTransactionStore {
         .bind(state.raised_session.map(|session| session.as_uuid()))
         .bind(state.enrollment.map(|begun| begun.kind().as_str()))
         .bind(state.enrollment.map(enrollment_uuid))
+        .bind(state.new_password_required)
         .execute(connection(uow)?)
         .await
         .map_err(|e| database_error(&e))?;
@@ -272,7 +275,7 @@ impl TransactionStore for PgTransactionStore {
                     identifier_key, satisfied_methods, challenge, rejections, status, started_at,
                     expires_at, client_address, client_description, binding, version,
                     carried_methods, demanded_assurance, raised_session_id, enrollment_kind,
-                    enrollment_id
+                    enrollment_id, new_password_required
              FROM authentication.transaction
              WHERE tenant_id = $1 AND id = $2",
         )
@@ -296,7 +299,8 @@ impl TransactionStore for PgTransactionStore {
             "UPDATE authentication.transaction
              SET current_step = $3, identified = $4, candidate_user_id = $5, identifier_key = $6,
                  satisfied_methods = $7, rejections = $8, status = $9, challenge = $11,
-                 enrollment_kind = $12, enrollment_id = $13, version = version + 1
+                 enrollment_kind = $12, enrollment_id = $13, new_password_required = $14,
+                 version = version + 1
              WHERE tenant_id = $1 AND id = $2 AND version = $10",
         )
         .bind(tenant.as_uuid())
@@ -312,6 +316,7 @@ impl TransactionStore for PgTransactionStore {
         .bind(state.challenge.map(|challenge| challenge.to_vec()))
         .bind(state.enrollment.map(|begun| begun.kind().as_str()))
         .bind(state.enrollment.map(enrollment_uuid))
+        .bind(state.new_password_required)
         .execute(&mut *connection)
         .await
         .map_err(|e| database_error(&e))?
@@ -443,6 +448,30 @@ impl VerificationTokenStore for PgVerificationTokenStore {
         .bind(tenant.as_uuid())
         .bind(purpose.as_str())
         .bind(email)
+        .bind(now)
+        .execute(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(())
+    }
+
+    async fn replace_earlier_of_user(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        purpose: TokenPurpose,
+        user: UserId,
+        now: Timestamp,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        sqlx::query(
+            "UPDATE authentication.verification_token
+             SET replaced_at = $4
+             WHERE tenant_id = $1 AND purpose = $2 AND user_id = $3
+               AND used_at IS NULL AND replaced_at IS NULL",
+        )
+        .bind(tenant.as_uuid())
+        .bind(purpose.as_str())
+        .bind(user.as_uuid())
         .bind(now)
         .execute(connection(uow)?)
         .await

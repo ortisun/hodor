@@ -106,6 +106,9 @@ pub struct TransactionSnapshot {
     /// finished. Kept when the step is rejected; emptied once it is
     /// satisfied.
     pub enrollment: Option<BegunEnrollment>,
+    /// Whether the password step proved a temporary password, so that the
+    /// sign-in waits for a new one once every step is satisfied.
+    pub new_password_required: bool,
     /// How many times a step was rejected.
     pub rejections: u32,
     /// How the transaction ended, or that it has not.
@@ -162,6 +165,7 @@ impl AuthTransaction {
                 raised_session: None,
                 challenge: None,
                 enrollment: None,
+                new_password_required: false,
                 rejections: 0,
                 status: TransactionStatus::InProgress,
                 started_at: now,
@@ -291,6 +295,25 @@ impl AuthTransaction {
     /// earlier one.
     pub(crate) fn record_challenge(&mut self, challenge: [u8; 32]) {
         self.state.challenge = Some(challenge);
+    }
+
+    /// Whether the sign-in waits for the person to choose a new password,
+    /// in place of a temporary one, once every step of `flow` is
+    /// satisfied.
+    #[must_use]
+    pub fn awaits_new_password(&self, flow: &AuthFlow) -> bool {
+        self.state.new_password_required && self.all_steps_satisfied(flow)
+    }
+
+    /// Keeps that the password step proved a temporary password.
+    pub(crate) fn record_new_password_required(&mut self) {
+        self.state.new_password_required = true;
+    }
+
+    /// Records that the person chose a new password, so that the sign-in
+    /// can complete.
+    pub(crate) fn record_new_password_chosen(&mut self) {
+        self.state.new_password_required = false;
     }
 
     /// What the enrollment step began, if anything that is not finished.
