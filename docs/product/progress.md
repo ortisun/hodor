@@ -339,7 +339,7 @@ Planned in [the epics](epics.md#milestone-13-requests-that-say-what-they-need); 
 | 0.5.0 | 13 — Requests that say what they need | Request objects and pushed requests; claims and the parameters of a request | 7 | 7 |
 | 0.5.0 | 14 — Answers through the browser | Response types and modes; signed answers | 5 | 5 |
 | 0.5.0 | 15 — Clients that register themselves | Registration; keys at an address | 6 | 6 |
-| 0.5.0 | 16 — Sign-out and session state through the browser, and the OpenID Connect certification | Logout through the browser; certification | 3 | 6 |
+| 0.5.0 | 16 — Sign-out and session state through the browser, and the OpenID Connect certification | Logout through the browser; certification | 4 | 6 |
 | 0.6.0 | 17 — FAPI 2.0 Security Profile | DPoP; security profiles | 1 | 4 |
 | 0.6.0 | 18 — FAPI 2.0 Message Signing and FAPI 1.0 Advanced | Message Signing; FAPI 1.0 Advanced; encryption | 2 | 6 |
 | 0.6.0 | 19 — Client-initiated backchannel authentication | Backchannel authentication | 0 | 5 |
