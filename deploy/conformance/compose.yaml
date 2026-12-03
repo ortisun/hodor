@@ -123,8 +123,14 @@ services:
         authorization_api.address=100000,
         interaction.address=100000,
         identity_provider.address=100000
+      # The development stack's short list of breached passwords, read in
+      # place of the range service over the network, so that a run asks no
+      # service outside and gives the same answer every time. The suite's
+      # person's password is not in it.
+      HODOR_BREACHED_PASSWORDS_FILE: /etc/hodor/breached-passwords.txt
     volumes:
       - suite-trust:/suite-trust:ro
+      - ../docker/breached-passwords.txt:/etc/hodor/breached-passwords.txt:ro
     depends_on:
       system-tenant:
         condition: service_completed_successfully
