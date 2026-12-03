@@ -60,6 +60,7 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 ### Fixed
 
+- A backchannel authentication request the person has answered is answered at once, never `slow_down`, so that a ping client gets its tokens as soon as it is told (Decision 0103).
 - A DPoP proof's `htu` is compared as RFC 3986 normalizes an address, so that a scheme or a host written in capitals, or a default port, is the same address (Decision 0103).
 
 ## [0.5.0] - 2026-12-03

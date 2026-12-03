@@ -3427,7 +3427,7 @@ The client polls the token endpoint with `grant_type=urn:openid:params:grant-typ
 2. **The request** is found by the SHA-256 of `auth_req_id`, only in the tenant of the address, and **its row is locked** until the poll is answered, so that two polls of one request are answered one after the other. A value that is not Hodor's shape, an unknown request, one of another tenant and one of another client are all `invalid_grant`, alike; a request of another client is not touched.
 3. **Used before**: a request whose tokens were given is `invalid_grant`.
 4. **Expired**: a request past its life is `expired_token`, whatever its state.
-5. **Too fast**: a poll that comes before the last poll plus the request's interval is `slow_down`, and the request's interval grows by 5 seconds, to 60 at most, for every later poll ([section 11](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#token_error_response)). The poll is recorded.
+5. **Too fast**: a poll of a request still pending that comes before the last poll plus the request's interval is `slow_down`, and the request's interval grows by 5 seconds, to 60 at most, for every later poll ([section 11](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#token_error_response)). The poll is recorded. A request the person has answered is answered at once, however soon: `slow_down` is a kind of `authorization_pending`, and a ping client asks for its tokens as soon as it is told, whenever it last asked ([Decision 0103](../../decisions/0103-what-the-fapi-plans-asked-of-hodor.md)).
 6. **Pending**: `authorization_pending`. The poll is recorded.
 7. **Denied**: `access_denied`, at every poll until the request expires.
 8. **Approved**: the person must still be allowed to sign in, otherwise `access_denied`; then the request is marked as used, and its grant made, in the same unit of work that holds the lock, and the tokens are given **once**.
@@ -3443,8 +3443,8 @@ The errors are answered as every error of the token endpoint, status `400`, with
 | State | A poll answers | May become |
 |---|---|---|
 | Pending | `authorization_pending`, or `slow_down` | Approved or denied, by the person named, before it expires |
-| Approved | The tokens, once; `slow_down` before its interval | Redeemed, by a poll or a push attempt |
-| Denied | `access_denied`; `slow_down` before its interval | Nothing |
+| Approved | The tokens, once, however soon after the last poll | Redeemed, by a poll or a push attempt |
+| Denied | `access_denied`, however soon after the last poll | Nothing |
 | Redeemed | `invalid_grant` | Redeemed again, under a new grant, by a push attempt that finds the grant of an earlier attempt that did not reach the client ([push](#push)) |
 | Any state but redeemed, past its life | `expired_token` | Nothing |
 
