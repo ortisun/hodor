@@ -99,6 +99,30 @@ services:
       HODOR_MTLS_PUBLIC_URL: https://mtls.hodor.localhost:8454
       HODOR_CLIENT_IDENTITY_HEADER: client-cert
       HODOR_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      # Every request of the suite comes from one address, the web
+      # server's, and a plan sends more in a minute than some default
+      # ceilings allow, such as 30 registrations per address: a test
+      # answered 429 fails. Every ceiling per address and per client is
+      # raised far above what a plan sends; those per tenant keep their
+      # defaults. docs/operations/conformance.md, "How it runs".
+      HODOR_REQUEST_LIMITS: >-
+        token.address=100000,
+        token.client=100000,
+        pushed_request.address=100000,
+        pushed_request.client=100000,
+        backchannel_authentication.address=100000,
+        backchannel_authentication.client=100000,
+        revocation.address=100000,
+        revocation.client=100000,
+        introspection.address=100000,
+        introspection.client=100000,
+        authorization.address=100000,
+        authorization.client=100000,
+        registration.address=100000,
+        registration.client=100000,
+        authorization_api.address=100000,
+        interaction.address=100000,
+        identity_provider.address=100000
     volumes:
       - suite-trust:/suite-trust:ro
     depends_on:
