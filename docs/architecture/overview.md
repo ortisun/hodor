@@ -31,41 +31,13 @@ Rules:
 
 ## C4 Level 2: Containers
 
-```mermaid
-flowchart TB
-    subgraph browser["Browser"]
-        authInterface["auth-ui<br/>React, hosted login"]
-        adminConsole["admin-console<br/>React"]
-        accountConsole["account-console<br/>React"]
-    end
+![The containers of Hodor, as a deployment. At the top, the browser holds auth-ui (the hosted pages), admin-console and account-console, which is planned. The browser asks hodor-server, inside Hodor, for pages and interfaces. Hodor holds hodor-server and hodor-worker. Both read and write the data stores: PostgreSQL, for state, the outbox and audit, and Redis, optional, for caches, rate limits and replay protection. hodor-server and Open Policy Agent, a sidecar or a remote service, exchange decisions, bundles and logs. Hodor sends telemetry to the OpenTelemetry collector and calls identity providers, key management, email and security event systems. On the right, the platform operator uses hodor-cli, which works on PostgreSQL](../images/diagrams/containers.svg)
 
-    subgraph hodor["Hodor"]
-        server["hodor-server<br/>Axum: protocols, APIs, console backend-for-frontend"]
-        worker["hodor-worker<br/>outbox, webhooks, cleanup, key rotation,<br/>LDAP sync, Open Policy Agent bundles"]
-        commandLineTool["hodor-cli<br/>migrations, bootstrap, operations"]
-    end
-
-    postgres[("PostgreSQL<br/>state, outbox, audit")]
-    redis[("Redis, optional<br/>cache, rate limit, replay")]
-    policyAgent["Open Policy Agent<br/>sidecar or remote"]
-    telemetryCollector["OpenTelemetry collector"]
-    externalServices["identity providers, key management service, SMTP, security event management system"]
-
-    authInterface --> server
-    adminConsole --> server
-    accountConsole --> server
-    server --> postgres
-    server --> redis
-    server -->|"POST /v1/data"| policyAgent
-    policyAgent -->|"GET bundles, POST logs and status"| server
-    worker --> postgres
-    worker --> redis
-    worker --> externalServices
-    server --> externalServices
-    commandLineTool --> postgres
-    server --> telemetryCollector
-    worker --> telemetryCollector
-```
+- **Browser**: the three frontends run in the browser. `auth-ui` is the hosted pages. `account-console` is planned ([the roadmap](../product/roadmap.md#console-delivery)).
+- **Hodor**: `hodor-server` (Axum) serves the protocols, the interfaces and the consoles' backend-for-frontend. `hodor-worker` runs the background jobs: the outbox, webhooks, cleanup, key rotation, LDAP synchronization and the building of Open Policy Agent bundles.
+- **Data stores**: PostgreSQL keeps the state, the outbox and audit. Redis, optional, keeps caches, rate limits and replay protection.
+- **What Hodor calls**: Open Policy Agent, as a sidecar or a remote service; the OpenTelemetry collector; identity providers, a key management service, SMTP and security event management systems. Both `hodor-server` and `hodor-worker` send telemetry and call the outside services; only `hodor-server` talks to Open Policy Agent.
+- **The operator** runs `hodor-cli` for migrations, bootstrap and operations; it works directly on PostgreSQL.
 
 Decisions embedded in the diagram:
 
@@ -78,92 +50,49 @@ Decisions embedded in the diagram:
 
 ### `hodor-server`
 
-```mermaid
-flowchart TB
-    subgraph protocolHttp["protocol-http"]
-        middleware["Middleware<br/>tenant resolver, request identifier, rate limit,<br/>CSRF, security headers, authentication"]
-        oauthRoutes["OAuth and OpenID Connect routes"]
-        interactionRoutes["Interaction API<br/>login, multi-factor authentication, consent"]
-        adminRoutes["Admin API"]
-        accountRoutes["Account API"]
-        authorizationRoutes["Authorization API"]
-        policyAgentRoutes["Open Policy Agent service API<br/>bundles, logs, status"]
-        scimRoutes["SCIM"]
-        samlRoutes["SAML"]
-    end
+![How hodor-server answers a request. A browser or an application sends the request to the middleware of protocol-http: tenant resolver, request identifier, rate limit, CSRF protection, security headers and authentication. The middleware passes it to one group of protocol-http routes: OAuth and OpenID Connect, the interaction interface for sign-in, multi-factor authentication and consent, the administration interface, the account interface, the Authorization API, the Open Policy Agent service for bundles, logs and status, SCIM and SAML. The routes call the contexts: tenant, identity, credential, session, authentication, federation, oauth, provisioning, keys, authorization, audit, notification and webhooks. The contexts reach the adapters through ports: adapters-postgres, adapters-redis, adapters-crypto, adapters-kms, adapters-http, authorization-native and authorization-opa](../images/diagrams/server-request-pipeline.svg)
 
-    subgraph contexts["Contexts (use cases)"]
-        tenant
-        identity
-        credential
-        session
-        authentication
-        federation
-        oauth
-        provisioning
-        keys
-        authorization
-        audit
-        notification
-        webhooks
-    end
+1. A browser or an application sends a request to `hodor-server`.
+2. The middleware of `protocol-http` resolves the tenant, gives the request an identifier, applies the rate limit, CSRF protection and the security headers, and authenticates the caller. It then passes the request to one group of routes.
+3. The routes call the use cases of the contexts, as the table below says.
+4. The contexts reach the adapters only through ports.
 
-    subgraph adapters["Adapters"]
-        adaptersPostgres["adapters-postgres"]
-        adaptersRedis["adapters-redis"]
-        adaptersCrypto["adapters-crypto"]
-        adaptersKeyService["adapters-kms"]
-        adaptersHttp["adapters-http"]
-        authorizationNative["authorization-native"]
-        authorizationPolicyAgent["authorization-opa"]
-    end
-
-    middleware --> oauthRoutes & interactionRoutes & adminRoutes & accountRoutes & authorizationRoutes & policyAgentRoutes & scimRoutes & samlRoutes
-    oauthRoutes --> oauth
-    interactionRoutes --> authentication & federation & oauth
-    adminRoutes --> tenant & identity & oauth & federation & authorization & audit & keys & webhooks
-    accountRoutes --> identity & credential & session & oauth
-    authorizationRoutes --> authorization
-    policyAgentRoutes --> authorization
-    scimRoutes --> provisioning & oauth
-    contexts -. "ports" .-> adapters
-```
+| Routes | Contexts they call |
+|---|---|
+| OAuth and OpenID Connect | `oauth` |
+| Interaction interface: sign-in, multi-factor authentication, consent | `authentication`, `federation`, `oauth` |
+| Administration interface | `tenant`, `identity`, `oauth`, `federation`, `authorization`, `audit`, `keys`, `webhooks` |
+| Account interface | `identity`, `credential`, `session`, `oauth` |
+| Authorization API | `authorization` |
+| Open Policy Agent service: bundles, logs, status | `authorization` |
+| SCIM | `provisioning`, `oauth` |
+| SAML | — |
 
 The composition root (`apps/hodor-server/src/main.rs`) is the only place that knows concrete adapter types. It builds an `AppState` holding one `Arc<dyn Port>` per port and hands it to `protocol-http`.
 
 ### `authentication` context
 
-```mermaid
-flowchart LR
-    start["StartAuthentication"] --> engine["FlowEngine<br/>interprets the flow graph"]
-    engine --> transaction["AuthTransaction<br/>flow state, short time to live"]
-    engine --> registry["AuthenticatorRegistry"]
-    registry --> passwordAuthenticator["PasswordAuthenticator"]
-    registry --> totpAuthenticator["TotpAuthenticator"]
-    registry --> webauthnAuthenticator["WebAuthnAuthenticator"]
-    registry --> externalProviderAuthenticator["ExternalIdpAuthenticator<br/>implemented in federation"]
-    registry --> pluginAuthenticator["WasmActionAuthenticator<br/>plugin-runtime"]
-    engine --> risk["RiskEvaluator"]
-    engine --> guard["AttemptGuard<br/>lockout, rate limit"]
-    engine --> done["CompleteAuthentication<br/>creates or elevates the session"]
-```
+![The parts of the authentication context. StartAuthentication starts the FlowEngine, which interprets the flow graph. The FlowEngine keeps the AuthTransaction, the flow state with a short time to live; asks the AttemptGuard about lockout and rate limits; asks the AuthenticatorRegistry, which holds the authenticators: PasswordAuthenticator, TotpAuthenticator, WebAuthnAuthenticator, ExternalIdpAuthenticator implemented in federation, and WasmActionAuthenticator in plugin-runtime; asks the RiskEvaluator; and ends with CompleteAuthentication, which creates or elevates the session](../images/diagrams/authentication-flow-engine.svg)
+
+1. `StartAuthentication` hands the sign-in to the `FlowEngine`, which interprets the flow graph.
+2. The engine keeps the flow's state in an `AuthTransaction`, which has a short time to live.
+3. The `AttemptGuard` applies lockout and the rate limit.
+4. The engine asks the `AuthenticatorRegistry` for the authenticator of the current step.
+5. The authenticator checks the proof: `PasswordAuthenticator`, `TotpAuthenticator`, `WebAuthnAuthenticator`, `ExternalIdpAuthenticator` (implemented in `federation`) or `WasmActionAuthenticator` (in `plugin-runtime`).
+6. The `RiskEvaluator` weighs the attempt's risk.
+7. `CompleteAuthentication` creates the session, or elevates the one that exists.
 
 `Authenticator` is the context's service provider interface: `federation` and `plugin-runtime` implement it, which keeps `authentication` free of dependencies on them.
 
 ### `oauth` context
 
-```mermaid
-flowchart LR
-    authorizeRequest["AuthorizeRequest<br/>validates client, redirect, PKCE, pushed authorization requests"] --> login{"Session satisfies<br/>acr, max_age, prompt?"}
-    login -- no --> interaction["Interaction: login or step-up"]
-    login -- yes --> consent{"Consent covers<br/>the scopes?"}
-    consent -- no --> consentScreen["Interaction: consent"]
-    consent -- yes --> code["Issue authorization code"]
-    token["TokenRequest"] --> clientAuthenticator["ClientAuthenticator"]
-    clientAuthenticator --> grants["GrantHandler per grant_type"]
-    grants --> issuer["TokenIssuer<br/>claims mappers, signing via keys"]
-    issuer --> store["Grant, RefreshTokenFamily"]
-```
+An authorization request:
+
+![How the oauth context answers an authorization request. AuthorizeRequest validates the client, the redirect, PKCE and pushed authorization requests. If the session does not satisfy acr, max_age and prompt, the answer is an interaction for sign-in or step-up. If it does, and the consent does not cover the scopes, the answer is an interaction for consent. If both are enough, the context issues an authorization code](../images/diagrams/oauth-authorization-request.svg)
+
+A token request:
+
+![How the oauth context answers a token request. The TokenRequest goes to the ClientAuthenticator, then to the GrantHandler of its grant_type, then to the TokenIssuer, which applies the claims mappers and signs through the keys context, and finally to the Grant and the RefreshTokenFamily](../images/diagrams/oauth-token-request.svg)
 
 ### `authorization` context
 

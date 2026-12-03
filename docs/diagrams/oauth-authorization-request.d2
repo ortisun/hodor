@@ -1,0 +1,24 @@
+# How the oauth context answers an authorization request: it checks the
+# request, then whether the session and the consent are enough, and issues an
+# authorization code or asks the person for more. Shown in
+# docs/architecture/overview.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+context: oauth context, authorization endpoint {
+  class: hodor-area
+
+  request: "AuthorizeRequest:\nvalidates the client, the redirect,\nPKCE, pushed authorization requests" {class: box}
+  session: "Does the session satisfy\nacr, max_age and prompt?" {class: box}
+  consent: "Does the consent cover\nthe scopes?" {class: box}
+  code: Issue an authorization code {class: box}
+  signin: "Interaction:\nsign-in or step-up" {class: box}
+  ask: "Interaction:\nconsent" {class: box}
+
+  request -> session {class: flow}
+  session -> consent: "yes" {class: flow}
+  consent -> code: "yes" {class: flow}
+  session -> signin: "no" {class: flow}
+  consent -> ask: "no" {class: flow}
+}

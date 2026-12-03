@@ -1,0 +1,36 @@
+# The states of a tenant, from its creation to its deletion, and the
+# transitions between them.
+# Shown in docs/architecture/multi-tenancy.md, "Tenant lifecycle".
+...@../../site/diagrams/style.d2
+
+grid-columns: 2
+grid-gap: 110
+
+creation: {
+  class: row
+  direction: right
+  start: "" {class: start}
+  provisioning: Provisioning {class: box; width: 130; height: 52}
+  active: Active {class: box; width: 130; height: 52}
+
+  start -> provisioning: Create {class: flow}
+  provisioning -> active: "Keys made, administrator\ninvited, defaults seeded" {class: flow}
+}
+
+ending: {
+  class: row
+  direction: down
+  suspended: Suspended {class: box; width: 130; height: 52}
+  pending: Pending deletion {class: box; width: 130; height: 52}
+  deleted: Deleted {class: box; width: 130; height: 52}
+  end: "" {class: end}
+
+  suspended -> pending: "Delete\nrequested" {class: flow}
+  suspended <- pending: "Cancelled within\nthe grace period" {class: flow}
+  pending -> deleted: "Grace period over" {class: flow}
+  deleted -> end {class: flow}
+}
+
+creation.active -> ending.suspended: "Operator or billing action" {class: flow}
+ending.suspended -> creation.active: Reactivate {class: flow}
+creation.active -> ending.pending: Delete requested {class: flow}

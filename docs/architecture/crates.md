@@ -70,46 +70,26 @@ A crate is created only when the phase that uses it starts. Milestone 1 creates 
 
 Arrows point from the dependent crate to the crate it uses.
 
-```mermaid
-flowchart BT
-    kernel
+![How the context crates depend on each other, in four layers. Layer 3, the context extensions: federation uses saml, authentication and identity; plugin-runtime uses authentication and oauth; authorization-native and authorization-opa use authorization. Layer 2, the orchestrating contexts: authentication uses credential, notification, identity, session and tenant; oauth uses identity, session, tenant and keys; provisioning uses identity; saml uses only kernel. Layer 1, the base contexts: credential, notification, identity, session, tenant, keys, authorization, audit and webhooks. Layer 0: kernel, which every crate above uses](../images/diagrams/context-crate-dependencies.svg)
 
-    tenant --> kernel
-    identity --> kernel
-    credential --> kernel
-    session --> kernel
-    keys --> kernel
-    audit --> kernel
-    notification --> kernel
-    webhooks --> kernel
-    authorization --> kernel
+Every crate of layers 1 to 3 also uses `kernel`; the picture draws those arrows as one.
 
-    authentication --> identity & credential & session & tenant & notification
-    federation --> authentication & identity & saml
-    oauth --> identity & session & keys & tenant
-    saml --> kernel
-    provisioning --> identity & kernel
+The adapters and the apps use the crates of the lower layers. This table is the allow-list that the architecture test checks. Each adapter may also use `kernel`.
 
-    authorizationNative["authorization-native"] --> authorization
-    authorizationPolicyAgent["authorization-opa"] --> authorization
-    plugin["plugin-runtime"] --> authentication & oauth & kernel
-
-    adaptersPostgres["adapters-postgres"] --> tenant & identity & credential & session & keys & authentication & federation & oauth & provisioning & authorization & audit & notification & webhooks
-    redis["adapters-redis"] --> session & authentication & oauth & authorization
-    crypto["adapters-crypto"] --> credential & keys & oauth & webhooks
-    adaptersKeyService["adapters-kms"] --> keys
-    adaptersHttp["adapters-http"] --> kernel
-    adaptersSmtp["adapters-smtp"] --> notification
-    adaptersPolicyCheck["adapters-policy-check"] --> authorizationPolicyAgent
-
-    protocolHttp["protocol-http"] --> tenant & identity & credential & session & authentication & federation & oauth & provisioning & authorization & audit & keys & webhooks
-
-    server["hodor-server"] --> protocolHttp & adaptersPostgres & redis & crypto & adaptersKeyService & adaptersHttp & authorizationNative & authorizationPolicyAgent & observability
-    worker["hodor-worker"] --> adaptersPostgres & adaptersSmtp & adaptersPolicyCheck & redis & crypto & adaptersKeyService & adaptersHttp & authorizationPolicyAgent & observability & notification & audit & webhooks & oauth & tenant
-    commandLineTool["hodor-cli"] --> adaptersPostgres & crypto & adaptersHttp
-    extAuthz["hodor-ext-authz"] --> observability
-    certManagerIssuer["hodor-cert-manager-issuer"] --> observability
-```
+| Crate | Uses |
+|---|---|
+| `adapters-postgres` | `tenant`, `identity`, `credential`, `session`, `keys`, `authentication`, `federation`, `oauth`, `provisioning`, `authorization`, `authorization-opa`, `audit`, `notification`, `webhooks` |
+| `adapters-redis` | `session`, `authentication`, `oauth`, `authorization` |
+| `adapters-crypto` | `credential`, `keys`, `oauth`, `authorization-opa`, `webhooks` |
+| `adapters-kms` | `keys` |
+| `adapters-http` | `kernel` only |
+| `adapters-ldap` | `federation` |
+| `adapters-smtp` | `notification` |
+| `adapters-policy-check` | `authorization-opa` |
+| `observability` | `kernel` only |
+| `protocol-http` | `tenant`, `identity`, `credential`, `session`, `authentication`, `federation`, `oauth`, `provisioning`, `authorization`, `authorization-opa`, `audit`, `keys`, `webhooks` |
+| `hodor-server`, `hodor-worker`, `hodor-cli` | Any crate: they are the composition roots |
+| `hodor-ext-authz`, `hodor-cert-manager-issuer` | `observability` only |
 
 ## Layers and allowed edges
 

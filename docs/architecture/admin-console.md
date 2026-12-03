@@ -4,15 +4,13 @@ The admin console is where the people who run a tenant do it from a browser: see
 
 It is an application of static files, `admin-console`, served by `hodor-server` on the tenant's origin, built from the components of the [design system](../design/design-system.md). It talks only to the [console interface](../api/console-interface.md).
 
-```mermaid
-flowchart LR
-    Person["Administrator's browser"] -->|"GET /t/acme/console/…"| Pages["hodor-server: the console's page"]
-    Person -->|"GET /admin-console/assets/…"| Files["hodor-server: the console's files"]
-    Person -->|"/t/acme/console/api/…<br/>session cookie, CSRF token"| Console["Console interface"]
-    Person -->|"/t/acme/account/sign-in"| SignIn["Hosted pages: sign-in"]
-    Console --> Handlers["The handlers and permissions<br/>of the administration interface"]
-    Handlers --> Contexts["Identity, session, authorization, audit"]
-```
+![What the administrator's browser asks hodor-server for, at the tenant's address. The admin-console application in the browser loads the console's page and files, sends the person to the hosted pages to sign in, and calls the console interface. The console interface runs the handlers and permissions of the administration interface, which use the identity, session, authorization and audit contexts](../images/diagrams/admin-console-requests.svg)
+
+1. The browser loads the console's page, `GET /t/acme/console/…`, and its files, `GET /admin-console/assets/…`.
+2. With no session, the console sends the browser to the hosted pages to sign in, `/t/acme/account/sign-in`.
+3. The console calls the console interface, `/t/acme/console/api/…`, with the session cookie and the CSRF token.
+4. The console interface runs the handlers and permissions of the administration interface.
+5. Those handlers use the identity, session, authorization and audit contexts.
 
 ## Signing in
 

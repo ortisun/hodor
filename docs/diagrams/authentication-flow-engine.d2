@@ -1,0 +1,42 @@
+# The parts of the authentication context and how a sign-in goes through
+# them: the flow engine, the transaction it keeps, the authenticators it
+# calls, the risk evaluator, the attempt guard, and the completion.
+# Shown in docs/architecture/overview.md. The numbers are the steps of the
+# numbered list under the diagram.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+context: authentication context {
+  class: hodor-area
+
+  start: StartAuthentication {class: box}
+  engine: "FlowEngine:\ninterprets the flow graph" {class: box}
+  transaction: "AuthTransaction:\nflow state, short time to live" {class: box}
+  guard: "AttemptGuard:\nlockout, rate limit" {class: box}
+  risk: RiskEvaluator {class: box}
+  registry: AuthenticatorRegistry {class: box}
+  done: "CompleteAuthentication:\ncreates or elevates the session" {class: box}
+
+  authenticators: Authenticators {
+    class: hodor-area
+    grid-columns: 1
+    grid-gap: 8
+    password: PasswordAuthenticator {class: box}
+    totp: TotpAuthenticator {class: box}
+    webauthn: WebAuthnAuthenticator {class: box}
+    external: "ExternalIdpAuthenticator,\nimplemented in federation" {class: box}
+    plugin: "WasmActionAuthenticator,\nin plugin-runtime" {class: box}
+  }
+
+  start -> engine: ① {class: step}
+  engine -> transaction: ② {class: step}
+  engine -> guard: ③ {class: step}
+  engine -> registry: ④ {class: step}
+  registry -> authenticators: ⑤ {class: step}
+  engine -> risk: ⑥ {class: step}
+  engine -> done: ⑦ {class: step}
+}
+
+# Boxes of one size, so that the column lines up.
+context.authenticators.*: {width: 240; height: 52}

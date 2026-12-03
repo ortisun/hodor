@@ -203,4 +203,25 @@ classes: {
       italic: false
     }
   }
+
+  # A record of the domain model or a table of the database: its name in a
+  # teal header, then one row per field (name and type) and per operation.
+  record: {
+    shape: sql_table
+    style: {
+      fill: "#0b6f8a"
+      stroke: "#ffffff"
+      font-color: "#ffffff"
+      font-size: 15
+    }
+  }
+  # Lines boxes up in a row, with `direction: right`, without a frame of its
+  # own.
+  row: {
+    label: ""
+    style: {
+      fill: transparent
+      stroke: transparent
+    }
+  }
 }

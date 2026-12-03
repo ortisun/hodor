@@ -45,18 +45,7 @@ Any other path under `/account` is answered with `404` by the server.
 
 ### Signing in
 
-```mermaid
-stateDiagram-v2
-    [*] --> Asking: the page opens
-    Asking --> SignedIn: a session exists
-    Asking --> Step: a sign-in is in progress, or one is started
-    Step --> Step: pending or rejected, show the form for the step named
-    Step --> Ended: failed
-    Step --> SignedIn: completed
-    Step --> Asking: the sign-in expired
-    Ended --> Asking: the person starts again
-    SignedIn --> [*]: go to the account page
-```
+![The states of the sign-in page. When the page opens it is Asking. If a session exists it goes to Signed in. If a sign-in is in progress, or one is started, it shows a Step; a pending or rejected answer shows the form for the step named again. From a Step, a failed sign-in goes to Ended, a completed one to Signed in, and an expired one back to Asking. From Ended, the person starting again goes back to Asking. From Signed in, the page goes to the account page](../images/diagrams/sign-in-page-states.svg)
 
 The page is a renderer for the answer of the interaction interface:
 

@@ -1,0 +1,23 @@
+# The states of the hosted sign-in page, from the moment it opens to the
+# account page, and what moves it from one to the next.
+# Shown in docs/architecture/hosted-pages.md, "Signing in".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+start: "" {class: start}
+asking: Asking {class: box; width: 130; height: 52}
+step: Step {class: box; width: 130; height: 52}
+ended: Ended {class: box; width: 130; height: 52}
+signed: Signed in {class: box; width: 130; height: 52}
+end: "" {class: end}
+
+start -> asking: "The page\nopens" {class: flow}
+asking -> signed: "A session\nexists" {class: flow}
+asking -> step: "A sign-in in progress,\nor one started" {class: flow}
+step -> step: "Pending or rejected:\nthe step's form" {class: flow}
+step -> ended: Failed {class: flow}
+step -> signed: Completed {class: flow}
+asking <- step: "The sign-in\nexpired" {class: flow}
+asking <- ended: "The person\nstarts again" {class: flow}
+signed -> end: "Goes to the\naccount page" {class: flow}

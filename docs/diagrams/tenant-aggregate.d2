@@ -1,0 +1,37 @@
+# The tenant aggregate: a tenant, its settings and its domains, with their fields
+# and operations. Shown in docs/architecture/domain-model.md.
+...@../../site/diagrams/style.d2
+
+direction: down
+
+tenant: Tenant {
+  class: record
+  id: TenantId
+  slug: Slug
+  status: TenantStatus
+  settings: TenantSettings
+  "suspend()": ""
+  "reactivate()": ""
+  "scheduleDeletion()": ""
+}
+
+settings: TenantSettings {
+  class: record
+  password: PasswordPolicy
+  session: SessionPolicy
+  lockout: LockoutPolicy
+  registration: RegistrationPolicy
+  branding: Branding
+  quotas: Quotas
+}
+
+domain: Domain {
+  class: record
+  id: DomainId
+  name: Hostname
+  verification: VerificationState
+  purpose: DomainPurpose
+}
+
+tenant -> settings: "holds\nexactly one" {class: flow}
+tenant -> domain: "has any\nnumber of" {class: flow}

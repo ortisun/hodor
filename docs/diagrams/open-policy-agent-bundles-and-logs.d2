@@ -1,0 +1,25 @@
+# How Hodor and an Open Policy Agent instance work together: Hodor builds and
+# signs the bundles, the instance pulls them and sends its decision logs and
+# status back, and the adapter asks it for decisions.
+# Shown in docs/architecture/authorization.md, "Open Policy Agent integration".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+hodor: Hodor {
+  class: hodor-area
+
+  lifecycle: "Policy lifecycle\n(authorization)" {class: hodor; icon: ../../site/diagrams/icons/policy.svg}
+  builder: "Bundle builder\n(hodor-worker)" {class: hodor; icon: ../../site/diagrams/icons/hodor-worker.svg}
+  store: PostgreSQL {class: actor; icon: ../../site/diagrams/icons/postgresql.svg}
+  service: "Open Policy Agent\nservice interface" {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  adapter: "Open Policy Agent\nadapter" {class: hodor; icon: ../../site/diagrams/icons/authorization-engine.svg}
+}
+
+agent: "Open Policy Agent\ninstance" {class: actor; icon: ../../site/diagrams/icons/open-policy-agent.svg}
+
+hodor.lifecycle -> hodor.store: Policy versions {class: flow}
+hodor.builder <-> hodor.store: "Reads versions,\nstores signed bundles" {class: flow}
+hodor.store <- hodor.service: Logs and status {class: flow}
+hodor.service <- agent: "Polls the bundle,\nsends logs and status" {class: flow}
+hodor.adapter -> agent: Decision request {class: flow}
