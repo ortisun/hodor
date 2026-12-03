@@ -50,6 +50,9 @@ fn issuer(public_url: &str, slug: &str) -> String {
 pub fn userinfo_routes(state: UserInfoState) -> Router {
     Router::new()
         .route("/userinfo", get(userinfo).post(userinfo))
+        .layer(axum::middleware::from_fn(
+            crate::request::fapi_interaction_id,
+        ))
         .with_state(state)
 }
 

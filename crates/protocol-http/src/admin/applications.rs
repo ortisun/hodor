@@ -817,7 +817,8 @@ struct ClientChangesBody {
     #[serde(default, deserialize_with = "present")]
     sector_identifier_uri: Option<Option<String>>,
     /// Left out: unchanged, unless the change gives the client another
-    /// method than `private_key_jwt` and it asks for no encrypted answers;
+    /// method than `private_key_jwt`, `self_signed_tls_client_auth` or
+    /// `tls_client_auth` and it asks for no encrypted answers;
     /// `null`: removed; an address: replaced.
     #[serde(default, deserialize_with = "present")]
     jwks_uri: Option<Option<String>>,
@@ -1509,12 +1510,12 @@ async fn change_client(
                 sector_identifier_uri: changes
                     .sector_identifier_uri
                     .unwrap_or(now.sector_identifier_uri),
-                // A client that moves away from `private_key_jwt` loses its
-                // address, as it loses its keys, unless it asks for
-                // encrypted answers, which its keys there are for.
+                // A client that moves to a method that keeps no signing
+                // keys loses its address, as it loses its keys, unless it
+                // asks for encrypted answers, which its keys there are for.
                 jwks_uri: match changes.jwks_uri {
                     Some(given) => given,
-                    None if method.uses_keys() || encrypted_answers => now.jwks_uri,
+                    None if method.keeps_signing_keys() || encrypted_answers => now.jwks_uri,
                     None => None,
                 },
                 default_max_age: changes.default_max_age.unwrap_or(now.default_max_age),

@@ -4225,7 +4225,7 @@
     "/clients/{client_id}/keys": {
       "post": {
         "operationId": "addClientKey",
-        "summary": "Add a public key to a client: of any use with private_key_jwt, of use enc otherwise",
+        "summary": "Add a public key to a client: of any use with private_key_jwt, self_signed_tls_client_auth or tls_client_auth, of use enc otherwise",
         "x-hodor-permission": "applications:write",
         "parameters": [
           {
@@ -4321,7 +4321,7 @@
             }
           },
           "422": {
-            "description": "The key is not acceptable, has a private part, is not of `use` `enc` on a client that does not use `private_key_jwt`, or is given to a public client. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "description": "The key is not acceptable, has a private part, is not of `use` `enc` on a client that uses none of `private_key_jwt`, `self_signed_tls_client_auth` and `tls_client_auth`, or is given to a public client. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18807,7 +18807,7 @@
               "null"
             ],
             "maxLength": 2000,
-            "description": "For a confidential client only: an HTTPS address of at most 2000 characters where the client publishes its keys as a JSON Web Key Set, in place of `keys`. Fetched when an assertion or a request object of the client is checked, or an answer encrypted to it, never when it is set, through the guarded outbound client with no redirect followed; what it answers is kept for an hour at most and fetched again for an unknown `kid` at most once a minute, and is never shown. Refused if it leads to a private network, or given to a client that has keys. `null` removes it, and so does a change to a method other than `private_key_jwt` unless the client asks for encrypted answers."
+            "description": "For a confidential client only: an HTTPS address of at most 2000 characters where the client publishes its keys as a JSON Web Key Set, in place of `keys`. Fetched when an assertion or a request object of the client is checked, or an answer encrypted to it, never when it is set, through the guarded outbound client with no redirect followed; what it answers is kept for an hour at most and fetched again for an unknown `kid` at most once a minute, and is never shown. Refused if it leads to a private network, or given to a client that has keys. `null` removes it, and so does a change to a method other than `private_key_jwt`, `self_signed_tls_client_auth` or `tls_client_auth` unless the client asks for encrypted answers."
           },
           "default_max_age": {
             "type": [

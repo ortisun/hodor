@@ -16,7 +16,7 @@ use crate::domain::client::Client;
 use crate::domain::profile::SecurityProfile;
 use crate::domain::request_object::RequestObjectCheck;
 use crate::domain::resource_server::ResourceServer;
-use crate::domain::response::{error_mode, same_response_type};
+use crate::domain::response::{ResponseMode, error_mode, same_response_type};
 use crate::domain::token::{BasicCredentials, PresentedClient, TokenError, presented_client};
 use hodor_kernel::{Digest, RandomSource, Secret, Timestamp};
 use std::collections::BTreeSet;
@@ -222,9 +222,25 @@ pub(crate) fn refused_reference(
                 .once("state")
                 .filter(|value| value.len() <= MAX_OPAQUE_LENGTH && is_printable(value))
                 .map(str::to_owned),
-            mode: error_mode(outside.once("response_type"), outside.once("response_mode")),
+            mode: reference_error_mode(outside, client),
         }),
         None => AuthorizationRefusal::NotRedirectable(REFERENCE_PAGE),
+    }
+}
+
+/// The mode of a refused reference: the one named outside, or the
+/// default of the response type outside; for `code` of a client held to
+/// FAPI 1.0 Advanced, which is never answered with `code` in plain
+/// `query`, `query.jwt` (Decision 0103).
+fn reference_error_mode(outside: &AuthorizationParameters, client: &Client) -> ResponseMode {
+    let mode = error_mode(outside.once("response_type"), outside.once("response_mode"));
+    let jarm_only = client
+        .security_profile()
+        .is_some_and(|profile| profile == SecurityProfile::Fapi1Advanced);
+    if jarm_only && mode == ResponseMode::Query && outside.once("response_mode").is_none() {
+        ResponseMode::QueryJwt
+    } else {
+        mode
     }
 }
 

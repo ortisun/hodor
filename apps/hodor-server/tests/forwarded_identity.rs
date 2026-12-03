@@ -1447,6 +1447,14 @@ async fn a_bound_request_without_a_certificate_is_refused_wherever_it_arrives() 
             "{alias}"
         );
     }
+    // The backchannel authentication endpoint is named again only where the
+    // tenant's discovery names it, once its policy turns it on.
+    assert!(
+        discovery["mtls_endpoint_aliases"]
+            .get("backchannel_authentication_endpoint")
+            .is_none(),
+        "{discovery}"
+    );
     let methods = &discovery["token_endpoint_auth_methods_supported"];
     for method in ["tls_client_auth", "self_signed_tls_client_auth"] {
         assert!(

@@ -186,7 +186,12 @@ pub(crate) async fn keys_of(
                     signed,
                 )
                 .await;
-            if !client.snapshot().settings.authentication_method.uses_keys() {
+            if !client
+                .snapshot()
+                .settings
+                .authentication_method
+                .keeps_signing_keys()
+            {
                 keys.retain(ClientKey::is_for_encryption_only);
             }
             keys
