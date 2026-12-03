@@ -386,6 +386,7 @@ fn world() -> World {
                 clock: clock.clone(),
             })
         },
+        request_limit_ceilings: hodor_tenant::api::RequestLimitCeilings::default(),
     };
     let router = public_router(
         Arc::new(Tenants {

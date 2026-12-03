@@ -474,6 +474,7 @@ async fn world_with_keys(with_keys: bool) -> World {
                 clock: clock.clone(),
             })
         },
+        request_limit_ceilings: hodor_tenant::api::RequestLimitCeilings::default(),
     };
     let router = public_router(
         Arc::new(Tenants {
@@ -746,7 +747,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 181);
+    assert_eq!(served.len(), 183);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -5426,6 +5427,92 @@ async fn an_administrator_reads_and_sets_the_email_sign_in_policy() {
         read.body,
         serde_json::json!({ "code": true, "link": false })
     );
+}
+
+#[tokio::test]
+async fn an_administrator_reads_and_replaces_the_tenant_s_bounds_on_requests() {
+    let world = world().await;
+    let read = world
+        .as_administrator(Method::GET, "/request-limits", None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{:?}", read.body);
+    assert_eq!(read.body["limits"], serde_json::json!([]));
+    let in_force = read.body["in_force"].as_array().expect("every bound");
+    assert_eq!(
+        in_force.len(),
+        27,
+        "ten endpoints, seven with a bound per client"
+    );
+    assert_eq!(
+        in_force[0],
+        serde_json::json!({ "endpoint": "token", "bound": "tenant", "per_minute": 30000, "ceiling": 30000 })
+    );
+
+    let set = world
+        .as_administrator(
+            Method::PUT,
+            "/request-limits",
+            Some(serde_json::json!({ "limits": [
+                { "endpoint": "token", "bound": "address", "per_minute": 100 },
+                { "endpoint": "token", "bound": "client", "per_minute": 9000 }
+            ] })),
+        )
+        .await;
+    assert_eq!(set.status, StatusCode::OK, "{:?}", set.body);
+    let bound = |body: &serde_json::Value, endpoint: &str, which: &str| {
+        body["in_force"]
+            .as_array()
+            .expect("in force")
+            .iter()
+            .find(|entry| entry["endpoint"] == endpoint && entry["bound"] == which)
+            .cloned()
+            .expect("listed")
+    };
+    assert_eq!(bound(&set.body, "token", "address")["per_minute"], 100);
+    // Above the ceiling: kept, and the ceiling is in force.
+    assert_eq!(bound(&set.body, "token", "client")["per_minute"], 3000);
+    assert_eq!(set.body["limits"].as_array().map(Vec::len), Some(2));
+
+    // What GET answered may be sent back whole.
+    let mut again = world
+        .as_administrator(Method::GET, "/request-limits", None)
+        .await
+        .body;
+    again["limits"] = serde_json::json!([]);
+    let cleared = world
+        .as_administrator(Method::PUT, "/request-limits", Some(again))
+        .await;
+    assert_eq!(cleared.status, StatusCode::OK, "{:?}", cleared.body);
+    assert_eq!(bound(&cleared.body, "token", "address")["per_minute"], 600);
+
+    for (refused, code) in [
+        (
+            serde_json::json!({ "limits": [{ "endpoint": "token", "bound": "address", "per_minute": 0 }] }),
+            "tenant.settings_invalid",
+        ),
+        (
+            serde_json::json!({ "limits": [{ "endpoint": "interaction", "bound": "client", "per_minute": 5 }] }),
+            "tenant.settings_invalid",
+        ),
+        (
+            serde_json::json!({ "limits": [
+                { "endpoint": "token", "bound": "address", "per_minute": 5 },
+                { "endpoint": "token", "bound": "address", "per_minute": 6 }
+            ] }),
+            "tenant.settings_invalid",
+        ),
+        (
+            serde_json::json!({ "limits": [{ "endpoint": "userinfo", "bound": "address", "per_minute": 5 }] }),
+            "request.body_invalid",
+        ),
+        (serde_json::json!({}), "request.body_invalid"),
+    ] {
+        let answer = world
+            .as_administrator(Method::PUT, "/request-limits", Some(refused))
+            .await;
+        assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(answer.body["code"], code);
+    }
 }
 
 #[tokio::test]

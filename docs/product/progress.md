@@ -200,7 +200,7 @@ Slice L, keys, is specified in [the keys context](../architecture/contexts/keys.
 
 Every issue of the milestone is done. What stands between it and real applications, gathered from the rows above:
 
-- **No limit on the number of requests** to the token, revocation and introspection endpoints, per client or per address ([limits](../architecture/contexts/oauth.md#limits)), nor per address at the authorization endpoint.
+- **Limits on the number of requests** to the token, revocation and introspection endpoints, per client and per address, and at the authorization endpoint, came with Issue-159 of Milestone 20 ([limits on requests](../architecture/contexts/tenant.md#limits-on-requests)).
 - **No calls from other origins in a browser**: the token endpoint and UserInfo send no cross-origin headers, so an application running in a browser cannot call them.
 - **Not certified.** The Basic OpenID Provider and Config OpenID Provider plans of the OpenID Foundation's suite pass in continuous integration ([conformance](../operations/conformance.md)); four tests wait for a person to review their screenshots, and nobody of the OpenID Foundation has seen the results.
 - **Request objects, the `claims` parameter, pairwise subjects and back-channel logout** are not supported; discovery says so where it can.
@@ -424,7 +424,7 @@ Planned in [the epics](epics.md#milestone-20-limits-origins-and-breached-passwor
 
 | Version | Milestone | Slices | Done | Total |
 |---|---|---|---|---|
-| 0.7.0 | 20 — Limits, origins and breached passwords | Limits; breached passwords | 0 | 4 |
+| 0.7.0 | 20 — Limits, origins and breached passwords | Limits; breached passwords | 1 | 4 |
 | 0.7.0 | 21 — The administration interface completed | The interface; audit and the life of a tenant | 0 | 6 |
 | 0.7.0 | 22 — The console protects itself | Administrators; alerts | 0 | 5 |
 | 0.7.0 | 23 — The consoles completed | The admin console; the account pages | 0 | 5 |
@@ -441,6 +441,12 @@ Planned in [the epics](epics.md#milestone-20-limits-origins-and-breached-passwor
 | 1.0.0 | 34 — Building on Hodor | What developers and operators use | 0 | 6 |
 | 1.0.0 | 35 — Keys held elsewhere, and high availability | Keys; running on | 0 | 6 |
 | 1.0.0 | 36 — Proven, and general availability | Measured; hardened; shown to others | 0 | 9 |
+
+### Milestone 20 — Limits, origins and breached passwords
+
+| Issue | Status | What exists |
+|---|---|---|
+| Issue-159 Limits on requests | Done | [Limits on requests](../architecture/contexts/tenant.md#limits-on-requests), [Decision 0105](../decisions/0105-limits-on-requests.md). One port in the tenant context, `RequestLimiter`, counts a fixed window of one minute; its PostgreSQL adapter keeps `tenant.request_counter` (migration 0148) under row-level security, one row per tenant, endpoint, bound, key and window, raised by one conditional insert, so every server of an installation counts together; the worker removes ended windows as `request_counters`. The use case `RequestLimits` reads the tenant's settings and counts per address, then per client, then per tenant in one unit of work, stopping at the first bound passed, so a refused request spends nothing wider; it records `tenant.request_limit_reached` once per window and bound, without the address. A layer of the public router, inside the tenant's resolution and before any handler, counts the token, pushed request, backchannel authentication, revocation, introspection, authorization and registration endpoints, the Authorization API, the interaction interface and the start of a sign-in through an identity provider; it reads the client from `Authorization: Basic`, `client_id`, the unverified `sub` of a `client_assertion` or the registration path, and the address, an IPv6 one by its network of 64 bits, keyed by SHA-256. A request past a bound is answered `429` with `Retry-After`, in the endpoint's kind of error, `temporarily_unavailable` or `request.too_many_requests`, and every counted answer carries `RateLimit` and `RateLimit-Policy`; the metrics `hodor.http.request_limit.refused` and `hodor.http.request_limit.unavailable` count refusals and requests let through when the counters could not be reached. The installation's ceilings are `HODOR_REQUEST_LIMITS`, read at start, a bad value stopping the server; a tenant sets its own below them with `GET` and `PUT /request-limits` of the administration interface and `hodor-cli tenant request-limits`. Tested: the domain's and the use case's unit tests, the in-memory and PostgreSQL limiters against one contract, row-level security, two pools and two use cases against one database admitting exactly the bound with one event, the layer through the router for each kind of endpoint, a tenant beside another, a client read from each place, a body passed on whole and a request let through when counting fails, the administration interface and the command, and the server binary: a guessing client answered `429` while another tenant is answered, a tenant's own bound, a bad ceiling stopping the server, and two server processes counting together. The device endpoint takes its limit with Issue-195; a bound per client at the Authorization API, and Redis for the counters with Issue-236, are not built. The milestone's acceptance and demonstration are Issue-162's |
 
 ## Admin console
 

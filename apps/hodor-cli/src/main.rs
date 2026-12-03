@@ -48,8 +48,9 @@ use hodor_keys::api::{
     KeyVersionId, RotationPolicy, TenantSecretBox,
 };
 use hodor_tenant::api::{
-    AssuranceLevel, AssuranceLevels, AssuranceRequirement, Caller, CreateTenant, Deprovisioning,
-    DirectoryEntry, SecondFactorPolicy, TenantDirectory as _, TenantService,
+    AssuranceLevel, AssuranceLevels, AssuranceRequirement, Bound, Caller, CreateTenant,
+    Deprovisioning, DirectoryEntry, LimitedEndpoint, RequestLimit, RequestLimitPolicy,
+    SecondFactorPolicy, TenantDirectory as _, TenantService,
 };
 use std::error::Error;
 use std::io::{Read as _, Write as _};
@@ -1152,6 +1153,21 @@ enum TenantCommand {
         #[arg(long, value_enum)]
         nonces: OnOffArg,
     },
+    /// Replace the tenant's own bounds on requests, which apply below the
+    /// installation's ceilings; with no `--limit` and no `--clear`, print
+    /// them.
+    RequestLimits {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// One bound, as `endpoint.bound=count` in requests a minute, such
+        /// as `token.address=100`. Repeat it for each bound.
+        #[arg(long = "limit", value_parser = request_limit, conflicts_with = "clear")]
+        limits: Vec<RequestLimit>,
+        /// Remove every bound the tenant set.
+        #[arg(long)]
+        clear: bool,
+    },
     /// Set whether the tenant offers session management to its clients'
     /// pages: `session_state` and the `check_session_iframe`.
     SessionManagement {
@@ -1193,6 +1209,22 @@ fn caller() -> Caller {
         actor: Actor::System,
         correlation_id: CorrelationId::generate(),
     }
+}
+
+/// One bound on requests, as `endpoint.bound=count`.
+fn request_limit(text: &str) -> Result<RequestLimit, String> {
+    let malformed = || format!("`{text}` is not `endpoint.bound=count`");
+    let (name, count) = text.split_once('=').ok_or_else(malformed)?;
+    let (endpoint, bound) = name.split_once('.').ok_or_else(malformed)?;
+    Ok(RequestLimit {
+        endpoint: LimitedEndpoint::from_name(endpoint)
+            .ok_or_else(|| format!("`{endpoint}` is not a limited endpoint"))?,
+        bound: Bound::from_name(bound)
+            .ok_or_else(|| format!("`{bound}` is not a bound: tenant, client or address"))?,
+        per_minute: count
+            .parse()
+            .map_err(|_| format!("`{count}` is not a number of requests a minute"))?,
+    })
 }
 
 async fn existing(service: &TenantService, slug: &str) -> Result<DirectoryEntry, DomainError> {
@@ -1422,6 +1454,40 @@ async fn run_tenant(
                 entry.slug,
                 on_off(changed.snapshot().settings.dpop.nonces_required)
             ))
+        }
+        TenantCommand::RequestLimits {
+            slug,
+            limits,
+            clear,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            if clear || !limits.is_empty() {
+                settings.request_limits = RequestLimitPolicy::new(limits);
+                settings = service
+                    .change_settings(&tenant, settings, caller())
+                    .await?
+                    .snapshot()
+                    .settings
+                    .clone();
+            }
+            let lines: Vec<String> = settings
+                .request_limits
+                .limits()
+                .iter()
+                .map(|limit| {
+                    format!(
+                        "{} request-limits {}.{}={}",
+                        entry.slug, limit.endpoint, limit.bound, limit.per_minute
+                    )
+                })
+                .collect();
+            if lines.is_empty() {
+                Ok(format!("{} request-limits none", entry.slug))
+            } else {
+                Ok(lines.join("\n"))
+            }
         }
         TenantCommand::SessionManagement { slug, enabled } => {
             let entry = existing(service, &slug).await?;

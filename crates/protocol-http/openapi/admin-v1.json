@@ -4684,6 +4684,116 @@
         }
       }
     },
+    "/request-limits": {
+      "get": {
+        "operationId": "readRequestLimits",
+        "summary": "Read the tenant's own bounds on requests and every bound in force, with the installation's ceiling",
+        "x-hodor-permission": "applications:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The tenant's own bounds, empty when none was set, and every bound of every limited endpoint in force, with the installation's ceiling.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestLimits"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceRequestLimits",
+        "summary": "Replace the tenant's own bounds on requests",
+        "x-hodor-permission": "applications:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestLimitsChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The tenant's own bounds and every bound in force, as they are now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestLimits"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A count outside 1 to 1,000,000, a bound the endpoint does not have, or one endpoint and bound given twice (`tenant.settings_invalid`); an endpoint or bound that is not one of the names, or another body (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/users/{user_id}/backchannel-authentication-requests": {
       "get": {
         "operationId": "listBackchannelAuthenticationRequests",
@@ -20460,6 +20570,138 @@
           }
         },
         "description": "A backchannel authentication request as the tenant's authentication device service reads it. Never the hint the client named the person with, nor `auth_req_id`."
+      },
+      "RequestLimit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "endpoint",
+          "bound",
+          "per_minute"
+        ],
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "enum": [
+              "token",
+              "pushed_request",
+              "backchannel_authentication",
+              "revocation",
+              "introspection",
+              "authorization",
+              "registration",
+              "authorization_api",
+              "interaction",
+              "identity_provider"
+            ],
+            "description": "The limited endpoint."
+          },
+          "bound": {
+            "type": "string",
+            "enum": [
+              "tenant",
+              "client",
+              "address"
+            ],
+            "description": "Which of its bounds. `client` is not a bound of `authorization_api`, `interaction` and `identity_provider`."
+          },
+          "per_minute": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000,
+            "description": "The most requests a minute."
+          }
+        },
+        "description": "A bound the tenant set for itself."
+      },
+      "RequestLimitInForce": {
+        "type": "object",
+        "required": [
+          "endpoint",
+          "bound",
+          "per_minute",
+          "ceiling"
+        ],
+        "description": "A bound in force: the lower of the tenant's own and the installation's ceiling.",
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "enum": [
+              "token",
+              "pushed_request",
+              "backchannel_authentication",
+              "revocation",
+              "introspection",
+              "authorization",
+              "registration",
+              "authorization_api",
+              "interaction",
+              "identity_provider"
+            ],
+            "description": "The limited endpoint."
+          },
+          "bound": {
+            "type": "string",
+            "enum": [
+              "tenant",
+              "client",
+              "address"
+            ],
+            "description": "Which of its bounds. `client` is not a bound of `authorization_api`, `interaction` and `identity_provider`."
+          },
+          "per_minute": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The bound in force, in requests a minute."
+          },
+          "ceiling": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The installation's ceiling, in requests a minute."
+          }
+        }
+      },
+      "RequestLimits": {
+        "type": "object",
+        "required": [
+          "limits",
+          "in_force"
+        ],
+        "description": "The tenant's own bounds on requests and every bound in force.",
+        "properties": {
+          "limits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestLimit"
+            }
+          },
+          "in_force": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestLimitInForce"
+            },
+            "description": "Every bound of every limited endpoint, tenant, client then address."
+          }
+        }
+      },
+      "RequestLimitsChange": {
+        "type": "object",
+        "required": [
+          "limits"
+        ],
+        "additionalProperties": false,
+        "description": "The tenant's own bounds, replacing those it had. `in_force`, sent back as `GET` answered it, is not read.",
+        "properties": {
+          "limits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestLimit"
+            }
+          },
+          "in_force": {
+            "description": "Not read."
+          }
+        }
       }
     }
   }
