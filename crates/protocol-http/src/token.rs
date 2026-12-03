@@ -20,8 +20,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hodor_kernel::{CorrelationId, Secret, TenantContext};
 use hodor_oauth::api::{
-    BasicCredentials, ForwardedIdentity, IssuedTokens, Issuer, PushedAnswer, PushedRequest,
-    PushedRequestPolicy, TokenError, TokenQuery, TokenRequest, TokenService,
+    BasicCredentials, ForwardedIdentity, IntrospectionAnswer, IssuedTokens, Issuer, PushedAnswer,
+    PushedRequest, PushedRequestPolicy, SIGNED_INTROSPECTION_MEDIA_TYPE, TokenError, TokenQuery,
+    TokenRequest, TokenService, asks_for_signed_answer,
 };
 use hodor_tenant::api::{TenantService, TenantSettings};
 use serde::Serialize;
@@ -489,9 +490,10 @@ async fn introspect(
     query.client = query
         .client
         .with_forwarded(forwarded.map(|Extension(found)| found));
+    let signed = asks_for_signed_answer(accept_of(&headers).as_deref());
     let answer = state
         .tokens
-        .introspect(
+        .introspect_answer(
             &tenant,
             Issuer {
                 issuer: &issuer,
@@ -499,10 +501,21 @@ async fn introspect(
             },
             &endpoint,
             query,
+            signed,
         )
         .await;
     match answer {
-        Ok(Ok(answer)) => not_cached(Json(answer).into_response()),
+        Ok(Ok(IntrospectionAnswer::Json(answer))) => not_cached(Json(answer).into_response()),
+        Ok(Ok(IntrospectionAnswer::Signed(token))) => not_cached(
+            (
+                [(
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static(SIGNED_INTROSPECTION_MEDIA_TYPE),
+                )],
+                token,
+            )
+                .into_response(),
+        ),
         Ok(Err(error)) => refused(error, used_basic, &issuer),
         Err(error) => {
             tracing::error!(%error, "the introspection endpoint could not answer");
@@ -515,9 +528,34 @@ async fn introspect(
     }
 }
 
+/// Every `Accept` header of the request, joined as one list, as RFC 9110
+/// says a list given in several fields is read; a value that is not text is
+/// left out.
+fn accept_of(headers: &HeaderMap) -> Option<String> {
+    let values: Vec<&str> = headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect();
+    (!values.is_empty()).then(|| values.join(","))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_accept_header_is_read_as_one_list() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(accept_of(&headers), None);
+        headers.append(header::ACCEPT, HeaderValue::from_static("application/json"));
+        headers.append(
+            header::ACCEPT,
+            HeaderValue::from_static("application/token-introspection+jwt"),
+        );
+        let joined = accept_of(&headers).expect("both");
+        assert!(asks_for_signed_answer(Some(&joined)));
+    }
 
     #[test]
     fn basic_credentials_are_form_decoded() {

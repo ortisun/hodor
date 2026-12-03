@@ -551,6 +551,15 @@ in the caller's unit of work, with one `oauth.access_token_revoked` each.
   client's application, and the register says it is in force; a bound one
   is answered with its `cnf`, never compared with the certificate of the
   introspection request. Otherwise `inactive()`. Nothing is changed.
+- `TokenService::introspect_answer(tenant, issuer, endpoint, query, signed)`:
+  the same answer, as `IntrospectionAnswer::Json`, or, when `signed`, as
+  `IntrospectionAnswer::Signed`, a compact JSON Web Signature of
+  `signed_introspection_claims`, made after what the caller may learn about
+  is decided, with the tenant's active key of the caller's
+  `introspection_algorithm` through `TokenService::signed`, the helper the
+  signed answers of the authorization endpoint use, which makes a key when
+  the tenant has none. Refusals are the same either way; when no key
+  signs, `oauth.introspection_not_signed`, never the JSON answer.
 
 ### Consent (`consent.rs`)
 

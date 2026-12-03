@@ -25,7 +25,7 @@ use hodor_keys::api::{KeyAlgorithm, KeyService, RotationPolicy};
 use hodor_oauth::api::{
     ASSERTION_TYPE, ApplicationId, ApplicationPorts, ApplicationService, ApplicationSettings,
     AuthenticationMethod, ClientId, ClientSettings, ClientType, CreateClient, CreateResourceServer,
-    GrantType, ResourceServerSettings, ScopeDefinition, s256_challenge,
+    GrantType, IdTokenAlgorithm, ResourceServerSettings, ScopeDefinition, s256_challenge,
 };
 use hodor_tenant::api::{CreateTenant, TenantService};
 use jsonwebtoken::jwk::JwkSet;
@@ -214,6 +214,17 @@ async fn client_with(
     method: AuthenticationMethod,
     grants: Vec<GrantType>,
 ) -> (ClientId, Option<String>) {
+    client_configured(tenant, client_type, method, grants, |_| {}).await
+}
+
+/// The client of [`client_with`], its settings changed by `configure`.
+async fn client_configured(
+    tenant: &Tenant,
+    client_type: ClientType,
+    method: AuthenticationMethod,
+    grants: Vec<GrantType>,
+    configure: impl FnOnce(&mut ClientSettings),
+) -> (ClientId, Option<String>) {
     let redirects = if grants.contains(&GrantType::AuthorizationCode) {
         vec![REDIRECT.to_owned()]
     } else {
@@ -222,6 +233,7 @@ async fn client_with(
     let mut settings = ClientSettings::new("Payroll", client_type, grants, redirects);
     settings.authentication_method = method;
     settings.allowed_scopes = vec!["openid".to_owned(), "payroll:read".to_owned()];
+    configure(&mut settings);
     let (client, secret) = tenant
         .applications
         .create_client(
@@ -1611,4 +1623,217 @@ async fn an_exchanged_token_keeps_the_organization_only_while_the_person_is_a_me
 fn claims_of(token: &str) -> Value {
     let payload = token.split('.').nth(1).expect("a payload");
     serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).expect("base64url")).expect("JSON")
+}
+
+/// An introspection answer as it came, to a request that sends `accept`:
+/// its status, its headers and its body as text.
+async fn introspect_accepting(
+    server: &Server,
+    slug: &str,
+    client: (&str, &str),
+    token: &str,
+    accept: Option<&str>,
+) -> (StatusCode, reqwest::header::HeaderMap, String) {
+    let (id, secret) = client;
+    let mut request = reqwest::Client::new()
+        .post(format!("{}/t/{slug}/oauth2/introspect", server.base))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header(
+            "authorization",
+            format!("Basic {}", STANDARD.encode(format!("{id}:{secret}"))),
+        )
+        .body(
+            form_urlencoded::Serializer::new(String::new())
+                .extend_pairs([("token", token)])
+                .finish(),
+        );
+    if let Some(accept) = accept {
+        request = request.header("accept", accept);
+    }
+    let response = request.send().await.expect("response");
+    let status = response.status();
+    let headers = response.headers().clone();
+    (status, headers, response.text().await.expect("body"))
+}
+
+/// The claims of a signed introspection answer, checked by a library of
+/// its own against the tenant's key set as it is published now: its
+/// header names `typ` `token-introspection+jwt`, `algorithm` and a key of
+/// the set; `iss` is the tenant's issuer and `aud` the caller.
+async fn checked_introspection(
+    server: &Server,
+    slug: &str,
+    answer: &str,
+    algorithm: Algorithm,
+    caller: &str,
+) -> Value {
+    let header = decode_header(answer).expect("a JSON Web Token");
+    assert_eq!(header.typ.as_deref(), Some("token-introspection+jwt"));
+    assert_eq!(header.alg, algorithm);
+    let keys: JwkSet = reqwest::get(format!("{}/t/{slug}/oauth2/jwks", server.base))
+        .await
+        .expect("key set")
+        .json()
+        .await
+        .expect("JSON");
+    let kid = header.kid.expect("kid");
+    let jwk = keys.find(&kid).expect("the key that signed is published");
+    let mut validation = Validation::new(algorithm);
+    validation.set_audience(&[caller]);
+    validation.set_issuer(&[issuer(slug)]);
+    validation.set_required_spec_claims(&["iss", "aud", "iat"]);
+    validation.validate_exp = false;
+    let claims = decode::<Value>(
+        answer,
+        &DecodingKey::from_jwk(jwk).expect("key"),
+        &validation,
+    )
+    .unwrap_or_else(|error| panic!("the answer checks: {error}"))
+    .claims;
+    // Nothing about the token at the top: it is all inside.
+    for absent in ["exp", "sub", "jti", "active", "client_id", "scope"] {
+        assert!(claims.get(absent).is_none(), "{absent}");
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("time")
+        .as_secs();
+    let iat = claims["iat"].as_u64().expect("iat");
+    assert!(iat.abs_diff(now) < 60, "iat is when the answer was made");
+    // A library checking an access token or an ID token refuses it.
+    let mut strict = Validation::new(algorithm);
+    strict.set_audience(&[caller]);
+    assert!(
+        decode::<Value>(answer, &DecodingKey::from_jwk(jwk).expect("key"), &strict).is_err(),
+        "no exp: never taken for a token"
+    );
+    claims
+}
+
+#[tokio::test]
+async fn a_resource_server_asks_for_a_signed_introspection_answer_and_checks_it_with_the_key_set() {
+    let database = TestDatabase::start().await;
+    let acme = tenant(&database, "acme").await;
+    let algorithms = [
+        (IdTokenAlgorithm::Es256, Algorithm::ES256),
+        (IdTokenAlgorithm::Rs256, Algorithm::RS256),
+        (IdTokenAlgorithm::Ps256, Algorithm::PS256),
+        (IdTokenAlgorithm::EdDsa, Algorithm::EdDSA),
+    ];
+    let mut clients = Vec::new();
+    for (algorithm, library) in algorithms {
+        let (id, secret) = client_configured(
+            &acme,
+            ClientType::Confidential,
+            AuthenticationMethod::ClientSecretBasic,
+            vec![GrantType::ClientCredentials],
+            |settings| settings.introspection_algorithm = algorithm,
+        )
+        .await;
+        clients.push((id.to_string(), secret.expect("a secret"), library));
+    }
+    let server = server(&database).await;
+
+    for (id, secret, library) in &clients {
+        let caller = (id.as_str(), secret.as_str());
+        let issued = token(
+            &server,
+            "acme",
+            Some(caller),
+            &[("grant_type", "client_credentials")],
+        )
+        .await;
+        assert_eq!(issued.status, StatusCode::OK, "{}", issued.body);
+        let access = issued.body["access_token"].as_str().expect("access");
+
+        // Without asking, the plain answer, as before.
+        let (status, headers, plain) =
+            introspect_accepting(&server, "acme", caller, access, None).await;
+        assert_eq!(status, StatusCode::OK, "{plain}");
+        assert!(
+            headers["content-type"]
+                .to_str()
+                .expect("text")
+                .starts_with("application/json")
+        );
+        let plain: Value = serde_json::from_str(&plain).expect("JSON");
+        assert_eq!(plain["active"], true);
+
+        // Asked for, the same answer signed, whatever else `Accept` names.
+        for accept in [
+            "application/token-introspection+jwt",
+            "application/json, application/token-introspection+jwt;q=0.5",
+        ] {
+            let (status, headers, signed) =
+                introspect_accepting(&server, "acme", caller, access, Some(accept)).await;
+            assert_eq!(status, StatusCode::OK, "{accept}: {signed}");
+            assert_eq!(
+                headers["content-type"],
+                "application/token-introspection+jwt"
+            );
+            assert_eq!(headers["cache-control"], "no-store");
+            assert_eq!(headers["pragma"], "no-cache");
+            let claims = checked_introspection(&server, "acme", &signed, *library, id).await;
+            assert_eq!(claims["token_introspection"], plain, "{accept}");
+        }
+
+        // A token that is not active is answered signed too, and says
+        // nothing more.
+        for presented in ["not-a-token", "hodor_rt_unknown"] {
+            let (status, _, signed) = introspect_accepting(
+                &server,
+                "acme",
+                caller,
+                presented,
+                Some("application/token-introspection+jwt"),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{signed}");
+            let claims = checked_introspection(&server, "acme", &signed, *library, id).await;
+            assert_eq!(claims["token_introspection"], json!({"active": false}));
+        }
+    }
+
+    // Any other `Accept` is answered JSON, never refused.
+    let (id, secret, _) = &clients[0];
+    let caller = (id.as_str(), secret.as_str());
+    let issued = token(
+        &server,
+        "acme",
+        Some(caller),
+        &[("grant_type", "client_credentials")],
+    )
+    .await;
+    let access = issued.body["access_token"].as_str().expect("access");
+    for accept in [
+        "application/json",
+        "*/*",
+        "application/jwt",
+        "application/token-introspection+jwt;q=0",
+    ] {
+        let (status, _, body) =
+            introspect_accepting(&server, "acme", caller, access, Some(accept)).await;
+        assert_eq!(status, StatusCode::OK, "{accept}");
+        let body: Value = serde_json::from_str(&body).unwrap_or_else(|_| panic!("{accept}: JSON"));
+        assert_eq!(body["active"], true, "{accept}");
+    }
+
+    // A refusal stays JSON, even for a caller that asked for a signature.
+    let (status, headers, body) = introspect_accepting(
+        &server,
+        "acme",
+        (id, "not-its-secret"),
+        access,
+        Some("application/token-introspection+jwt"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(
+        headers["content-type"]
+            .to_str()
+            .expect("text")
+            .starts_with("application/json")
+    );
+    let body: Value = serde_json::from_str(&body).expect("JSON");
+    assert_eq!(body["error"], "invalid_client");
 }

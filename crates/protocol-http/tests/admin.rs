@@ -3085,7 +3085,7 @@ async fn a_client_names_how_it_signs_its_request_objects() {
 }
 
 #[tokio::test]
-async fn a_client_names_how_its_id_tokens_and_userinfo_answers_are_signed() {
+async fn a_client_names_how_its_id_tokens_userinfo_and_introspection_answers_are_signed() {
     let world = world().await;
     let application = new_application(&world, "Billing", true).await;
     let path = format!("/applications/{application}/clients");
@@ -3100,6 +3100,7 @@ async fn a_client_names_how_its_id_tokens_and_userinfo_answers_are_signed() {
         created.body["userinfo_signed_response_alg"],
         serde_json::Value::Null
     );
+    assert_eq!(created.body["introspection_signed_response_alg"], "ES256");
     let client = created.body["id"].as_str().expect("id").to_owned();
     let client_path = format!("/clients/{client}");
 
@@ -3108,12 +3109,14 @@ async fn a_client_names_how_its_id_tokens_and_userinfo_answers_are_signed() {
         let mut body = web_client();
         body["id_token_signed_response_alg"] = algorithm.into();
         body["userinfo_signed_response_alg"] = algorithm.into();
+        body["introspection_signed_response_alg"] = algorithm.into();
         let named = world
             .as_administrator(Method::POST, &path, Some(body))
             .await;
         assert_eq!(named.status, StatusCode::CREATED, "{}", named.body);
         assert_eq!(named.body["id_token_signed_response_alg"], algorithm);
         assert_eq!(named.body["userinfo_signed_response_alg"], algorithm);
+        assert_eq!(named.body["introspection_signed_response_alg"], algorithm);
     }
 
     // Changed, kept through a change of something else, and removed with
@@ -3125,12 +3128,14 @@ async fn a_client_names_how_its_id_tokens_and_userinfo_answers_are_signed() {
             Some(serde_json::json!({
                 "id_token_signed_response_alg": "EdDSA",
                 "userinfo_signed_response_alg": "PS256",
+                "introspection_signed_response_alg": "RS256",
             })),
         )
         .await;
     assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
     assert_eq!(changed.body["id_token_signed_response_alg"], "EdDSA");
     assert_eq!(changed.body["userinfo_signed_response_alg"], "PS256");
+    assert_eq!(changed.body["introspection_signed_response_alg"], "RS256");
     let renamed = world
         .as_administrator(
             Method::PATCH,
@@ -3139,6 +3144,7 @@ async fn a_client_names_how_its_id_tokens_and_userinfo_answers_are_signed() {
         )
         .await;
     assert_eq!(renamed.body["userinfo_signed_response_alg"], "PS256");
+    assert_eq!(renamed.body["introspection_signed_response_alg"], "RS256");
     let removed = world
         .as_administrator(
             Method::PATCH,
@@ -3163,6 +3169,10 @@ async fn a_client_names_how_its_id_tokens_and_userinfo_answers_are_signed() {
         (
             "userinfo_signed_response_alg",
             "oauth.client_userinfo_algorithm_invalid",
+        ),
+        (
+            "introspection_signed_response_alg",
+            "oauth.client_introspection_algorithm_invalid",
         ),
     ] {
         for refused in ["HS256", "none", "ES384", "Ed25519", "rs256"] {
@@ -3200,6 +3210,7 @@ async fn a_client_names_how_its_id_tokens_and_userinfo_answers_are_signed() {
         read.body["userinfo_signed_response_alg"],
         serde_json::Value::Null
     );
+    assert_eq!(read.body["introspection_signed_response_alg"], "RS256");
 }
 
 #[tokio::test]
@@ -7706,6 +7717,13 @@ async fn an_administrator_holds_a_client_to_the_fapi_2_0_security_profile_and_it
         (
             breaking(
                 "authorization_signed_response_alg",
+                serde_json::json!("RS256"),
+            ),
+            "`PS256`, `ES256` or `EdDSA`",
+        ),
+        (
+            breaking(
+                "introspection_signed_response_alg",
                 serde_json::json!("RS256"),
             ),
             "`PS256`, `ES256` or `EdDSA`",

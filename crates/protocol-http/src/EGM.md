@@ -245,7 +245,7 @@ same mount point `/t/{slug}/oauth2`:
 | --- | --- | --- |
 | POST | `/token` | `token` (only `application/x-www-form-urlencoded`, otherwise `invalid_request`; any other method is `405`) |
 | POST | `/revoke` | `revoke` (the same form rules; `200` with an empty body for every token once the client proved who it is) |
-| POST | `/introspect` | `introspect` (the same form rules; the JSON `TokenService::introspect` answers) |
+| POST | `/introspect` | `introspect` (the same form rules; what `TokenService::introspect_answer` answers: JSON, or, when every `Accept` header joined asks for `application/token-introspection+jwt`, the signed answer with that `Content-Type`; refusals stay JSON) |
 
 `Authorization: Basic` is base64 of the form-encoded identifier and secret
 (`basic_credentials`, `form_decoded`); a malformed one is `invalid_client`,

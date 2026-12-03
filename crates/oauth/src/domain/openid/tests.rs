@@ -704,6 +704,7 @@ fn discovery_names_only_what_is_built() {
         "id_token_signing_alg_values_supported",
         "userinfo_signing_alg_values_supported",
         "authorization_signing_alg_values_supported",
+        "introspection_signing_alg_values_supported",
     ] {
         assert_eq!(
             document[member],
@@ -719,7 +720,12 @@ fn discovery_names_only_what_is_built() {
     assert_eq!(document["request_uri_parameter_supported"], json!(true));
     assert_eq!(document["require_request_uri_registration"], json!(true));
     assert_eq!(document["claims_parameter_supported"], json!(true));
-    for absent in ["registration_endpoint", "device_authorization_endpoint"] {
+    for absent in [
+        "registration_endpoint",
+        "device_authorization_endpoint",
+        "introspection_encryption_alg_values_supported",
+        "introspection_encryption_enc_values_supported",
+    ] {
         assert!(document.get(absent).is_none(), "{absent} is not built");
     }
 }

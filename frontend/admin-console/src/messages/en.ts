@@ -512,6 +512,9 @@ export const en = {
   certificateBoundTitle: "Access tokens",
   certificateBound: "Bound to the certificate the proxy forwards",
   certificateNotBound: "Not bound to a certificate",
+  introspectionAlgorithmLabel: "Signed introspection answers",
+  introspectionAlgorithmHint:
+    "The algorithm Hodor signs its introspection answers with when it asks for them signed. ES256 unless chosen; a client held to the FAPI 2.0 Security Profile does not use RS256.",
 
   // Groups and organizations alike
   nameLabel: "Name",
@@ -956,6 +959,10 @@ export const en = {
       "A redirect address is HTTPS, plain HTTP to 127.0.0.1 or [::1], or for a public client a scheme such as com.example.app:/callback; without a fragment.",
     "oauth.client_scope_invalid": "A scope is written without spaces, double quotes or backslashes; at most 50.",
     "oauth.client_pkce_required": "A public client always uses PKCE.",
+    "oauth.client_introspection_algorithm_invalid":
+      "Introspection answers are signed with ES256, RS256, PS256 or EdDSA.",
+    "oauth.client_security_profile_unkept":
+      "This change breaks a rule of the client's security profile; the administration interface names the rule.",
     "oauth.token_policy_invalid":
       "Access and ID tokens live 1 minute to 1 hour; a refresh token 1 hour to 365 days.",
     "oauth.client_secret_not_allowed": "This client proves itself without a secret, so it has none.",

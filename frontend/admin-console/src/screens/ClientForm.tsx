@@ -19,6 +19,8 @@ import { asFailure } from "../parts/Loaded";
 import { scopesOf } from "./ProviderForm";
 
 const GRANTS = ["authorization_code", "refresh_token", "client_credentials"] as const;
+/** How Hodor may sign a client's introspection answers; the first unless chosen. */
+const INTROSPECTION_ALGORITHMS = ["ES256", "RS256", "PS256", "EdDSA"] as const;
 const CONFIDENTIAL_METHODS = [
   "client_secret_basic",
   "client_secret_post",
@@ -93,6 +95,7 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
   const [spiffeId, setSpiffeId] = useState(current?.spiffeId ?? "");
   const [linkerdIdentity, setLinkerdIdentity] = useState(current?.linkerdIdentity ?? "");
   const [bound, setBound] = useState(current?.certificateBoundAccessTokens ?? false);
+  const [introspection, setIntrospection] = useState(current?.introspectionAlgorithm ?? "ES256");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [notPrincipal, setNotPrincipal] = useState(false);
@@ -148,6 +151,8 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
         spiffeId: identity === "spiffe" ? spiffeId : null,
         linkerdIdentity: identity === "linkerd" ? linkerdIdentity : null,
         certificateBoundAccessTokens: mayBind && bound,
+        // A public client may not introspect: it sends none.
+        introspectionAlgorithm: isPublic ? null : introspection,
       });
     } catch (thrown) {
       setFailure(asFailure(thrown));
@@ -306,6 +311,23 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
             hasSpellCheck={false}
             width="100%"
           />
+          {isPublic ? null : (
+            <VStack gap={1}>
+              <Text>{text.introspectionAlgorithmLabel}</Text>
+              <SegmentedControl
+                label={text.introspectionAlgorithmLabel}
+                value={introspection}
+                onChange={setIntrospection}
+              >
+                {INTROSPECTION_ALGORITHMS.map((algorithm) => (
+                  <SegmentedControlItem key={algorithm} value={algorithm} label={algorithm} />
+                ))}
+              </SegmentedControl>
+              <Text type="supporting" color="secondary">
+                {text.introspectionAlgorithmHint}
+              </Text>
+            </VStack>
+          )}
           {mayBind ? (
             <VStack gap={1}>
               <Switch label={text.certificateBoundLabel} value={bound} onChange={setBound} />

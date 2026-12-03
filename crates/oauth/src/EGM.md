@@ -23,7 +23,8 @@ follows is `docs/architecture/contexts/oauth.md`.
     `RotateSecret`, `CreateResourceServer`; `AuthorizationCodeService`,
     `AuthorizationCodePorts`, `ResumedRequest`, `RedeemedCode`;
     `TokenService`, `TokenPorts`, `Issuer`, `IssuedTokens`, with
-    `TokenService::revoke`, `introspect`, `register` and `workload_tokens`;
+    `TokenService::revoke`, `introspect`, `introspect_answer` (with
+    `IntrospectionAnswer`), `register` and `workload_tokens`;
     `ClientKeySets` and `MAX_KEPT_KEY_SETS`, the keys at clients' addresses,
     given to both services with `with_client_key_sets`; and the key set
     domain: `check_jwks_uri`, `MAX_JWKS_URI_LENGTH`, `MAX_KEY_SET_BYTES`,
@@ -172,7 +173,10 @@ follows is `docs/architecture/contexts/oauth.md`.
     `LONGEST_RETRY_WINDOW`.
   - Revocation and introspection: `TokenQuery` (with `parse`),
     `TokenTypeHint`, `AccessTokenRecord`, `ActiveRefreshToken`, `inactive`,
-    `active_access_token`, `active_refresh_token`, `REVOKED_BY_CLIENT`.
+    `active_access_token`, `active_refresh_token`, `REVOKED_BY_CLIENT`, and
+    for signed answers `asks_for_signed_answer`,
+    `signed_introspection_claims`, `SIGNED_INTROSPECTION_MEDIA_TYPE` and
+    `SIGNED_INTROSPECTION_TYPE`.
   - Consent: `Consent`, `ConsentAnswer`, `ConsentWait`, `ConsentActor`,
     `ConsentAction`, `ConsentHistoryEntry`, `must_ask`, and
     `DEFAULT_CONSENT_LIFETIME`, `SHORTEST_CONSENT_LIFETIME`,

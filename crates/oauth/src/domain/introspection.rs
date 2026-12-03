@@ -17,6 +17,72 @@ use std::fmt;
 /// The reason a token revoked at the revocation endpoint carries.
 pub const REVOKED_BY_CLIENT: &str = "revoked_by_client";
 
+/// The media type of a signed introspection answer, which a caller names
+/// in `Accept` to ask for one, and its `Content-Type` (RFC 9701, section
+/// 4).
+pub const SIGNED_INTROSPECTION_MEDIA_TYPE: &str = "application/token-introspection+jwt";
+
+/// The `typ` of a signed introspection answer, which no other token Hodor
+/// signs carries (RFC 9701, section 5).
+pub const SIGNED_INTROSPECTION_TYPE: &str = "token-introspection+jwt";
+
+/// Whether the `Accept` of an introspection request asks for a signed
+/// answer: it names [`SIGNED_INTROSPECTION_MEDIA_TYPE`], in any case, with a
+/// weight other than zero, whatever else it names. Without `Accept`, and
+/// with any other, the answer is JSON. See
+/// `docs/architecture/contexts/oauth.md`, "Signed introspection answers".
+#[must_use]
+pub fn asks_for_signed_answer(accept: Option<&str>) -> bool {
+    let Some(accept) = accept else {
+        return false;
+    };
+    accept.split(',').any(|range| {
+        let mut parts = range.split(';');
+        let media_type = parts.next().unwrap_or_default().trim();
+        if !media_type.eq_ignore_ascii_case(SIGNED_INTROSPECTION_MEDIA_TYPE) {
+            return false;
+        }
+        // A weight of zero says "not this one" (RFC 9110, section 12.4.2).
+        !parts.any(|parameter| {
+            let Some((name, value)) = parameter.split_once('=') else {
+                return false;
+            };
+            name.trim().eq_ignore_ascii_case("q")
+                && value
+                    .trim()
+                    .parse::<f64>()
+                    .is_ok_and(|weight| weight <= 0.0)
+        })
+    })
+}
+
+/// The header of a signed introspection answer: `typ`, the algorithm and
+/// the key version that signs.
+#[must_use]
+pub(crate) fn signed_introspection_header(algorithm: &str, key_id: &str) -> Value {
+    json!({"typ": SIGNED_INTROSPECTION_TYPE, "alg": algorithm, "kid": key_id})
+}
+
+/// The claims of a signed introspection answer (RFC 9701, section 5): the
+/// tenant's `issuer`, the caller's `client_id` as `aud`, `issued_at` as
+/// `iat`, and the plain `answer`, whole, as `token_introspection`. No
+/// `exp`, `sub` or `jti` at the top: the answer is about the moment `iat`
+/// names, and a check of an access token or an ID token refuses it.
+#[must_use]
+pub fn signed_introspection_claims(
+    answer: Value,
+    issuer: &str,
+    client_id: &str,
+    issued_at: Timestamp,
+) -> Value {
+    json!({
+        "iss": issuer,
+        "aud": client_id,
+        "iat": issued_at.unix_timestamp(),
+        "token_introspection": answer,
+    })
+}
+
 /// The kind of token a request says it is about. Only a hint: the other
 /// kind is tried too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -322,5 +388,80 @@ mod tests {
     #[test]
     fn an_inactive_answer_says_nothing_else() {
         assert_eq!(inactive(), json!({"active": false}));
+    }
+
+    #[test]
+    fn a_signed_answer_is_asked_for_by_its_media_type() {
+        for accept in [
+            "application/token-introspection+jwt",
+            "Application/Token-Introspection+JWT",
+            "application/json, application/token-introspection+jwt",
+            "application/token-introspection+jwt;q=0.5, application/json",
+            " application/token-introspection+jwt ; charset=utf-8",
+            "application/token-introspection+jwt; q=not-a-number",
+        ] {
+            assert!(asks_for_signed_answer(Some(accept)), "{accept}");
+        }
+        for accept in [
+            None,
+            Some(""),
+            Some("*/*"),
+            Some("application/json"),
+            Some("application/jwt"),
+            Some("application/*"),
+            Some("application/token-introspection+jwt;q=0"),
+            Some("application/token-introspection+jwt; Q=0.000, application/json"),
+            Some("application/token-introspection+jwtx"),
+        ] {
+            assert!(!asks_for_signed_answer(accept), "{accept:?}");
+        }
+    }
+
+    #[test]
+    fn a_signed_answer_holds_the_plain_one_whole_and_nothing_of_a_token_at_the_top() {
+        let issued_at = Timestamp::from_unix_timestamp(1_700_000_000).expect("a time");
+        let claims = signed_introspection_claims(
+            inactive(),
+            "https://hodor.example.com/t/acme",
+            "a-client",
+            issued_at,
+        );
+        assert_eq!(
+            claims,
+            json!({
+                "iss": "https://hodor.example.com/t/acme",
+                "aud": "a-client",
+                "iat": 1_700_000_000,
+                "token_introspection": {"active": false},
+            })
+        );
+        let active = active_refresh_token(
+            "https://hodor.example.com/t/acme",
+            &ActiveRefreshToken {
+                scopes: &["openid".to_owned()],
+                client_id: ClientId::generate(),
+                subject: "a-person".to_owned(),
+                expires_at: Timestamp::from_unix_timestamp(1_700_000_600).expect("a time"),
+                issued_at,
+            },
+        );
+        let claims = signed_introspection_claims(
+            active.clone(),
+            "https://hodor.example.com/t/acme",
+            "a-client",
+            issued_at,
+        );
+        assert_eq!(claims["token_introspection"], active);
+        for member in ["exp", "sub", "jti", "active", "scope", "client_id"] {
+            assert!(claims.get(member).is_none(), "{member}");
+        }
+    }
+
+    #[test]
+    fn a_signed_answer_says_its_type() {
+        assert_eq!(
+            signed_introspection_header("PS256", "key-1"),
+            json!({"typ": "token-introspection+jwt", "alg": "PS256", "kid": "key-1"})
+        );
     }
 }

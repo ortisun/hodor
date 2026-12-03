@@ -190,7 +190,10 @@ console interface.
   logout address (`text.frontchannelLogoutUriHint`; left empty it is
   `null`) with, once one is written, a `Switch` for
   `frontchannelLogoutSessionRequired`, scopes separated by spaces, and
-  whether access tokens are
+  the algorithm of signed introspection answers (a `SegmentedControl` of
+  `ES256`, `RS256`, `PS256` and `EdDSA`, with
+  `text.introspectionAlgorithmHint`; not for a public client, which may not
+  introspect), and whether access tokens are
   bound to the certificate (a `Switch`, not for `linkerd_identity`). A method
   of a workload's identity (`spiffe_jwt`, `spiffe_x509`, `tls_client_auth`,
   `linkerd_identity`) asks for the service account's identifier, refused with
@@ -208,7 +211,8 @@ console interface.
   `client.getClient(id)`: its identifier whole, settings (with the SPIFFE
   identifier or the Linkerd identity when it has one, its front-channel
   logout address when it has one, with `text.frontchannelLogoutUriHint`
-  beside it, and whether its access tokens are bound to a certificate),
+  beside it, whether its access tokens are bound to a certificate, and, for
+  a confidential client, the algorithm of its signed introspection answers),
   token lifetimes
   (`lifetime`), secrets by identifier and expiry, keys for `private_key_jwt`.
   Change (`ClientForm`, `client.changeClient`), give a new secret (`Confirm`

@@ -20,13 +20,17 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   (`Es256` by default, `Rs256`, `Ps256` or `EdDsa`; `key_algorithm`,
   `signature`, `from_name`, `parse` with
   `oauth.client_id_token_algorithm_invalid`, `parse_for_userinfo` with
-  `oauth.client_userinfo_algorithm_invalid` and `parse_for_authorization`
-  with `oauth.client_authorization_algorithm_invalid`; listed by `ALL` in
-  discovery for ID tokens, UserInfo and signed answers), kept as
+  `oauth.client_userinfo_algorithm_invalid`, `parse_for_authorization`
+  with `oauth.client_authorization_algorithm_invalid` and
+  `parse_for_introspection` with `oauth.client_introspection_algorithm_invalid`;
+  listed by `ALL` in discovery for ID tokens, UserInfo, signed answers and
+  introspection), kept as
   `ClientSettings::id_token_algorithm`, for signed UserInfo answers as
-  `ClientSettings::userinfo_algorithm`, none by default, and for the signed
+  `ClientSettings::userinfo_algorithm`, none by default, for the signed
   answers of the authorization endpoint as
-  `ClientSettings::authorization_algorithm`, `Es256` by default; `RequestObjectAlgorithm` (`Es256`, `Rs256`, `Ps256`, `None`;
+  `ClientSettings::authorization_algorithm`, `Es256` by default, and for
+  signed introspection answers as `ClientSettings::introspection_algorithm`,
+  `Es256` by default; `RequestObjectAlgorithm` (`Es256`, `Rs256`, `Ps256`, `None`;
   `parse`, `as_str`, `signature`, listed by `ALL` in discovery), kept as
   `ClientSettings::request_object_algorithm`, none chosen by default;
   `TokenPolicy` with
@@ -374,7 +378,8 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `display_values_supported`, and the four `IdTokenAlgorithm`s as
   `id_token_signing_alg_values_supported`,
   `userinfo_signing_alg_values_supported` and
-  `authorization_signing_alg_values_supported`; `with_registration(document, open)`
+  `authorization_signing_alg_values_supported`,
+  `introspection_signing_alg_values_supported`; `with_registration(document, open)`
   and `prompt_values_supported(open)` add `create` for a tenant open to
   registration. Its cases, with `every_claim`, a person with every standard
   claim that the claim mapper cases share, are in `openid/tests.rs`. It also
@@ -408,7 +413,12 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `issued`, `for_principal` and `exchanged_from`), the answers `inactive`,
   `active_access_token` (with `principal_kind`, `act` and `cnf` when the
   token has them) and
-  `active_refresh_token` (`ActiveRefreshToken`), and `REVOKED_BY_CLIENT`.
+  `active_refresh_token` (`ActiveRefreshToken`), and `REVOKED_BY_CLIENT`;
+  for signed answers (RFC 9701), `asks_for_signed_answer(accept)` (the media
+  type `SIGNED_INTROSPECTION_MEDIA_TYPE` named with a weight other than
+  zero), `signed_introspection_header` (`typ` `SIGNED_INTROSPECTION_TYPE`,
+  `alg`, `kid`) and `signed_introspection_claims` (`iss`, `aud` the caller,
+  `iat`, the plain answer whole as `token_introspection`).
   Its cases are at the bottom of the file.
 - `refresh.rs`: refresh tokens. `RefreshFamily` (`start` from a redeemed
   code and the client's `TokenPolicy`, `decide`, `is_newest`, `revoke`,

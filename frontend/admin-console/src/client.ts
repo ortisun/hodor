@@ -297,6 +297,8 @@ export interface ApplicationClient {
   linkerdIdentity: string | null;
   /** Whether its access tokens are bound to the certificate the proxy forwards. */
   certificateBoundAccessTokens: boolean;
+  /** How its signed introspection answers are signed: `ES256`, `RS256`, `PS256` or `EdDSA`. */
+  introspectionAlgorithm: string;
   status: string;
   createdAt: string;
   updatedAt: string;
@@ -323,6 +325,11 @@ export interface ClientSettings {
   /** The Linkerd identity to bind it to; `null` to send none. */
   linkerdIdentity: string | null;
   certificateBoundAccessTokens: boolean;
+  /**
+   * How its signed introspection answers are signed; `null` to send none,
+   * which leaves a changed client's as it is and gives a new one `ES256`.
+   */
+  introspectionAlgorithm: string | null;
 }
 
 /** A new client, with its first secret when it has one: shown once. */
@@ -761,6 +768,7 @@ function applicationClient(body: Fields): ApplicationClient {
     spiffeId: text(body["spiffe_id"]),
     linkerdIdentity: text(body["linkerd_identity"]),
     certificateBoundAccessTokens: body["tls_client_certificate_bound_access_tokens"] === true,
+    introspectionAlgorithm: text(body["introspection_signed_response_alg"]) ?? "ES256",
     status: required(body["status"]),
     createdAt: required(body["created_at"]),
     updatedAt: required(body["updated_at"]),
@@ -850,6 +858,9 @@ function clientBody(settings: ClientSettings): Fields {
     ...(settings.spiffeId === null ? {} : { spiffe_id: settings.spiffeId.trim() }),
     ...(settings.linkerdIdentity === null ? {} : { linkerd_identity: settings.linkerdIdentity.trim() }),
     tls_client_certificate_bound_access_tokens: settings.certificateBoundAccessTokens,
+    ...(settings.introspectionAlgorithm === null
+      ? {}
+      : { introspection_signed_response_alg: settings.introspectionAlgorithm }),
   };
 }
 

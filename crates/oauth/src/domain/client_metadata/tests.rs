@@ -54,6 +54,8 @@ fn a_member_left_out_takes_the_default_of_its_specification() {
     assert_eq!(settings.userinfo_algorithm, None);
     // JWT Secured Authorization Response Mode's default, likewise.
     assert_eq!(settings.authorization_algorithm, IdTokenAlgorithm::Rs256);
+    // RFC 9701's default, not Hodor's own `ES256`.
+    assert_eq!(settings.introspection_algorithm, IdTokenAlgorithm::Rs256);
     assert_eq!(settings.request_object_algorithm, None);
     assert_eq!(settings.subject_type, SubjectType::Public);
     // No `scope`: every scope the policy allows.
@@ -132,6 +134,7 @@ fn every_member_hodor_keeps_becomes_a_setting() {
         "id_token_signed_response_alg": "ES256",
         "userinfo_signed_response_alg": "PS256",
         "authorization_signed_response_alg": "EdDSA",
+        "introspection_signed_response_alg": "EdDSA",
         "request_object_signing_alg": "RS256",
         "default_max_age": 3600,
         "default_acr_values": ["silver"],
@@ -169,6 +172,7 @@ fn every_member_hodor_keeps_becomes_a_setting() {
     assert_eq!(settings.id_token_algorithm, IdTokenAlgorithm::Es256);
     assert_eq!(settings.userinfo_algorithm, Some(IdTokenAlgorithm::Ps256));
     assert_eq!(settings.authorization_algorithm, IdTokenAlgorithm::EdDsa);
+    assert_eq!(settings.introspection_algorithm, IdTokenAlgorithm::EdDsa);
     assert_eq!(
         settings.request_object_algorithm,
         Some(RequestObjectAlgorithm::Rs256)
@@ -578,6 +582,16 @@ fn names_hodor_does_not_know_are_refused_with_their_own_codes() {
             json!("HS256"),
             "oauth.client_authorization_algorithm_invalid",
         ),
+        (
+            "introspection_signed_response_alg",
+            json!("none"),
+            "oauth.client_introspection_algorithm_invalid",
+        ),
+        (
+            "introspection_signed_response_alg",
+            json!("HS256"),
+            "oauth.client_introspection_algorithm_invalid",
+        ),
     ] {
         assert_eq!(code(read(with(member, value))), expected, "{member}");
     }
@@ -741,6 +755,7 @@ fn the_answer_gives_back_every_member_kept_and_the_secret_once() {
     assert_eq!(answer["subject_type"], "public");
     assert_eq!(answer["id_token_signed_response_alg"], "RS256");
     assert_eq!(answer["authorization_signed_response_alg"], "RS256");
+    assert_eq!(answer["introspection_signed_response_alg"], "RS256");
     assert_eq!(answer["require_auth_time"], false);
     assert_eq!(
         answer["logo_uri"],

@@ -412,6 +412,9 @@ struct ClientBody {
     userinfo_signed_response_alg: Option<&'static str>,
     /// How the authorization endpoint's signed answers to it are signed.
     authorization_signed_response_alg: &'static str,
+    /// How its introspection answers are signed when it asks for them
+    /// signed.
+    introspection_signed_response_alg: &'static str,
     /// How it signs its request objects, or `null` when none is chosen.
     request_object_signing_alg: Option<&'static str>,
     /// Whether every request of it must be pushed first.
@@ -508,6 +511,7 @@ impl From<&Client> for ClientBody {
             id_token_signed_response_alg: settings.id_token_algorithm.as_str(),
             userinfo_signed_response_alg: settings.userinfo_algorithm.map(IdTokenAlgorithm::as_str),
             authorization_signed_response_alg: settings.authorization_algorithm.as_str(),
+            introspection_signed_response_alg: settings.introspection_algorithm.as_str(),
             request_object_signing_alg: settings
                 .request_object_algorithm
                 .map(RequestObjectAlgorithm::as_str),
@@ -618,6 +622,7 @@ struct NewClientBody {
     id_token_signed_response_alg: Option<String>,
     userinfo_signed_response_alg: Option<String>,
     authorization_signed_response_alg: Option<String>,
+    introspection_signed_response_alg: Option<String>,
     request_object_signing_alg: Option<String>,
     require_pushed_authorization_requests: Option<bool>,
     request_uris: Option<Vec<String>>,
@@ -697,6 +702,7 @@ struct ClientChangesBody {
     #[serde(default, deserialize_with = "present")]
     userinfo_signed_response_alg: Option<Option<String>>,
     authorization_signed_response_alg: Option<String>,
+    introspection_signed_response_alg: Option<String>,
     /// Left out: unchanged; `null`: none chosen; a name: replaced.
     #[serde(default, deserialize_with = "present")]
     request_object_signing_alg: Option<Option<String>>,
@@ -1000,6 +1006,10 @@ async fn create_client(
                 settings.authorization_algorithm =
                     IdTokenAlgorithm::parse_for_authorization(&algorithm).map_err(failed)?;
             }
+            if let Some(algorithm) = new.introspection_signed_response_alg {
+                settings.introspection_algorithm =
+                    IdTokenAlgorithm::parse_for_introspection(&algorithm).map_err(failed)?;
+            }
             if let Some(algorithm) = new.request_object_signing_alg {
                 settings.request_object_algorithm =
                     Some(RequestObjectAlgorithm::parse(&algorithm).map_err(failed)?);
@@ -1207,6 +1217,12 @@ async fn change_client(
                         IdTokenAlgorithm::parse_for_authorization(&algorithm).map_err(failed)?
                     }
                     None => now.authorization_algorithm,
+                },
+                introspection_algorithm: match changes.introspection_signed_response_alg {
+                    Some(algorithm) => {
+                        IdTokenAlgorithm::parse_for_introspection(&algorithm).map_err(failed)?
+                    }
+                    None => now.introspection_algorithm,
                 },
                 request_object_algorithm: match changes.request_object_signing_alg {
                     None => now.request_object_algorithm,

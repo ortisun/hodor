@@ -280,6 +280,8 @@ async fn a_registration_is_answered_201_with_the_client_and_its_secret_once() {
         "client_secret_basic"
     );
     assert_eq!(reply.body["id_token_signed_response_alg"], "RS256");
+    // RFC 9701's default, for a registration that names none.
+    assert_eq!(reply.body["introspection_signed_response_alg"], "RS256");
     assert_eq!(reply.body["response_types"], json!(["code"]));
     assert!(
         reply.body.get("contacts").is_none(),
@@ -341,6 +343,14 @@ async fn each_refusal_of_the_metadata_has_its_error_of_rfc_7591() {
         (json!(["an array"]), "invalid_client_metadata"),
         (
             with("id_token_encrypted_response_alg", json!("RSA-OAEP")),
+            "invalid_client_metadata",
+        ),
+        (
+            with("introspection_encrypted_response_alg", json!("RSA-OAEP")),
+            "invalid_client_metadata",
+        ),
+        (
+            with("introspection_signed_response_alg", json!("none")),
             "invalid_client_metadata",
         ),
         (
