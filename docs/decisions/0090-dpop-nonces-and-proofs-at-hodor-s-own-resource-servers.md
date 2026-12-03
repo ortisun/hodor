@@ -1,6 +1,6 @@
 # Decision 0090: DPoP nonces are derived from the tenant's pairwise secret and asked for by a tenant setting; Hodor's own resource servers read proofs; `hodor-ext-authz` denies a token bound to a key
 
-Status: Proposed (requested by the project owner, who asked for every OpenID certification profile)
+Status: Proposed (requested by the project owner, who asked for every OpenID certification profile). The third part, the console's form, is built and Redis is left to Issue-236, as [Decision 0102](0102-finishing-dpop-security-profiles-and-encryption.md) says.
 
 ## Context
 

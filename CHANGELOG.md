@@ -16,6 +16,10 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 - **FAPI-CIBA** (Issue-157, [Decision 0104](docs/decisions/0104-fapi-ciba-as-a-profile-of-a-client.md)): a client of backchannel authentication may be held to the profile, `security_profile` `fapi_ciba`, through the administration interface and `hodor-cli client add --security-profile`. Such a client is confidential, proves who it is with `private_key_jwt` or mutual TLS, has the backchannel authentication grant and `refresh_token` alone, polls or is pinged but is never pushed to, names `PS256` or `ES256` for its signed requests, and has its tokens bound to its certificate; every request it sends is signed and written for an hour at most, and its poll is refused without its certificate. Migration 0147 lets the store hold the profile's name.
 - **The acceptance of Milestone 19** (Issue-158, in part): the demonstration of the milestone, `deploy/demo/backchannel_authentication.py`, runs in continuous integration; the cross-tenant tests cover the worker's notifications; the OpenID conformance suite's FAPI-CIBA plan is written in poll and ping, with `private_key_jwt` and with mutual TLS, its approvals answered by `ciba-approver` in the stack, and the Certification of Conformance is drafted for its four profiles. The plan's runs wait for the stack's address for mutual TLS, as every one of them presents the client's certificate.
 
+**JSON Web Encryption**
+
+- An `id_token_hint` may be encrypted to the tenant, as OpenID Connect Core and RP-Initiated Logout allow a client whose ID tokens come encrypted: the end-session, authorization and backchannel authentication endpoints decrypt a hint of five parts with the tenant's encryption keys and check the ID token inside as any hint. A hint that does not decrypt is refused as one that does not read ([Decision 0102](docs/decisions/0102-finishing-dpop-security-profiles-and-encryption.md)).
+
 **The admin console**
 
 - The admin console's client form sets whether a client's tokens are bound to a key with DPoP, whether it requires pushed requests, its security profile, the FAPI 2.0 Security Profile, FAPI 2.0 Message Signing, FAPI 1.0 Advanced or FAPI-CIBA, how its ID tokens, UserInfo answers, signed authorization answers and signed introspection answers are encrypted to it, and how its request objects must be encrypted to the tenant; the client's page shows them, and a client refused for a rule of its profile is told which rule ([Decision 0102](docs/decisions/0102-finishing-dpop-security-profiles-and-encryption.md)).
@@ -23,6 +27,7 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 ### Changed
 
 - The refresh tokens of a client held to the FAPI 2.0 Security Profile are no longer bound to its DPoP key, and a refresh no longer needs the key or the certificate: they are still not rotated, and another client cannot use them. They are bound by the client's authentication and, when its tokens are certificate-bound, to its certificate; a refresh may come with a proof of a new DPoP key, as RFC 9449 lets a confidential client ([Decision 0098](docs/decisions/0098-the-fapi-2-0-message-signing-profile.md)).
+- A tenant that holds a client of a security profile takes no open registration: the registration endpoint refuses a registration without an initial access token or a software statement there, whatever the tenant's settings say; the administration interface refuses settings that turn registration on with `open` in such a tenant, and refuses to hold a client to a profile while the tenant allows open registration ([Decision 0102](docs/decisions/0102-finishing-dpop-security-profiles-and-encryption.md)).
 
 ## [0.5.0] - 2026-12-03
 

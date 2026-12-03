@@ -63,7 +63,7 @@ curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/applications -H "Autho
 4. Choose the **Type**: **Confidential** or **Public**. It never changes afterwards.
 5. Choose **How it proves who it is**, and **What it may ask for**, such as **Authorization code: a person signs in**.
 6. Type the **Redirect addresses**, one a line, and the **Scopes it may ask for**, separated by spaces, such as `openid email`.
-7. For a client that needs more protection, such as one of a bank, choose whether its **Tokens are bound to a key with DPoP**, whether it **Requires pushed requests**, and its **Security profile**. A client of a profile must keep every [rule of the profile](../../architecture/contexts/oauth.md#security-profiles); one that does not is refused, and the console says which rule.
+7. For a client that needs more protection, such as one of a bank, choose whether its **Tokens are bound to a key with DPoP**, whether it **Requires pushed requests**, and its **Security profile**. A client of a profile must keep every [rule of the profile](../../architecture/contexts/oauth.md#security-profiles); one that does not is refused, and the console says which rule. A client is not held to a profile while the tenant's client registration is on and open to anyone: limit registration to initial access tokens or software statements first.
 8. Choose **Save client**.
 9. For a client with a secret, copy the secret from **Keep this secret now**. It is shown this once.
 
