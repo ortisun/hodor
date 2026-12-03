@@ -24,6 +24,26 @@ about. The domain is pure; time is passed in. All modules are `pub(crate)` in
   Constants: `MAX_DISPLAY_NAME_LENGTH = 100`,
   `DEFAULT_DELETION_GRACE = 30 days`, `MIN_DELETION_GRACE = 1 day`.
 
+### `limits.rs`
+
+The vocabulary of limits on requests (Decision 0105).
+
+- `LimitedEndpoint`, the ten limited endpoints in `ALL`, written in snake
+  case (`as_str`, `from_name`), with `counts_clients()`, `has(Bound)` and
+  `default_ceiling(Bound) -> Option<u32>`, the table of
+  `docs/architecture/contexts/tenant.md`.
+- `Bound { Tenant, Client, Address }`, `ALL` and `NARROWEST_FIRST`
+  (address, client, tenant), `as_str`, `from_name`.
+- `RequestLimitCeilings`: the defaults, with replacements read by
+  `parse("endpoint.bound=count,…")` from `HODOR_REQUEST_LIMITS`; `of`.
+- `RequestLimit { endpoint, bound, per_minute }` and `RequestLimitPolicy`,
+  the tenant's own bounds, with `own` and `in_force(ceilings, endpoint,
+  bound)`, the lower of the tenant's and the ceiling.
+- `Window { start, end }`: `containing(now)`, aligned on the minute, and
+  `seconds_left(now)`, 1 to 60.
+- `WINDOW_SECONDS = 60`, `MOST_PER_MINUTE = 1_000_000`,
+  `LONGEST_COUNTED_CLIENT_ID = 255`.
+
 ### `slug.rs`
 
 - `Slug`: `parse(&str)`, `system()`, `from_stored(&str)`, `is_system()`,
@@ -31,7 +51,7 @@ about. The domain is pure; time is passed in. All modules are `pub(crate)` in
 
 ### `settings.rs`
 
-- `TenantSettings { password, session, lockout, registration, authentication, groups, provisioning, pushed_requests, dpop, session_management, backchannel_authentication }` with
+- `TenantSettings { password, session, lockout, registration, authentication, groups, provisioning, pushed_requests, dpop, session_management, backchannel_authentication, request_limits }` with
   `validate()`; `Default`, `Serialize`, `Deserialize`. `authentication`,
   `groups`, `provisioning`, `pushed_requests`, `dpop`, `session_management` and
   `backchannel_authentication` are `#[serde(default)]`,
@@ -90,6 +110,7 @@ about. The domain is pure; time is passed in. All modules are `pub(crate)` in
 | `DeletionCancelled` | `tenant_id` | `tenant.deletion_cancelled` |
 | `Deleted` | `tenant_id` | `tenant.deleted` |
 | `SettingsChanged` | `tenant_id`, `settings: TenantSettings` | `tenant.settings_changed` |
+| `RequestLimitReached` | `endpoint`, `bound`, `per_minute`, `window_started_at` (RFC 3339), `client_id` when the bound is a client's; never the address | `tenant.request_limit_reached` |
 
 ## Invariants
 

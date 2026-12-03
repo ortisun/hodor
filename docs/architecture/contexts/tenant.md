@@ -178,6 +178,16 @@ The last three settings are Issue-155's ([Decision 0100](../../decisions/0100-ap
 
 The policy is set with `hodor-cli tenant backchannel-authentication --slug <slug> [--enabled <on|off>] [--seconds <10 to 600>] [--interval <5 to 60>] [--approval-assurance <single-factor|multi-factor|phishing-resistant>] [--email <on|off>] [--device-service-assurance <none|single-factor|multi-factor|phishing-resistant>]`, or with `PUT /backchannel-authentication` of [the administration interface](../../api/admin-api.md#backchannel-authentication), and applies to requests that arrive after it, and to approvals given after it. A request keeps the life and the interval it was given; turning the policy off stops every request from being polled.
 
+### Request limit policy
+
+| Setting | Default | Allowed |
+|---|---|---|
+| A bound of its own for a limited endpoint and a bound | None: the installation's ceiling is in force | 1 to 1,000,000 requests a minute, for each pair of a [limited endpoint](#limited-endpoints-and-their-ceilings) and one of its bounds, each pair once |
+
+The tenant's own bounds on the requests of its [limited endpoints](#limits-on-requests). The bound in force is the lower of the tenant's and the installation's ceiling: a tenant can make a bound tighter, never looser, and none can be turned off. A bound of the tenant above the ceiling is kept and has no effect while the ceiling is lower. A bound per client applies to every client of the endpoint alike, and a bound per address to every address. Settings stored before this policy existed read as the default, none ([Decision 0105](../../decisions/0105-limits-on-requests.md)).
+
+The policy is set with `hodor-cli tenant request-limits --slug <slug> [--limit <endpoint>.<bound>=<count> …]`, or with `PUT /request-limits` of [the administration interface](../../api/admin-api.md#request-limits), and applies to requests that arrive after it.
+
 ### Assurance levels
 
 An application names how strongly it wants the person to have proved who they are with an `acr` value, and every token says which level the sign-in reached ([OpenID Connect Core, section 2](https://openid.net/specs/openid-connect-core-1_0.html#IDToken)). A tenant chooses the names of its levels. Each level names one **requirement** from a closed set:
@@ -202,6 +212,59 @@ The levels are set with `hodor-cli tenant assurance-levels --slug <slug> --level
 
 Settings outside the allowed ranges are rejected as a whole; a tenant never holds a partly valid policy. Branding and quotas are added by later phases.
 
+## Limits on requests
+
+Every endpoint a stranger can reach is limited in the number of requests it takes from one address, one client and one tenant in a minute, across every server of an installation ([Decision 0105](../../decisions/0105-limits-on-requests.md), Requirement-Security-09). The tenant context owns the bounds, since they are a policy of the tenant, and counts them; `protocol-http` asks it before any handler runs.
+
+### How a request is counted
+
+1. The server finds which [limited endpoint](#limited-endpoints-and-their-ceilings) the request is for, from its method and path. A request for no limited endpoint is not counted.
+2. It finds what the request names, without checking anything: the [client address](../../api/api-spec.md#the-client-address), counted by its `/64` network when it is IPv6, and for an endpoint with a bound per client the client's identifier: the user of `Authorization: Basic`, else `client_id` in the form or the query, else the `sub` of a `client_assertion`, read without checking its signature, else the client of the path of a registration. An identifier longer than 255 characters is not counted per client. Each is counted by its SHA-256 digest.
+3. In one unit of work of the tenant, `RequestLimits` reads the tenant's [request limit policy](#request-limit-policy) and adds one to the counters of the current window, narrowest first: the address, then the client, then the tenant. It stops at the first counter past its bound, and the bounds after it do not count the request.
+4. A request within every bound goes on to its handler, and its answer carries the headers below. A request past a bound is answered `429` at once: no handler runs, no client is authenticated, nothing is hashed or stored but the counter.
+
+The window is fixed: one minute, starting on the minute. Every server counts in the same rows of [`tenant.request_counter`](#tenantrequest_counter), so two servers of one installation count together. A tenant's counters are rows of that tenant only, under row-level security: the bound of one tenant never counts another's requests.
+
+When the counters cannot be reached, the request goes on, with an error in the log and the metric `hodor.http.request_limit.unavailable`: every limited endpoint needs the same database, so refusing would add nothing but an outage.
+
+### Limited endpoints and their ceilings
+
+Each bound has a ceiling, the installation's, which the operator may replace with `HODOR_REQUEST_LIMITS` ([configuration](../../development/local-setup.md#hodor-server)). The defaults, in requests a minute:
+
+| Limited endpoint | Requests | Per tenant | Per client | Per address |
+|---|---|---|---|---|
+| `token` | `POST /oauth2/token` | 30,000 | 3,000 | 600 |
+| `pushed_request` | `POST /oauth2/par` | 6,000 | 600 | 120 |
+| `backchannel_authentication` | `POST /oauth2/bc-authorize` | 6,000 | 600 | 120 |
+| `revocation` | `POST /oauth2/revoke` | 6,000 | 600 | 120 |
+| `introspection` | `POST /oauth2/introspect` | 60,000 | 6,000 | 3,000 |
+| `authorization` | `GET` and `POST /oauth2/authorize` | 30,000 | 3,000 | 600 |
+| `registration` | `POST /oauth2/register`, whatever its outcome, and every request to `/oauth2/register/{client_id}`, whose client is the one of the path | 600 | 60 | 30 |
+| `authorization_api` | Every request under `/api/v1/authorization` | 120,000 | — | 30,000 |
+| `interaction` | Every request under `/interaction` but the next one: sign-in steps, registration, recovery, consent, invitations, sessions and factors | 60,000 | — | 1,200 |
+| `identity_provider` | `POST /interaction/sign-in/providers/{alias}`, the start of a sign-in through an identity provider | 6,000 | — | 60 |
+
+The device endpoint of the device authorization grant takes a limited endpoint of its own when Issue-195 builds it. The bounds per account are the [authentication context's](authentication.md): the attempts of the password step and the lockout, and the codes and links by email per address asked about. The registration endpoint's ten registrations a minute from one address ([bounds of registration](oauth.md#bounds-of-registration)) stay beside these.
+
+### The answer
+
+| Header | On | Value |
+|---|---|---|
+| `Retry-After` | A refused request | The seconds until the window ends, at least 1 |
+| `RateLimit-Policy` | Every answer of a limited endpoint | Each bound counted, as `"<bound>";q=<count a minute>;w=60`: `"address";q=600;w=60, "client";q=3000;w=60, "tenant";q=30000;w=60` |
+| `RateLimit` | Every answer of a limited endpoint | The bound that refused the request, or else the one with the fewest requests left, as `"<bound>";r=<left>;t=<seconds to the end of the window>`: `"address";r=0;t=17` |
+
+The two last are the fields of [the draft of the HTTP working group on rate limit headers](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/), version 10. The body of a refusal is the endpoint's kind of error: `{"error": "temporarily_unavailable", "error_description": "…"}` with `Cache-Control: no-store` from the token, pushed request, backchannel authentication, revocation, introspection and registration endpoints, and a problem document with the code `request.too_many_requests` from the others.
+
+### Metrics
+
+| Metric | Kind | Labels |
+|---|---|---|
+| `hodor.http.request_limit.refused` | Counter | `endpoint`: the limited endpoint; `bound`: `address`, `client` or `tenant` |
+| `hodor.http.request_limit.unavailable` | Counter | `endpoint`: the limited endpoint, for each request let through because the counters could not be reached |
+
+No tenant, client or address is a label.
+
 ## Events
 
 | Event type | When |
@@ -214,6 +277,7 @@ Settings outside the allowed ranges are rejected as a whole; a tenant never hold
 | `tenant.deletion_cancelled` | Deletion cancelled |
 | `tenant.deleted` | Marked Deleted |
 | `tenant.settings_changed` | Settings replaced |
+| `tenant.request_limit_reached` | A bound of a [limited endpoint](#limits-on-requests) refused a request for the first time in its window. Carries the endpoint, the bound, its count a minute, when the window started, and, for a bound per client, the client's identifier as the request named it; never the address. Recorded once a window at most for each counter, by the request that takes the count one past the bound, with the actor anonymous |
 
 ## Operations
 
@@ -226,6 +290,7 @@ Settings outside the allowed ranges are rejected as a whole; a tenant never hold
 | Change settings | Validates and replaces the settings |
 | Find by slug | Returns the identifier and status for a slug; used to resolve requests |
 | List tenants | Returns slug, identifier and status of every tenant; used by the command-line tool |
+| Admit a request (`RequestLimits`) | Counts a request of a [limited endpoint](#limits-on-requests) against the bounds in force, narrowest first, and records `tenant.request_limit_reached` when it is the first refused in its window. Answers whether it is admitted, each bound counted with what is left, and when the window ends |
 
 ### Ports
 
@@ -233,6 +298,7 @@ Settings outside the allowed ranges are rejected as a whole; a tenant never hold
 |---|---|---|
 | `TenantRepository` | Store and load the tenant aggregate, with optimistic locking on its version | One tenant: takes a unit of work |
 | `TenantDirectory` | Find a tenant by slug; list tenants | Across tenants |
+| `RequestLimiter` | Add one to a counter of a window and answer its count: the one limiter port, in PostgreSQL for the server and in memory for tests | One tenant: takes a unit of work |
 
 ## Storage
 
@@ -252,6 +318,22 @@ One row per tenant, under the same row-level security as every tenant table. Its
 | `deletion_scheduled_for` | `timestamptz` | Set only while deletion is pending |
 | `created_at`, `updated_at` | `timestamptz` | |
 | `version` | `integer` | Incremented on every update; an update with a stale version is rejected |
+
+### `tenant.request_counter`
+
+The counters of [limits on requests](#limits-on-requests): one row per tenant, limited endpoint, bound, key and window, under row-level security (migration 0148).
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id` | `uuid` | |
+| `endpoint` | `text` | The limited endpoint, one of the ten names |
+| `bound` | `text` | `address`, `client` or `tenant` |
+| `key` | `bytea` | The SHA-256 of the client's identifier or of the address, 32 bytes; empty for the bound per tenant |
+| `window_start` | `timestamptz` | The start of the minute counted |
+| `window_end` | `timestamptz` | One minute later |
+| `count` | `integer` | The requests counted, at least 1 |
+
+The primary key is the tenant, the endpoint, the bound, the key and the start of the window. A count is made or incremented by one `INSERT … ON CONFLICT DO UPDATE … RETURNING`, so two servers counting the same request at the same moment never lose one. The worker removes a row once its window has ended, the cleanup kind `request_counters` ([cleanup](../../operations/deployment.md#cleanup)).
 
 ### `platform.tenant_directory`
 
@@ -285,6 +367,7 @@ Resolving a request starts from a slug, before any tenant is known, so it cannot
 | `hodor-cli tenant dpop --slug <slug> --nonces <on\|off>` | Sets the [DPoP policy](#dpop-policy) | The policy now in force: `<slug> dpop nonces <on\|off>` |
 | `hodor-cli tenant session-management --slug <slug> --enabled <on\|off>` | Sets the [session management policy](#session-management-policy) | The policy now in force: `<slug> session-management enabled <on\|off>` |
 | `hodor-cli tenant backchannel-authentication --slug <slug> [--enabled <on\|off>] [--seconds <10 to 600>] [--interval <5 to 60>] [--approval-assurance <single-factor\|multi-factor\|phishing-resistant>] [--email <on\|off>] [--device-service-assurance <none\|single-factor\|multi-factor\|phishing-resistant>]` | Sets the [backchannel authentication policy](#backchannel-authentication-policy); what is not given stays as it was | The policy now in force: `<slug> backchannel-authentication enabled <on\|off> seconds <seconds> interval <seconds> approval-assurance <requirement> email <on\|off> device-service-assurance <none\|requirement>` |
+| `hodor-cli tenant request-limits --slug <slug> [--limit <endpoint>.<bound>=<count> …] [--clear]` | Replaces the tenant's bounds of the [request limit policy](#request-limit-policy) with those given; `--clear` removes them all; with neither, prints them | One line per bound the tenant set: `<slug> request-limits <endpoint>.<bound>=<count>`, or `<slug> request-limits none` |
 | `hodor-cli tenant assurance-levels --slug <slug> [--level <name>=<requirement> …]` | Replaces the [assurance levels](#assurance-levels); without `--level`, prints them | One line per level: its name and its requirement |
 
 These commands connect with `HODOR_DATABASE_URL`, as a member of `hodor_app`. They need no cross-tenant role for the same reason the server does not. A command that fails prints the error's code and message and exits with a non-zero status.

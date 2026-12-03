@@ -4,7 +4,10 @@
 //! the PostgreSQL adapter both run it, which is what makes the fake a
 //! faithful stand-in in the use case tests.
 
-use crate::api::{DirectoryEntry, Slug, Tenant, TenantDirectory, TenantRepository};
+use crate::api::{
+    Bound, Counter, DirectoryEntry, LimitedEndpoint, RequestLimiter, Slug, Tenant, TenantDirectory,
+    TenantRepository, Window,
+};
 use hodor_kernel::{
     DomainError, TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory,
 };
@@ -309,5 +312,149 @@ async fn the_directory_follows_the_tenants(ports: &Ports<'_>, prefix: &str) {
             .windows(2)
             .all(|pair| pair[0].slug.as_str() <= pair[1].slug.as_str()),
         "the list is ordered by slug"
+    );
+}
+
+/// Counters of [`RequestLimiter`] kept in memory, for the tests of the
+/// use case. Like the other fakes, it counts at once, whether the unit of
+/// work commits or not.
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryRequestLimiter {
+    counts: Arc<Mutex<CounterRows>>,
+}
+
+type CounterRows = BTreeMap<(TenantId, LimitedEndpoint, Bound, Vec<u8>, Timestamp), u32>;
+
+#[async_trait::async_trait]
+impl RequestLimiter for InMemoryRequestLimiter {
+    async fn count(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        counter: &Counter<'_>,
+    ) -> Result<u32, DomainError> {
+        let mut counts = self.counts.lock().unwrap_or_else(|e| e.into_inner());
+        let count = counts
+            .entry((
+                uow.tenant().tenant_id(),
+                counter.endpoint,
+                counter.bound,
+                counter.key.to_vec(),
+                counter.window.start,
+            ))
+            .or_insert(0);
+        *count += 1;
+        Ok(*count)
+    }
+}
+
+async fn count_once(
+    units_of_work: &dyn UnitOfWorkFactory,
+    limiter: &dyn RequestLimiter,
+    tenant: &TenantContext,
+    counter: &Counter<'_>,
+) -> u32 {
+    let mut uow = units_of_work.begin(tenant).await.expect("begin");
+    let count = limiter.count(uow.as_mut(), counter).await.expect("count");
+    uow.commit().await.expect("commit");
+    count
+}
+
+/// Runs the contract of [`RequestLimiter`]: each counter counts from one,
+/// apart from every other endpoint, bound, key, window and tenant.
+///
+/// # Panics
+///
+/// Panics when the implementation breaks the contract.
+pub async fn run_limiter_contract(
+    units_of_work: &dyn UnitOfWorkFactory,
+    limiter: &dyn RequestLimiter,
+) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let other = TenantContext::assume(TenantId::generate());
+    let window = Window::containing(MOMENT);
+    let address = [7_u8; 32];
+    let another_address = [8_u8; 32];
+    let counter = Counter {
+        endpoint: LimitedEndpoint::Token,
+        bound: Bound::Address,
+        key: &address,
+        window,
+    };
+    let whole = Counter {
+        bound: Bound::Tenant,
+        key: &[],
+        ..counter
+    };
+
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &counter).await,
+        1,
+        "a new counter"
+    );
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &counter).await,
+        2,
+        "the same counter"
+    );
+    assert_eq!(
+        count_once(units_of_work, limiter, &other, &counter).await,
+        1,
+        "another tenant's counter is its own"
+    );
+    let later = Counter {
+        window: Window::containing(window.end),
+        ..counter
+    };
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &later).await,
+        1,
+        "the next window"
+    );
+    let elsewhere = Counter {
+        key: &another_address,
+        ..counter
+    };
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &elsewhere).await,
+        1,
+        "another address"
+    );
+    let per_client = Counter {
+        bound: Bound::Client,
+        ..counter
+    };
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &per_client).await,
+        1,
+        "another bound"
+    );
+    let revocation = Counter {
+        endpoint: LimitedEndpoint::Revocation,
+        ..counter
+    };
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &revocation).await,
+        1,
+        "another endpoint"
+    );
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &whole).await,
+        1,
+        "the tenant's own"
+    );
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &whole).await,
+        2,
+        "the tenant's own again"
+    );
+    assert_eq!(
+        count_once(units_of_work, limiter, &other, &whole).await,
+        1,
+        "another tenant's own"
+    );
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &counter).await,
+        3,
+        "the first counter kept its count"
     );
 }

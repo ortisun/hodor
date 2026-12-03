@@ -37,7 +37,7 @@ All paths are relative to the tenant base: `https://{host}/t/{tenant}` or the te
 | Idempotency | `Idempotency-Key` header accepted on every `POST` that creates; same key and body returns the stored response for 24 h |
 | Partial update | `PATCH` with JSON Merge Patch (RFC 7396) |
 | Secrets | Write-only. Generated secrets are returned once, at creation; never readable afterwards |
-| Rate limiting | `429` with `Retry-After`; `RateLimit-*` headers |
+| Limits on requests | `429` with `Retry-After`, and `RateLimit-Policy` and `RateLimit` on every answer of a limited endpoint, as [limits on requests](../architecture/contexts/tenant.md#limits-on-requests) says. The administration interface and SCIM are not limited yet |
 | Tracing | `traceparent` honored and returned; `X-Request-Id` on every response |
 | Long operations | `202 Accepted` with a `Location` to an operation resource (tenant deletion, imports, bundle builds) |
 

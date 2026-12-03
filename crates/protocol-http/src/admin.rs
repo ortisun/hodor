@@ -66,6 +66,7 @@ mod factors;
 mod groups;
 mod organizations;
 mod posture;
+mod request_limits;
 mod trust_domains;
 mod webhooks;
 mod workloads;
@@ -413,6 +414,8 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/backchannel-authentication",
         Permission::ApplicationsWrite,
     ),
+    ("GET", "/request-limits", Permission::ApplicationsRead),
+    ("PUT", "/request-limits", Permission::ApplicationsWrite),
     (
         "GET",
         "/users/{user_id}/backchannel-authentication-requests",
@@ -819,6 +822,9 @@ pub struct AdminState {
     /// The answers to backchannel authentication requests, which the
     /// tenant's authentication device service reports.
     pub backchannel_answers: hodor_oauth::api::BackchannelAnswers,
+    /// The installation's ceilings of limits on requests, which the
+    /// tenant's own bounds apply below.
+    pub request_limit_ceilings: hodor_tenant::api::RequestLimitCeilings,
 }
 
 /// What the console interface needs on top of the administration
@@ -959,6 +965,7 @@ fn shared_routes() -> Router<Shared> {
         .merge(workloads::routes())
         .merge(webhooks::routes())
         .merge(trust_domains::routes())
+        .merge(request_limits::routes())
 }
 
 /// One assurance level, as the interface writes it.

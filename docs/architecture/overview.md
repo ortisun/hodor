@@ -35,7 +35,7 @@ Rules:
 
 - **Browser**: the three frontends run in the browser. `auth-ui` is the hosted pages. `account-console` is planned ([the roadmap](../product/roadmap.md#console-delivery)).
 - **Hodor**: `hodor-server` (Axum) serves the protocols, the interfaces and the consoles' backend-for-frontend. `hodor-worker` runs the background jobs: the outbox, webhooks, cleanup, key rotation, LDAP synchronization and the building of Open Policy Agent bundles.
-- **Data stores**: PostgreSQL keeps the state, the outbox and audit. Redis, optional, keeps caches, rate limits and replay protection.
+- **Data stores**: PostgreSQL keeps the state, the outbox, audit and the counters of [limits on requests](contexts/tenant.md#limits-on-requests). Redis, optional, keeps caches and replay protection.
 - **What Hodor calls**: Open Policy Agent, as a sidecar or a remote service; the OpenTelemetry collector; identity providers, a key management service, SMTP and security event management systems. Both `hodor-server` and `hodor-worker` send telemetry and call the outside services; only `hodor-server` talks to Open Policy Agent.
 - **The operator** runs `hodor-cli` for migrations, bootstrap and operations; it works directly on PostgreSQL.
 
@@ -44,7 +44,7 @@ Decisions embedded in the diagram:
 - `hodor-server` serves the three frontends as static assets on the tenant's own origin. `auth-ui` never receives tokens: it talks to a cookie-protected *interaction API*.
 - `admin-console` and `account-console` are OpenID Connect clients of Hodor itself through a backend-for-frontend inside `hodor-server` (session cookie, no token in the browser). See [Decision 0011](../decisions/0011-frontends-bff.md).
 - Open Policy Agent **pulls** bundles from Hodor and **pushes** decision logs and status to it: Hodor implements the service APIs Open Policy Agent expects.
-- Redis is optional. Without it, rate limiting and caches are per-node in memory and replay protection uses Postgres.
+- Redis is optional. Without it, caches are per-node in memory, and limits on requests and replay protection use PostgreSQL, so that every node counts together.
 
 ## C4 Level 3: Components
 
@@ -53,7 +53,7 @@ Decisions embedded in the diagram:
 ![How hodor-server answers a request. A browser or an application sends the request to the middleware of protocol-http: tenant resolver, request identifier, rate limit, CSRF protection, security headers and authentication. The middleware passes it to one group of protocol-http routes: OAuth and OpenID Connect, the interaction interface for sign-in, multi-factor authentication and consent, the administration interface, the account interface, the Authorization API, the Open Policy Agent service for bundles, logs and status, SCIM and SAML. The routes call the contexts: tenant, identity, credential, session, authentication, federation, oauth, provisioning, keys, authorization, audit, notification and webhooks. The contexts reach the adapters through ports: adapters-postgres, adapters-redis, adapters-crypto, adapters-kms, adapters-http, authorization-native and authorization-opa](../images/diagrams/server-request-pipeline.svg)
 
 1. A browser or an application sends a request to `hodor-server`.
-2. The middleware of `protocol-http` resolves the tenant, gives the request an identifier, applies the rate limit, CSRF protection and the security headers, and authenticates the caller. It then passes the request to one group of routes.
+2. The middleware of `protocol-http` resolves the tenant, gives the request an identifier, counts the request against [the limits on requests](contexts/tenant.md#limits-on-requests), applies CSRF protection and the security headers, and authenticates the caller. It then passes the request to one group of routes.
 3. The routes call the use cases of the contexts, as the table below says.
 4. The contexts reach the adapters only through ports.
 

@@ -294,6 +294,95 @@ async fn a_tenant_asks_for_dpop_nonces_or_does_not() {
 }
 
 #[tokio::test]
+async fn a_tenant_sets_reads_and_clears_its_own_bounds_on_requests() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+    let read = cli(&database, &["request-limits", "--slug", "acme"]);
+    assert!(read.status.success(), "{}", stderr(&read));
+    assert_eq!(stdout(&read), "acme request-limits none");
+
+    let set = cli(
+        &database,
+        &[
+            "request-limits",
+            "--slug",
+            "acme",
+            "--limit",
+            "token.address=100",
+            "--limit",
+            "registration.client=5",
+        ],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(
+        stdout(&set),
+        "acme request-limits token.address=100\nacme request-limits registration.client=5"
+    );
+    let (stored,): (Option<String>,) =
+        sqlx::query_as("SELECT (settings -> 'request_limits')::text FROM tenant.tenant")
+            .fetch_one(database.owner())
+            .await
+            .expect("the setting");
+    assert_eq!(
+        stored.as_deref(),
+        Some(
+            r#"[{"bound": "address", "endpoint": "token", "per_minute": 100}, {"bound": "client", "endpoint": "registration", "per_minute": 5}]"#
+        )
+    );
+    let read = cli(&database, &["request-limits", "--slug", "acme"]);
+    assert_eq!(stdout(&read), stdout(&set));
+
+    for refused in [
+        "token.address=0",
+        "interaction.client=5",
+        "userinfo.address=5",
+        "token=5",
+        "token.address=many",
+    ] {
+        let answer = cli(
+            &database,
+            &["request-limits", "--slug", "acme", "--limit", refused],
+        );
+        assert!(!answer.status.success(), "{refused} was accepted");
+    }
+    let twice = cli(
+        &database,
+        &[
+            "request-limits",
+            "--slug",
+            "acme",
+            "--limit",
+            "token.address=5",
+            "--limit",
+            "token.address=6",
+        ],
+    );
+    assert!(
+        !twice.status.success(),
+        "one bound given twice was accepted"
+    );
+    let both = cli(
+        &database,
+        &[
+            "request-limits",
+            "--slug",
+            "acme",
+            "--limit",
+            "token.address=5",
+            "--clear",
+        ],
+    );
+    assert!(!both.status.success(), "--limit with --clear was accepted");
+
+    let cleared = cli(&database, &["request-limits", "--slug", "acme", "--clear"]);
+    assert!(cleared.status.success(), "{}", stderr(&cleared));
+    assert_eq!(stdout(&cleared), "acme request-limits none");
+    let unknown = cli(&database, &["request-limits", "--slug", "nowhere"]);
+    assert!(!unknown.status.success(), "an unknown tenant was accepted");
+}
+
+#[tokio::test]
 async fn a_tenant_turns_session_management_on_and_off() {
     let database = TestDatabase::start().await;
     let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);

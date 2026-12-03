@@ -191,6 +191,8 @@ pub enum ExpiredKind {
     /// Backchannel authentication requests that expired, whatever their
     /// state.
     BackchannelAuthenticationRequests,
+    /// The counters of limits on requests whose window ended.
+    RequestCounters,
 }
 
 /// The query that finds tenants with rows to remove (`$1` the moment
@@ -223,7 +225,7 @@ macro_rules! expired_rows {
 
 impl ExpiredKind {
     /// Every kind, in the order the worker starts their jobs.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Sessions,
         Self::SignIns,
         Self::VerificationTokens,
@@ -243,6 +245,7 @@ impl ExpiredKind {
         Self::FrontChannelLogouts,
         Self::DpopProofs,
         Self::BackchannelAuthenticationRequests,
+        Self::RequestCounters,
     ];
 
     /// The kind's name, in settings, metrics and logs.
@@ -268,6 +271,7 @@ impl ExpiredKind {
             Self::FrontChannelLogouts => "frontchannel_logouts",
             Self::DpopProofs => "dpop_proofs",
             Self::BackchannelAuthenticationRequests => "backchannel_authentication_requests",
+            Self::RequestCounters => "request_counters",
         }
     }
 
@@ -280,7 +284,8 @@ impl ExpiredKind {
             | Self::AuthorizationRequests
             | Self::ClientAssertions
             | Self::FrontChannelLogouts
-            | Self::DpopProofs => 0,
+            | Self::DpopProofs
+            | Self::RequestCounters => 0,
             Self::SignIns
             | Self::EmailSignIns
             | Self::AuthorizationCodes
@@ -363,6 +368,9 @@ impl ExpiredKind {
                 "oauth.backchannel_authentication_request",
                 "expires_at <= $1"
             ),
+            Self::RequestCounters => {
+                expired_rows!("tenant.request_counter", "window_end <= $1")
+            }
         }
     }
 }

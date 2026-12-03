@@ -3,6 +3,7 @@
 use crate::client_address::TrustedProxies;
 use crate::problem::Problem;
 use crate::request::request_context;
+use crate::request_limits::{RequestLimiting, limit_requests};
 use crate::tenant::{TenantResolver, resolve_tenant};
 use axum::Router;
 use axum::body::Body;
@@ -89,9 +90,49 @@ pub fn public_router_behind(
     limits: Limits,
     proxies: TrustedProxies,
 ) -> Router {
-    let tenant_routes = tenant_routes
-        .fallback(route_not_found)
-        .layer(middleware::from_fn_with_state(resolver, resolve_tenant));
+    assemble(resolver, tenant_routes, site_routes, limits, proxies, None)
+}
+
+/// Builds the router for the public listener, as [`public_router_behind`]
+/// does, counting every request of a limited endpoint against the limits
+/// on requests once its tenant is resolved and before any handler runs
+/// (`docs/architecture/contexts/tenant.md`, "Limits on requests").
+pub fn public_router_limited(
+    resolver: Arc<dyn TenantResolver>,
+    tenant_routes: Router,
+    site_routes: Router,
+    limits: Limits,
+    proxies: TrustedProxies,
+    limiting: RequestLimiting,
+) -> Router {
+    assemble(
+        resolver,
+        tenant_routes,
+        site_routes,
+        limits,
+        proxies,
+        Some(limiting),
+    )
+}
+
+fn assemble(
+    resolver: Arc<dyn TenantResolver>,
+    tenant_routes: Router,
+    site_routes: Router,
+    limits: Limits,
+    proxies: TrustedProxies,
+    limiting: Option<RequestLimiting>,
+) -> Router {
+    let mut tenant_routes = tenant_routes.fallback(route_not_found);
+    if let Some(limiting) = limiting {
+        // Inside the tenant's resolution, which comes first.
+        tenant_routes = tenant_routes.layer(middleware::from_fn_with_state(
+            Arc::new(limiting),
+            limit_requests,
+        ));
+    }
+    let tenant_routes =
+        tenant_routes.layer(middleware::from_fn_with_state(resolver, resolve_tenant));
 
     Router::new()
         .nest("/t/{tenant}", tenant_routes)

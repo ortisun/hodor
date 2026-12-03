@@ -26,9 +26,9 @@ use hodor_adapters_postgres::{
     PgOrganizationRepository, PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore,
     PgPolicyVersionStore, PgProviderStore, PgProvisionedGroupRepository,
     PgProvisionedUserRepository, PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore,
-    PgResourceServerStore, PgRoleAssignmentStore, PgSealingStateStore, PgSessionClients,
-    PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore, PgTenantDirectory,
-    PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
+    PgRequestLimiter, PgResourceServerStore, PgRoleAssignmentStore, PgSealingStateStore,
+    PgSessionClients, PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore,
+    PgTenantDirectory, PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
     PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgWebAuthnStore,
     PgWorkloadRepository,
 };
@@ -79,16 +79,19 @@ use hodor_protocol_http::{
     AdminState, ApiKeyAccess, AuthorizationApiState, AuthorizationState, BackchannelRequestsState,
     ConsentState, ConsoleState, DiscoveryState, ForwardedHeader, FrontChannel, Health,
     IdentityHeader, InteractionState, InvitationState, Limits, LogoutState, Pages, ReadinessCheck,
-    RegistrationState, ResolvedTenant, ScimState, TenantResolver, TenantStatus as HttpTenantStatus,
-    TokenState, TrustedProxies, UserInfoState, admin_routes, authority_bundle_routes,
-    authorization_api_routes, authorization_routes, backchannel_request_routes, consent_routes,
-    console_routes, discovery_routes, interaction_routes, invitation_routes, key_set_routes,
-    logout_routes, ops_router, parse_gateways, parse_ranges, policy_agent_routes,
-    public_router_behind, registration_routes, scim_routes, serve, token_routes, userinfo_routes,
+    RegistrationState, RequestLimiting, ResolvedTenant, ScimState, TenantResolver,
+    TenantStatus as HttpTenantStatus, TokenState, TrustedProxies, UserInfoState, admin_routes,
+    authority_bundle_routes, authorization_api_routes, authorization_routes,
+    backchannel_request_routes, consent_routes, console_routes, discovery_routes,
+    interaction_routes, invitation_routes, key_set_routes, logout_routes, ops_router,
+    parse_gateways, parse_ranges, policy_agent_routes, public_router_limited, registration_routes,
+    scim_routes, serve, token_routes, userinfo_routes,
 };
 use hodor_provisioning::api::{ProvisioningPorts, ProvisioningService};
 use hodor_session::api::SessionService;
-use hodor_tenant::api::{TenantDirectory as _, TenantService, TenantStatus};
+use hodor_tenant::api::{
+    RequestLimitCeilings, RequestLimits, TenantDirectory as _, TenantService, TenantStatus,
+};
 use hodor_webhooks::api::WebhookService;
 use standing::{ServerMemberships, ServerStanding};
 use std::error::Error;
@@ -194,6 +197,17 @@ struct Config {
     /// the same next token, in seconds: 0 to 60. 0 turns retries off.
     #[arg(long, env = "HODOR_REFRESH_RETRY_SECONDS", default_value_t = 10)]
     refresh_retry_seconds: i64,
+
+    /// Ceilings of limits on requests that replace the defaults, as
+    /// `endpoint.bound=count` pairs separated by commas, such as
+    /// `token.address=1200`. A tenant's own bounds apply below them.
+    #[arg(
+        long,
+        env = "HODOR_REQUEST_LIMITS",
+        default_value = "",
+        value_parser = RequestLimitCeilings::parse
+    )]
+    request_limits: RequestLimitCeilings,
 
     /// How long a signing key replaced by hand stays published, in hours.
     /// The worker's rotation reads the same setting.
@@ -581,12 +595,25 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         }
         None => tracing::warn!("HODOR_CONSOLE_DIRECTORY is not set: no console is served"),
     }
-    let public = public_router_behind(
+    // Every request of a limited endpoint is counted in the database, so
+    // that every server of the installation counts together.
+    let limiting = RequestLimiting {
+        limits: RequestLimits::new(
+            Arc::new(database.clone()),
+            Arc::new(PgTenantRepository),
+            Arc::new(PgRequestLimiter),
+            config.request_limits.clone(),
+            Arc::new(SystemClock),
+        ),
+        digest: Arc::new(Sha256Digest),
+    };
+    let public = public_router_limited(
         Arc::new(DirectoryResolver(PgTenantDirectory::new(database.clone()))),
         tenant_routes,
         site_routes,
         Limits::default(),
         proxies,
+        limiting,
     );
     let ops = ops_router(health.clone());
 
@@ -2008,6 +2035,7 @@ fn administration(
         ),
         api_keys: api_keys(database),
         backchannel_answers: backchannel_answers(database),
+        request_limit_ceilings: config.request_limits.clone(),
         sessions: SessionService::new(
             units(),
             Arc::new(PgSessionStore),

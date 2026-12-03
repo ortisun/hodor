@@ -137,6 +137,7 @@ Many rows are only useful for a while: a session that ended, a link that was use
 | `frontchannel_logouts` | The [frames kept for a signed-out page](../architecture/contexts/oauth.md#kept-on-the-server) expired, 120 seconds after the session ended | 0 | — |
 | `dpop_proofs` | The remembered `jti` of a [DPoP proof](../architecture/contexts/oauth.md#dpop) expired, 60 seconds after the proof's `iat` | 0 | — |
 | `backchannel_authentication_requests` | The [backchannel authentication request](../architecture/contexts/oauth.md#client-initiated-backchannel-authentication) expired, whatever its state | 1 day | — |
+| `request_counters` | The window of a [counter of requests](../architecture/contexts/tenant.md#limits-on-requests) ended, one minute after it started | 0 | — |
 | `pending_authorizations` | A sign-in that left for an identity provider never came back | 0, fixed | — |
 | `access_tokens` | The access token recorded in the register expired | 0, fixed | — |
 
@@ -216,4 +217,5 @@ The server checks the schema version at startup and refuses to run against a sch
 - The server is stateless; any node serves any request. In-memory caches are bounded and invalidated by events (through Redis pub/sub when present, by short time to live otherwise).
 - Workers coordinate through `FOR UPDATE SKIP LOCKED`; there is no leader election. Cleanup jobs lock the rows they remove the same way. Key rotation and policy checks need one worker at a time and take a database advisory lock.
 - The first bottleneck is password hashing CPU, then database connections. Scale servers for the former, the pooler for the latter.
+- Every request of a [limited endpoint](../architecture/contexts/tenant.md#limits-on-requests) costs one more short transaction, which updates the tenant's counter of that endpoint: the requests of one tenant to one endpoint wait on that row in turn. Watch `hodor.http.request_limit.refused` for bounds reached, and raise a ceiling with `HODOR_REQUEST_LIMITS` when people behind one address, such as a company's network, share a bound per address ([Decision 0105](../decisions/0105-limits-on-requests.md)).
 - Open Policy Agent sidecars scale with the server. Bundle downloads are conditional requests, so thousands of instances are cheap.

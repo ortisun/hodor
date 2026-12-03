@@ -84,8 +84,20 @@ For a refresh token: it expired, it was unused for too long, it was already used
 
 **What to do.** Keep access token lifetimes short, or have the resource server ask the [introspection endpoint](how-it-works.md#a-service-calling-another-service), which answers `{"active": false}` for a revoked token at once.
 
+## An endpoint answers `429` with `temporarily_unavailable` or `request.too_many_requests`
+
+**Why.** The request went past a [limit on requests](quotas.md#requests-a-minute): too many in this minute from the application's address, naming its client, or to the whole tenant. The header `RateLimit` names the bound that refused it, `"address"`, `"client"` or `"tenant"`, and `Retry-After` the seconds until the minute ends. Nothing was done: no client was authenticated, no code redeemed. The first refusal of each minute is in the tenant's audit log as `tenant.request_limit_reached`.
+
+**What to do.**
+
+1. Wait the seconds `Retry-After` gives, then send the request again. Read `RateLimit` on every answer, and slow down when what is left runs low.
+2. Keep tokens until they expire, rather than asking for a new one at every call, and introspect less often: a resource server may keep an answer for a few seconds.
+3. If many people reach Hodor from one address, such as a company's network, the bound per address is shared by all of them: ask the operator to raise its ceiling with `HODOR_REQUEST_LIMITS`.
+4. If the refusals name a bound per client that your application does not reach on its own, someone else may be sending requests that name your client. The tenant's audit log and the metric `hodor.http.request_limit.refused` show when it began.
+5. Check the tenant's own bounds with `GET /request-limits` of the administration interface: a bound the tenant set is in force when it is lower than the installation's.
+
 ## Related
 
-- [Quotas and limits](quotas.md), for the codes of a change the administration interface refuses
+- [Quotas and limits](quotas.md), for the limits on requests and the codes of a change the administration interface refuses
 - [The token endpoint](../../architecture/contexts/oauth.md#token-endpoint-and-client-authentication)
 - [The interface specifications](../../api/api-spec.md)

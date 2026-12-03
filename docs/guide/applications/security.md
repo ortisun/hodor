@@ -41,6 +41,10 @@ Every event of the OAuth context is listed in [the OAuth context](../../architec
 
 A client, a code, a token and a secret belong to one tenant. A client is looked up only in the tenant the address of the request names, so a client of another tenant is unknown there. Each tenant signs with its own keys under its own issuer, so a token of one tenant fails the signature and issuer checks of another. The [demonstration of Milestone 3](../../operations/quick-start.md#the-demonstration-of-milestone-3) shows a client, a code, an access token and a secret of one tenant refused by another. The threats are Threat-Tenancy-02 and Threat-Tenancy-03 of [the threat model](../../security/threat-model.md#multi-tenancy).
 
+## Limits on requests
+
+Every endpoint an application calls is limited per address, per client and per tenant, across every server of the installation, before any secret is hashed or any request read: a flood of guesses or of load is refused with `429` and costs Hodor no work ([requests a minute](quotas.md#requests-a-minute), Threat-OpenID-83). A tenant's counters are its own, so another tenant's traffic never spends its bounds. The client counted is the one a request names before it proves anything, so someone who knows a client's identifier can spend that client's bound from many addresses (Threat-OpenID-84); the first refusal of each minute is in the audit log as `tenant.request_limit_reached`.
+
 ## What an administrator should do
 
 - [ ] Register each redirect address exactly, over HTTPS. Hodor compares them character for character, and a code sent to a wrong address is handed to whoever is there.
@@ -51,6 +55,7 @@ A client, a code, a token and a secret belong to one tenant. A client is looked 
 - [ ] Make an application first party only when the tenant runs it: people are not asked for consent for it.
 - [ ] Keep access token lifetimes short, and let a resource server that must see a revocation at once use introspection.
 - [ ] Disable clients and applications that are no longer used.
+- [ ] Set the tenant's own bounds on requests below the installation's when its applications need less, with `PUT /request-limits` ([the administration interface](../../api/admin-api.md#request-limits)), and watch the audit log for `tenant.request_limit_reached`.
 - [ ] Read the security posture, `GET /posture/findings` ([the administration interface](../../api/admin-api.md#the-security-posture)): it names every client marked for access tokens through the browser.
 
 ## Related
