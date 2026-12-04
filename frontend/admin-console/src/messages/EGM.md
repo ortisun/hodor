@@ -14,7 +14,11 @@ read it from a `Messages` object.
   preferred language tag the console has (`main.tsx` passes
   `navigator.languages`).
 - `index.ts:describe(failure, text)` - the text to show for a `Failure` from
-  `../client.ts`.
+  `../client.ts`. For a refusal whose `detail` names the reason in what was
+  sent (the codes of `NAMES_ITS_REASON`: a certificate authority's or an
+  intermediate's request, a SAML certificate, a setting of the tenant, a
+  claim or a custom attribute), `text.serverReason` follows what the console
+  says of the code with the server's reason.
 - `index.ts:moment(written, text)` - a time written by the server, formatted
   for the language of `text`.
 - `index.ts:named(names, name)` - `names[name]`, or `name` itself when the key
@@ -37,7 +41,16 @@ read it from a `Messages` object.
   changes open; its "Read again" is the policies' `readAgain`); and each
   file's refusals, `enClientsInvalid`, `enOAuthInvalid`,
   `enAuthorizationInvalid`, `enPoliciesInvalid` and `enPostureInvalid`, into
-  `valueInvalid`.
+  `valueInvalid`. Issue-175 adds `en-directory.ts:enDirectory` (a person's
+  page, the schema of custom attributes, break-glass accounts),
+  `en-security.ts:enSecurity` (signing keys, the certificate authority and
+  its intermediates, authorities for client certificates),
+  `en-tenant.ts:enTenant` (the tenant's settings, support grants, the audit
+  log's chain and export) and `en-providers.ts:enProviders` (identity
+  providers of every kind, choosing members, owners and principals by name,
+  rotating API keys and an endpoint's secret), with their `…Invalid`
+  tables; and in `en.ts` the hints of `ChooseByName` (`chooseUserHint`,
+  `chooseGroupHint`, `chooseNothingFound`) and `serverReason`.
 - `en.ts:en` groups - plain keys (`locale`, `product`, `console`, `loading`,
   `scope`, `navigation`, `tenant`), then comment-marked groups for who may be
   here, the frame, navigation, failures, users, one user, the ladder, audit,
@@ -45,7 +58,7 @@ read it from a `Messages` object.
   organizations alike, groups, organizations, the page of a user, a secret
   shown once, service accounts and agents, API keys, webhooks and trust
   domains; lookup tables `roles`, `status`, `kinds`, `providerStatus`,
-  `providerKinds`, `clientTypes`, `clientTypeHints`, `methods`,
+  `clientTypes`, `clientTypeHints`, `methods`,
   `methodHints`, `grants`, `memberKinds`, `unitKinds`, `messageLanguages`,
   `trustDomainSources`, `trustDomainSourceHints`, `bundleFailures`,
   `valueInvalid` and the list
@@ -56,7 +69,9 @@ read it from a `Messages` object.
   others), the claim's own name when unknown.
 - `pt-BR.ts:ptBR` - the Brazilian Portuguese copy, `locale: "pt-BR"`, declared
   as `Messages`, spreading `pt-BR-clients.ts`, `pt-BR-oauth.ts`,
-  `pt-BR-authorization.ts`, `pt-BR-policies.ts` and `pt-BR-posture.ts` as `en.ts` spreads its
+  `pt-BR-authorization.ts`, `pt-BR-policies.ts`, `pt-BR-posture.ts`,
+  `pt-BR-directory.ts`, `pt-BR-security.ts`, `pt-BR-tenant.ts` and
+  `pt-BR-providers.ts` as `en.ts` spreads its
   area files; each is typed `typeof` its English one.
 - A new area of screens adds `en-<area>.ts` and `pt-BR-<area>.ts` and spreads
   them in `en.ts` and `pt-BR.ts`, keeping its keys apart from those of other

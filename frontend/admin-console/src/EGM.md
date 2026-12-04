@@ -9,8 +9,8 @@ headers and answer shapes of the console interface; `address.ts` maps browser
 addresses to screens; `actions.ts` is the catalog of actions that change
 something, with their ladder level, permission and the operations they send;
 `operations.ts` names the reads, the read whose tag each change sends, and
-every other operation of the interface with why the console does not send it
-(Decision 0118). `screens/registry.tsx` gives each screen its permission and
+every other operation of the interface with why it is not a tenant
+console's (Decisions 0118 and 0120). `screens/registry.tsx` gives each screen its permission and
 component. `App.tsx` decides what a person sees from who they are
 (`Client.me`).
 
@@ -34,13 +34,17 @@ component. `App.tsx` decides what a person sees from who they are
 - `App.tsx:SECTIONS` - the navigation: Overview (the security posture,
   alone and first, so that `/` sends whoever holds `audit:read` to it),
   Directory (users, groups,
-  organizations, service accounts, agents), Access (identity providers,
-  applications, OAuth settings, client registration), Authorization (roles
-  and permissions, policies, decisions), Security (trust domains) and Audit
-  (audit records, webhooks), each entry shown only with its permission
-  (`users:read`, `groups:read`, `organizations:read`, `workloads:read`,
-  `identity-providers:read`, `applications:read`, `roles:read`,
-  `policies:read`, `decisions:read`, `keys:read`, `audit:read`,
+  organizations, service accounts, agents, custom attributes), Access
+  (identity providers, applications, OAuth settings, client registration,
+  client certificate authorities), Authorization (roles and permissions,
+  policies, decisions), Security (signing keys, certificate authority, trust
+  domains, break-glass accounts, support grants), Audit (audit records,
+  webhooks) and Settings (tenant settings), each entry shown only with its
+  permission (`users:read`, `groups:read`, `organizations:read`,
+  `workloads:read`, `identity-providers:read`, `applications:read`,
+  `roles:read`, `policies:read`, `decisions:read`, `keys:read`,
+  `certificate-authority:read`, which `/me` lists only when the installation
+  turns the authority on, `support-grants:read`, `audit:read`,
   `webhooks:read`). An entry is selected when the shown screen's
   `screens/registry.tsx:underOf` is its screen. The frame gives every screen
   `ScreenProps` with the tenant's slug.
@@ -57,7 +61,11 @@ component. `App.tsx` decides what a person sees from who they are
   `policyVersion` (`policies/{number}`), `decisions`, `groups`, `group`,
   `organizations`, `organization`, `serviceAccounts` (`service-accounts`),
   `serviceAccount`, `agents`, `agent`, `webhooks`, `webhook`,
-  `trustDomains` (`trust-domains`) and `trustDomain`. `Screen` is derived
+  `trustDomains` (`trust-domains`), `trustDomain`, `customAttributes`
+  (`custom-attributes`), `breakGlassAccounts` (`break-glass-accounts`),
+  `clientCertificateAuthorities` (`client-certificate-authorities`), `keys`,
+  `certificateAuthority` (`certificate-authority`), `supportGrants`
+  (`support-grants`) and `settings`. `Screen` is derived
   from it: `{ name, id }` for an address with `{id}`, `{ name, number }`
   for one with `{number}`, the number kept as the text of the address and
   never a JavaScript number, which is exact only up to 2^53, `{ name }`
@@ -100,15 +108,34 @@ component. `App.tsx` decides what a person sees from who they are
   `credentials:write`), which names the three removals of a person's
   factors; `withdrawAcceptance` (1, `DELETE
   /posture/acceptances/{acceptance_id}`), `acceptFinding` (2, `POST
-  /posture/acceptances`), both `posture:write`.
+  /posture/acceptances`), both `posture:write`. Issue-175 adds:
+  `changeUser`, `reactivateUser`, `changeClaims`, `changeAttributes`,
+  `withdrawConsent`, `defineAttribute`, `changeEmailSignIn`,
+  `changeScimDeprovisioning` (1), `changeEmail`, `removeUser`,
+  `removeAttribute`, `markBreakGlass`, `unmarkBreakGlass`,
+  `changePasswordPolicy`, `changeBreachedPasswords`, `changeSessionPolicy`,
+  `changeSecondFactorPolicy`, `changeRegistrationPolicy`,
+  `changeAdministratorSessions` (2), all `users:write`; `givePassword` (2,
+  `credentials:write`); `denySupportGrant`, `endSupportGrant` (1),
+  `approveSupportGrant` (2), `support-grants:write`; `rotateKeySet`,
+  `revokeKeyVersion` (3, `keys:write`, confirmed as level 2);
+  `createCertificateAuthority` (1), `installAuthorityCertificate`,
+  `removeCertificateAuthority`, `withdrawIntermediate` (2), all
+  `certificate-authority:write`; `signIntermediate` (1,
+  `certificate-authority:sign`); `addClientCertificateAuthority`,
+  `changeRequestLimits` (1), `removeClientCertificateAuthority` (2),
+  `applications:write`; `changeAssuranceLevels` (2,
+  `assurance-levels:write`); `changeRetention` (2, `audit:write`); and
+  `exportAuditLog` (2, `audit:read`), the one action that names a `GET`,
+  `GET /audit-records/export` (Decision 0120).
 - `operations.ts:READS` - the reads the console makes, `GET /path` as the
   document writes them. `operations.ts:READ_OF` - for each change of a
   resource with a read of its own, that read, as the server's
   `ADMIN_CONDITIONAL_CHANGES` writes it. `operations.ts:NOT_IN_THE_CONSOLE` -
-  every other operation of the document with its reason: Issue-175,
-  Issue-182 for the verified domains, the answers of an authentication
-  device service, or a platform administrator's operations on another
-  tenant.
+  every other operation of the document with its reason: why it is not a
+  tenant console's, the answers of an authentication device service or a
+  platform administrator's operations on another tenant, or the later issue
+  that brings it, Issue-182 for the verified domains.
   `operations.ts:operationOf(method, path)` - the operation of the catalog a
   request is, the most specific template first, with the values of its
   parameters, or `null`; `fill(template, values)` writes a template with
@@ -133,8 +160,8 @@ component. `App.tsx` decides what a person sees from who they are
   | `endSession(sessionId)` | `DELETE /sessions/{id}` |
   | `listProviders()` | `GET /identity-providers` |
   | `getProvider(id)` | `GET /identity-providers/{id}` |
-  | `addProvider(added)` | `POST /identity-providers` |
-  | `changeProvider(id, change)` | `PATCH /identity-providers/{id}` |
+  | `addProvider(added)` | `POST /identity-providers`, with `kind` when given and only the fields that kind takes: no issuer for GitHub when empty, no client identifier or secret for SAML, `directory` for a directory, `saml` for SAML, attribute names left out when empty |
+  | `changeProvider(id, change)` | `PATCH /identity-providers/{id}` with only what the change gives |
   | `replaceClientSecret(id, secret)` | `PUT /identity-providers/{id}/client-secret` |
   | `disableProvider(id)` | `POST /identity-providers/{id}:disable` |
   | `enableProvider(id)` | `POST /identity-providers/{id}:enable` |
@@ -200,14 +227,31 @@ component. `App.tsx` decides what a person sees from who they are
   | `getWorkload(kind, id)`, `createWorkload(kind, settings)`, `changeWorkload(kind, id, settings)` | `GET /…/{id}`, `POST /…`, `PATCH /…/{id}` with `{ name, owners }` |
   | `disableWorkload(kind, id)`, `enableWorkload(kind, id)`, `deleteWorkload(kind, id)` | `POST /…/{id}:disable`, `POST /…/{id}:enable`, `DELETE /…/{id}` |
   | `listApiKeys(kind, id)` | `GET /…/{id}/api-keys` |
-  | `createApiKey(kind, id, settings)`, `rotateApiKey(kind, id, keyId)`, `revokeApiKey(kind, id, keyId)` | `POST /…/{id}/api-keys` with `{ name, scopes, application_id?, lifetime_days }`, `POST /…/{id}/api-keys/{keyId}:rotate` with `{}`, `DELETE /…/{id}/api-keys/{keyId}`; the first two answer the key and `api_key`, once |
+  | `createApiKey(kind, id, settings)`, `rotateApiKey(kind, id, keyId, options)`, `revokeApiKey(kind, id, keyId)` | `POST /…/{id}/api-keys` with `{ name, scopes, application_id?, lifetime_days }`, `POST /…/{id}/api-keys/{keyId}:rotate` with `lifetime_days` and `keep_previous_days` when given, `DELETE /…/{id}/api-keys/{keyId}`; the first two answer the key and `api_key`, once |
   | `listEventTypes()` | `GET /webhook-event-types` |
   | `listEndpoints(cursor)`, `getEndpoint(id)` | `GET /webhook-endpoints?limit=50[&cursor=]`, `GET /webhook-endpoints/{id}` |
-  | `registerEndpoint(settings)`, `rotateEndpointSecret(id)` | `POST /webhook-endpoints` with `{ url, description?, event_types }`, `POST /webhook-endpoints/{id}:rotate-secret` with no body; both answer the endpoint and its `secret`, once |
+  | `registerEndpoint(settings)`, `rotateEndpointSecret(id, overlapHours?)` | `POST /webhook-endpoints` with `{ url, description?, event_types }`, `POST /webhook-endpoints/{id}:rotate-secret` with `{ overlap_hours }` when given and no body otherwise; both answer the endpoint and its `secret`, once |
   | `replaceSubscriptions(id, eventTypes)`, `removeEndpoint(id)` | `PUT /webhook-endpoints/{id}/subscriptions`, `DELETE /webhook-endpoints/{id}` |
   | `listDeliveries(endpointId, status, cursor)`, `redeliver(id)` | `GET /webhook-deliveries?limit=50[&cursor=]&endpoint_id=…[&status=]`, `POST /webhook-deliveries/{id}:redeliver` |
   | `listTrustDomains(cursor)`, `getTrustDomain(id)` | `GET /trust-domains?limit=50[&cursor=]`, `GET /trust-domains/{id}` |
   | `addTrustDomain(name, settings)`, `replaceTrustDomain(id, settings)`, `removeTrustDomain(id)` | `POST /trust-domains` with `{ name, source, bundle?, bundle_endpoint_url? }`, `PUT /trust-domains/{id}` with the same body without `name`, `DELETE /trust-domains/{id}` |
+  | `changeUser(id, change)` | `PATCH /users/{id}` with only the members given, an empty text sent `null`, which removes it |
+  | `changeEmail(id, email)`, `givePassword(id, password)` | `POST /users/{id}:change-email`, answering the address and when its link expires; `PUT /users/{id}/password`, the password sent once and kept nowhere |
+  | `reactivateUser(id)`, `removeUser(id)` | `POST /users/{id}:reactivate`, `DELETE /users/{id}` |
+  | `changeClaims(id, settings)`, `changeAttributes(id, attributes)` | `PUT /users/{id}/claims`, the parts of the address under `address`, an empty claim left out; `PUT /users/{id}/attributes`, an empty text left out |
+  | `listConsents(id)`, `withdrawConsent(id, clientId)` | `GET /users/{id}/consents`, `DELETE /users/{id}/consents/{clientId}` |
+  | `searchUsers(typed)`, `searchGroups(typed)` | `GET /users?search=…&limit=10`, `GET /groups?search=…&limit=10`, answering `Found` |
+  | `listAttributeDefinitions(cursor)`, `allAttributeDefinitions()`, `getAttributeDefinition(name)` | `GET /custom-attributes?limit=50[&cursor=]`, every page of it, `GET /custom-attributes/{name}` |
+  | `defineAttribute(name, settings)`, `removeAttribute(name)` | `PUT /custom-attributes/{name}` with only what the settings give, the display name the name when empty; `DELETE /custom-attributes/{name}` |
+  | `listBreakGlassAccounts()`, `getBreakGlass(userId)`, `markBreakGlass(userId, reason)`, `unmarkBreakGlass(userId)` | `GET /break-glass-accounts`, `GET`, `PUT` and `DELETE /users/{id}/break-glass`; a mark not found is `null` |
+  | `listSupportGrants()`, `getSupportGrant(id)`, `approveSupportGrant(id)`, `denySupportGrant(id)`, `endSupportGrant(id)` | `GET /support-grants`, `GET /support-grants/{id}`, `POST /support-grants/{id}:approve`, `:deny`, `:end` |
+  | `listKeyVersions(keySet)`, `rotateKeySet(keySet, algorithm)`, `revokeKeyVersion(keySet, versionId, reason)` | `GET /keys/{set}`, `POST /keys/{set}:rotate` with `{ algorithm }`, `POST /keys/{set}/versions/{id}:revoke` with `{ reason }` |
+  | `getCertificateAuthority()`, `createCertificateAuthority(asked)`, `installAuthorityCertificate(certificate, chain)`, `removeCertificateAuthority()` | `GET /certificate-authority`, `null` for `keys.authority_not_found`; `POST /certificate-authority` with only what was given, `lifetime_days` for a root only; `POST /certificate-authority:install`; `DELETE /certificate-authority` |
+  | `listIntermediates(cursor)`, `getIntermediate(id)`, `signIntermediate(request, lifetimeDays)`, `withdrawIntermediate(id, reason)` | `GET /certificate-authority/intermediates?limit=50[&cursor=]`, `GET /certificate-authority/intermediates/{id}`, `POST /certificate-authority/intermediates`, `POST /certificate-authority/intermediates/{id}:withdraw` |
+  | `listClientCertificateAuthorities()`, `getClientCertificateAuthority(id)`, `addClientCertificateAuthority(name, certificate)`, `removeClientCertificateAuthority(id)` | `GET` and `POST /client-certificate-authorities`, `GET` and `DELETE /client-certificate-authorities/{id}` |
+  | `getPasswordPolicy()`, `getSessionPolicy()`, `getSecondFactorRequired()`, `getRegistrationOpen()`, `getEmailSignIn()`, `getAdministratorSessions()`, `getScimDeprovisioning()`, `getBreachedPasswords()`, `getAssuranceLevels()`, `getRequestLimits()`, `getRetention()`, and a `change…` of each | `GET` and `PUT` of `/password-policy`, `/session-policy`, `/second-factor-policy`, `/registration-policy`, `/email-sign-in`, `/administrator-sessions`, `/scim-deprovisioning`, `/breached-passwords`, `/assurance-levels`, `/request-limits` (the tenant's own bounds sent, `in_force` read) and `/retention`, each document sent whole |
+  | `getAuditChain()` | `GET /audit-chain`, the sequences as text |
+  | `exportAuditLog(from, to)` | `GET /audit-records/export[?from=&to=]`, answering the text the server wrote, the file name of its `Content-Disposition`, the count of records and the `next` of its last line as text |
 
 - `client.ts` types - `Failure` (`code`, `status`, `requestId`, `signedOut`,
   `needsStepUp` for `401` with `console.step_up_required` or
@@ -270,7 +314,20 @@ component. `App.tsx` decides what a person sees from who they are
   sends none.
   `User` has `claims`, the
   person's standard claims that have a value as `[name, value]` pairs in the
-  order of `CLAIMS` (none for a workload), and `phoneNumberVerified`.
+  order of `CLAIMS` (none for a workload), `phoneNumberVerified`, and
+  `attributes`, the custom attributes by name. `Provider` has `directory`
+  (`ProviderDirectory`), `saml` (`ProviderSaml`), `metadataAddress` and
+  `customAttributes`; `PROVIDER_KINDS` and `ProviderKind`. Issue-175 adds
+  `UserChange`, `EmailChange`, `ClaimsSettings`, `Consent`,
+  `ATTRIBUTE_TYPES`, `AttributeType`, `AttributeValue`,
+  `AttributeDefinition`, `AttributeSettings`, `BreakGlassMark`,
+  `SupportGrantState`, `SupportGrant`, `KEY_SETS`, `KeySet`, `KeyVersion`
+  (nothing of the key), `CertificateAuthority`, `NewAuthority`,
+  `Intermediate`, `ClientCertificateAuthority`, `PasswordPolicy`,
+  `SessionPolicy`, `EmailSignIn`, `AdministratorSessions`,
+  `BreachedPasswords`, `REQUIREMENTS`, `Requirement`, `AssuranceLevel`,
+  `LIMITED_ENDPOINTS`, `BOUNDS`, `RequestLimit`, `RequestLimits`,
+  `Retention`, `AuditChain`, `AuditExport` and `Found`.
 - `client.ts:CLAIMS` - the standard claims in the order the console shows
   them: `given_name`, `middle_name`, `family_name`, `nickname`, `gender`,
   `birthdate`, `zoneinfo`, `profile`, `picture`, `website`, `phone_number`,
@@ -298,13 +355,15 @@ component. `App.tsx` decides what a person sees from who they are
   Portuguese, a file of each for an area of screens, failure text),
   [parts](./parts/EGM.md) (confirmation dialog, the form of a set of
   settings, why a change was refused, identifier, loading state, a secret
-  shown once, the step-up dialog), [screens](./screens/EGM.md) (the
+  shown once, the step-up dialog, choosing a user or a group by name), [screens](./screens/EGM.md) (the
   registry of screens; the security posture, users, one user, groups, one group, organizations,
   one organization, service accounts and agents, identity providers, one
   provider, applications, one application, one client with its sections and
   claim mappers, the tenant's OAuth settings, client registration, roles and
   permissions, one resource server, policies, one policy version, decisions,
-  trust domains, one trust domain, webhooks, one endpoint, audit).
+  trust domains, one trust domain, webhooks, one endpoint, audit, custom
+  attributes, break-glass accounts, client certificate authorities, signing
+  keys, the certificate authority, support grants, the tenant's settings).
 
 ## Invariants
 
@@ -323,6 +382,10 @@ component. `App.tsx` decides what a person sees from who they are
   `Idempotency-Key` (a UUID); the request sent again after a step-up sends
   the same key and tag. A change refused with `412` is not sent again: the
   screen offers to show the latest.
+- `client.ts:Client.#exchange` is `#send` giving the whole answer, its text
+  and the file name of its `Content-Disposition`; `exportAuditLog` uses it,
+  and its `GET` is in the catalog as the action `exportAuditLog`, so a
+  refusal that asks for a step-up is sent again after it as a change is.
 - `client.ts:Client.#send` turns a network error into `Failure(null, 0)` and a
   non-success answer into `Failure(code, status, request_id or X-Request-Id)`;
   an answer missing a required field becomes `Failure(null, 502)`.
@@ -343,16 +406,20 @@ component. `App.tsx` decides what a person sees from who they are
 - `App.tsx:Frame` renders a screen through `screens/registry.tsx:show` only
   when `me.permissions` holds `screens/registry.tsx:needsOf(screen)` (`home`
   needs nothing); a forbidden screen shows the same not-found page as an
-  unknown address. `home` goes to the first allowed entry in the order users,
-  groups, organizations, service accounts, agents, identity providers,
-  applications, OAuth settings, client registration, roles and permissions,
-  policies, decisions, trust domains, audit records, webhooks. A person with
+  unknown address. `home` goes to the first allowed entry in the order of
+  `SECTIONS`: the posture, users, groups, organizations, service accounts,
+  agents, custom attributes, identity providers, applications, OAuth
+  settings, client registration, client certificate authorities, roles and
+  permissions, policies, decisions, signing keys, certificate authority,
+  trust domains, break-glass accounts, support grants, audit records,
+  webhooks, tenant settings. A person with
   no allowed entry sees only the no-access notice.
 - `App.tsx:Frame` signs out by calling `client.signOut()` and always leaves for
   the sign-in page afterwards, even when sign-out fails.
 - `address.ts:placeOf` accepts tenants matching `^[a-z0-9][a-z0-9-]*$`,
   identifiers of the eight-four-four-four-twelve hexadecimal shape,
-  lowercased, and numbers of 1 to 9 digits without a leading zero.
+  lowercased, and numbers of 1 to 19 digits without a leading zero and not
+  past 9223372036854775807, kept as text.
 - `main.tsx:Console` reloads the page when back or forward lands on another
   tenant or outside the console.
 
@@ -376,5 +443,9 @@ component. `App.tsx` decides what a person sees from who they are
   catalog's changes, `READS` and `NOT_IN_THE_CONSOLE`; `READ_OF` matches the
   document's `If-Match` parameters; every `POST` takes an `Idempotency-Key`),
   `clients.test.tsx`, `oauth.test.tsx`, `authorization.test.tsx`,
-  `policies.test.tsx`, `webauthn.test.ts`, `messages/messages.test.ts`),
+  `policies.test.tsx`, `directory.test.tsx`, `security.test.tsx`,
+  `tenant.test.tsx`, `providers.test.tsx`, `webauthn.test.ts`,
+  `messages/messages.test.ts`, `parts/ChooseByName.test.tsx`,
+  `screens/PostureScreen.test.tsx`; every operation's place is one of the
+  three but the export, the one `GET` an action names),
   `npm run typecheck`, `npm run lint`.

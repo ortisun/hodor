@@ -11,7 +11,10 @@ OAuth settings, client registration, roles and permissions, one resource
 server with its permissions, roles, binding and access control list,
 policies and one policy version, the record of decisions, the trust domains
 and one trust domain, webhook endpoints and one endpoint with its
-deliveries, and the audit log. `registry.tsx` says which screen each address
+deliveries, the audit log with its chain and export, and, from Issue-175,
+a person's forms, custom attributes, break-glass accounts, signing keys, the
+certificate authority, client certificate authorities, support grants and
+the tenant's settings. `registry.tsx` says which screen each address
 shows and what it needs. Each screen loads what it shows
 through a method of `../client.ts:Client`, gates every button that changes
 something with `../actions.ts:may`, and sends dangerous actions through
@@ -86,8 +89,9 @@ change sends the tag of what the person saw (Decision 0118).
   (`client.organizationsOfUser`) and units, named from `client.listUnits` of
   each organization with units.
 - `WorkloadForm.tsx:WorkloadForm` - a service account's or an agent's name
-  and owners, one user identifier a line (`linesOf`), refused without asking
-  the server when one is not an identifier; `createWorkload` (level 0) or
+  and owners, a list of people chosen by name through
+  `../parts/ChooseByName.tsx`, the current ones named once their user is
+  read (`linesOf` stays for the scopes of `ApiKeys.tsx`); `createWorkload` (level 0) or
   `changeWorkload` (level 1, says `workloadKept`). `ofKind(kind, pair)` picks
   the copy of one kind from a pair.
 - `WorkloadsScreen.tsx:WorkloadsScreen` - with `kind` `service_account` or
@@ -402,6 +406,48 @@ change sends the tag of what the person saw (Decision 0118).
   (`withdrawAcceptance`, level 1) is `Confirm`, then
   `client.withdrawAcceptance`. Both read the posture and findings again.
 
+- Issue-175 (Decision 0120):
+  - `PersonForms.tsx` and `PersonSections.tsx` - the forms and cards of a
+    person's page (profile, address, temporary password, claims, custom
+    attributes, consents, the break-glass mark), shown only for a person
+    who is not Deleted and only with the action's permission; Remove is never
+    offered on one's own page. `MarkDialog` reads the mark before each
+    change so it is sent with its tag.
+  - `CustomAttributesScreen.tsx:CustomAttributesScreen` - the schema; a
+    change starts from a read of the attribute and offers neither its name
+    nor its type; a yes-or-no attribute that is not required is a choice of
+    yes, no or no value.
+  - `BreakGlassAccountsScreen.tsx:BreakGlassAccountsScreen` - the marks,
+    oldest first, marked, marked again and unmarked through `MarkDialog`,
+    the person chosen by name.
+  - `KeysScreen.tsx:KeysScreen` - the key sets, nothing of a key; rotates a
+    signing or encryption set and revokes a version with the tenant's slug
+    typed and the tag of the set's read, and reads the set again after.
+  - `CertificateAuthorityScreen.tsx:CertificateAuthorityScreen`, `Pem`,
+    `certificatesIn` - creates the authority, installs an intermediate
+    authority's certificate, removes it, and signs, shows and withdraws
+    intermediates, each change with the tag of its read.
+  - `ClientCertificateAuthoritiesScreen.tsx:ClientCertificateAuthoritiesScreen`
+    - adds authorities for client certificates, and reads one whole before
+    removing it with its name typed.
+  - `SettingsScreen.tsx:SettingsScreen` - one `SettingCard` per document of
+    the tenant's settings the person may read, each replaced whole from its
+    own form at its action's level; the screen itself needs `users:read`.
+  - `SupportGrantsScreen.tsx:SupportGrantsScreen` - the grants asked of the
+    tenant, those waiting first; one is read whole before Approve (level 2,
+    slug typed), Deny or End.
+  - `AuditScreen.tsx:AuditScreen` also shows the chain's head and last cut
+    and exports a run (`exportAuditLog`, level 2, slug typed, sequences kept
+    as text), handed to the browser by `../parts/download.ts:download`.
+  - `ProviderForm.tsx:ProviderForm` adds a provider of any kind, asking the
+    kind first, and changes one without its alias, kind or secret;
+    `ProviderScreen.tsx` shows each kind's own settings and never a secret.
+  - The members of groups and organizations, the owners of workloads and a
+    user or group principal of a role are chosen by name; rotating an API
+    key asks its lifetime and the days the previous key keeps working, and
+    rotating an endpoint's secret the hours the previous one keeps signing,
+    0 to 168.
+
 ## Invariants
 
 - A button that changes something renders only when
@@ -477,4 +523,6 @@ change sends the tag of what the person saw (Decision 0118).
   `authorization.test.tsx` (resource servers, roles, bindings, access
   control lists, giving a role, a group's roles, the link from an
   application) and `policies.test.tsx` (policies, a version, simulations,
-  decisions and their settings, the audit log's filters)).
+  decisions and their settings, the audit log's filters),
+  `directory.test.tsx`, `security.test.tsx`, `tenant.test.tsx` and
+  `providers.test.tsx` (the screens of Issue-175).
