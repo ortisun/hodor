@@ -10,6 +10,7 @@ import { ptBRPosture, ptBRPostureInvalid } from "./pt-BR-posture";
 import { ptBRDirectory, ptBRDirectoryInvalid } from "./pt-BR-directory";
 import { ptBRSecurity, ptBRSecurityInvalid } from "./pt-BR-security";
 import { ptBRTenant, ptBRTenantInvalid } from "./pt-BR-tenant";
+import { ptBRProviders, ptBRProvidersInvalid } from "./pt-BR-providers";
 
 export const ptBR: Messages = {
   ...ptBRClients,
@@ -20,6 +21,7 @@ export const ptBR: Messages = {
   ...ptBRDirectory,
   ...ptBRSecurity,
   ...ptBRTenant,
+  ...ptBRProviders,
   locale: "pt-BR",
 
   product: "Hodor",
@@ -1136,5 +1138,6 @@ export const ptBR: Messages = {
     ...ptBRDirectoryInvalid,
     ...ptBRSecurityInvalid,
     ...ptBRTenantInvalid,
+    ...ptBRProvidersInvalid,
   },
 };

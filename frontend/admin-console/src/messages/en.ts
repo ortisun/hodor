@@ -11,6 +11,7 @@ import { enPosture, enPostureInvalid } from "./en-posture";
 import { enDirectory, enDirectoryInvalid } from "./en-directory";
 import { enSecurity, enSecurityInvalid } from "./en-security";
 import { enTenant, enTenantInvalid } from "./en-tenant";
+import { enProviders, enProvidersInvalid } from "./en-providers";
 
 export const en = {
   ...enClients,
@@ -21,6 +22,7 @@ export const en = {
   ...enDirectory,
   ...enSecurity,
   ...enTenant,
+  ...enProviders,
   locale: "en",
 
   product: "Hodor",
@@ -1137,6 +1139,7 @@ export const en = {
     ...enDirectoryInvalid,
     ...enSecurityInvalid,
     ...enTenantInvalid,
+    ...enProvidersInvalid,
   } as Record<string, string>,
 };
 
