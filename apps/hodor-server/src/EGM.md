@@ -205,6 +205,12 @@ Adapters implemented here:
   name `database`, calling `Database::ping`.
 - `TenantLockout` implements `hodor_federation::api::LockoutPolicy`, reading
   the tenant's lockout settings into `LockoutRules`.
+- `ServerHeldKeys` (`held_keys.rs`), built by `held_keys(setting)`,
+  implements `hodor_federation::api::HeldKeys` over the keys context's
+  `ImportedKeys` on `key_providers`: an Apple provider's private key is
+  imported where `HODOR_KEY_PROVIDER` says, and signs Apple's client secrets
+  there. It is given to the `FederationService` of `external_sign_in` and of
+  `administration` with `with_held_keys` (Decision 0124).
 - `custom_attributes(database, identity)` builds the `AttributeService` on
   `PgAttributeSchemaRepository`, given to the interaction and
   administration states, to `ExternalSignIn::with_attributes` and to

@@ -13360,3 +13360,132 @@ async fn one_tenants_domains_are_out_of_reach_of_another_and_a_held_name_is_held
     .expect("held");
     assert_eq!(held, vec![(acme.context.tenant_id().to_string(),)]);
 }
+
+#[tokio::test]
+async fn an_apple_key_and_a_microsoft_list_of_one_tenant_serve_no_other() {
+    use hodor_adapters_crypto::testing::SigningKey;
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let apple = |key: &SigningKey| {
+        serde_json::json!({
+            "alias": "apple", "kind": "apple", "display_name": "Apple",
+            "client_id": "com.example.signin", "client_secret": key.p8(),
+            "apple": { "team_id": "A1B2C3D4E5", "key_id": "KEY1234567" },
+        })
+    };
+    let acme_apple = created(
+        &world,
+        acme,
+        "/identity-providers",
+        apple(&SigningKey::p256()),
+    )
+    .await;
+    let globex_apple = created(
+        &world,
+        globex,
+        "/identity-providers",
+        apple(&SigningKey::p256()),
+    )
+    .await;
+    let acme_microsoft = created(
+        &world,
+        acme,
+        "/identity-providers",
+        serde_json::json!({
+            "alias": "microsoft", "kind": "microsoft", "display_name": "Microsoft",
+            "client_id": "6731de76-14a6-49ae-97bc-6eba6914391e",
+            "client_secret": "a secret of the provider",
+            "microsoft": { "allowed_tenants": ["72f988bf-86f1-41af-91ab-2d7cd011db47"] },
+        }),
+    )
+    .await;
+
+    // Each tenant's key was handed to the key provider under that tenant:
+    // two keys, each its tenant's.
+    let held: Vec<(sqlx::types::Uuid, sqlx::types::Uuid)> = sqlx::query_as(
+        "SELECT tenant_id, apple_key_version FROM federation.identity_provider
+         WHERE kind = 'apple' ORDER BY tenant_id",
+    )
+    .fetch_all(world.database.owner())
+    .await
+    .expect("held keys");
+    assert_eq!(held.len(), 2);
+    assert_ne!(held[0].1, held[1].1);
+
+    // Neither tenant reaches the other's providers by their identifiers:
+    // not to read them, change their list, or replace their key.
+    for (path, method, body) in [
+        (
+            format!("/identity-providers/{acme_apple}"),
+            Method::GET,
+            None,
+        ),
+        (
+            format!("/identity-providers/{acme_microsoft}"),
+            Method::PATCH,
+            Some(serde_json::json!({ "microsoft": { "any_tenant": true } })),
+        ),
+        (
+            format!("/identity-providers/{acme_apple}/client-secret"),
+            Method::PUT,
+            Some(serde_json::json!({
+                "client_secret": SigningKey::p256().p8(), "key_id": "NEWKEY7890"
+            })),
+        ),
+    ] {
+        let (status, answer) = call(&world, globex, method, path.clone(), body).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {answer}");
+    }
+    let (_, read) = call(
+        &world,
+        acme,
+        Method::GET,
+        format!("/identity-providers/{acme_microsoft}"),
+        None,
+    )
+    .await;
+    assert_eq!(read["microsoft"]["any_tenant"], false);
+    let (_, read) = call(
+        &world,
+        globex,
+        Method::GET,
+        format!("/identity-providers/{globex_apple}"),
+        None,
+    )
+    .await;
+    assert!(
+        read["callback_address"]
+            .as_str()
+            .unwrap_or_default()
+            .ends_with("/t/globex/interaction/sign-in/providers/apple/form-post"),
+        "{read}"
+    );
+
+    // An answer posted to one tenant's form post address claims nothing
+    // of another's: globex has no pending authorization, whatever acme has.
+    let response = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("client")
+        .post(format!(
+            "{}/t/globex/interaction/sign-in/providers/apple/form-post",
+            world.server.base
+        ))
+        .header(reqwest::header::ORIGIN, "https://appleid.apple.com")
+        .header(
+            reqwest::header::CONTENT_TYPE,
+            "application/x-www-form-urlencoded",
+        )
+        .body("code=a-code&state=a-state-of-acme")
+        .send()
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let claimed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM federation.pending_authorization WHERE receipt_hash IS NOT NULL",
+    )
+    .fetch_one(world.database.owner())
+    .await
+    .expect("count");
+    assert_eq!(claimed, 0);
+}

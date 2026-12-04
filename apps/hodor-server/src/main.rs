@@ -60,7 +60,7 @@ use hodor_credential::api::{
 };
 use hodor_federation::api::{
     EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn, FederationService, GitHubClient,
-    LockoutPolicy, OpenIdClient, SamlClient,
+    HeldKeys, LockoutPolicy, OpenIdClient, SamlClient,
 };
 use hodor_identity::api::{
     AttributeService, BreakGlassService, GroupService, IdentityService, OrganizationService,
@@ -68,8 +68,8 @@ use hodor_identity::api::{
 };
 use hodor_kernel::{DomainError, HttpClient, Secret, SecretBox, SystemClock, TenantContext};
 use hodor_keys::api::{
-    AuthorityPorts, AuthorityService, AuthoritySetting, KeyProviders, KeyService, RotationPolicy,
-    TenantSecretBox, TrustDomainPorts, TrustDomainService,
+    AuthorityPorts, AuthorityService, AuthoritySetting, ImportedKeys, KeyProviders, KeyService,
+    RotationPolicy, TenantSecretBox, TrustDomainPorts, TrustDomainService,
 };
 use hodor_notification::api::Notifier;
 use hodor_oauth::api::{
@@ -115,6 +115,7 @@ use tokio::sync::watch;
 
 mod backchannel_notices;
 mod deprovisioning;
+mod held_keys;
 mod standing;
 mod subjects;
 
@@ -1961,7 +1962,8 @@ fn external_sign_in(
         clock.clone(),
     )
     .allowing_development_hosts(&development_hosts)
-    .allowing_directory_hosts(&directory_hosts(config));
+    .allowing_directory_hosts(&directory_hosts(config))
+    .with_held_keys(held_keys(setting)?);
     let openid = OpenIdClient::new(
         http.clone(),
         Arc::new(AwsLcVerifier),
@@ -2017,6 +2019,16 @@ fn keys(config: &Config, database: &Database) -> Result<Option<KeyService>, Doma
         Arc::new(key_providers(root)?),
         Arc::new(SystemClock),
     )))
+}
+
+/// Apple's private keys, held by the keys context's imported keys over
+/// the installation's key providers: imported where `HODOR_KEY_PROVIDER`
+/// says, as a new signing key would be made.
+fn held_keys(setting: &str) -> Result<Arc<dyn HeldKeys>, DomainError> {
+    let root = Arc::new(SecretKeys::parse(&Secret::from(setting.to_owned()))?);
+    Ok(Arc::new(held_keys::ServerHeldKeys(ImportedKeys::new(
+        Arc::new(key_providers(root)?),
+    ))))
 }
 
 /// The certificate authority of the tenants, when
@@ -2240,7 +2252,8 @@ fn administration(
                 clock.clone(),
             )
             .allowing_development_hosts(&development_hosts(config))
-            .allowing_directory_hosts(&directory_hosts(config)),
+            .allowing_directory_hosts(&directory_hosts(config))
+            .with_held_keys(held_keys(setting)?),
         ),
         None => None,
     };
