@@ -1,0 +1,23 @@
+# How the admin console completes a recent authentication before an action
+# of level 2, here suspending a person, when the administrator signed in
+# more than five minutes before. The numbers are the steps of the numbered
+# list under the diagram. Shown in docs/architecture/admin-console.md,
+# section "Recent authentication".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+console: Admin console {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+consoleApi: Console interface {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+interaction: Interaction interface {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+
+console -> consoleApi: "① POST /users/{id}:suspend" {class: flow}
+consoleApi -> console: "② 401 console.step_up_required, max_age 300" {class: reply}
+console -> consoleApi: "③ POST /step-up" {class: flow}
+consoleApi -> console: "④ pending, step password, the sign-in cookie" {class: reply}
+console -> interaction: "⑤ POST /interaction/sign-in/steps/password" {class: flow}
+interaction -> console: "⑥ completed, the session cookie with a new token" {class: reply}
+console -> consoleApi: "⑦ GET /me" {class: flow}
+consoleApi -> console: "⑧ the new CSRF token" {class: reply}
+console -> consoleApi: "⑨ POST /users/{id}:suspend again" {class: flow}
+consoleApi -> console: "⑩ 200, the person suspended" {class: reply}

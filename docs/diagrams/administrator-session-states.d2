@@ -1,0 +1,20 @@
+# The states of an administrator session, the console's own record beside
+# the person's session, and what moves between them. Shown in
+# docs/architecture/admin-console.md, section "Administrator sessions".
+...@../../site/diagrams/style.d2
+
+direction: down
+
+start: "" {class: start}
+none: "None in force" {class: box; width: 170}
+active: "In force" {class: box; width: 170}
+ended: "Ended" {class: box; width: 170}
+end: "" {class: end}
+
+start -> none: "the person signs in" {class: flow}
+none -> active: "a console request within\n5 minutes of a sign-in\nor a step-up" {class: flow}
+active -> active: "a console request" {class: flow}
+active -> ended: "idle for the tenant's limit,\n12 hours after it started,\nor the tenant's rule not met" {class: flow}
+ended -> active: "a step-up in the console,\nthen a console request" {class: flow}
+active -> end: "the person's session ends" {class: flow}
+ended -> end: "the person's session ends" {class: flow}

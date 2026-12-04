@@ -146,6 +146,17 @@ The length and the history are read and set with `GET` and `PUT /password-policy
 
 The policy is read and set with `GET` and `PUT /session-policy` of [the administration interface](../../api/admin-api.md#the-tenants-policies-for-people), in seconds, or with `hodor-cli tenant session-policy --slug <slug> [--idle-seconds <seconds>] [--absolute-seconds <seconds>]`. A session takes its timeouts when it starts: a new policy applies to sessions that start after it, and those already started keep theirs.
 
+### Administrator session policy
+
+| Setting | Default | Allowed |
+|---|---|---|
+| Idle limit of an administrator session | 15 minutes | 5 to 15 minutes |
+| Administrators sign in with a security key or a passkey | Off | On or off |
+
+How long an [administrator session](../admin-console.md#administrator-sessions), the console's own record beside a person's session, lasts without a request of the console, and whether one starts only on a session whose assurance is phishing-resistant ([Decision 0115](../../decisions/0115-administrators-sessions.md)). Its 12 hours are fixed. Unlike the session policy, it is read at every request of the console: a shorter limit, or the rule turned on, applies to administrator sessions already in force. Settings stored before this policy existed read as the default.
+
+The policy is read and set with `GET` and `PUT /administrator-sessions` of [the administration interface](../../api/admin-api.md#administrators-sessions), or with `hodor-cli tenant administrator-sessions --slug <slug> [--idle-minutes <5 to 15>] [--phishing-resistant <on|off>]`.
+
 ### Lockout policy
 
 | Setting | Default | Allowed |
@@ -546,6 +557,7 @@ Resolving a request starts from a slug, before any tenant is known, so it cannot
 | `hodor-cli tenant breached-passwords --slug <slug> [--reject <on\|off>] [--when-unreachable <allow\|refuse>]` | Sets the [password policy](#password-policy) on breached passwords; what is not given stays as it was | The policy now in force: `<slug> breached-passwords reject <on\|off> when-unreachable <allow\|refuse>` |
 | `hodor-cli tenant password-policy --slug <slug> [--min-length <8 to 128>] [--max-length <length>] [--history-depth <0 to 24>]` | Sets the length and history of the [password policy](#password-policy); what is not given stays as it was | The policy now in force: `<slug> password-policy min-length <n> max-length <n> history-depth <n>` |
 | `hodor-cli tenant session-policy --slug <slug> [--idle-seconds <seconds>] [--absolute-seconds <seconds>]` | Sets the [session policy](#session-policy); what is not given stays as it was | The policy now in force: `<slug> session-policy idle-seconds <n> absolute-seconds <n>` |
+| `hodor-cli tenant administrator-sessions --slug <slug> [--idle-minutes <5 to 15>] [--phishing-resistant <on\|off>]` | Sets the [administrator session policy](#administrator-session-policy); what is not given stays as it was | The policy now in force: `<slug> administrator-sessions idle-minutes <n> phishing-resistant <on\|off>` |
 | `hodor-cli tenant registration --slug <slug> [--policy <open\|closed>]` | Sets the [registration policy](#registration-policy); without `--policy`, prints it | The policy now in force: `<slug> registration <open\|closed>` |
 | `hodor-cli tenant group-depth --slug <slug> --depth <1 to 10>` | Sets the [group policy](#group-policy) | The depth now allowed |
 | `hodor-cli tenant email-sign-in --slug <slug> [--code <on\|off>] [--link <on\|off>]` | Sets the [email sign-in policy](#email-sign-in-policy); what is not given stays as it was | The policy now in force: `<slug> email-sign-in code <on\|off> link <on\|off>` |

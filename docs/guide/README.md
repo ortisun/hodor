@@ -17,6 +17,7 @@ The [architecture overview](../architecture/overview.md#c4-level-1-context) name
 - [Tenants](tenants/README.md)
 - [People and their accounts](people/README.md)
 - [The audit log: searched, kept and exported](audit/README.md)
+- [Administration: protecting the console](administration/README.md)
 
 ## Features of Hodor
 
@@ -82,7 +83,7 @@ Each capability has a guide of its own, shaped the same way: what it is, how it 
 | Workloads and service meshes | Service accounts, agents, token exchange and service meshes | Coming |
 | Keys and certificates | Signing keys, trust domains and the certificate authority of a tenant | Coming |
 | Webhooks and events | Webhook endpoints, their deliveries and the events of a tenant | Coming |
-| Administration | The administration console, the administration interface and `hodor-cli` | Coming |
+| [Administration](administration/README.md) | The administration console, the administration interface and `hodor-cli` | In part: how the console protects itself |
 
 Until a guide exists, the page of its subject in the [documentation map](../README.md) specifies it.
 

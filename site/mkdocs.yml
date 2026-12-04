@@ -158,6 +158,10 @@ nav:
           - guide/audit/export-and-verify-the-audit-log.md
           - guide/audit/keep-records-for-a-time.md
           - guide/audit/troubleshooting.md
+      - Administration:
+          - guide/administration/README.md
+          - guide/administration/protect-the-console.md
+          - guide/administration/troubleshooting.md
   - Get started:
       - Quick-start: operations/quick-start.md
       - Local setup: development/local-setup.md
@@ -337,6 +341,7 @@ nav:
       - decisions/0112-the-audit-log-searched-kept-and-exported.md
       - decisions/0113-custom-attributes.md
       - decisions/0114-the-protected-resource-of-the-fapi-client-credentials-plans.md
+      - decisions/0115-administrators-sessions.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

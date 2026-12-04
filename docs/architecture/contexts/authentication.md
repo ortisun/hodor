@@ -420,7 +420,7 @@ From there the steps that are not required are performed or passed over by their
 
 | Rule | Why |
 |---|---|
-| A step-up is started by the authorization endpoint, for the session the browser holds, never by the person | The browser cannot ask for a step-up of a session it does not hold, nor choose what is carried |
+| A step-up is started by the authorization endpoint, by the approval of a backchannel request, or by the console interface when an administrator must prove who they are again ([Decision 0115](../../decisions/0115-administrators-sessions.md)), always for the session the browser holds, never by the person choosing what it carries or demands | The browser cannot ask for a step-up of a session it does not hold, nor choose what is carried |
 | An alternative is never accepted in a step-up: it is accepted only while no step of the flow has been satisfied | The person is already identified. A person who wants to sign in as someone else signs in again (`prompt=login`) |
 | A step-up whose demanded assurance the person cannot reach is not started. It can be reached when the carried methods together with the methods of every remaining step the person has the means for amount to it | A person with no security key is not asked for a code that cannot help; the application is told at once (`unmet_authentication_requirements`) |
 | A step-up whose carried methods already reach what it must reach is not started either | There would be nothing to ask |

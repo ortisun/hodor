@@ -6529,6 +6529,145 @@
         ]
       }
     },
+    "/administrator-sessions": {
+      "get": {
+        "operationId": "readAdministratorSessions",
+        "summary": "Read how long administrators' sessions of the console last without activity, and whether administrators must sign in with a security key or a passkey",
+        "x-hodor-permission": "users:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy in force, 15 minutes and no rule when none was set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdministratorSessionPolicy"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ]
+      },
+      "put": {
+        "operationId": "setAdministratorSessions",
+        "summary": "Set how long administrators' sessions of the console last without activity, and whether administrators must sign in with a security key or a passkey, from the next request of the console. Through the console interface it needs a sign-in of the last five minutes",
+        "x-hodor-permission": "users:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdministratorSessionPolicy"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy now in force.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdministratorSessionPolicy"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "422": {
+            "description": "An idle limit outside 5 to 15 minutes (`tenant.settings_invalid`), or a body that is not this document (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
+      }
+    },
     "/scim-deprovisioning": {
       "get": {
         "operationId": "readScimDeprovisioning",
@@ -24633,7 +24772,8 @@
           "check": {
             "type": "string",
             "enum": [
-              "client_marked_for_browser_access_tokens"
+              "client_marked_for_browser_access_tokens",
+              "administrator_without_phishing_resistant_factor"
             ]
           },
           "severity": {
@@ -24649,7 +24789,7 @@
           },
           "object": {
             "type": "object",
-            "description": "What the finding is about: for a client, its `type`, `id`, `application_id` and `name`.",
+            "description": "What the finding is about: for a client, its `type`, `id`, `application_id` and `name`; for an administrator, `type` `user`, its `id` and its `name`, the primary address or username.",
             "required": [
               "type",
               "id"
@@ -24671,15 +24811,19 @@
           },
           "detail": {
             "type": "object",
-            "description": "For a marked client, the `scopes` of its mark."
+            "description": "For a marked client, the `scopes` of its mark; for an administrator, the `roles` they hold."
           },
           "set_by": {
-            "type": "object",
-            "description": "Who made the setting found, written as the actor of an audit record is."
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Who made the setting found, written as the actor of an audit record is; `null` for an administrator without a security key or a passkey."
           },
           "since": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "Since when the setting found holds; for an administrator, since when they hold a role."
           }
         }
       },
@@ -25380,6 +25524,26 @@
             "type": "integer",
             "maximum": 2592000,
             "description": "Seconds after which a session ends whatever happens, at most 30 days."
+          }
+        }
+      },
+      "AdministratorSessionPolicy": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "idle_minutes",
+          "phishing_resistant_required"
+        ],
+        "properties": {
+          "idle_minutes": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 15,
+            "description": "Minutes without a request of the console after which an administrator session ends. Its 12 hours are fixed."
+          },
+          "phishing_resistant_required": {
+            "type": "boolean",
+            "description": "Whether an administrator session starts only on a session whose assurance is phishing-resistant: administrators sign in with a security key or a passkey."
           }
         }
       },

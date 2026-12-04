@@ -134,9 +134,9 @@ The console is a privileged tool; most of its protection is in the server, and t
 
 | Protection | What the administrator sees |
 |---|---|
-| Short administrator sessions, separate from end-user session settings | Session timer in the scope bar; a warning before idle timeout |
-| Phishing-resistant multi-factor authentication for administrators | A posture finding until every administrator has a passkey; enforced from Phase 4 |
-| Recent authentication for sensitive actions | The inline step-up prompt on level 3 actions |
+| Short administrator sessions, separate from end-user session settings | Session timer in the scope bar; a warning before idle timeout ([administrator sessions](../architecture/admin-console.md#administrator-sessions), built) |
+| Phishing-resistant multi-factor authentication for administrators | A posture finding until every administrator has a security key or a passkey; a tenant's rule that enforces it ([built](../architecture/admin-console.md#the-rule-of-a-security-key-or-a-passkey)) |
+| Recent authentication for sensitive actions | The inline step-up prompt on actions of level 2 and above ([built](../architecture/admin-console.md#recent-authentication)) |
 | Second approver for the most dangerous changes | An approval request card instead of an immediate change (Phase 7) |
 | No standing platform access | Support grants with a reason, a scope and an expiry; the warning scope bar while one is in use |
 | Break-glass accounts | Listed under Administrators; any use raises a high-severity finding and an alert |

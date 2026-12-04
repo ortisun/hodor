@@ -14,6 +14,7 @@ The user guide explains Hodor to the people who use it, one capability at a time
 | [Tenants](guide/tenants/README.md): the tenants of an installation, and deleting one | [Delete a tenant](guide/tenants/delete-a-tenant.md) |
 | [People and their accounts](guide/people/README.md): an administrator manages the people of a tenant, and people their own address and password | [Manage a person](guide/people/manage-a-person.md), [change an email address](guide/people/change-an-email-address.md), [give a temporary password](guide/people/give-a-temporary-password.md), [set the policies for people](guide/people/set-the-policies-for-people.md), [give people custom attributes](guide/people/give-people-custom-attributes.md), [security](guide/people/security.md), [troubleshooting](guide/people/troubleshooting.md) |
 | [The audit log](guide/audit/README.md): searched, kept for the tenant's time and exported | [How it works](guide/audit/how-it-works.md), [search the audit log](guide/audit/search-the-audit-log.md), [export and verify the audit log](guide/audit/export-and-verify-the-audit-log.md), [keep records for a time](guide/audit/keep-records-for-a-time.md), [troubleshooting](guide/audit/troubleshooting.md) |
+| [Administration](guide/administration/README.md): how the admin console protects itself, administrators' sessions, recent sign-ins and security keys | [Protect the console](guide/administration/protect-the-console.md), [troubleshooting](guide/administration/troubleshooting.md) |
 
 ## Deliverable map
 

@@ -14,22 +14,98 @@ It is an application of static files, `admin-console`, served by `hodor-server` 
 
 ## Signing in
 
-The console has no sign-in of its own. A person signs in on the [hosted pages](hosted-pages.md) of the tenant; the session that leaves is what the console interface recognizes.
+The console has no sign-in of its own. A person signs in on the [hosted pages](hosted-pages.md) of the tenant; the session that leaves is what the console interface recognizes, and the console keeps an [administrator session](#administrator-sessions) of its own beside it.
 
 1. The console opens and asks `GET /me`.
-2. With no session, or one older than 12 hours, the answer is `401` and the console sends the browser to `/t/{slug}/account/sign-in`. After signing in, the person opens the console again.
+2. With no session, the answer is `401` and the console sends the browser to `/t/{slug}/account/sign-in`. After signing in, the person opens the console again.
 3. With a session whose user holds no role, the console says that this account has no access to the console of this tenant, and offers the way back to the account page.
-4. Otherwise the console shows what the person's permissions allow.
+4. With a session that has no administrator session in force and cannot start one, `/me` says so, and the console asks the person to prove who they are again in a dialog of its own ([a step-up inside the console](#a-step-up-inside-the-console)), or, under [the tenant's rule](#the-rule-of-a-security-key-or-a-passkey) for an administrator with no security key or passkey, shows only the way to add one.
+5. Otherwise the console shows what the person's permissions allow.
 
-Signing out is the sign-out of the session, `DELETE /interaction/session`, after which the console sends the browser to the sign-in page.
+Signing out is the sign-out of the session, `DELETE /interaction/session`, after which the console sends the browser to the sign-in page. It ends the administrator session with the person's session.
 
 The first administrator of a tenant is made with `hodor-cli admin bootstrap` ([administration interface](../api/admin-api.md#the-first-administrator)). That user has no password until they recover one on the hosted pages, which is also how they first sign in.
+
+## Administrator sessions
+
+An **administrator session** is the console's own record of an administrator's use of it, held beside the person's session ([Decision 0115](../decisions/0115-administrators-sessions.md), Requirement-Console-01). The person's session says who is signed in in this browser, for the account pages, the applications and the console alike; the administrator session says how long the console still answers for it. The browser holds nothing more: the console interface finds the administrator session by the person's session, and the account pages and the authorization endpoint never read or move it.
+
+![The states of an administrator session: after the person signs in there is none in force; a console request within five minutes of a sign-in or a step-up puts one in force; each console request keeps it in force; idle for the tenant's limit, 12 hours after it started, or the tenant's rule not met, it ends; a step-up in the console followed by a console request puts a new one in force; when the person's session ends, so does it](../images/diagrams/administrator-session-states.svg)
+
+| Field | Meaning |
+|---|---|
+| Identifier | Names this administrator session in the audit log. A new one replaces the one that ended, with a new identifier |
+| Session | The person's session it belongs to. There is at most one per person's session, and it goes with it |
+| User | Whose it is: the session's user |
+| Started at | When the console interface first recognized the session after a fresh sign-in |
+| Last activity | When the console interface last answered for it, to the nearest 15 seconds |
+| Ends at | 12 hours after it started. The person's session may end first |
+| Assurance | The assurance of the person's session when it started: single factor, multi-factor or phishing-resistant |
+
+| Rule | Why |
+|---|---|
+| It starts only on a sign-in of the last five minutes: the console interface starts one when it recognizes a session that has none in force, whose user proved who they are at most five minutes before, by signing in or by a step-up, and whose assurance reaches what [the tenant requires of administrators](#the-rule-of-a-security-key-or-a-passkey) | An idle or old console is never opened again by a session that was simply still alive |
+| Every request of the console interface while it is in force moves its last activity, at most every 15 seconds. Nothing else does | The console's idleness is its own: the account pages and an application's sign-in keep the person's session alive, not the console |
+| It ends after the tenant's idle limit without a console request: 15 minutes unless the tenant's [administrator session policy](contexts/tenant.md#administrator-session-policy) sets less, from 5 to 15 | Requirement-Console-01, after NIST SP 800-63B at its third level |
+| It ends 12 hours after it started, whatever the activity | The absolute limit of the requirement. The tenant's own session lifetime may end the person's session sooner, and the administrator session with it |
+| Under the tenant's rule, it ends at the next request whose session is not phishing-resistant | The rule holds from the moment it is turned on |
+| Its state is computed from its times against the tenant's policy as it is at each request: nothing runs for it to end | A shorter idle limit or the rule applies from the next request, to every administrator session at once |
+| It is never revived: after it ends, the person proves who they are again, and the next request starts a new one | The proof is fresh, so the new one may start |
+| Starting one records `session.administrator_session_started`, with the person, the session and the assurance. Its end records nothing | As a session's expiry records nothing |
+
+The record is kept in the session context ([storage](contexts/session.md#sessionadministrator_session)). Issues 170 to 172 extend it: a break-glass account's use and a support grant are administrator sessions with more facts, which the posture and the alerts read ([the epics](../product/epics.md#milestone-22-the-console-protects-itself)).
+
+### What the console shows
+
+- **The end of the administrator session** in the scope bar: "Console until 02:03", 12 hours after it started or the end of the person's session, whichever comes first.
+- **A warning before the idle limit**: two minutes before it, measured from the console's last request, a banner says that the console session ends soon without activity, with "Stay signed in", which asks `GET /me` and so counts as activity. The console sends no request of its own while nobody uses it, so leaving it open does not keep it alive.
+- **After the idle limit or the 12 hours**: the next request is answered `401` with `console.reauthentication_required`, and the console opens [a step-up](#a-step-up-inside-the-console) in a dialog over the screen the person was on. Completed, the request is sent again; cancelled, the screen says the action was not done.
+
+## Recent authentication
+
+An action of level 2 and above of [the ladder](#the-dangerous-action-ladder) needs a sign-in of the last five minutes (Requirement-Console-03). The server checks it, not only the console: the console interface answers an operation of [its table](../api/console-interface.md#operations-that-need-a-recent-sign-in) with `401` and `console.step_up_required`, `"max_age": 300`, when the person last proved who they are more than five minutes before, after their permission is checked. The console then runs the same step-up as after the idle limit, and sends the request again.
+
+![How the admin console completes a recent authentication before an action of level 2, between the admin console, the console interface and the interaction interface](../images/diagrams/administrator-recent-authentication.svg)
+
+1. The person confirms suspending a user, an action of level 2, and the console asks the console interface.
+2. The person signed in more than five minutes ago: the console interface answers `401` with `console.step_up_required` and `max_age` 300. Nothing was done.
+3. The console opens the step-up dialog and asks the console interface to start a step-up of the person's session.
+4. The console interface starts it, sets the sign-in cookie of the step-up and answers the first step, here the password, with its CSRF token.
+5. The person types their password in the dialog, and the console submits it to the interaction interface, as the sign-in page would.
+6. The step-up completes: the person's session is raised, with a new token in the session cookie, and its sign-in is now.
+7. The console asks `GET /me`.
+8. The answer carries the CSRF token of the session's new token.
+9. The console sends the suspension again.
+10. The console interface finds a sign-in of the last five minutes and suspends the user.
+
+### A step-up inside the console
+
+The dialog asks for each step the step-up names, in the console, without leaving the screen:
+
+| Step | What the dialog asks |
+|---|---|
+| `password` | The person's password, in a field that hides it |
+| `totp` | The code of their authenticator application, or a recovery code instead |
+| `webauthn` | Their security key or passkey, through the browser's own prompt after "Use my security key"; or a recovery code instead |
+
+A rejected answer says "That did not work" and how many tries are left; a step-up that failed or expired says so and offers to start again. "Cancel" abandons the step-up, `DELETE /interaction/sign-in`, and the request it stood before is not sent. A step the dialog does not know, such as choosing a new password in place of a temporary one, is not guessed at: the dialog says it cannot continue here and offers to sign out and sign in again.
+
+A person whose step-up cannot be started, who signs in only through an identity provider or with a passkey alone, is told `409` with `console.step_up_unreachable`: a step-up never accepts those ways in ([step-up](contexts/authentication.md#step-up)). The dialog says so and offers "Sign out and sign in again", after which the console is a fresh sign-in.
+
+### The rule of a security key or a passkey
+
+A tenant may require that its administrators sign in with a security key or a passkey, the rule `phishing_resistant_required` of its [administrator session policy](contexts/tenant.md#administrator-session-policy) (Requirement-Console-05). An administrator is a person who holds a role in the tenant, as the console counts them. Under the rule, an administrator session starts only on a session whose assurance is phishing-resistant:
+
+- An administrator who has a security key or a passkey and signed in without it is asked for it: the step-up demands a phishing-resistant sign-in, and asks the password and then the key.
+- An administrator who has none is answered `403` with `console.enrollment_required` on every route but `GET /me` and the start of a step-up. The console shows only a page that says the tenant requires one, with a link to the account's security page, `/t/{slug}/account/security`, where the person adds it, and a link back to the console.
+
+Whether the rule is on or not, [the security posture](../api/admin-api.md#the-security-posture) reports every administrator who may sign in and has neither, with the check `administrator_without_phishing_resistant_factor`.
 
 ## The frame
 
 Every screen has the frame of [the control plane, section 3](../design/control-plane.md#3-page-anatomy), as far as it applies today:
 
-- **Scope bar**: Hodor's mark, the tenant's slug, the person's roles, when the console session ends, the command palette, the light or dark mode, and the person's menu with sign-out. The tenant is always the one in the address ([Requirement-Console-10](../product/requirements.md#admin-console-admin-console)); there is no tenant switcher, because a person belongs to one tenant.
+- **Scope bar**: Hodor's mark, the tenant's slug, the person's roles, when the [administrator session](#what-the-console-shows) ends, the command palette, the light or dark mode, and the person's menu with sign-out. The tenant is always the one in the address ([Requirement-Console-10](../product/requirements.md#admin-console-admin-console)); there is no tenant switcher, because a person belongs to one tenant.
 - **Navigation**: only the screens the person may open. Users, groups, organizations, service accounts and agents are under Directory; identity providers, applications and authorization under Access; the trust domains under Security, where the control plane puts the keys; the audit records and the webhooks under Audit. Screens whose resources the server does not have are absent, not disabled.
 - **Command palette** (`Ctrl+K` or `⌘K`): jumps to a screen, and opens a user when a user identifier is pasted.
 
@@ -96,7 +172,7 @@ An action the person may not take is not offered. The server checks every reques
 
 ### The dangerous action ladder
 
-Each action has one level, written once in the console's action catalog (`src/actions.ts`), and its confirmation follows from the level ([design system, section 6.2](../design/design-system.md#62-the-dangerous-action-ladder)).
+Each action has one level, written once in the console's action catalog (`src/actions.ts`), and its confirmation follows from the level ([design system, section 6.2](../design/design-system.md#62-the-dangerous-action-ladder)). Every action of level 2 and above also needs [a recent authentication](#recent-authentication): the catalog names the operations of each such action, and a test checks that each is in the server's table of operations that need one.
 
 | Action | Level | Confirmation |
 |---|---|---|
@@ -184,8 +260,10 @@ One thing differs from the hosted pages. Astryx places a menu, a tooltip or a to
 | Path | What it holds |
 |---|---|
 | `frontend/admin-console/src/` | The application: the frame, the screens, the client of the console interface, the action catalog, the copy in both languages |
-| `frontend/admin-console/src/parts/` | Hodor's own components the console needs: the confirmation dialogs of the ladder, the identifier |
-| `crates/protocol-http/src/admin.rs` | The handlers shared by the administration interface and the console interface, and how each knows who is asking |
+| `frontend/admin-console/src/parts/` | Hodor's own components the console needs: the confirmation dialogs of the ladder, the identifier, the step-up dialog and the warning before the idle limit |
+| `frontend/admin-console/src/webauthn.ts` | Turning the options of the WebAuthn step into what the browser takes, and its answer back |
+| `crates/protocol-http/src/admin.rs` | The handlers shared by the administration interface and the console interface, how each knows who is asking, the administrator session the console interface keeps, and the table of operations that need a recent sign-in |
+| `crates/session/src/domain/administrator.rs` | The administrator session and its rules |
 | `crates/protocol-http/src/pages.rs` | Serving an application of static files: the hosted pages and the console |
 
 The console reads the compiled Hodor theme from `frontend/auth-ui/src/themes/hodor/`, as the showcase does.
@@ -207,11 +285,11 @@ The console is used in production with these known gaps. Each is a requirement o
 | Missing | Why | Arrives with |
 |---|---|---|
 | Sign-in by OpenID Connect, with the tokens kept by the server | Hodor issues no tokens yet ([Decision 0020](../decisions/0020-console-on-the-hodor-session.md)) | Phase 2 |
-| An idle timeout of 15 minutes for administrators (Requirement-Console-01). The 12-hour limit is built; the idle limit is the tenant's | Activity on the account pages and in the console is one session's activity today | Phase 2 |
-| Recent authentication for sensitive actions (Requirement-Console-03) | There is no step-up yet | Phase 2 |
-| Phishing-resistant sign-in for administrators (Requirement-Console-05) | Passkeys are Phase 4. Until then an administrator signs in with a password | Phase 4 |
+| A step-up inside the console for a person who signs in only through an identity provider or with a passkey alone | A step-up never accepts an alternative; such a person signs out and signs in again | Linking with proof of control, Milestone 24 |
+| A step-up that prefers a passkey for the actions of level 3 | Levels 2 and 3 both ask for a sign-in of the last five minutes, by the steps of the tenant's flow ([Decision 0115](../decisions/0115-administrators-sessions.md)) | Later |
+| Break-glass accounts and support grants | They are administrator sessions with more facts | Issue-170 |
 | Adding GitHub providers and directories, and changing their settings or secret, from the console | The form is the one of OpenID Connect providers | Next |
-| Security posture, live activity, signing keys | The server has no such resources yet, but `GET /posture/findings` with its one check, the clients marked for access tokens through the browser ([the security posture](../api/admin-api.md#the-security-posture)); the score and acceptances are not built | The phase of each |
+| Security posture, live activity, signing keys | The server has no such resources yet, but `GET /posture/findings` with two checks, the clients marked for access tokens through the browser and the administrators without a security key or a passkey ([the security posture](../api/admin-api.md#the-security-posture)); the score and acceptances are not built | Issue-171, and the phase of each |
 | The mark for access tokens through the browser and the response types in the client screens | The administration interface and `hodor-cli` set them | Next |
 | Giving a role, binding a resource server, drafting and simulating a policy version from the console | The routes exist; the forms do not | Next |
 | A client's signing algorithms but that of introspection, its request object algorithm and addresses, its key set address and the subject value of a certificate, from the console | The form keeps to what most clients change, and to the DPoP binding, the security profile and encryption; the administration interface and `hodor-cli` set the rest | [Issue-174](../product/epics.md#milestone-23-the-consoles-completed) |

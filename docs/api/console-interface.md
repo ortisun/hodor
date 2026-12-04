@@ -10,25 +10,29 @@ A request is answered only if all of these hold, checked in this order, before a
 
 1. **It comes from this origin**, if it changes something. A request that names another origin is refused.
 2. **It carries a session of this tenant** in the session cookie the [hosted pages](../architecture/hosted-pages.md) set at sign-in: known here, not expired, not ended.
-3. **The sign-in is less than 12 hours old.** This holds whatever the tenant's own session lifetimes are.
-4. **Its user may sign in.**
-5. **It carries the session's CSRF token** in `X-CSRF-Token`, if it changes something. The token is the one `GET /interaction/session` and `GET /me` give.
+3. **Its user may sign in.**
+4. **It carries the session's CSRF token** in `X-CSRF-Token`, if it changes something. The token is the one `GET /interaction/session` and `GET /me` give.
+5. **The session has an [administrator session](../architecture/admin-console.md#administrator-sessions) in force**, or may start one: one is started when the person proved who they are at most five minutes before and the session reaches what the tenant requires of administrators. It is in force until the tenant's idle limit passes without a request of this interface, 15 minutes unless the tenant's [administrator session policy](admin-api.md#administrators-sessions) sets less, and at most 12 hours after it started. `GET /me` and `POST /step-up` need only steps 1 to 4.
 6. **The user holds a role with the permission the route needs**, in this tenant.
+7. **The person proved who they are at most five minutes before**, if the route is one of [the operations that need a recent sign-in](#operations-that-need-a-recent-sign-in).
 
-| Failing | Status | Code |
-|---|---|---|
-| 1 | `403` | `request.cross_origin` |
-| 2, 3 or 4 | `401` | `console.not_authenticated`, the same in every case |
-| 5 | `403` | `request.csrf_token_invalid` |
-| 6 | `403` | `admin.forbidden` |
+| Failing | Status | Code | Body |
+|---|---|---|---|
+| 1 | `403` | `request.cross_origin` | |
+| 2 or 3 | `401` | `console.not_authenticated`, the same in every case | |
+| 4 | `403` | `request.csrf_token_invalid` | |
+| 5, the person may prove who they are again | `401` | `console.reauthentication_required` | `assurance`, `phishing_resistant`, when the tenant requires it of administrators |
+| 5, the tenant requires a security key or a passkey of administrators and the person has none | `403` | `console.enrollment_required` | |
+| 6 | `403` | `admin.forbidden` | |
+| 7 | `401` | `console.step_up_required` | `"max_age": 300`, the age in seconds a sign-in may have |
 
-A request that is refused learns nothing about what it asked for, as on the administration interface.
+A request that is refused learns nothing about what it asked for, as on the administration interface. The console answers `console.reauthentication_required` and `console.step_up_required` alike: it [starts a step-up](#starting-a-step-up), and sends the request again once it completes.
 
 ## Routes
 
 ### Who is asking
 
-`GET /me` needs a session and no permission. It answers with the person, what they may do, and the CSRF token of their session:
+`GET /me` needs a session and no permission, and never an administrator session in force: it says whether there is one. When the person proved who they are at most five minutes before, it starts one, as any request does. It answers with the person, what they may do, the state of the administrator session, and the CSRF token of their session:
 
 ```json
 {
@@ -36,12 +40,60 @@ A request that is refused learns nothing about what it asked for, as on the admi
   "roles": ["tenant_administrator"],
   "permissions": ["users:read", "users:write", "sessions:read", "sessions:revoke", "audit:read", "…"],
   "signed_in_at": "2026-11-21T14:03:11Z",
-  "console_until": "2026-11-22T02:03:11Z",
+  "console_session": {
+    "state": "active",
+    "started_at": "2026-11-21T14:03:20Z",
+    "until": "2026-11-22T02:03:20Z",
+    "idle_timeout_seconds": 900
+  },
   "csrf_token": "9a41…"
 }
 ```
 
-`user` is [a user](admin-api.md#a-user). `console_until` is when the console stops answering for this sign-in: 12 hours after it, or the session's own end if that comes first. A person with no role gets an empty `roles` and `permissions`; the console tells them they have no access here.
+`user` is [a user](admin-api.md#a-user). `signed_in_at` is when the person last proved who they are, by signing in or by a step-up. `console_session` is the administrator session:
+
+| `state` | Meaning | Other fields |
+|---|---|---|
+| `active` | In force | `started_at`; `until`, when it ends whatever happens: 12 hours after it started, or the end of the person's session if that comes first; `idle_timeout_seconds`, how long it lasts without a request of this interface |
+| `reauthentication_required` | None in force, and none can start until the person proves who they are again: [start a step-up](#starting-a-step-up) | `assurance`, `phishing_resistant`, when the tenant requires it of administrators |
+| `enrollment_required` | The tenant requires a security key or a passkey of administrators, and the person has none. They add one on the account's security page, then prove who they are with it | — |
+
+A person with no role gets an empty `roles` and `permissions`; the console tells them they have no access here.
+
+### Starting a step-up
+
+`POST /step-up` needs a session, the origin and the CSRF token, and no permission or administrator session. It starts a [step-up](../architecture/contexts/authentication.md#step-up) of the session the browser holds, carrying only the methods the person proved in the last five minutes, and demanding a phishing-resistant sign-in when the tenant requires it of administrators. The browser chooses neither. It takes no body. It answers as the start of a sign-in does:
+
+```json
+{ "status": "pending", "step": "password", "csrf_token": "5b1e…" }
+```
+
+and sets the sign-in cookie of the step-up, whose `Path` is `/t/{slug}/interaction`. `csrf_token` is the token of the step-up, to send with its steps. The console then submits each step to the [sign-in routes](interaction-api.md#signing-in) of the interaction interface, as the sign-in page does, until the answer is `completed`. The completed step-up raises the person's session: its cookie carries a new token, so the console asks `GET /me` again for the new CSRF token, and its sign-in is now.
+
+| Situation | Status | Code or answer |
+|---|---|---|
+| The methods the person proved in the last five minutes already reach what it must | `200` | `{ "status": "completed" }`, and no cookie is set |
+| The person cannot reach it by the steps of the tenant's flow: they sign in only through an identity provider or with a passkey alone, or the tenant requires a security key or a passkey they do not have | `409` | `console.step_up_unreachable` |
+
+### Operations that need a recent sign-in
+
+These operations are refused with `console.step_up_required` unless the person proved who they are at most five minutes before ([Decision 0115](../decisions/0115-administrators-sessions.md)). They are those of the actions of level 2 and above of [the dangerous action ladder](../architecture/admin-console.md#the-dangerous-action-ladder), and those the design ranks at level 3 and above that the console does not offer yet. The table is `ADMIN_RECENT_AUTHENTICATION` in `crates/protocol-http/src/admin.rs`; the administration interface does not ask for a recent sign-in, since its access tokens and API keys carry none.
+
+| Operations | What they do |
+|---|---|
+| `POST /users/{user_id}:suspend`, `DELETE /users/{user_id}`, `PUT /users/{user_id}/password`, `POST /users/{user_id}:change-email` | Lock a person out, remove them, or change how they sign in |
+| `DELETE /users/{user_id}/factors/authenticator-application`, `DELETE /users/{user_id}/factors/keys/{key_id}`, `DELETE /users/{user_id}/factors/recovery-codes` | Remove a person's factor |
+| `DELETE /custom-attributes/{name}` | Remove an attribute and every value of it |
+| `POST /identity-providers/{provider_id}:disable` | Stop sign-ins through a provider |
+| `POST /applications/{application_id}:disable`, `POST /clients/{client_id}:disable`, `POST /clients/{client_id}/secrets`, `DELETE /clients/{client_id}/secrets/{secret_id}`, `DELETE /client-certificate-authorities/{authority_id}` | Cut an application or a client off |
+| `POST /role-assignments`, `POST /role-assignments:revoke`, `DELETE /resource-servers/{resource_server_id}/binding` | Give or take a role, or deny every decision about a resource server |
+| `DELETE /groups/{group_id}`, `DELETE /organizations/{organization_id}`, `DELETE /organizations/{organization_id}/units/{unit_id}` | Delete a group, an organization or a unit |
+| `POST /service-accounts/{service_account_id}:disable`, `DELETE /service-accounts/{service_account_id}`, `DELETE /service-accounts/{service_account_id}/api-keys/{api_key_id}`, and the same three of `/agents/{agent_id}` | Stop a workload or one of its keys |
+| `POST /webhook-endpoints/{endpoint_id}:rotate-secret`, `DELETE /webhook-endpoints/{endpoint_id}` | Change or remove what signs a tenant's events |
+| `DELETE /trust-domains/{trust_domain_id}`, `POST /keys/{key_set}:rotate`, `POST /keys/{key_set}/versions/{version_id}:revoke`, `POST /certificate-authority:install`, `DELETE /certificate-authority`, `POST /certificate-authority/intermediates/{intermediate_id}:withdraw` | Change what the tenant's tokens and workloads are trusted by |
+| `PUT /password-policy`, `PUT /session-policy`, `PUT /second-factor-policy`, `PUT /registration-policy`, `PUT /breached-passwords`, `PUT /assurance-levels`, `PUT /administrator-sessions`, `PUT /retention` | Weaken or change the tenant's security policies, or what its audit log keeps |
+| `GET /audit-records/export` | Export the audit log |
+| `DELETE /tenants/{slug}` | Delete a tenant, from the system tenant |
 
 ### Everything else
 
@@ -164,6 +216,8 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `DELETE /trust-domains/{trust_domain_id}` | `keys:write` |
 | `GET /assurance-levels` | `assurance-levels:read` |
 | `PUT /assurance-levels` | `assurance-levels:write` |
+| `GET /administrator-sessions` | `users:read` |
+| `PUT /administrator-sessions` | `users:write` |
 
 The two interfaces are answered by the same handlers and the same table of permissions; a route added to one is added to the other. The OpenAPI document is not served here: this interface has one client, which ships with the server.
 
