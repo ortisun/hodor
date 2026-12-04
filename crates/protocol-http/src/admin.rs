@@ -27,7 +27,7 @@ use axum::http::header::{self, HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, put};
 use axum::{Extension, Json, Router, middleware};
-use hodor_audit::api::{AuditRecord, AuditService};
+use hodor_audit::api::AuditService;
 use hodor_authentication::api::FactorService;
 use hodor_authorization::api::{AuthorizationService, DecisionLog, Permission};
 use hodor_credential::api::{AccessTokenService, ApiKey, ApiKeyService, looks_like_api_key};
@@ -56,6 +56,7 @@ use time::format_description::well_known::Rfc3339;
 
 mod access_lists;
 mod applications;
+mod audit;
 mod authorization;
 mod certificate_authority;
 mod claim_mappers;
@@ -69,6 +70,7 @@ mod organizations;
 mod people;
 mod posture;
 mod request_limits;
+mod retention;
 mod tenants;
 mod trust_domains;
 mod webhooks;
@@ -139,6 +141,10 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         Permission::SessionsRevoke,
     ),
     ("GET", "/audit-records", Permission::AuditRead),
+    ("GET", "/audit-records/export", Permission::AuditRead),
+    ("GET", "/audit-chain", Permission::AuditRead),
+    ("GET", "/retention", Permission::AuditRead),
+    ("PUT", "/retention", Permission::AuditWrite),
     ("GET", "/posture/findings", Permission::AuditRead),
     (
         "GET",
@@ -1061,6 +1067,7 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         IfMatch::Required,
     ),
     ("PUT", "/decision-log", "/decision-log", IfMatch::Taken),
+    ("PUT", "/retention", "/retention", IfMatch::Taken),
     (
         "PUT",
         "/resource-servers/{resource_server_id}/roles/{role}",
@@ -1545,7 +1552,6 @@ fn shared_routes() -> Router<Shared> {
             delete(withdraw_user_consent),
         )
         .route("/sessions/{session}", delete(revoke_session))
-        .route("/audit-records", get(list_audit_records))
         .route(
             "/identity-providers",
             get(list_providers).post(create_provider),
@@ -1617,6 +1623,8 @@ fn shared_routes() -> Router<Shared> {
         .merge(trust_domains::routes())
         .merge(request_limits::routes())
         .merge(tenants::routes())
+        .merge(audit::routes())
+        .merge(retention::routes())
 }
 
 /// One assurance level, as the interface writes it.
@@ -2649,35 +2657,6 @@ impl From<&Session> for SessionBody {
 }
 
 #[derive(Debug, Serialize)]
-struct AuditRecordBody {
-    sequence: u64,
-    action: String,
-    occurred_at: String,
-    recorded_at: String,
-    actor: Actor,
-    correlation_id: String,
-    details: serde_json::Value,
-    previous_hash: String,
-    hash: String,
-}
-
-impl From<AuditRecord> for AuditRecordBody {
-    fn from(record: AuditRecord) -> Self {
-        Self {
-            sequence: record.sequence,
-            action: record.action,
-            occurred_at: written(record.occurred_at),
-            recorded_at: written(record.recorded_at),
-            actor: record.actor,
-            correlation_id: record.correlation_id.to_string(),
-            details: record.details,
-            previous_hash: hexadecimal(&record.previous_hash),
-            hash: hexadecimal(&record.hash),
-        }
-    }
-}
-
-#[derive(Debug, Serialize)]
 struct PageBody<T> {
     items: Vec<T>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3245,24 +3224,6 @@ async fn revoke_session(
                 .await
                 .map_err(failed)?;
             Ok(StatusCode::NO_CONTENT.into_response())
-        }
-        .await,
-    )
-}
-
-async fn list_audit_records(
-    State(state): State<Shared>,
-    Extension(tenant): Extension<TenantContext>,
-    headers: HeaderMap,
-    RawQuery(query): RawQuery,
-) -> Response {
-    respond(
-        async {
-            authorize(&state, &tenant, &headers, "GET", "/audit-records").await?;
-            let page = page_request(query.as_deref())?;
-            let records = state.audit.page(&tenant, &page).await.map_err(failed)?;
-            let body: PageBody<AuditRecordBody> = records.map(AuditRecordBody::from).into();
-            Ok(Json(body).into_response())
         }
         .await,
     )

@@ -85,7 +85,9 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `DELETE /sessions/{session_id}` | `sessions:revoke` | End a session |
 | `GET /users/{user_id}/consents` | `users:read` | List the consents a user gave that stand |
 | `DELETE /users/{user_id}/consents/{client_id}` | `users:write` | Withdraw a user's consent for a client |
-| `GET /audit-records` | `audit:read` | Read the audit log |
+| `GET /audit-records` | `audit:read` | Search the audit log |
+| `GET /audit-records/export` | `audit:read` | Export a run of the audit log as NDJSON |
+| `GET /audit-chain` | `audit:read` | Read the chain head and the latest anchor of the audit log |
 | `GET /posture/findings` | `audit:read` | Read the findings of the tenant's security posture |
 | `GET /identity-providers` | `identity-providers:read` | List the tenant's identity providers, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `POST /identity-providers` | `identity-providers:write` | Add an identity provider |
@@ -173,6 +175,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /backchannel-authentication` | `applications:write` | Set it |
 | `GET /request-limits` | `applications:read` | Read the tenant's own bounds on requests and every bound in force, with the installation's ceiling |
 | `PUT /request-limits` | `applications:write` | Replace the tenant's own bounds on requests |
+| `GET /retention` | `audit:read` | Read how long the tenant keeps its audit records and ended sessions |
+| `PUT /retention` | `audit:write` | Replace how long the tenant keeps its audit records and ended sessions |
 | `GET /users/{user_id}/backchannel-authentication-requests` | `backchannel-authentication:answer` | List the backchannel authentication requests waiting for a person |
 | `POST /backchannel-authentication-requests/{request_id}:approve` | `backchannel-authentication:answer` | Approve one on the person's behalf, vouching for an assurance |
 | `POST /backchannel-authentication-requests/{request_id}:deny` | `backchannel-authentication:answer` | Deny one on the person's behalf |
@@ -484,7 +488,11 @@ The tenant's second factor policy does not refuse an administrator's removal, an
 
 ### The audit log
 
-`GET /audit-records?limit=50&cursor=…` answers with the tenant's [audit records](../architecture/contexts/audit.md) in the order they were recorded, oldest first:
+`GET /audit-records` answers the tenant's [audit records](../architecture/contexts/audit.md) in the order of the chain, oldest first unless asked otherwise, narrowed by [filters](../architecture/contexts/audit.md#searching):
+
+```
+GET /t/acme/api/v1/admin/audit-records?filter[actor]=user:0193f1c2-…&filter[action]=identity.*&filter[since]=2026-11-01T00:00:00Z&sort=-sequence&limit=50
+```
 
 ```json
 {
@@ -496,18 +504,61 @@ The tenant's second factor policy does not refuse an administrator's removal, an
       "recorded_at": "2026-11-20T14:03:11.731002Z",
       "actor": { "kind": "user", "id": "0193f1c2-…" },
       "correlation_id": "0193f1d0-…",
+      "client": null,
+      "address": "203.0.113.7",
       "details": { "user_id": "0193f1c4-…", "reason": "left the company" },
       "previous_hash": "9a41…",
       "hash": "c07e…"
     }
   ],
-  "next_cursor": "42"
+  "next_cursor": "-42"
 }
 ```
 
-The cursor is the sequence of the last record returned. Hashes are written in hexadecimal, so that a reader can check the chain for themselves.
+The query follows [the grammar of lists](admin-conventions.md#lists), with the audit log's own fields:
 
-What an administrator does through this interface is itself recorded: the actor of those records is the token's user.
+| Parameter | What it does |
+|---|---|
+| `filter[actor]` | `user:<identifier>`, `client:<identifier>`, `system` or `anonymous` |
+| `filter[action]` | An event type, such as `identity.user_suspended`, or every event type of a context, such as `identity.*` |
+| `filter[target]` | An identifier the record's details name, in any field whose name ends in `_id`, such as a user's or a session's |
+| `filter[client]` | A client's `client_id` |
+| `filter[address]` | An address, such as `203.0.113.7`, or a network, such as `203.0.113.0/24` or `2001:db8::/32` |
+| `filter[since]`, `filter[until]` | RFC 3339 times: records that occurred at or after `since`, and before `until` |
+| `sort` | `sequence`, oldest first, the default, or `-sequence`, newest first |
+| `limit`, `cursor` | 1 to 200 records a page, 50 by default, and the `next_cursor` of the page before |
+
+Several filters keep the records that match each. The audit log has no names, so it takes no `search`. The cursor is the sequence of the last record of the page, with `-` before it when the order is newest first; a cursor of one order sent with the other is refused. The filters are not in the cursor: send the same ones with each page.
+
+`client` is the client the record is about or that acted, and `address` the address the request came from; either is `null` when the event knew none, as for everything the worker and `hodor-cli` do and for records written before Milestone 21. Hashes are written in hexadecimal, so that a reader can check the chain for themselves.
+
+| Situation | Status | Code |
+|---|---|---|
+| A filter or an order the audit log does not have, a value it cannot hold (an actor not written as above, an address or a network that does not read, a time that is not RFC 3339), a field filtered twice, `search`, or a limit outside 1 to 200 | `422` | `request.query_invalid` |
+| A cursor of the other order, or that is not a cursor | `422` | `request.cursor_invalid` |
+
+A search runs under row-level security in the tenant's unit of work: no filter and no cursor reaches another tenant's record.
+
+#### Exporting the audit log
+
+`GET /audit-records/export?from=<sequence>&to=<sequence>` answers a run of the chain without gaps as NDJSON (`Content-Type: application/x-ndjson`), in [the format of an export](../architecture/contexts/audit.md#exporting): a first line naming the tenant and what the run follows, one line per record, and a last line with the count and the last hash. `from` defaults to the first record kept and `to` to the last; both are kept within the chain. At most 100,000 records are answered; when the run asked for is longer, the last line's `next` says where the next part starts. The answer is `Content-Disposition: attachment` with a file name such as `audit-acme-100-4210.ndjson`.
+
+It takes no filter: an export is a run of the chain, so that it verifies, and a search leaves records out. A `from` or `to` that is not a whole number, or a `from` after `to`, is `422` with `request.query_invalid`. A tenant with no record answers the first and last lines alone.
+
+`hodor-cli audit verify --file <export>` checks it without the database ([verifying](../architecture/contexts/audit.md#verifying)).
+
+#### The chain head and its anchor
+
+`GET /audit-chain` answers the end of the tenant's chain and the anchor of the last cut of [retention](../architecture/contexts/audit.md#retention-and-the-anchor), `null` when the chain was never cut:
+
+```json
+{
+  "head": { "sequence": 4210, "hash": "9a41…" },
+  "anchor": { "sequence": 99, "hash": "5d1c…", "removed": 99, "cut_at": "2026-12-01T03:00:00Z" }
+}
+```
+
+What an administrator does through this interface is itself recorded: the actor of those records is the token's user, and their address the administrator's.
 
 ### The security posture
 
@@ -1292,6 +1343,23 @@ The tenant's [request limit policy](../architecture/contexts/tenant.md#request-l
 |---|---|---|
 | A count outside 1 to 1,000,000, a bound the endpoint does not have (`client` for `authorization_api`, `interaction` and `identity_provider`), or one endpoint and bound given twice | `422` | `tenant.settings_invalid` |
 | An endpoint or a bound that is not one of the names, or another body | `422` | `request.body_invalid` |
+
+### Retention
+
+The tenant's [retention policy](../architecture/contexts/tenant.md#retention-policy): how long it keeps its audit records and its ended sessions.
+
+```json
+{ "audit_records_days": 365, "sessions_days": null }
+```
+
+`GET /retention` answers the policy in force: `audit_records_days`, `null` when records are kept forever, the default; and `sessions_days`, `null` when the installation's retention of `sessions` applies, the default. `PUT /retention` takes the same document, both fields required, and answers it as it is now. A change is recorded as `tenant.settings_changed`. The worker applies it at its next pass: the oldest audit records are removed from the start of the chain, with [an anchor](../architecture/contexts/audit.md#retention-and-the-anchor) recorded where it cuts, and ended sessions past it are removed by the cleanup of `sessions`.
+
+| Situation | Status | Code |
+|---|---|---|
+| `audit_records_days` outside 30 to 3650, or `sessions_days` outside 0 to 3650 | `422` | `tenant.settings_invalid` |
+| Another body | `422` | `request.body_invalid` |
+
+The record of decisions keeps its own retention, 1 to 400 days, in [the settings of the record of decisions](#the-record-of-decisions).
 
 ### Backchannel authentication requests
 

@@ -54,9 +54,11 @@ Commands, as typed, from the clap enums in `main.rs`:
 | `hodor-cli tenant dpop` | `--slug`, `--nonces` (`on`, `off`) | `TenantService::change_settings` with `dpop.nonces_required`; prints `<slug> dpop nonces <on\|off>` (`TenantCommand::Dpop`) |
 | `hodor-cli tenant session-management` | `--slug`, `--enabled` (`on`, `off`) | `TenantService::change_settings` with `session_management.enabled`; prints `<slug> session-management enabled <on\|off>` (`TenantCommand::SessionManagement`) |
 | `hodor-cli tenant scim-deprovisioning` | `--slug`, `--policy` (`deactivate`, `delete`) | `TenantService::change_settings` with `provisioning.deprovisioning`; prints `<slug> scim-deprovisioning <policy>` (`TenantCommand::ScimDeprovisioning`) |
+| `hodor-cli tenant retention` | `--slug`, `--audit-records <days\|forever>`, `--sessions <days\|installation>`; neither to only print | `TenantService::change_settings` with `retention`; prints `<slug> retention audit-records <days\|forever> sessions <days\|installation>` (`TenantCommand::Retention`, `days_or`) |
 | `hodor-cli tenant assurance-levels` | `--slug`, `--level <acr>=<requirement>` repeated; none to only print | `AssuranceLevels::new` then `TenantService::change_settings` with `authentication.assurance_levels`; prints `<slug> <acr> <requirement>` per level, weakest first (`TenantCommand::AssuranceLevels`) |
 | `hodor-cli admin bootstrap` | `--tenant`, `--email`, `--token-minutes` (default 60) | `bootstrap_administrator` (`AdminCommand::Bootstrap`) |
-| `hodor-cli audit verify` | `--tenant` | `verify_audit`, which calls `hodor_audit::api::AuditService::verify` (`AuditCommand::Verify`) |
+| `hodor-cli audit verify` | `--tenant <slug>` or `--file <export>`, and `--anchors <file>` | `verify_audit`, which calls `AuditService::verify_against` with the kept hashes of the tenant, or `verify_audit_file`, which calls `hodor_audit::api::verify_export` and needs no database; prints `intact: <n> records`, with `, <first> to <last>` for a cut chain or an export and `; <k> hashes kept outside agree` with `--anchors` (`verdict`, `AuditCommand::Verify`) |
+| `hodor-cli audit export` | `--tenant`, `--from`, `--to` | `export_audit`, which calls `AuditService::export` and writes `AuditExport::to_ndjson` to standard output (`AuditCommand::Export`) |
 | `hodor-cli provider add` | `--tenant`, `--alias`, `--name`, `--kind` (`openid-connect`, `github`, `ldap`, `saml`; default `openid-connect`), `--issuer`, `--client-id`, `--scope` (repeatable), `--no-create-users`, `--base`, `--filter`, `--subject-attribute` (default `entryUUID`), `--email-attribute`, `--name-attribute`, `--sign-on-address`, `--certificate`, `--trust-email`, `--claim-attribute <claim>=<attribute>` (repeatable, such as `given_name=givenName` or `address.locality=l`; the `claim_attributes` of the directory or SAML settings); client secret from `HODOR_PROVIDER_CLIENT_SECRET` | `FederationService::create_provider` (`ProviderCommand::Add`, `run_provider`) |
 | `hodor-cli provider list` | `--tenant`, the list options of `lists.rs` | `FederationService::find_providers`, every page (`ProviderCommand::List`) |
 | `hodor-cli provider disable` / `enable` | `--tenant`, `--alias` | `FederationService::provider_by_alias`, then `FederationService::set_provider_status` with `ProviderStatus::Disabled` or `ProviderStatus::Enabled` |
@@ -168,7 +170,8 @@ the application commands), `run_tenant`, `run_provider`,
   role and never run migrations." The `tenant` group connects "as a member of
   `hodor_app`; no cross-tenant role is needed" (`Command::Tenant`).
 - `tenant`, `admin`, `audit` and `provider` fail with "HODOR_DATABASE_URL or
-  --database-url is required" when no URL is given (`main`).
+  --database-url is required" when no URL is given, except `audit verify
+  --file`, which reads no database (`main`).
 - An unknown slug fails with the error code `tenant.not_found` (`existing`,
   `bootstrap_administrator`, `verify_audit`).
 - `bootstrap_administrator` runs in a fixed order: resolve the tenant; parse
@@ -206,8 +209,9 @@ the application commands), `run_tenant`, `run_provider`,
   (`run_provider`).
 - `tenant create-system` is idempotent: when the slug `system` exists it
   prints `exists <slug> <id>` and creates nothing (`run_tenant`).
-- `audit verify` exits with an error when the chain is broken and names the
-  record where it breaks (`verify_audit`, `main`).
+- `audit verify` exits with an error when the chain or the export is broken
+  and names the record where it breaks (`verify_audit`, `verify_audit_file`,
+  `main`).
 - `probe` succeeds only when the first 12 bytes of the answer are exactly
   `HTTP/1.1 200`, with a 3 second connect, read and write timeout (`probe`).
 - Every error is returned from `main`, so the process exits non-zero.

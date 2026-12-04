@@ -148,9 +148,8 @@ pub(crate) async fn request_context(
             "the forwarded header of a trusted proxy could not be read; the connection's address is used"
         );
     }
-    request
-        .extensions_mut()
-        .insert(ClientAddress(resolved.address));
+    let address = resolved.address;
+    request.extensions_mut().insert(ClientAddress(address));
     match caller {
         Read::Identity(identity) => {
             request.extensions_mut().insert(identity);
@@ -167,8 +166,14 @@ pub(crate) async fn request_context(
         Read::Absent => {}
     }
 
+    // Every event the request causes carries the address it came from,
+    // for the audit log: docs/architecture/contexts/audit.md, "The client
+    // and the address".
     let mut response = REQUEST_ID
-        .scope(request_id, next.run(request))
+        .scope(
+            request_id,
+            hodor_kernel::origin::with_address(address, next.run(request)),
+        )
         .instrument(span.clone())
         .await;
     span.record("http.status", response.status().as_u16());

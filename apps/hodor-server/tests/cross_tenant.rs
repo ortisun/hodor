@@ -523,7 +523,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 200, "every documented operation was tried");
+    assert_eq!(tried, 204, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -842,6 +842,114 @@ async fn one_tenants_users_and_audit_log_name_nothing_of_another() {
             assert!(
                 !log.contains(&foreign),
                 "{}'s log names {foreign}",
+                tenant.slug
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_search_or_an_export_of_the_audit_log_never_reaches_another_tenant() {
+    let world = world().await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    for tenant in [acme, globex] {
+        let (status, _) = world
+            .admin(
+                tenant,
+                &tenant.administrator_token,
+                Method::POST,
+                "/users",
+                Some(serde_json::json!({ "email": format!("new@{}.example", tenant.slug) })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED);
+    }
+    world.record_events().await;
+
+    for (tenant, other) in [(acme, globex), (globex, acme)] {
+        let token = &tenant.administrator_token;
+        let administrator = format!("user:{}", tenant.administrator);
+        let others = format!("user:{}", other.administrator);
+        // Searched by its own administrator: found, with the address the
+        // request came from.
+        let (status, mine) = world
+            .admin(
+                tenant,
+                token,
+                Method::GET,
+                &format!("/audit-records?filter[actor]={administrator}&filter[action]=identity.*"),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{mine}");
+        let items = mine["items"].as_array().expect("items");
+        assert!(!items.is_empty());
+        assert!(items.iter().all(|record| {
+            record["action"]
+                .as_str()
+                .is_some_and(|action| action.starts_with("identity."))
+        }));
+        assert!(
+            items
+                .iter()
+                .any(|record| record["action"] == "identity.user_created")
+        );
+        assert!(
+            items.iter().all(|record| record["address"] == "127.0.0.1"),
+            "{mine}"
+        );
+
+        // Every filter that would match the other tenant's records finds
+        // nothing: its administrator, its users, the address they share.
+        for query in [
+            format!("filter[actor]={others}"),
+            format!("filter[target]={}", other.ana),
+            format!("filter[actor]={others}&filter[address]=127.0.0.0/8"),
+            format!("filter[actor]={others}&sort=-sequence&cursor=-1000000"),
+        ] {
+            let (status, found) = world
+                .admin(
+                    tenant,
+                    token,
+                    Method::GET,
+                    &format!("/audit-records?{query}"),
+                    None,
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{query}: {found}");
+            assert_eq!(found["items"], serde_json::json!([]), "{query}");
+        }
+
+        // The export holds the tenant's own chain, and nothing of the
+        // other's.
+        let url = format!(
+            "{}/t/{}/api/v1/admin/audit-records/export",
+            world.server.base, tenant.slug
+        );
+        let export = reqwest::Client::new()
+            .get(url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .expect("response");
+        assert_eq!(export.status(), StatusCode::OK);
+        assert_eq!(
+            export
+                .headers()
+                .get("content-type")
+                .and_then(|value| value.to_str().ok()),
+            Some("application/x-ndjson")
+        );
+        let body = export.text().await.expect("text");
+        assert!(body.contains(&tenant.context.tenant_id().to_string()));
+        for foreign in [
+            other.ana.to_string(),
+            other.administrator.to_string(),
+            other.context.tenant_id().to_string(),
+        ] {
+            assert!(
+                !body.contains(&foreign),
+                "{}'s export names {foreign}",
                 tenant.slug
             );
         }

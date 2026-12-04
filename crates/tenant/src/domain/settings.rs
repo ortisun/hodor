@@ -577,6 +577,44 @@ impl Default for BackchannelAuthenticationPolicy {
     }
 }
 
+/// How long a tenant keeps its audit records and its ended sessions:
+/// `docs/architecture/contexts/tenant.md`, "Retention policy".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct RetentionPolicy {
+    /// Days an audit record is kept after it was recorded; `None`, the
+    /// default, keeps it forever.
+    pub audit_records_days: Option<u32>,
+    /// Days an ended session is kept after it ended or expired; `None`,
+    /// the default, follows the installation's retention of `sessions`.
+    pub sessions_days: Option<u32>,
+}
+
+impl RetentionPolicy {
+    /// The fewest days an audit record is kept.
+    pub const SHORTEST_AUDIT_RECORDS_DAYS: u32 = 30;
+    /// The most days a tenant may keep anything for.
+    pub const LONGEST_DAYS: u32 = 3650;
+
+    fn validate(&self) -> Result<(), DomainError> {
+        if self.audit_records_days.is_some_and(|days| {
+            !(Self::SHORTEST_AUDIT_RECORDS_DAYS..=Self::LONGEST_DAYS).contains(&days)
+        }) {
+            return Err(invalid(
+                "audit records are kept between 30 and 3650 days, or forever",
+            ));
+        }
+        if self
+            .sessions_days
+            .is_some_and(|days| days > Self::LONGEST_DAYS)
+        {
+            return Err(invalid(
+                "ended sessions are kept between 0 and 3650 days, or as the installation keeps them",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// All the policies of one tenant.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct TenantSettings {
@@ -623,6 +661,11 @@ pub struct TenantSettings {
     /// default, none.
     #[serde(default)]
     pub request_limits: RequestLimitPolicy,
+    /// How long audit records and ended sessions are kept. Settings
+    /// stored before this policy existed read as the default: records
+    /// forever, sessions as the installation keeps them.
+    #[serde(default)]
+    pub retention: RetentionPolicy,
 }
 
 impl TenantSettings {
@@ -639,6 +682,7 @@ impl TenantSettings {
         self.pushed_requests.validate()?;
         self.backchannel_authentication.validate()?;
         self.request_limits.validate()?;
+        self.retention.validate()?;
         self.authentication.assurance_levels.validate()
     }
 }
@@ -1111,5 +1155,35 @@ mod tests {
         assert_eq!(json["session"]["idle_timeout_seconds"], 1800);
         let back: TenantSettings = serde_json::from_value(json).expect("deserializable");
         assert_eq!(back, settings);
+    }
+
+    #[test]
+    fn retention_reads_as_forever_when_stored_before_it_and_keeps_its_bounds() {
+        let mut stored = serde_json::to_value(TenantSettings::default()).expect("serializes");
+        stored
+            .as_object_mut()
+            .expect("an object")
+            .remove("retention");
+        let read: TenantSettings = serde_json::from_value(stored).expect("still reads");
+        assert_eq!(read.retention, RetentionPolicy::default());
+        assert_eq!(read.retention.audit_records_days, None);
+
+        for (audit, sessions, valid) in [
+            (Some(30), Some(0), true),
+            (Some(3650), Some(3650), true),
+            (None, None, true),
+            (Some(29), None, false),
+            (Some(3651), None, false),
+            (None, Some(3651), false),
+        ] {
+            let settings = TenantSettings {
+                retention: RetentionPolicy {
+                    audit_records_days: audit,
+                    sessions_days: sessions,
+                },
+                ..TenantSettings::default()
+            };
+            assert_eq!(settings.validate().is_ok(), valid, "{audit:?} {sessions:?}");
+        }
     }
 }

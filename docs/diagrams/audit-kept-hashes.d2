@@ -1,0 +1,27 @@
+# How the latest hash of each chain leaves the database, and how an export
+# and a chain are checked against it. The numbers are the steps of the
+# numbered list under the diagram. Shown in docs/guide/audit/how-it-works.md
+# and docs/architecture/contexts/audit.md, section "Hashes kept outside".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+hodor: Hodor {
+  class: hodor-area
+  audit: The audit log {class: actor; icon: ../../site/diagrams/icons/audit.svg}
+  worker: hodor-worker {class: hodor; icon: ../../site/diagrams/icons/hodor-worker.svg}
+  server: hodor-server {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+}
+
+outside: Outside the database {
+  class: outside-area
+  kept: Hashes kept outside {class: actor; icon: ../../site/diagrams/icons/document.svg}
+  export: An export {class: actor; icon: ../../site/diagrams/icons/document.svg}
+  cli: hodor-cli audit verify {class: actor; icon: ../../site/diagrams/icons/hodor-cli.svg}
+}
+
+hodor.audit -> hodor.worker: ① {class: step}
+hodor.worker -> outside.kept: ② {class: step}
+hodor.server -> outside.export: ③ {class: step}
+outside.export -> outside.cli: ④ {class: step}
+outside.kept -> outside.cli: ⑤ {class: step}

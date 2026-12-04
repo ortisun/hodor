@@ -256,7 +256,7 @@ Standard collection and item routes (`GET` list, `POST`, `GET`, `PATCH`, `DELETE
 | Authorization | `/admin/roles`, `/permissions`, `/role-assignments`, `/resource-servers/{id}/access-entries`, `/access-entries`, `/relation-tuples`, `/policies`, `/policies/{id}/versions`, `/bundles`, `/engine-bindings`, `/decision-logs` | `POST /versions/{v}:validate`, `:test`, `:simulate`, `:publish`; `POST /policies/{id}:rollback` |
 | Keys | `/admin/keys/{set}` | `POST /keys/{set}:rotate`, `POST /keys/{set}/versions/{kid}:revoke` (built: [the administration interface](admin-api.md#keys)) |
 | Sessions | `/admin/sessions` | `DELETE`, `POST /sessions:revoke-all` |
-| Audit | `/admin/audit-records` (read-only) | `POST /audit-records:export` |
+| Audit | `/admin/audit-records` (read-only, searched), `/admin/audit-chain`, `/admin/retention` | `GET /audit-records/export`, an export in NDJSON that verifies without the database (built: [the audit log](admin-api.md#the-audit-log)) |
 | Security posture | `/admin/posture` (read-only summary), `/admin/posture/findings`, `/findings/{id}/acceptances` | `POST /posture:evaluate`; an acceptance carries a reason and an expiry ([control plane](../design/control-plane.md#security-posture)). `GET /posture/findings` is built, with its first check ([the security posture](admin-api.md#the-security-posture)) |
 | Integrations | `/admin/webhooks`, `/admin/plugins` | `POST /webhooks/{id}:test`. SCIM has no resource of its own here: a tenant opens it by registering a resource server ([who may call](../architecture/contexts/provisioning.md#who-may-call)) |
 

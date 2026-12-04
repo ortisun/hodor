@@ -5,10 +5,13 @@
 //! notifications of backchannel authentication, delivers queued messages to
 //! the mail server, sends webhooks, logout tokens and notifications,
 //! fetches the bundles of trust domains from their endpoints, runs the
-//! cleanup jobs, rotates the tenants' signing keys, and checks,
+//! cleanup jobs, cuts each tenant's audit chain to its retention, writes
+//! the latest hashes of the audit chains outside the database, rotates the
+//! tenants' signing keys, and checks,
 //! tests and simulates policy versions with the `opa` binary. See
 //! `docs/operations/deployment.md`, "The worker".
 
+mod audit_anchor;
 // What the OAuth context asks of a person, over the session and identity
 // contexts: the server's own code, so that a pushed token says what a
 // polled one does.
@@ -23,12 +26,12 @@ use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient};
 use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_policy_check::{OpaProcessChecker, RunLimits};
 use hodor_adapters_postgres::{
-    AccessTokenCleanup, CleanupReport, Database, DecisionLogMaintenance, ExpiredKind,
-    ExpiredRowCleanup, KeyRotationJob, OutboxDispatcher, PendingAuthorizationCleanup, PgAuditLog,
-    PgBundleStore, PgDeliveryStore, PgDueDeliveries, PgEndpointStore, PgInstanceStatusStore,
-    PgInstanceStore, PgKeyStore, PgMessageQueue, PgPendingMessages, PgPolicyVersionStore, PgPool,
-    PgPublicationStore, PgSealingStateStore, PgSimulationStore, PgUploadedDecisionStore,
-    PolicyCheckJob, connect_pool, ping_pool,
+    AccessTokenCleanup, AuditChainHeads, AuditRetention, CleanupReport, Database,
+    DecisionLogMaintenance, ExpiredKind, ExpiredRowCleanup, KeyRotationJob, OutboxDispatcher,
+    PendingAuthorizationCleanup, PgAuditLog, PgBundleStore, PgDeliveryStore, PgDueDeliveries,
+    PgEndpointStore, PgInstanceStatusStore, PgInstanceStore, PgKeyStore, PgMessageQueue,
+    PgPendingMessages, PgPolicyVersionStore, PgPool, PgPublicationStore, PgSealingStateStore,
+    PgSimulationStore, PgUploadedDecisionStore, PolicyCheckJob, connect_pool, ping_pool,
 };
 use hodor_adapters_postgres::{
     KeyReportSigner, PgApplicationStore, PgClientStore, PgDueLogoutDeliveries,
@@ -150,6 +153,20 @@ struct Config {
     /// separated by commas, such as `sessions=30,messages=90`.
     #[arg(long, env = "HODOR_CLEANUP_RETENTION_DAYS", default_value = "")]
     cleanup_retention_days: String,
+
+    /// Where the latest hash of each tenant's audit chain is written:
+    /// `file:///path`, `https://…`, or `http://` on this machine. Empty
+    /// writes nothing.
+    #[arg(long, env = "HODOR_AUDIT_ANCHOR_URL", default_value = "")]
+    audit_anchor_url: String,
+
+    /// How often those hashes are written, 60 to 86400 seconds.
+    #[arg(
+        long,
+        env = "HODOR_AUDIT_ANCHOR_INTERVAL_SECONDS",
+        default_value_t = 3600
+    )]
+    audit_anchor_interval_seconds: u64,
 
     /// The keys that wrap the tenants' signing keys: the same as the
     /// server's. Unset: keys do not rotate, and no tenant gets one.
@@ -380,6 +397,8 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         time::Duration::hours(config.key_overlap_hours),
     )?;
     let retentions = cleanup_retentions(&config.cleanup_retention_days)?;
+    let anchor_destination = audit_anchor::Destination::read(&config.audit_anchor_url)?;
+    let anchor_interval = audit_anchor::interval(config.audit_anchor_interval_seconds)?;
     let root_keys = config
         .secret_keys
         .clone()
@@ -430,6 +449,22 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         Arc::new(Sha256Digest),
         Arc::new(SystemClock),
     );
+    // Each tenant's retention of audit records, cut from the start of its
+    // chain through the function that records the anchor.
+    let audit_retention =
+        CleanupJob::AuditRecords(AuditRetention::new(platform.clone(), audit.clone()));
+    let anchor_writer = match anchor_destination {
+        Some(destination) => Some(audit_anchor::AnchorWriter::new(
+            AuditChainHeads::new(platform.clone()),
+            destination,
+        )?),
+        None => {
+            tracing::warn!(
+                "HODOR_AUDIT_ANCHOR_URL is not set: the hashes of the audit log are not written outside the database"
+            );
+            None
+        }
+    };
     let pending_cleanup = CleanupJob::PendingAuthorizations(PendingAuthorizationCleanup::new(
         platform.clone(),
         database.clone(),
@@ -668,6 +703,13 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             stopped.clone(),
         ),
         cleanup_loop(
+            std::slice::from_ref(&audit_retention),
+            config.cleanup_batch_size,
+            Duration::from_millis(config.cleanup_interval_ms),
+            stopped.clone(),
+        ),
+        audit_anchor::anchor_loop(anchor_writer, anchor_interval, stopped.clone()),
+        cleanup_loop(
             &expired_rows,
             config.cleanup_batch_size,
             Duration::from_millis(config.cleanup_interval_ms),
@@ -706,6 +748,9 @@ enum CleanupJob {
     DecisionLog(DecisionLogMaintenance),
     /// Rows of one kind that stopped being useful, past their retention.
     Expired(ExpiredRowCleanup),
+    /// Audit records past their tenant's retention, from the start of each
+    /// chain.
+    AuditRecords(AuditRetention),
 }
 
 impl CleanupJob {
@@ -716,6 +761,7 @@ impl CleanupJob {
             Self::AccessTokens(_) => "access_tokens",
             Self::DecisionLog(_) => "decision_log",
             Self::Expired(job) => job.kind().name(),
+            Self::AuditRecords(_) => "audit_records",
         }
     }
 
@@ -724,6 +770,20 @@ impl CleanupJob {
             Self::PendingAuthorizations(job) => job.run(now, batch).await,
             Self::AccessTokens(job) => job.run(now, batch).await,
             Self::Expired(job) => job.run(now, batch).await,
+            Self::AuditRecords(job) => {
+                let report = job.run(now, batch).await?;
+                if report.refused > 0 {
+                    tracing::warn!(
+                        tenants = report.refused,
+                        "the database refused to cut the audit chain of some tenants: their \
+                         retention changed during the pass"
+                    );
+                }
+                Ok(CleanupReport {
+                    tenants: report.tenants,
+                    removed: report.removed,
+                })
+            }
             Self::DecisionLog(job) => {
                 let report = job.run(now, batch).await?;
                 if report.created > 0 || report.dropped > 0 {
@@ -834,6 +894,13 @@ fn cleanup_retentions(setting: &str) -> Result<HashMap<ExpiredKind, u32>, String
             return Err(format!(
                 "HODOR_CLEANUP_RETENTION_DAYS: the retention of `{kind}` is fixed at 0"
             ));
+        }
+        if kind == "audit_records" {
+            return Err(
+                "HODOR_CLEANUP_RETENTION_DAYS: the retention of `audit_records` is each tenant's, \
+                 set with its retention policy"
+                    .to_owned(),
+            );
         }
         let kind: ExpiredKind = kind
             .parse()
@@ -1851,6 +1918,7 @@ mod cleanup_retention_tests {
             "sessions=1,sessions=2",
             "pending_authorizations=1",
             "access_tokens=0",
+            "audit_records=365",
         ] {
             assert!(
                 cleanup_retentions(setting).is_err(),

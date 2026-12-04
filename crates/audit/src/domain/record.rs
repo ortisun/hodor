@@ -2,6 +2,8 @@
 
 use hodor_kernel::{Actor, CorrelationId, Digest, EventEnvelope, EventId, TenantId, Timestamp};
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::net::IpAddr;
 
 /// What every hash starts with, so that a hash of this kind can never be
 /// mistaken for a hash of anything else, and so that the rules can change
@@ -25,6 +27,18 @@ impl ChainHead {
     };
 }
 
+/// Where retention last cut a tenant's chain: the sequence and hash of the
+/// last record it removed. The first record kept follows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChainAnchor {
+    /// The last record removed: its sequence and hash.
+    pub through: ChainHead,
+    /// How many records the cut removed.
+    pub removed: u64,
+    /// When the cut was made.
+    pub cut_at: Timestamp,
+}
+
 /// One thing that happened, as it is kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditRecord {
@@ -42,6 +56,8 @@ pub struct AuditRecord {
     pub actor: Actor,
     /// The request or job that caused it.
     pub correlation_id: CorrelationId,
+    /// The address the request that caused it came from, if a request did.
+    pub address: Option<IpAddr>,
     /// What the event carried.
     pub details: Value,
     /// The hash of the record before this one.
@@ -120,6 +136,7 @@ impl AuditRecord {
             recorded_at: to_the_microsecond(recorded_at),
             actor: event.metadata.actor,
             correlation_id: event.metadata.correlation_id,
+            address: event.metadata.address,
             details: event.payload.clone(),
             previous_hash: head.hash,
             hash: [0; 32],
@@ -131,7 +148,9 @@ impl AuditRecord {
     /// The hash the record's contents give, whatever hash it carries.
     ///
     /// Every field is preceded by its length, so that no two different
-    /// records can produce the same bytes.
+    /// records can produce the same bytes. The address is an eleventh
+    /// field, written only when the record has one: a record without an
+    /// address hashes as every record did before addresses were kept.
     #[must_use]
     pub fn computed_hash(&self, tenant: TenantId, digest: &dyn Digest) -> [u8; 32] {
         let mut details = Vec::new();
@@ -146,6 +165,7 @@ impl AuditRecord {
             microseconds(self.occurred_at).to_be_bytes(),
             actor_text(self.actor),
         );
+        let address = self.address.map(|address| address.to_string());
         let fields: [&[u8]; 10] = [
             DOMAIN,
             tenant.as_bytes(),
@@ -159,11 +179,50 @@ impl AuditRecord {
             &self.previous_hash,
         ];
         let mut input = Vec::new();
-        for field in fields {
+        for field in fields
+            .into_iter()
+            .chain(address.as_deref().map(str::as_bytes))
+        {
             input.extend_from_slice(&(field.len() as u64).to_be_bytes());
             input.extend_from_slice(field);
         }
         digest.sha256(&input)
+    }
+
+    /// The client the record is about or that acted: the event's own
+    /// `client_id` when it carries one as text, otherwise the actor's
+    /// identifier when the actor is a client. PostgreSQL computes the same
+    /// in `audit.record.client_id`.
+    #[must_use]
+    pub fn client(&self) -> Option<String> {
+        match self.details.get("client_id") {
+            Some(Value::String(client)) => Some(client.clone()),
+            _ => match self.actor {
+                Actor::Client(client) => Some(client.to_string()),
+                _ => None,
+            },
+        }
+    }
+
+    /// The identifiers the details name: the value of every field at the
+    /// top of the details whose name ends in `_id` and whose value is
+    /// text. PostgreSQL computes the same in `audit.record.targets`.
+    #[must_use]
+    pub fn targets(&self) -> Vec<String> {
+        match &self.details {
+            Value::Object(fields) => {
+                // Sorted here: the map keeps the order it was read in when
+                // another crate turns on `preserve_order`.
+                let mut named: Vec<(&String, String)> = fields
+                    .iter()
+                    .filter(|(name, _)| name.ends_with("_id"))
+                    .filter_map(|(name, value)| value.as_str().map(|text| (name, text.to_owned())))
+                    .collect();
+                named.sort_by(|left, right| left.0.cmp(right.0));
+                named.into_iter().map(|(_, value)| value).collect()
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// The head of the chain once this record is its last.
@@ -188,6 +247,15 @@ pub enum ChainBreak {
     ContentsChanged,
     /// The chain head does not agree with the last record.
     HeadMismatch,
+    /// The record's hash is not the one kept outside the database for its
+    /// sequence: the chain was rewritten after it was written out.
+    DiffersFromKeptHash,
+    /// The chain ends before a sequence whose hash was kept outside the
+    /// database: records were removed from its end.
+    EndsBeforeKeptHash,
+    /// An export ends before the records its last line counts, or its last
+    /// line does not agree with its last record.
+    ExportIncomplete,
 }
 
 impl ChainBreak {
@@ -203,15 +271,30 @@ impl ChainBreak {
             }
             Self::ContentsChanged => "its contents do not match its hash: it was changed",
             Self::HeadMismatch => "the chain head does not agree with the last record",
+            Self::DiffersFromKeptHash => {
+                "its hash is not the one kept outside the database: the chain was rewritten"
+            }
+            Self::EndsBeforeKeptHash => {
+                "the chain ends before a hash kept outside the database: records were removed from its end"
+            }
+            Self::ExportIncomplete => {
+                "the export does not agree with its last line: it was cut short or changed"
+            }
         }
     }
 }
 
-/// The result of checking a tenant's chain.
+/// The result of checking a tenant's chain, or a run of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Verification {
-    /// How many records were checked and found in order.
-    pub records: u64,
+    /// The sequence the check started after: 0 for a whole chain, the
+    /// anchor's for a chain cut by retention, the record before the first
+    /// for a run.
+    pub start: u64,
+    /// The sequence of the last record found in order.
+    pub last: u64,
+    /// How many hashes kept outside the database were compared and agreed.
+    pub kept_agreed: u64,
     /// The sequence of the first record that does not fit, and how. For a
     /// head that does not agree, the sequence is the head's.
     pub broken: Option<(u64, ChainBreak)>,
@@ -223,19 +306,29 @@ impl Verification {
     pub const fn is_intact(&self) -> bool {
         self.broken.is_none()
     }
+
+    /// How many records were checked and found in order.
+    #[must_use]
+    pub const fn records(&self) -> u64 {
+        self.last - self.start
+    }
 }
 
 /// Checks a chain record by record, in order.
 pub struct Verifier<'a> {
     tenant: TenantId,
     digest: &'a dyn Digest,
+    start: u64,
     last: ChainHead,
+    kept: BTreeMap<u64, [u8; 32]>,
+    kept_agreed: u64,
     broken: Option<(u64, ChainBreak)>,
 }
 
 impl std::fmt::Debug for Verifier<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Verifier")
+            .field("start", &self.start)
             .field("checked", &self.last.sequence)
             .field("broken", &self.broken)
             .finish_non_exhaustive()
@@ -246,12 +339,43 @@ impl<'a> Verifier<'a> {
     /// Starts at the beginning of a tenant's chain.
     #[must_use]
     pub fn new(tenant: TenantId, digest: &'a dyn Digest) -> Self {
+        Self::after(tenant, digest, ChainHead::EMPTY)
+    }
+
+    /// Starts after a known record: the anchor of a chain cut by
+    /// retention, or the record before the first of a run. The first
+    /// record checked must have the next sequence and `start`'s hash as
+    /// its previous hash.
+    #[must_use]
+    pub fn after(tenant: TenantId, digest: &'a dyn Digest, start: ChainHead) -> Self {
         Self {
             tenant,
             digest,
-            last: ChainHead::EMPTY,
+            start: start.sequence,
+            last: start,
+            kept: BTreeMap::new(),
+            kept_agreed: 0,
             broken: None,
         }
+    }
+
+    /// Compares the records with hashes kept outside the database, by
+    /// sequence. A kept hash of a record before the start is not checked:
+    /// that record is gone. One of the start itself is compared with the
+    /// start's hash.
+    #[must_use]
+    pub fn with_kept(mut self, mut kept: BTreeMap<u64, [u8; 32]>) -> Self {
+        self.kept = kept.split_off(&self.start);
+        if self.start > 0
+            && let Some(hash) = self.kept.get(&self.start)
+        {
+            if *hash == self.last.hash {
+                self.kept_agreed += 1;
+            } else {
+                self.broken = Some((self.start, ChainBreak::DiffersFromKeptHash));
+            }
+        }
+        self
     }
 
     /// Checks the next record. After the first break nothing more is
@@ -267,7 +391,14 @@ impl<'a> Verifier<'a> {
         } else if record.computed_hash(self.tenant, self.digest) != record.hash {
             Some(ChainBreak::ContentsChanged)
         } else {
-            None
+            match self.kept.get(&record.sequence) {
+                Some(kept) if *kept != record.hash => Some(ChainBreak::DiffersFromKeptHash),
+                Some(_) => {
+                    self.kept_agreed += 1;
+                    None
+                }
+                None => None,
+            }
         };
         match problem {
             Some(problem) => self.broken = Some((record.sequence, problem)),
@@ -281,21 +412,59 @@ impl<'a> Verifier<'a> {
         self.last.sequence
     }
 
+    /// The last record found in order, or the start.
+    #[must_use]
+    pub const fn last(&self) -> ChainHead {
+        self.last
+    }
+
     /// Whether a break was found.
     #[must_use]
     pub const fn is_broken(&self) -> bool {
         self.broken.is_some()
     }
 
-    /// Ends the check, comparing the stored head with the last record.
+    /// Ends the check of a whole chain, comparing the stored head with the
+    /// last record, and the hashes kept outside past it.
     #[must_use]
     pub fn finish(self, head: &ChainHead) -> Verification {
-        let broken = self
-            .broken
-            .or_else(|| (*head != self.last).then_some((head.sequence, ChainBreak::HeadMismatch)));
+        let head_problem =
+            (*head != self.last).then_some((head.sequence, ChainBreak::HeadMismatch));
+        let past_the_end = self
+            .kept
+            .range(self.last.sequence + 1..)
+            .next()
+            .map(|(sequence, _)| (*sequence, ChainBreak::EndsBeforeKeptHash));
+        let broken = self.broken.or(head_problem).or(past_the_end);
         Verification {
-            records: self.last.sequence,
+            start: self.start,
+            last: self.last.sequence,
+            kept_agreed: self.kept_agreed,
             broken,
+        }
+    }
+
+    /// Ends the check of a run of a chain, which has no head of its own: a
+    /// kept hash past its end is not a break, since the run may stop
+    /// before the chain does.
+    #[must_use]
+    pub fn finish_run(self) -> Verification {
+        Verification {
+            start: self.start,
+            last: self.last.sequence,
+            kept_agreed: self.kept_agreed,
+            broken: self.broken,
+        }
+    }
+
+    /// Ends the check with a break found outside the records.
+    #[must_use]
+    pub fn finish_broken(self, sequence: u64, problem: ChainBreak) -> Verification {
+        Verification {
+            start: self.start,
+            last: self.last.sequence,
+            kept_agreed: self.kept_agreed,
+            broken: self.broken.or(Some((sequence, problem))),
         }
     }
 }
@@ -317,6 +486,7 @@ mod tests {
                 occurred_at: Timestamp::UNIX_EPOCH + Duration::nanoseconds(1_234_567_891),
                 actor: Actor::User(UserId::generate()),
                 correlation_id: CorrelationId::generate(),
+                address: None,
             },
             event_type: action.to_owned(),
             payload,
@@ -361,17 +531,20 @@ mod tests {
         assert_eq!(
             verification,
             Verification {
-                records: 3,
+                start: 0,
+                last: 3,
+                kept_agreed: 0,
                 broken: None
             }
         );
+        assert_eq!(verification.records(), 3);
         assert!(verification.is_intact());
     }
 
     #[test]
     fn an_empty_chain_is_intact() {
         let verification = verify(TenantId::generate(), &[], &ChainHead::EMPTY);
-        assert_eq!(verification.records, 0);
+        assert_eq!(verification.records(), 0);
         assert!(verification.is_intact());
     }
 
@@ -474,7 +647,9 @@ mod tests {
         assert_eq!(
             verify(tenant, &changed, &head),
             Verification {
-                records: 1,
+                start: 0,
+                last: 1,
+                kept_agreed: 0,
                 broken: Some((2, ChainBreak::ContentsChanged))
             }
         );
@@ -509,7 +684,9 @@ mod tests {
         assert_eq!(
             verify(tenant, &records[..2], &head),
             Verification {
-                records: 2,
+                start: 0,
+                last: 2,
+                kept_agreed: 0,
                 broken: Some((4, ChainBreak::HeadMismatch))
             }
         );
@@ -523,9 +700,208 @@ mod tests {
             ChainBreak::PreviousHashMismatch,
             ChainBreak::ContentsChanged,
             ChainBreak::HeadMismatch,
+            ChainBreak::DiffersFromKeptHash,
+            ChainBreak::EndsBeforeKeptHash,
+            ChainBreak::ExportIncomplete,
         ] {
             assert!(!kind.description().is_empty());
         }
+    }
+
+    #[test]
+    fn an_address_is_an_eleventh_field_and_a_record_without_one_hashes_as_before() {
+        let tenant = TenantId::generate();
+        let record = chain(tenant, 1).remove(0);
+        assert_eq!(record.address, None);
+        // The ten fields alone, as every record was hashed before addresses
+        // were kept.
+        let mut input = Vec::new();
+        let mut details = Vec::new();
+        write_canonical(&record.details, &mut details);
+        let actor = actor_text(record.actor);
+        let sequence = record.sequence.to_be_bytes();
+        let occurred = microseconds(record.occurred_at).to_be_bytes();
+        for field in [
+            DOMAIN,
+            tenant.as_uuid().as_bytes().as_slice(),
+            &sequence,
+            record.event_id.as_uuid().as_bytes(),
+            record.action.as_bytes(),
+            &occurred,
+            actor.as_bytes(),
+            record.correlation_id.as_uuid().as_bytes(),
+            &details,
+            &record.previous_hash,
+        ] {
+            input.extend_from_slice(&(field.len() as u64).to_be_bytes());
+            input.extend_from_slice(field);
+        }
+        assert_eq!(FakeDigest.sha256(&input), record.hash);
+
+        let mut with_address = record.clone();
+        with_address.address = Some("203.0.113.7".parse().expect("address"));
+        let hashed = with_address.computed_hash(tenant, &FakeDigest);
+        assert_ne!(hashed, record.hash);
+        let mut other = with_address.clone();
+        other.address = Some("203.0.113.8".parse().expect("address"));
+        assert_ne!(other.computed_hash(tenant, &FakeDigest), hashed);
+    }
+
+    #[test]
+    fn a_record_takes_the_address_of_its_event() {
+        let tenant = TenantId::generate();
+        let mut happened = event("test.happened", json!({}));
+        happened.metadata.address = Some("2001:db8::1".parse().expect("address"));
+        let record = AuditRecord::next(
+            tenant,
+            &ChainHead::EMPTY,
+            &happened,
+            Timestamp::UNIX_EPOCH,
+            &FakeDigest,
+        );
+        assert_eq!(record.address, happened.metadata.address);
+        assert_eq!(record.computed_hash(tenant, &FakeDigest), record.hash);
+    }
+
+    #[test]
+    fn the_client_is_the_events_client_or_a_client_actor() {
+        let mut record = chain(TenantId::generate(), 1).remove(0);
+        assert_eq!(record.client(), None);
+        let actor = hodor_kernel::ClientActorId::generate();
+        record.actor = Actor::Client(actor);
+        assert_eq!(record.client(), Some(actor.to_string()));
+        record.details = json!({ "client_id": "billing" });
+        assert_eq!(record.client().as_deref(), Some("billing"));
+        record.details = json!({ "client_id": 7 });
+        assert_eq!(record.client(), Some(actor.to_string()));
+    }
+
+    #[test]
+    fn the_targets_are_the_identifiers_at_the_top_of_the_details() {
+        let mut record = chain(TenantId::generate(), 1).remove(0);
+        record.details = json!({
+            "user_id": "u",
+            "session_id": "s",
+            "count_id": 3,
+            "reason": "r",
+            "nested": { "group_id": "g" },
+        });
+        let mut targets = record.targets();
+        targets.sort();
+        assert_eq!(targets, ["s", "u"]);
+        record.details = json!(["user_id"]);
+        assert!(record.targets().is_empty());
+    }
+
+    #[test]
+    fn a_chain_cut_by_retention_verifies_from_its_anchor_and_no_other() {
+        let tenant = TenantId::generate();
+        let records = chain(tenant, 6);
+        let head = records[5].as_head();
+        let anchor = records[2].as_head();
+        let mut verifier = Verifier::after(tenant, &FakeDigest, anchor);
+        for record in &records[3..] {
+            verifier.check(record);
+        }
+        let verification = verifier.finish(&head);
+        assert!(verification.is_intact());
+        assert_eq!((verification.start, verification.last), (3, 6));
+        assert_eq!(verification.records(), 3);
+
+        // An anchor whose hash is not the last removed record's.
+        let mut forged = anchor;
+        forged.hash[0] ^= 1;
+        let mut verifier = Verifier::after(tenant, &FakeDigest, forged);
+        for record in &records[3..] {
+            verifier.check(record);
+        }
+        assert_eq!(
+            verifier.finish(&head).broken,
+            Some((4, ChainBreak::PreviousHashMismatch))
+        );
+
+        // Records cut outside the function: the first kept does not follow.
+        let mut verifier = Verifier::after(tenant, &FakeDigest, anchor);
+        for record in &records[4..] {
+            verifier.check(record);
+        }
+        assert_eq!(
+            verifier.finish(&head).broken,
+            Some((5, ChainBreak::SequenceOutOfOrder))
+        );
+    }
+
+    #[test]
+    fn hashes_kept_outside_find_a_chain_rewritten_whole_or_cut_short() {
+        let tenant = TenantId::generate();
+        let records = chain(tenant, 5);
+        let kept: BTreeMap<u64, [u8; 32]> = [(2, records[1].hash), (4, records[3].hash)].into();
+
+        let mut verifier = Verifier::new(tenant, &FakeDigest).with_kept(kept.clone());
+        for record in &records {
+            verifier.check(record);
+        }
+        let verification = verifier.finish(&records[4].as_head());
+        assert!(verification.is_intact());
+        assert_eq!(verification.kept_agreed, 2);
+
+        // The same events, chained again from scratch: valid on its own.
+        let mut head = ChainHead::EMPTY;
+        let rewritten: Vec<AuditRecord> = records
+            .iter()
+            .map(|record| {
+                let mut again = record.clone();
+                again.correlation_id = CorrelationId::generate();
+                again.previous_hash = head.hash;
+                again.hash = again.computed_hash(tenant, &FakeDigest);
+                head = again.as_head();
+                again
+            })
+            .collect();
+        let mut alone = Verifier::new(tenant, &FakeDigest);
+        for record in &rewritten {
+            alone.check(record);
+        }
+        assert!(alone.finish(&head).is_intact());
+        let mut verifier = Verifier::new(tenant, &FakeDigest).with_kept(kept.clone());
+        for record in &rewritten {
+            verifier.check(record);
+        }
+        assert_eq!(
+            verifier.finish(&head).broken,
+            Some((2, ChainBreak::DiffersFromKeptHash))
+        );
+
+        // The last two records removed, the head moved back with them.
+        let mut verifier = Verifier::new(tenant, &FakeDigest).with_kept(kept.clone());
+        for record in &records[..3] {
+            verifier.check(record);
+        }
+        assert_eq!(
+            verifier.finish(&records[2].as_head()).broken,
+            Some((4, ChainBreak::EndsBeforeKeptHash))
+        );
+        // A run that stops early is not cut short.
+        let mut verifier = Verifier::new(tenant, &FakeDigest).with_kept(kept.clone());
+        for record in &records[..3] {
+            verifier.check(record);
+        }
+        assert!(verifier.finish_run().is_intact());
+
+        // A kept hash before the anchor is not checked; one of the anchor is.
+        let verifier =
+            Verifier::after(tenant, &FakeDigest, records[1].as_head()).with_kept(kept.clone());
+        assert_eq!(verifier.finish_run().kept_agreed, 1);
+        let verifier =
+            Verifier::after(tenant, &FakeDigest, records[2].as_head()).with_kept(kept.clone());
+        assert_eq!(verifier.finish_run().kept_agreed, 0);
+        let mut forged = records[1].as_head();
+        forged.hash[3] ^= 1;
+        let verifier = Verifier::after(tenant, &FakeDigest, forged).with_kept(kept);
+        assert_eq!(
+            verifier.finish_run().broken,
+            Some((2, ChainBreak::DiffersFromKeptHash))
+        );
     }
 
     proptest! {
@@ -550,7 +926,7 @@ mod tests {
                 verification.broken,
                 Some((position as u64 + 1, ChainBreak::ContentsChanged))
             );
-            prop_assert_eq!(verification.records, position as u64);
+            prop_assert_eq!(verification.records(), position as u64);
         }
 
         #[test]

@@ -27,6 +27,7 @@ export type Permission =
   | "sessions:read"
   | "sessions:revoke"
   | "audit:read"
+  | "audit:write"
   | "identity-providers:read"
   | "identity-providers:write"
   | "keys:read"

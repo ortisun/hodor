@@ -108,13 +108,14 @@ impl OutboxDispatcher {
             Timestamp,
             Json<Actor>,
             Uuid,
+            Option<String>,
         );
 
         let tx = self.database.begin(tenant).await?;
         let mut uow = PgUnitOfWork::new(tx, tenant.clone());
 
         let row: Option<Row> = sqlx::query_as(
-            "SELECT event_type, payload, occurred_at, actor, correlation_id
+            "SELECT event_type, payload, occurred_at, actor, correlation_id, address
              FROM platform.outbox
              WHERE tenant_id = $1 AND id = $2 AND dispatched_at IS NULL
              FOR UPDATE SKIP LOCKED",
@@ -124,7 +125,7 @@ impl OutboxDispatcher {
         .fetch_optional(uow.connection())
         .await?;
 
-        let Some((event_type, payload, occurred_at, actor, correlation_id)) = row else {
+        let Some((event_type, payload, occurred_at, actor, correlation_id, address)) = row else {
             return Ok(Outcome::Skipped);
         };
         let event = EventEnvelope {
@@ -134,6 +135,10 @@ impl OutboxDispatcher {
                 occurred_at,
                 actor: actor.0,
                 correlation_id: CorrelationId::from_uuid(correlation_id),
+                // Written by the outbox from an address it was given; one
+                // that does not read is left out rather than stopping
+                // delivery.
+                address: address.and_then(|address| address.parse().ok()),
             },
             event_type,
             payload: payload.0,

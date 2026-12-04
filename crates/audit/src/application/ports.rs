@@ -1,7 +1,8 @@
 //! What the audit context needs from storage.
 
-use crate::domain::record::{AuditRecord, ChainHead};
-use hodor_kernel::{DomainError, UnitOfWork};
+use crate::domain::query::AuditQuery;
+use crate::domain::record::{AuditRecord, ChainAnchor, ChainHead};
+use hodor_kernel::{DomainError, Timestamp, UnitOfWork};
 
 /// Stores a tenant's audit records. Every method works inside the tenant
 /// the unit of work is bound to.
@@ -48,4 +49,42 @@ pub trait AuditLog: Send + Sync {
         after: u64,
         limit: u32,
     ) -> Result<Vec<AuditRecord>, DomainError>;
+
+    /// Returns up to `query.limit` records of the tenant that the query's
+    /// filters keep and that lie past its cursor, in its order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn search(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &AuditQuery,
+    ) -> Result<Vec<AuditRecord>, DomainError>;
+
+    /// Returns the anchor of the last cut of the tenant's chain, if it was
+    /// ever cut.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn anchor(&self, uow: &mut dyn UnitOfWork) -> Result<Option<ChainAnchor>, DomainError>;
+
+    /// Removes the longest run of records from the start of the tenant's
+    /// chain that were all recorded before `before`, at most `most` of
+    /// them, records the anchor of the cut and returns it; `None` when
+    /// nothing was removed. On PostgreSQL, `before` is moved back to the
+    /// tenant's own retention, and a tenant that keeps its records forever
+    /// or for less than 30 days is refused.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` with `audit.retention_not_set` when the storage
+    /// refuses to cut, and an error if storage fails.
+    async fn cut(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        before: Timestamp,
+        most: u32,
+    ) -> Result<Option<ChainAnchor>, DomainError>;
 }

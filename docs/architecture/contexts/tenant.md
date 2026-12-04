@@ -265,6 +265,17 @@ The tenant's own bounds on the requests of its [limited endpoints](#limits-on-re
 
 The policy is set with `hodor-cli tenant request-limits --slug <slug> [--limit <endpoint>.<bound>=<count> …]`, or with `PUT /request-limits` of [the administration interface](../../api/admin-api.md#request-limits), and applies to requests that arrive after it.
 
+### Retention policy
+
+| Setting | Default | Allowed |
+|---|---|---|
+| Audit records | Kept forever | 30 to 3650 days after a record was recorded, or forever |
+| Ended sessions | The installation's retention of `sessions`, 7 days unless the operator changed it | 0 to 3650 days after a session ended or expired, or the installation's |
+
+How long the tenant keeps what Requirement-Privacy-02 names ([Decision 0112](../../decisions/0112-the-audit-log-searched-kept-and-exported.md)). The worker removes the tenant's oldest audit records from the start of its chain, recording [an anchor](audit.md#retention-and-the-anchor) where it cuts, and its ended sessions with [the cleanup](../../operations/deployment.md#cleanup) of `sessions`. The record of decisions has its retention among [its own settings](authorization.md#the-tenants-settings), 1 to 400 days. Settings stored before this policy existed read as the default.
+
+The policy is set with `hodor-cli tenant retention --slug <slug> [--audit-records <days|forever>] [--sessions <days|installation>]`, or with `GET` and `PUT /retention` of [the administration interface](../../api/admin-api.md#retention), and recorded as `tenant.settings_changed`.
+
 ### Assurance levels
 
 An application names how strongly it wants the person to have proved who they are with an `acr` value, and every token says which level the sign-in reached ([OpenID Connect Core, section 2](https://openid.net/specs/openid-connect-core-1_0.html#IDToken)). A tenant chooses the names of its levels. Each level names one **requirement** from a closed set:
@@ -545,6 +556,7 @@ Resolving a request starts from a slug, before any tenant is known, so it cannot
 | `hodor-cli tenant backchannel-authentication --slug <slug> [--enabled <on\|off>] [--seconds <10 to 600>] [--interval <5 to 60>] [--approval-assurance <single-factor\|multi-factor\|phishing-resistant>] [--email <on\|off>] [--device-service-assurance <none\|single-factor\|multi-factor\|phishing-resistant>]` | Sets the [backchannel authentication policy](#backchannel-authentication-policy); what is not given stays as it was | The policy now in force: `<slug> backchannel-authentication enabled <on\|off> seconds <seconds> interval <seconds> approval-assurance <requirement> email <on\|off> device-service-assurance <none\|requirement>` |
 | `hodor-cli tenant request-limits --slug <slug> [--limit <endpoint>.<bound>=<count> …] [--clear]` | Replaces the tenant's bounds of the [request limit policy](#request-limit-policy) with those given; `--clear` removes them all; with neither, prints them | One line per bound the tenant set: `<slug> request-limits <endpoint>.<bound>=<count>`, or `<slug> request-limits none` |
 | `hodor-cli tenant assurance-levels --slug <slug> [--level <name>=<requirement> …]` | Replaces the [assurance levels](#assurance-levels); without `--level`, prints them | One line per level: its name and its requirement |
+| `hodor-cli tenant retention --slug <slug> [--audit-records <30 to 3650\|forever>] [--sessions <0 to 3650\|installation>]` | Sets the [retention policy](#retention-policy); what is not given stays as it was | The policy now in force: `<slug> retention audit-records <days\|forever> sessions <days\|installation>` |
 
 These commands connect with `HODOR_DATABASE_URL`, as a member of `hodor_app`. They need no cross-tenant role for the same reason the server does not. A command that fails prints the error's code and message and exits with a non-zero status.
 

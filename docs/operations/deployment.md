@@ -122,13 +122,45 @@ The notifications of backchannel authentication are sent by a loop of their own 
 
 `oauth.backchannel_notification_set_aside` in the audit log names the client and the request, and the `last_error` column of `oauth.backchannel_notification` says why.
 
+### The hashes of the audit log kept outside
+
+A tenant's audit records are chained, and the head of the chain lives in the same database. Someone who can write to the database could remove the newest records, or rewrite the whole chain with new hashes, and the chain alone would not show it. So the worker writes the latest hash of each tenant's chain somewhere the database cannot reach, and `hodor-cli audit verify --anchors` compares a chain or an export with what it wrote ([hashes kept outside](../architecture/contexts/audit.md#hashes-kept-outside), [Decision 0112](../decisions/0112-the-audit-log-searched-kept-and-exported.md)).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HODOR_AUDIT_ANCHOR_URL` | empty | Where the hashes go. `file:///path/to/file`: one JSON line is added to the file per tenant whose chain moved, the file made when missing and written to disk before the write counts. `https://…`: the same lines in one `POST` of `application/x-ndjson`, answered with any status from 200 to 299 within 10 seconds. `http://` only to `localhost`, `127.0.0.1` or `[::1]`, for development. Empty: nothing is written, and the worker says so once when it starts |
+| `HODOR_AUDIT_ANCHOR_INTERVAL_SECONDS` | `3600` | How often the hashes are written, 60 to 86400 |
+
+Every worker writes, each for itself: with several workers, the same head is written once by each, which does no harm. After a restart a worker writes every tenant's head once, then only those that moved. A write that fails is logged and tried again at the next interval with every head not yet written. The worker refuses to start with an address of another kind, or an interval outside its range.
+
+#### Where to point it
+
+The hashes protect the audit log only from someone who cannot also change them. Point `HODOR_AUDIT_ANCHOR_URL` at a place that the database's users, its administrators and its backups cannot write to, and that keeps what it was given:
+
+| Choice | Set | Why it fits |
+|---|---|---|
+| A log service that only appends, run by another team or account | `https://logs.example.com/ingest/hodor-audit` | The worker posts each write; nobody who runs the database can remove a line |
+| A small service in front of a bucket that keeps every version of an object, or that locks objects for a time | `https://anchors.example.com/hodor` | A rewritten object leaves the earlier version behind |
+| A file on a disk the worker writes and a separate process ships elsewhere, such as to a log service | `file:///var/lib/hodor/audit-anchors.ndjson` | Simple; it protects only as well as the shipping does, since a file on the worker's own machine can be changed by whoever controls that machine |
+
+Avoid a file on the database's machine, a table in the same database, or a service whose credentials the database's administrators hold: whoever can rewrite the chain could then rewrite the hashes as well, and `hodor-cli audit verify --anchors` would find nothing. For development, `http://localhost:…` or a `file://` path is enough.
+
+Keep what is written as long as the audit records it protects, and give it to `hodor-cli audit verify --anchors` as one file of JSON lines: a service's records are exported to such a file first.
+
+| Metric | Kind | Labels |
+|---|---|---|
+| `hodor.audit.anchor.writes` | Counter | `outcome`: `ok`, `error` |
+| `hodor.audit.anchor.heads` | Counter | — |
+
+A count of `error` that grows means the newest records are protected only by the database; the worker's log says why.
+
 ### Cleanup
 
 Many rows are only useful for a while: a session that ended, a link that was used, a code that expired. The worker removes them, so that the database does not grow forever and holds no more personal data than it needs. Every kind of row below has a **retention**: how long it is kept after it stopped being useful. Then it is removed.
 
 | Kind | Stops being useful when | Retention | What removing it also removes |
 |---|---|---|---|
-| `sessions` | It was ended, or it expired, idle or absolute | 7 days | — |
+| `sessions` | It was ended, or it expired, idle or absolute | 7 days, or the tenant's own [retention of ended sessions](../architecture/contexts/tenant.md#retention-policy) | — |
 | `sign_ins` | The sign-in in progress expired | 1 day | — |
 | `verification_tokens` | The registration or recovery link was used, replaced or expired | 7 days | — |
 | `email_sign_ins` | The code or the link to sign in by email expired. A used one expires ten minutes after it was made, at the latest | 1 day | — |
@@ -152,15 +184,16 @@ Many rows are only useful for a while: a session that ended, a link that was use
 | `resource_locks` | The [lock of a resource](../api/admin-conventions.md#one-change-at-a-time) passed its 30 seconds without being given back, because its server stopped | 0 | — |
 | `pending_authorizations` | A sign-in that left for an identity provider never came back | 0, fixed | — |
 | `access_tokens` | The access token recorded in the register expired | 0, fixed | — |
+| `audit_records` | It is older than the tenant's [retention of audit records](../architecture/contexts/tenant.md#retention-policy). Only tenants that set one; removed from the start of the chain, with [an anchor](../architecture/contexts/audit.md#retention-and-the-anchor) recorded where it is cut | The tenant's, 30 to 3650 days | — |
 
 Removing a row never changes an answer Hodor gives:
 
 - **Nothing that can still be used is removed.** A row is removed only after it stopped being useful, so a retention of 0 removes it at the next pass and no sooner.
 - **A row that is gone answers like one that was refused.** A code, a refresh token, a link or a session that is no longer stored is refused as unknown. An access token whose record is gone is [not in force](../architecture/contexts/oauth.md#the-register-of-access-tokens).
 - **What is longer means more is remembered.** While a revoked refresh token family is kept, presenting one of its tokens again is recognized as reuse. After that it is simply unknown, and refused all the same.
-- **The audit log, the history of consents and the record of decisions are never removed by this job.** The record of decisions has [its own retention](../architecture/contexts/authorization.md#the-record-of-decisions).
+- **The audit log is removed only where a tenant asked for it**, by `audit_records`, from the start of its chain and through [one function](../architecture/contexts/audit.md#how-a-record-is-removed) that never removes a record younger than the tenant's retention or 30 days. The history of consents is never removed by this job. The record of decisions has [its own retention](../architecture/contexts/authorization.md#the-record-of-decisions).
 
-A retention is changed with `HODOR_CLEANUP_RETENTION_DAYS`, as `kind=days` pairs separated by commas, such as `sessions=30,messages=90`. A kind it does not name keeps its default. The worker refuses to start with a kind it does not know, a kind given twice, a number that is not a whole number of days from 0 to 3650, or a retention for `pending_authorizations` or `access_tokens`.
+A retention is changed with `HODOR_CLEANUP_RETENTION_DAYS`, as `kind=days` pairs separated by commas, such as `sessions=30,messages=90`. A kind it does not name keeps its default. The worker refuses to start with a kind it does not know, a kind given twice, a number that is not a whole number of days from 0 to 3650, or a retention for `pending_authorizations`, `access_tokens` or `audit_records`, whose retention is each tenant's. A tenant's own retention of `sessions` replaces the installation's for that tenant's sessions.
 
 Each kind is a job of its own, run like the others: it finds the tenants that have something to remove through the platform connection, then removes at most `HODOR_CLEANUP_BATCH_SIZE` rows in each tenant as the application role. A pass that removed a full batch is followed by another at once. Workers need no leader: the rows a pass removes are locked with `FOR UPDATE SKIP LOCKED`, so two workers never remove the same row and each skips what the other holds.
 
