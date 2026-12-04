@@ -667,7 +667,7 @@ A search runs under row-level security in the tenant's unit of work: no filter a
 
 `GET /audit-records/export?from=<sequence>&to=<sequence>` answers a run of the chain without gaps as NDJSON (`Content-Type: application/x-ndjson`), in [the format of an export](../architecture/contexts/audit.md#exporting): a first line naming the tenant and what the run follows, one line per record, and a last line with the count and the last hash. `from` defaults to the first record kept and `to` to the last; both are kept within the chain. At most 100,000 records are answered; when the run asked for is longer, the last line's `next` says where the next part starts. The answer is `Content-Disposition: attachment` with a file name such as `audit-acme-100-4210.ndjson`.
 
-It takes no filter: an export is a run of the chain, so that it verifies, and a search leaves records out. A `from` or `to` that is not a whole number, or a `from` after `to`, is `422` with `request.query_invalid`. A tenant with no record answers the first and last lines alone.
+It takes no filter: an export is a run of the chain, so that it verifies, and a search leaves records out. A `from` or `to` that is not a whole number, or a `from` after `to`, is `422` with `request.query_invalid`. A tenant with no record answers the first and last lines alone. Every export is recorded as `audit.exported`, with the caller as the actor, the run's first and last sequence and how many records it holds ([exporting](../architecture/contexts/audit.md#exporting)); an export whose record cannot be written is answered `500` and nothing else.
 
 `hodor-cli audit verify --file <export>` checks it without the database ([verifying](../architecture/contexts/audit.md#verifying)).
 

@@ -71,7 +71,7 @@ This checks the whole chain from its anchor, and finds a chain cut short or rewr
 
 ## What changes
 
-Nothing in the tenant. The export is a file of personal data, as the log is: keep it as carefully.
+The export is recorded in the tenant's audit log as `audit.exported`: who exported, the first and last sequence of the run, and how many records it holds, never what they say. The next export holds that record. Nothing else changes. The export is a file of personal data, as the log is: keep it as carefully.
 
 ## Related
 

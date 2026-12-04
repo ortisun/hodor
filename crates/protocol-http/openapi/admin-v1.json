@@ -2384,7 +2384,7 @@
       "get": {
         "operationId": "exportAuditRecords",
         "summary": "Export a run of the audit log as NDJSON",
-        "description": "A run of the chain without gaps: a first line naming the tenant and what the run follows, one line per record with its hash, and a last line with the count, the last sequence and hash, and `next` when the run asked for is longer than 100,000 records. It takes no filter. `hodor-cli audit verify --file` checks it without the database.",
+        "description": "A run of the chain without gaps: a first line naming the tenant and what the run follows, one line per record with its hash, and a last line with the count, the last sequence and hash, and `next` when the run asked for is longer than 100,000 records. It takes no filter. Recorded as `audit.exported`, with the run's first and last sequence and how many records it holds, never their content. `hodor-cli audit verify --file` checks it without the database.",
         "x-hodor-permission": "audit:read",
         "parameters": [
           {
