@@ -21,7 +21,7 @@ pub mod api {
     pub use crate::application::service::{AuditExport, AuditHandler, AuditService, CHAIN_CUT};
     pub use crate::domain::export::{
         EXPORT_FORMAT, EXPORT_LIMIT, ExportStart, ExportVerification, KeptHash, end_line,
-        hash_from_hex, hex, record_line, start_line, verify_export,
+        export_unreadable, hash_from_hex, hex, record_line, start_line, verify_export,
     };
     pub use crate::domain::query::{ActionFilter, AuditQuery, FILTERS, Network, parse_actor};
     pub use crate::domain::record::{

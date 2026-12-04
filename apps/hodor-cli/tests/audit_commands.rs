@@ -426,3 +426,73 @@ async fn a_chain_rewritten_whole_is_found_from_the_hash_kept_outside() {
     assert!(text(&found.stderr).contains("the chain ends before a hash kept outside"));
     std::fs::remove_file(&anchors).expect("removed");
 }
+
+/// What `audit verify --file` said on its standard error, having failed.
+fn refused(path: &str) -> String {
+    let output = offline(&["audit", "verify", "--file", path]);
+    assert!(!output.status.success(), "{}", text(&output.stdout));
+    text(&output.stderr)
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_refused_saying_why() {
+    let cannot = "audit.export_unreadable: the export cannot be read: ";
+
+    let missing = scratch("missing.ndjson");
+    let said = refused(missing.to_str().expect("a path"));
+    assert!(
+        said.contains(&format!("{cannot}the file was not found")),
+        "{said}"
+    );
+
+    let file = scratch("unreadable.ndjson");
+    let path = file.to_str().expect("a path");
+    std::fs::write(&file, "{\"export\":\"hodor.audit.v1\"}\n").expect("written");
+    let said = refused(path);
+    assert!(
+        said.contains(&format!("{cannot}line 1 lacks the field tenant_id")),
+        "{said}"
+    );
+
+    std::fs::write(&file, "\n{\"export\":\"hodor.audit.v1\",\n").expect("written");
+    let said = refused(path);
+    assert!(
+        said.contains(&format!("{cannot}line 2 is not JSON")),
+        "{said}"
+    );
+
+    std::fs::write(&file, [0xff, 0xfe, 0x00]).expect("written");
+    let said = refused(path);
+    assert!(
+        said.contains(&format!("{cannot}the file is not UTF-8 text")),
+        "{said}"
+    );
+    std::fs::remove_file(&file).expect("removed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_its_user_may_not_read_is_refused_saying_so() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let folder = scratch("closed");
+    std::fs::create_dir(&folder).expect("created");
+    let file = folder.join("audit.ndjson");
+    std::fs::write(&file, "{}\n").expect("written");
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).expect("closed");
+    // The superuser reads whatever the permissions say: there is nothing to
+    // check when the tests run as it.
+    let readable = std::fs::read(&file).is_ok();
+    let said = (!readable).then(|| refused(file.to_str().expect("a path")));
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).expect("opened");
+    std::fs::remove_dir_all(&folder).expect("removed");
+    if let Some(said) = said {
+        assert!(
+            said.contains(
+                "audit.export_unreadable: the export cannot be read: \
+                 permission to read the file was denied"
+            ),
+            "{said}"
+        );
+    }
+}

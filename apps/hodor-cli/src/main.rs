@@ -32,7 +32,7 @@ use hodor_adapters_postgres::{
     PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore,
     PgUploadedDecisionStore, PgUserRepository, reseal_tenant,
 };
-use hodor_audit::api::{AuditService, KeptHash, Verification, verify_export};
+use hodor_audit::api::{AuditService, KeptHash, Verification, export_unreadable, verify_export};
 use hodor_authorization::api::{AuthorizationService, Namespace, Role};
 use hodor_authorization_opa::api::{BundleFile, BundleService, bundle_name, decision_path};
 use hodor_credential::api::{AccessTokenService, RecoveryCodeService, RecoveryCodes, TotpService};
@@ -2967,15 +2967,23 @@ async fn verify_audit(
     ))
 }
 
+/// Why a file could not be read, in the words of `audit.export_unreadable`.
+fn unreadable_file(error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => "the file was not found".to_owned(),
+        std::io::ErrorKind::PermissionDenied => "permission to read the file was denied".to_owned(),
+        std::io::ErrorKind::InvalidData => "the file is not UTF-8 text".to_owned(),
+        kind => format!("the file could not be read: {kind}"),
+    }
+}
+
 /// Checks an export without the database.
 fn verify_audit_file(
     file: &std::path::Path,
     anchors: Option<&std::path::Path>,
 ) -> Result<Result<String, String>, DomainError> {
-    let contents = std::fs::read_to_string(file).map_err(|error| {
-        DomainError::invalid("audit.export_unreadable", "the export cannot be read")
-            .with_detail(error.kind().to_string())
-    })?;
+    let contents = std::fs::read_to_string(file)
+        .map_err(|error| export_unreadable(&unreadable_file(&error)))?;
     let kept = kept_hashes(anchors)?;
     let checked = verify_export(
         &contents,

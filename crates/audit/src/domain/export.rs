@@ -112,9 +112,37 @@ pub fn end_line(records: u64, last: ChainHead, next: Option<u64>) -> String {
     .to_string()
 }
 
+/// The refusal of a file that is not an export, saying why after
+/// `the export cannot be read: `. The reason names lines and fields, never
+/// a value, so it is shown to whoever runs the check and may be logged.
+#[must_use]
+pub fn export_unreadable(why: &str) -> DomainError {
+    DomainError::invalid(
+        "audit.export_unreadable",
+        format!("the export cannot be read: {why}"),
+    )
+    .with_detail(why.to_owned())
+}
+
 fn malformed(line: usize, what: &str) -> DomainError {
-    DomainError::invalid("audit.export_unreadable", "the export cannot be read")
-        .with_detail(format!("line {line}: {what}"))
+    export_unreadable(&format!("line {line} {what}"))
+}
+
+/// A field of the wrong kind; `shown` is its name as the message gives it.
+fn wrong(line: usize, shown: &str, what: &str) -> DomainError {
+    malformed(line, &format!("has a field {shown} that is not {what}"))
+}
+
+/// A field the format requires; `shown` is its name as the message gives it.
+fn required<'a>(
+    object: &'a Map<String, Value>,
+    field: &str,
+    shown: &str,
+    line: usize,
+) -> Result<&'a Value, DomainError> {
+    object
+        .get(field)
+        .ok_or_else(|| malformed(line, &format!("lacks the field {shown}")))
 }
 
 fn text<'a>(
@@ -122,17 +150,33 @@ fn text<'a>(
     field: &str,
     line: usize,
 ) -> Result<&'a str, DomainError> {
-    object
-        .get(field)
-        .and_then(Value::as_str)
-        .ok_or_else(|| malformed(line, &format!("`{field}` is missing or not text")))
+    text_shown(object, field, field, line)
+}
+
+fn text_shown<'a>(
+    object: &'a Map<String, Value>,
+    field: &str,
+    shown: &str,
+    line: usize,
+) -> Result<&'a str, DomainError> {
+    required(object, field, shown, line)?
+        .as_str()
+        .ok_or_else(|| wrong(line, shown, "text"))
 }
 
 fn number(object: &Map<String, Value>, field: &str, line: usize) -> Result<u64, DomainError> {
-    object
-        .get(field)
-        .and_then(Value::as_u64)
-        .ok_or_else(|| malformed(line, &format!("`{field}` is missing or not a number")))
+    number_shown(object, field, field, line)
+}
+
+fn number_shown(
+    object: &Map<String, Value>,
+    field: &str,
+    shown: &str,
+    line: usize,
+) -> Result<u64, DomainError> {
+    required(object, field, shown, line)?
+        .as_u64()
+        .ok_or_else(|| wrong(line, shown, "a whole number"))
 }
 
 fn hash_field(
@@ -140,8 +184,17 @@ fn hash_field(
     field: &str,
     line: usize,
 ) -> Result<[u8; 32], DomainError> {
-    hash_from_hex(text(object, field, line)?)
-        .ok_or_else(|| malformed(line, &format!("`{field}` is not 32 bytes in hexadecimal")))
+    hash_shown(object, field, field, line)
+}
+
+fn hash_shown(
+    object: &Map<String, Value>,
+    field: &str,
+    shown: &str,
+    line: usize,
+) -> Result<[u8; 32], DomainError> {
+    hash_from_hex(text_shown(object, field, shown, line)?)
+        .ok_or_else(|| wrong(line, shown, "32 bytes in hexadecimal"))
 }
 
 fn head_field(
@@ -149,13 +202,12 @@ fn head_field(
     field: &str,
     line: usize,
 ) -> Result<ChainHead, DomainError> {
-    let head = object
-        .get(field)
-        .and_then(Value::as_object)
-        .ok_or_else(|| malformed(line, &format!("`{field}` is missing")))?;
+    let head = required(object, field, field, line)?
+        .as_object()
+        .ok_or_else(|| wrong(line, field, "an object"))?;
     Ok(ChainHead {
-        sequence: number(head, "sequence", line)?,
-        hash: hash_field(head, "hash", line)?,
+        sequence: number_shown(head, "sequence", &format!("{field}.sequence"), line)?,
+        hash: hash_shown(head, "hash", &format!("{field}.hash"), line)?,
     })
 }
 
@@ -165,41 +217,35 @@ fn time_field(
     line: usize,
 ) -> Result<Timestamp, DomainError> {
     Timestamp::parse(text(object, field, line)?, &Rfc3339)
-        .map_err(|_| malformed(line, &format!("`{field}` is not an RFC 3339 time")))
+        .map_err(|_| wrong(line, field, "an RFC 3339 time"))
 }
 
 fn record_from(object: &Map<String, Value>, line: usize) -> Result<AuditRecord, DomainError> {
-    let actor: Actor = object
-        .get("actor")
-        .cloned()
-        .and_then(|actor| serde_json::from_value(actor).ok())
-        .ok_or_else(|| malformed(line, "`actor` is not an actor"))?;
+    let actor: Actor = serde_json::from_value(required(object, "actor", "actor", line)?.clone())
+        .map_err(|_| wrong(line, "actor", "an actor"))?;
     let address = match object.get("address") {
         None | Some(Value::Null) => None,
         Some(Value::String(address)) => Some(
             address
                 .parse::<IpAddr>()
-                .map_err(|_| malformed(line, "`address` is not an address"))?,
+                .map_err(|_| wrong(line, "address", "an address"))?,
         ),
-        Some(_) => return Err(malformed(line, "`address` is not an address")),
+        Some(_) => return Err(wrong(line, "address", "an address")),
     };
     Ok(AuditRecord {
         sequence: number(object, "sequence", line)?,
         event_id: text(object, "event_id", line)?
             .parse::<EventId>()
-            .map_err(|_| malformed(line, "`event_id` is not an identifier"))?,
+            .map_err(|_| wrong(line, "event_id", "an identifier"))?,
         action: text(object, "action", line)?.to_owned(),
         occurred_at: time_field(object, "occurred_at", line)?,
         recorded_at: time_field(object, "recorded_at", line)?,
         actor,
         correlation_id: text(object, "correlation_id", line)?
             .parse::<CorrelationId>()
-            .map_err(|_| malformed(line, "`correlation_id` is not an identifier"))?,
+            .map_err(|_| wrong(line, "correlation_id", "an identifier"))?,
         address,
-        details: object
-            .get("details")
-            .cloned()
-            .ok_or_else(|| malformed(line, "`details` is missing"))?,
+        details: required(object, "details", "details", line)?.clone(),
         previous_hash: hash_field(object, "previous_hash", line)?,
         hash: hash_field(object, "hash", line)?,
     })
@@ -223,8 +269,9 @@ pub struct ExportVerification {
 ///
 /// # Errors
 ///
-/// Returns `Invalid` with `audit.export_unreadable` when a line is not
-/// what the format says. A broken chain is not an error: it is the answer.
+/// Returns `Invalid` with `audit.export_unreadable`, its message saying
+/// why, when the file is empty or a line is not what the format says. A
+/// broken chain is not an error: it is the answer.
 pub fn verify_export(
     contents: &str,
     kept: &[KeptHash],
@@ -234,22 +281,23 @@ pub fn verify_export(
         .lines()
         .enumerate()
         .filter(|(_, line)| !line.trim().is_empty())
-        .map(|(index, line)| {
-            serde_json::from_str::<Value>(line)
-                .ok()
-                .and_then(|value| value.as_object().cloned())
-                .map(|object| (index + 1, object))
-                .ok_or_else(|| malformed(index + 1, "not a JSON object"))
+        .map(|(index, line)| match serde_json::from_str::<Value>(line) {
+            Ok(Value::Object(object)) => Ok((index + 1, object)),
+            Ok(_) => Err(malformed(index + 1, "is not a JSON object")),
+            Err(_) => Err(malformed(index + 1, "is not JSON")),
         });
     let (line, first) = lines
         .next()
-        .ok_or_else(|| malformed(1, "the export is empty"))??;
+        .ok_or_else(|| export_unreadable("the file is empty"))??;
     if first.get("export").and_then(Value::as_str) != Some(EXPORT_FORMAT) {
-        return Err(malformed(line, "the first line does not name the format"));
+        return Err(malformed(
+            line,
+            &format!("does not name the format {EXPORT_FORMAT}"),
+        ));
     }
     let tenant_id = text(&first, "tenant_id", line)?
         .parse::<TenantId>()
-        .map_err(|_| malformed(line, "`tenant_id` is not an identifier"))?;
+        .map_err(|_| wrong(line, "tenant_id", "an identifier"))?;
     let slug = text(&first, "tenant", line)?.to_owned();
     let after = head_field(&first, "after", line)?;
     let kept = kept
@@ -264,7 +312,7 @@ pub fn verify_export(
     for item in lines {
         let (line, object) = item?;
         if end.is_some() {
-            return Err(malformed(line, "a line follows the last line"));
+            return Err(malformed(line, "follows the last line"));
         }
         if object.get("end").and_then(Value::as_bool) == Some(true) {
             end = Some((
@@ -575,33 +623,108 @@ mod tests {
         );
     }
 
-    #[test]
-    fn what_is_not_an_export_is_refused_with_its_line() {
-        for (contents, line) in [
-            ("", "line 1"),
-            ("not json\n", "line 1"),
-            ("{\"export\":\"something else\"}\n", "line 1"),
-        ] {
-            let error = verify_export(contents, &[], &FakeDigest).expect_err("unreadable");
-            assert_eq!(error.code(), "audit.export_unreadable");
-            assert!(
-                error
-                    .detail()
-                    .is_some_and(|detail| detail.starts_with(line)),
-                "{error:?}"
-            );
-        }
+    const CANNOT: &str = "the export cannot be read: ";
+
+    /// The message of a refusal of `contents`, with its code checked.
+    fn refusal(contents: &str) -> String {
+        let error = verify_export(contents, &[], &FakeDigest).expect_err("unreadable");
+        assert_eq!(error.code(), "audit.export_unreadable");
+        error.message().to_owned()
+    }
+
+    /// An export of one record, its record line changed by `change`.
+    fn with_record(change: impl FnOnce(&mut Map<String, Value>)) -> String {
         let tenant = TenantId::generate();
-        let records = chain(tenant, 1);
-        let broken =
-            export(tenant, ChainHead::EMPTY, &records).replace("\"hash\":\"", "\"hash\":\"x");
-        let error = verify_export(&broken, &[], &FakeDigest).expect_err("unreadable");
-        assert!(
-            error
-                .detail()
-                .is_some_and(|detail| detail.starts_with("line 1")),
-            "{error:?}"
+        let whole = export(tenant, ChainHead::EMPTY, &chain(tenant, 1));
+        let mut lines: Vec<String> = whole.lines().map(str::to_owned).collect();
+        let mut record: Map<String, Value> = serde_json::from_str(&lines[1]).expect("a record");
+        change(&mut record);
+        lines[1] = Value::Object(record).to_string();
+        lines.join("\n") + "\n"
+    }
+
+    #[test]
+    fn a_file_that_is_not_an_export_is_refused_saying_why() {
+        for (contents, why) in [
+            ("", "the file is empty"),
+            ("\n  \n", "the file is empty"),
+            ("not json\n", "line 1 is not JSON"),
+            ("\n\n{\"export\":\n", "line 3 is not JSON"),
+            ("[1, 2]\n", "line 1 is not a JSON object"),
+            (
+                "{\"export\":\"something else\"}\n",
+                "line 1 does not name the format hodor.audit.v1",
+            ),
+            (
+                "{\"export\":\"hodor.audit.v1\"}\n",
+                "line 1 lacks the field tenant_id",
+            ),
+            (
+                "{\"export\":\"hodor.audit.v1\",\"tenant_id\":7}\n",
+                "line 1 has a field tenant_id that is not text",
+            ),
+        ] {
+            assert_eq!(refusal(contents), format!("{CANNOT}{why}"), "{contents:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_that_lacks_a_field_or_has_one_of_the_wrong_kind_is_named() {
+        let lacks = with_record(|record| {
+            record.remove("event_id");
+        });
+        assert_eq!(
+            refusal(&lacks),
+            format!("{CANNOT}line 2 lacks the field event_id")
         );
+        let sequence = with_record(|record| {
+            record.insert("sequence".to_owned(), json!("one"));
+        });
+        assert_eq!(
+            refusal(&sequence),
+            format!("{CANNOT}line 2 has a field sequence that is not a whole number")
+        );
+        let hash = with_record(|record| {
+            record.insert("hash".to_owned(), json!("abc"));
+        });
+        assert_eq!(
+            refusal(&hash),
+            format!("{CANNOT}line 2 has a field hash that is not 32 bytes in hexadecimal")
+        );
+
+        // A field inside another is named with it.
+        let tenant = TenantId::generate();
+        let whole = export(tenant, ChainHead::EMPTY, &chain(tenant, 1));
+        let after = whole.replacen(&format!("\"hash\":\"{}\"", hex(&[0; 32])), "\"hash\":1", 1);
+        assert_eq!(
+            refusal(&after),
+            format!("{CANNOT}line 1 has a field after.hash that is not text")
+        );
+
+        let added = whole + "{}\n";
+        assert_eq!(
+            refusal(&added),
+            format!("{CANNOT}line 4 follows the last line")
+        );
+    }
+
+    #[test]
+    fn a_refusal_holds_no_value_of_the_export() {
+        let secret = "a reason nobody else may read";
+        let refused = with_record(|record| {
+            record.insert("details".to_owned(), json!({ "reason": secret }));
+            record.insert("address".to_owned(), json!(secret));
+        });
+        let error = verify_export(&refused, &[], &FakeDigest).expect_err("unreadable");
+        assert_eq!(
+            error.message(),
+            format!("{CANNOT}line 2 has a field address that is not an address")
+        );
+        assert!(!format!("{error:?}").contains(secret), "{error:?}");
+    }
+
+    #[test]
+    fn a_file_of_kept_hashes_that_does_not_read_is_refused() {
         assert_eq!(
             KeptHash::read_all("{}\n").expect_err("unreadable").code(),
             "audit.kept_hashes_unreadable"
