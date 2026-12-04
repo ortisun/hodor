@@ -115,7 +115,7 @@ Marking a person Deleted, by any of the ways a person is removed, asks the port 
 | [Authentication](authentication.md) | Sign-ins in progress for the person; codes and links to sign in by email for the person or their addresses; the counts of failed attempts at their identifiers; links of registration, recovery and change of address for the person or their addresses |
 | [OAuth](oauth.md) | Consents; the history of consents, through the function `oauth.erase_consent_history`; backchannel authentication requests for the person |
 | [Notification](notification.md) | Messages to the person's addresses, waiting, sent, failed or expired |
-| This context | Invitations to the person's addresses; then the person's identifiers, profile, claims, attributes, memberships and mark of a break-glass account, as marking Deleted says |
+| This context | Invitations to the person's addresses, and the mark of a [break-glass account](../admin-console.md#break-glass-accounts); then the person's identifiers, profile, claims, attributes and memberships, as marking Deleted says |
 | [Provisioning](provisioning.md) | What SCIM set of the person: the external identifier, the enterprise attributes and the types of their addresses |
 | [Authorization](authorization.md#the-record-of-decisions) | The record of decisions whose subject is the person |
 
@@ -126,6 +126,7 @@ Marking a person Deleted, by any of the ways a person is removed, asks the port 
 | The person's row here: identifier, kind, status Deleted, when it was created and changed | Every other record refers to it. It goes with [the purge](tenant.md#deletion-and-the-purge) of the tenant |
 | Grants, authorization codes and refresh token families, revoked; deliveries of logout tokens | They hold hashes and identifiers; [the cleanup](../../operations/deployment.md#cleanup) removes them |
 | Roles given to the identifier, and the ownership of workloads | They name the identifier only; a review shows that the owner or holder left |
+| Who did an administrator's work: who wrote a policy, accepted a finding of the posture, asked for a grant of support or for the tenant's deletion, or holds a lock for a few seconds | They name the identifier only, for a review |
 | The [audit log](audit.md#a-person-erased) | Its records are never changed. They name the person by identifier, and keep the addresses the person's requests came from until the tenant's retention removes them |
 
 A test reads, from the database, every column of every table that can name a person, by its identifier, an address or a key made from an identifier, and fails for a table that the eraser does not erase and that the list of what is kept does not name.

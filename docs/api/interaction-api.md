@@ -755,7 +755,7 @@ The detail of each refusal of an attribute begins with its name, so that the pag
 
 What Hodor keeps about the person, and their account's deletion ([a person's data](../architecture/contexts/identity.md#a-persons-data), [Decision 0122](../decisions/0122-a-persons-data-exported-and-erased.md)).
 
-`GET /interaction/data` answers the person's [export](../architecture/contexts/identity.md#the-export): `200`, `Content-Type: application/json`, `Content-Disposition: attachment; filename="hodor-<tenant>-data.json"` and `Cache-Control: no-store`. It needs a [recent sign-in](#a-recent-sign-in) and the CSRF token, as a change does, since it hands over everything at once; without a recent sign-in it is refused with `401` and `authentication.recent_sign_in_required`. Each answer records `identity.personal_data_exported`.
+`GET /interaction/data` answers the person's [export](../architecture/contexts/identity.md#the-export): `200`, `Content-Type: application/json`, `Content-Disposition: attachment; filename="hodor-<tenant>-data.json"` and `Cache-Control: no-store`. It needs a [recent sign-in](#a-recent-sign-in) and the CSRF token, as a change does, since it hands over everything at once; without a recent sign-in it is refused with `403` and `authentication.recent_sign_in_required`. Each answer records `identity.personal_data_exported`.
 
 ```json
 {
@@ -819,7 +819,7 @@ The members are those [the export](../architecture/contexts/identity.md#the-expo
 
 | Situation | Status | Code |
 |---|---|---|
-| No sign-in of the last five minutes | `401` | `authentication.recent_sign_in_required` |
+| No sign-in of the last five minutes | `403` | `authentication.recent_sign_in_required` |
 | The confirmation is not `delete` | `422` | `identity.deletion_not_confirmed` |
 | A deletion is due already, or the person is not Active | `409` | `identity.invalid_transition` |
 | A body of another shape | `422` | `request.invalid_body` |
