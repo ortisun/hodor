@@ -7,7 +7,7 @@ use crate::domain::query::AuditQuery;
 use crate::domain::record::{AuditRecord, ChainAnchor, ChainHead, Verification, Verifier};
 use crate::domain::signal::SignalCount;
 use hodor_kernel::{
-    Actor, Clock, CorrelationId, Cursor, Digest, DomainError, EventEnvelope, EventHandler,
+    Actor, Caller, Clock, CorrelationId, Cursor, Digest, DomainError, EventEnvelope, EventHandler,
     EventMetadata, Page, PageRequest, TenantContext, Timestamp, UnitOfWork, UnitOfWorkFactory,
     UserId,
 };
@@ -24,6 +24,9 @@ const SHORTEST_RETENTION_DAYS: u32 = 30;
 
 /// The event the audit context records when retention cut a chain.
 pub const CHAIN_CUT: &str = "audit.chain_cut";
+
+/// The event the audit context records for every export, with who asked.
+pub const EXPORTED: &str = "audit.exported";
 
 /// A run of a tenant's chain, ready to be written as an export.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -278,7 +281,11 @@ impl AuditService {
 
     /// Returns a run of the tenant's chain without gaps, from `from` to
     /// `to`, both kept within the records the tenant has, and at most
-    /// [`EXPORT_LIMIT`] records of it.
+    /// [`EXPORT_LIMIT`] records of it, and records `audit.exported` with
+    /// `caller` as the actor in the same unit of work: the run's first and
+    /// last sequence and how many records it holds, never what they say.
+    /// No export is returned whose record was not committed; the record
+    /// joins the chain after the run, so the run never holds it.
     ///
     /// # Errors
     ///
@@ -290,6 +297,7 @@ impl AuditService {
         slug: &str,
         from: Option<u64>,
         to: Option<u64>,
+        caller: Caller,
     ) -> Result<AuditExport, DomainError> {
         if let (Some(from), Some(to)) = (from, to)
             && from > to
@@ -331,6 +339,23 @@ impl AuditService {
             position = last;
         }
         let last = records.last().map_or(after, AuditRecord::as_head);
+        let metadata = EventMetadata::new(
+            tenant.tenant_id(),
+            caller.actor,
+            caller.correlation_id,
+            self.clock.as_ref(),
+        );
+        uow.record_event(EventEnvelope {
+            metadata,
+            event_type: EXPORTED.to_owned(),
+            payload: serde_json::json!({
+                "first_sequence": records.first().map(|record| record.sequence),
+                "last_sequence": records.last().map(|record| record.sequence),
+                "records": records.len(),
+                "next_sequence": next,
+            }),
+        });
+        uow.commit().await?;
         Ok(AuditExport {
             start: ExportStart {
                 tenant_id: tenant.tenant_id(),

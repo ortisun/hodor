@@ -11010,6 +11010,91 @@ async fn the_audit_log_is_exported_as_a_run_and_its_chain_is_read() {
 }
 
 #[tokio::test]
+async fn every_export_is_recorded_in_its_own_tenant_with_who_exported_and_never_what() {
+    let world = world().await;
+    let (_, globex_token) = world
+        .person(
+            &world.globex,
+            "root@globex.example",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    world
+        .as_administrator(
+            Method::POST,
+            "/users",
+            Some(serde_json::json!({ "email": "ana@example.com" })),
+        )
+        .await;
+    world.record_audit().await;
+
+    let (status, _, body) = raw(&world, "/audit-records/export?from=1&to=2").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let last: serde_json::Value =
+        serde_json::from_str(body.lines().last().expect("a last line")).expect("JSON");
+    world.record_audit().await;
+
+    let recorded = world
+        .as_administrator(
+            Method::GET,
+            "/audit-records?filter[action]=audit.exported",
+            None,
+        )
+        .await;
+    assert_eq!(recorded.status, StatusCode::OK);
+    let items = recorded.body["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "{items:?}");
+    let record = &items[0];
+    assert_eq!(record["actor"]["kind"], "user");
+    assert_eq!(record["actor"]["id"], world.administrator.to_string());
+    assert_eq!(
+        record["details"],
+        serde_json::json!({
+            "first_sequence": 1,
+            "last_sequence": 2,
+            "records": 2,
+            "next_sequence": null,
+        })
+    );
+    // The record follows the run: the export never held it, the next does.
+    let exported_through = last["last"]["sequence"].as_u64().expect("a sequence");
+    assert!(record["sequence"].as_u64().expect("a sequence") > exported_through);
+    let (_, _, whole) = raw(&world, "/audit-records/export").await;
+    assert!(whole.contains("\"action\":\"audit.exported\""), "{whole}");
+
+    // An export in acme records nothing in globex, and globex's own export
+    // is recorded in globex alone.
+    let bearer = format!("Bearer {globex_token}");
+    let globex = async |path: &str| {
+        world
+            .send(
+                Method::GET,
+                &format!("/t/globex/api/v1/admin{path}"),
+                Some(&bearer),
+                None,
+            )
+            .await
+    };
+    world.record_audit().await;
+    let none = globex("/audit-records?filter[action]=audit.exported").await;
+    assert_eq!(none.status, StatusCode::OK);
+    assert_eq!(none.body["items"], serde_json::json!([]));
+    let theirs = globex("/audit-records/export").await;
+    assert_eq!(theirs.status, StatusCode::OK);
+    world.record_audit().await;
+    let own = globex("/audit-records?filter[action]=audit.exported").await;
+    assert_eq!(own.body["items"].as_array().map(Vec::len), Some(1));
+    let ours = world
+        .as_administrator(
+            Method::GET,
+            "/audit-records?filter[action]=audit.exported",
+            None,
+        )
+        .await;
+    assert_eq!(ours.body["items"].as_array().map(Vec::len), Some(2));
+}
+
+#[tokio::test]
 async fn the_retention_is_set_by_an_administrator_and_only_read_by_an_auditor() {
     let world = world().await;
     let read = world

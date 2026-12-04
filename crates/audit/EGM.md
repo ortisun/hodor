@@ -18,7 +18,8 @@ The specification is `docs/architecture/contexts/audit.md` (`src/lib.rs`).
   `chain`, `export`, `apply_retention`, `verify`, `verify_against`) and
   `AuditHandler`, a `hodor_kernel::EventHandler` named `"audit"`.
 - Events: `audit.chain_cut`, recorded by `apply_retention` when retention cut
-  the start of a chain; otherwise this context records the events of the
+  the start of a chain, and `audit.exported`, recorded by `export` for every
+  export; otherwise this context records the events of the
   others.
 
 ### Workspace dependencies (`Cargo.toml`)

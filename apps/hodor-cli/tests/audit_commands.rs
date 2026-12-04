@@ -228,6 +228,39 @@ async fn an_export_verifies_without_the_database_and_holds_only_its_tenant() {
     let broken = offline(&["audit", "verify", "--file", path]);
     assert!(!broken.status.success());
     std::fs::remove_file(&file).expect("removed");
+
+    // Each export is recorded in acme's chain, by the system, with its run
+    // and its count; globex, whose records were never exported, has none.
+    record_events(&database).await;
+    let exports: Vec<(String, serde_json::Value, serde_json::Value)> = sqlx::query_as(
+        "SELECT t.slug, r.actor, r.details FROM audit.record r
+         JOIN tenant.tenant t ON t.id = r.tenant_id
+         WHERE r.action = 'audit.exported' ORDER BY r.sequence",
+    )
+    .fetch_all(database.owner())
+    .await
+    .expect("the records of the exports");
+    assert_eq!(exports.len(), 2, "{exports:?}");
+    for (slug, actor, _) in &exports {
+        assert_eq!(slug, "acme");
+        assert_eq!(actor, &serde_json::json!({ "kind": "system" }));
+    }
+    assert_eq!(
+        exports[0].2,
+        serde_json::json!({
+            "first_sequence": 1,
+            "last_sequence": records,
+            "records": records,
+            "next_sequence": null,
+        })
+    );
+    assert_eq!(exports[1].2["first_sequence"], 2);
+    assert_eq!(exports[1].2["records"], 1);
+    // The chain, the records of the exports included, still verifies.
+    assert!(
+        succeeded(&cli(&database, &["audit", "verify", "--tenant", "acme"]))
+            .starts_with("intact: ")
+    );
 }
 
 #[tokio::test]

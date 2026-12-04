@@ -61,9 +61,13 @@ the unit of work is bound to.
   - `count_signals(tenant, from, until) -> Vec<SignalCount>`: the live
     signals of the security posture (Decision 0116).
   - `chain(tenant) -> (ChainHead, Option<ChainAnchor>)`.
-  - `export(tenant, slug, from, to) -> AuditExport`: a run without gaps,
-    kept within the records the tenant has, at most `EXPORT_LIMIT`;
-    `AuditExport::to_ndjson()` writes it.
+  - `export(tenant, slug, from, to, caller) -> AuditExport`: a run without
+    gaps, kept within the records the tenant has, at most `EXPORT_LIMIT`;
+    `AuditExport::to_ndjson()` writes it. Records `audit.exported`
+    (`EXPORTED`) with `caller` as the actor and `first_sequence`,
+    `last_sequence` (`null` for an empty run), `records` and
+    `next_sequence`, never a record's content, and commits before it
+    answers: no export is answered whose record was not committed.
   - `apply_retention(tenant, days, most) -> Option<ChainAnchor>`: refuses
     fewer than 30 days with `audit.retention_too_short`, cuts through the
     port, and records `audit.chain_cut` (`CHAIN_CUT`) with
