@@ -1,7 +1,9 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
+import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -10,10 +12,22 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { type AuditFilter, type AuditRecord, type Failure, NO_AUDIT_FILTER, type Page as Paged } from "../client";
+import { may } from "../actions";
+import { isWholeNumber } from "../address";
+import {
+  type AuditChain,
+  type AuditFilter,
+  type AuditRecord,
+  type Client,
+  type Failure,
+  NO_AUDIT_FILTER,
+  type Page as Paged,
+} from "../client";
 import { moment, type Messages } from "../messages";
+import { download } from "../parts/download";
 import { Identifier } from "../parts/Identifier";
 import { asFailure, Failed, useLoaded, Waiting } from "../parts/Loaded";
+import { SettingsForm } from "../parts/SettingsForm";
 import { Page, type ScreenProps } from "./shared";
 
 type Row = { id: string; record: AuditRecord };
@@ -105,11 +119,127 @@ function Filters({ apply, text }: { apply: (filter: AuditFilter) => void; text: 
 }
 
 /**
+ * The end of the tenant's chain and the anchor of its last cut by
+ * retention, to compare with what an export ends with.
+ */
+function ChainCard({ client, text }: { client: Client; text: Messages }) {
+  const [loading, again] = useLoaded<AuditChain>(useCallback(() => client.getAuditChain(), [client]));
+  return (
+    <section>
+      <Card>
+        <VStack gap={3}>
+          <VStack gap={1}>
+            <Heading level={2}>{text.auditChainTitle}</Heading>
+            <Text type="supporting" color="secondary">
+              {text.auditChainLead}
+            </Text>
+          </VStack>
+          {loading.state === "loading" ? <Waiting text={text} /> : null}
+          {loading.state === "failed" ? <Failed failure={loading.failure} again={again} text={text} /> : null}
+          {loading.state === "loaded" ? (
+            <MetadataList>
+              <MetadataListItem label={text.chainHead}>{loading.value.head.sequence}</MetadataListItem>
+              <MetadataListItem label={text.chainHeadHash}>
+                <span className="console-mono console-wrap">{loading.value.head.hash}</span>
+              </MetadataListItem>
+              <MetadataListItem label={text.chainAnchor}>
+                {loading.value.anchor === null
+                  ? text.chainNeverCut
+                  : text.chainAnchorValue(
+                      loading.value.anchor.sequence,
+                      loading.value.anchor.removed,
+                      moment(loading.value.anchor.cutAt, text),
+                    )}
+              </MetadataListItem>
+              {loading.value.anchor === null ? null : (
+                <MetadataListItem label={text.chainAnchorHash}>
+                  <span className="console-mono console-wrap">{loading.value.anchor.hash}</span>
+                </MetadataListItem>
+              )}
+            </MetadataList>
+          ) : null}
+        </VStack>
+      </Card>
+    </section>
+  );
+}
+
+/** Whether a sequence typed is empty or one the server takes. */
+function sequenceOrNothing(typed: string): boolean {
+  return typed.trim() === "" || isWholeNumber(typed.trim());
+}
+
+/**
+ * Exports a run of the chain to a file: the one action of the console
+ * that reads, of level 2, the tenant's slug typed (Decision 0120). The
+ * sequences stay text: past 2^53 a JavaScript number is not exact.
+ */
+function ExportForm({
+  client,
+  tenant,
+  onDone,
+  onClose,
+  text,
+}: {
+  client: Client;
+  tenant: string;
+  onDone: (message: string) => void;
+  onClose: () => void;
+  text: Messages;
+}) {
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const valid = sequenceOrNothing(from) && sequenceOrNothing(to);
+  const given = (typed: string) => (typed.trim() === "" ? null : typed.trim());
+  return (
+    <SettingsForm
+      action="exportAuditLog"
+      title={text.exportTitle}
+      lead={text.exportLead}
+      submitLabel={text.exportSubmit}
+      typed={tenant}
+      ready={valid}
+      onSubmit={async () => {
+        const exported = await client.exportAuditLog(given(from), given(to));
+        download(exported.contents, exported.fileName, "application/x-ndjson");
+        onDone(
+          exported.next === null
+            ? text.exportDone(exported.records, exported.fileName)
+            : `${text.exportDone(exported.records, exported.fileName)} ${text.exportNext(exported.next)}`,
+        );
+      }}
+      onClose={onClose}
+      text={text}
+    >
+      <TextInput
+        label={text.exportFromLabel}
+        description={text.exportFromHint}
+        value={from}
+        onChange={setFrom}
+        autoComplete="off"
+        inputMode="numeric"
+      />
+      <TextInput
+        label={text.exportToLabel}
+        description={text.exportToHint}
+        value={to}
+        onChange={setTo}
+        autoComplete="off"
+        inputMode="numeric"
+      />
+      {valid ? null : <Banner status="error" title={text.exportNotNumber} />}
+    </SettingsForm>
+  );
+}
+
+/**
  * The audit log, a page at a time. With `opened`, the sequence of a record
  * its address names, that record is read and shown whole when the screen
  * opens; closing it goes back to the audit log.
  */
-export function AuditScreen({ client, text, go, opened }: ScreenProps & { opened?: string }) {
+export function AuditScreen({ client, tenant, me, text, go, opened }: ScreenProps & { opened?: string }) {
+  const [exporting, setExporting] = useState(false);
+  const [exported, setExported] = useState<string | null>(null);
   const [filter, setFilter] = useState<AuditFilter>(NO_AUDIT_FILTER);
   const first = useCallback(() => client.listAuditRecords(filter), [client, filter]);
   const [loading, again, replace] = useLoaded<Paged<AuditRecord>>(first);
@@ -165,7 +295,17 @@ export function AuditScreen({ client, text, go, opened }: ScreenProps & { opened
   }
 
   return (
-    <Page title={text.auditRecords} lead={text.auditLead}>
+    <Page
+      title={text.auditRecords}
+      lead={text.auditLead}
+      actions={
+        may(me.permissions, "exportAuditLog") ? (
+          <Button label={text.exportAuditLog} onClick={() => setExporting(true)} />
+        ) : undefined
+      }
+    >
+      {exported === null ? null : <Banner status="success" title={exported} role="status" />}
+      <ChainCard client={client} text={text} />
       <Filters apply={setFilter} text={text} />
       {missing === "gone" && opened !== undefined ? (
         <Banner status="info" title={text.recordNotFound(opened)} role="status" />
@@ -217,6 +357,19 @@ export function AuditScreen({ client, text, go, opened }: ScreenProps & { opened
             </HStack>
           ) : null}
         </VStack>
+      ) : null}
+
+      {exporting ? (
+        <ExportForm
+          client={client}
+          tenant={tenant}
+          onDone={(message) => {
+            setExporting(false);
+            setExported(message);
+          }}
+          onClose={() => setExporting(false)}
+          text={text}
+        />
       ) : null}
 
       {viewing !== null ? (
