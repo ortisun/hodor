@@ -166,6 +166,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /second-factor-policy` | `users:write` | Set it |
 | `GET /registration-policy` | `users:read` | Read whether anyone may register |
 | `PUT /registration-policy` | `users:write` | Set it |
+| `GET /administrator-sessions` | `users:read` | Read how long administrators' sessions of the console last without activity, and whether administrators must sign in with a security key or a passkey |
+| `PUT /administrator-sessions` | `users:write` | Set it |
 | `GET /breached-passwords` | `users:read` | Read whether new passwords found in breach lists are refused, and what happens when the list cannot be read |
 | `PUT /breached-passwords` | `users:write` | Set it |
 | `GET /email-sign-in` | `users:read` | Read whether people of the tenant may sign in with a code or a link by email |
@@ -655,7 +657,14 @@ What an administrator does through this interface is itself recorded: the actor 
 }
 ```
 
-There is one check so far, `client_marked_for_browser_access_tokens`: one finding for each client [marked for access tokens through the browser](../architecture/contexts/oauth.md#the-mark-for-access-tokens-through-the-browser), of severity `medium`, with the scopes of its mark, who set the mark (`set_by`, written as the actor of an audit record is: an administrator, or Hodor itself for the command-line tool) and since when. Nothing is stored: the finding is there while the client is marked, disabled or not, and not in the next answer once the mark is removed. The findings come in the order of the checks, then oldest first. The score, `GET /posture`, accepting a finding as a known risk and the other checks of the design come with the console's posture screen, Requirement-Console-07.
+There are two checks so far:
+
+| Check | Severity | One finding for each | `object`, `detail`, `set_by` and `since` |
+|---|---|---|---|
+| `client_marked_for_browser_access_tokens` | `medium` | Client [marked for access tokens through the browser](../architecture/contexts/oauth.md#the-mark-for-access-tokens-through-the-browser), disabled or not | The client with its application; the scopes of its mark; who set the mark, written as the actor of an audit record is: an administrator, or Hodor itself for the command-line tool; and since when |
+| `administrator_without_phishing_resistant_factor` | `high` | Person who holds a role in the tenant, may sign in, and has no security key or passkey ([Decision 0115](../decisions/0115-administrators-sessions.md)), whether or not the tenant requires one of its [administrators](#administrators-sessions) | `{ "type": "user", "id": "…", "name": "ana@example.com" }`, named by their primary address or username; `{ "roles": ["tenant_administrator"] }`; `null`; and since when they hold a role |
+
+Nothing is stored: a finding is there while what it names holds, and not in the next answer once the mark is removed or the person adds a security key or a passkey, loses their roles or is suspended. The findings come in the order of the checks, then oldest first. The score, `GET /posture`, accepting a finding as a known risk and the other checks of the design come with the console's posture screen, Requirement-Console-07.
 
 ### Identity providers
 
@@ -1338,6 +1347,21 @@ Four of the tenant's settings that apply to its people are documents of their ow
 | `/session-policy` | `{ "idle_timeout_seconds": 1800, "absolute_timeout_seconds": 43200 }`: seconds of inactivity after which a session ends, from 60 to the absolute timeout, and seconds after which it ends whatever happens, up to 30 days | 30 minutes, 12 hours | Sessions that start after it |
 | `/second-factor-policy` | `{ "second_factor": "required" }` or `"not_required"`: whether every sign-in must prove a second factor | `not_required` | Every sign-in, those in progress included |
 | `/registration-policy` | `{ "registration": "open" }` or `"closed"`: whether anyone may register | `closed` | Requests that arrive after it |
+
+### Administrators' sessions
+
+The tenant's [administrator session policy](../architecture/contexts/tenant.md#administrator-session-policy): how long an [administrator session](../architecture/admin-console.md#administrator-sessions) of the console lasts without activity, and whether administrators must sign in with a security key or a passkey ([Decision 0115](../decisions/0115-administrators-sessions.md)).
+
+```json
+{ "idle_minutes": 15, "phishing_resistant_required": false }
+```
+
+| Member | Meaning | Default |
+|---|---|---|
+| `idle_minutes` | Minutes without a request of the console after which an administrator session ends, from 5 to 15. Its 12 hours are fixed | 15 |
+| `phishing_resistant_required` | Whether an administrator session starts only on a session whose assurance is phishing-resistant: an administrator signs in with a security key or a passkey, or adds one before using the console | `false` |
+
+`GET /administrator-sessions` answers the policy in force, with its tag. `PUT /administrator-sessions` takes the same document, both members required, and answers it as it is now; it applies from the next request of the console, to administrator sessions already in force too, and is recorded as `tenant.settings_changed`. An `idle_minutes` outside 5 to 15 is `422` with `tenant.settings_invalid`; another body is `422` with `request.body_invalid`. Through the console, changing it needs [a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in).
 
 ### Breached passwords
 

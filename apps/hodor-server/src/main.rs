@@ -16,23 +16,23 @@ use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_ldap::LdapDirectoryClient;
 use hodor_adapters_postgres::{
     Database, KeyReportSigner, PgAccessListStore, PgAccessTokenRecordStore, PgAccessTokenStore,
-    PgApiKeyStore, PgApplicationStore, PgAttemptStore, PgAttributeSchemaRepository, PgAuditLog,
-    PgAuthorityStore, PgAuthorizationCodeStore, PgAuthorizationRequestStore,
-    PgBackchannelRequestStore, PgBundleStore, PgClaimMapperStore, PgClientAssertionStore,
-    PgClientCertificateAuthorityStore, PgClientRegistrationStore, PgClientStore, PgConsentStore,
-    PgDecisionLogStore, PgDeliveryStore, PgDeprovisioningPolicy, PgDpopProofStore,
-    PgEmailSignInStore, PgEndpointStore, PgEngineBindingStore, PgFrontChannelLogoutStore,
-    PgGrantStore, PgGroupPolicy, PgGroupRepository, PgIdempotencyStore, PgInitialAccessTokenStore,
-    PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore, PgInvitationRepository,
-    PgKeyStore, PgLinkStore, PgMessageQueue, PgNativeRoleStore, PgOrganizationRepository,
-    PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore, PgPolicyVersionStore,
-    PgProviderStore, PgProvisionedGroupRepository, PgProvisionedUserRepository, PgPublicationStore,
-    PgRecoveryCodeStore, PgRefreshTokenStore, PgRequestLimiter, PgResourceLocks,
-    PgResourceServerStore, PgRoleAssignmentStore, PgSealingStateStore, PgSessionClients,
-    PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore, PgTenantDirectory,
-    PgTenantPurgeStore, PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
-    PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgWebAuthnStore,
-    PgWorkloadRepository,
+    PgAdministratorSessionStore, PgApiKeyStore, PgApplicationStore, PgAttemptStore,
+    PgAttributeSchemaRepository, PgAuditLog, PgAuthorityStore, PgAuthorizationCodeStore,
+    PgAuthorizationRequestStore, PgBackchannelRequestStore, PgBundleStore, PgClaimMapperStore,
+    PgClientAssertionStore, PgClientCertificateAuthorityStore, PgClientRegistrationStore,
+    PgClientStore, PgConsentStore, PgDecisionLogStore, PgDeliveryStore, PgDeprovisioningPolicy,
+    PgDpopProofStore, PgEmailSignInStore, PgEndpointStore, PgEngineBindingStore,
+    PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy, PgGroupRepository, PgIdempotencyStore,
+    PgInitialAccessTokenStore, PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore,
+    PgInvitationRepository, PgKeyStore, PgLinkStore, PgMessageQueue, PgNativeRoleStore,
+    PgOrganizationRepository, PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore,
+    PgPolicyVersionStore, PgProviderStore, PgProvisionedGroupRepository,
+    PgProvisionedUserRepository, PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore,
+    PgRequestLimiter, PgResourceLocks, PgResourceServerStore, PgRoleAssignmentStore,
+    PgSealingStateStore, PgSessionClients, PgSessionStore, PgSimulationStore,
+    PgSoftwareStatementIssuerStore, PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository,
+    PgTotpStore, PgTransactionStore, PgTrustDomainStore, PgUploadedDecisionStore, PgUserRepository,
+    PgVerificationTokenStore, PgWebAuthnStore, PgWorkloadRepository,
 };
 use hodor_audit::api::AuditService;
 use hodor_authentication::api::{
@@ -92,7 +92,7 @@ use hodor_protocol_http::{
     scim_routes, serve, token_routes, userinfo_routes, with_cross_origin,
 };
 use hodor_provisioning::api::{ProvisioningPorts, ProvisioningService};
-use hodor_session::api::SessionService;
+use hodor_session::api::{AdministratorSessionService, SessionService};
 use hodor_tenant::api::{
     InterfaceGuardPorts, InterfaceGuards, PurgePorts, RequestLimitCeilings, RequestLimits,
     TenantDirectory as _, TenantPurgeService, TenantService, TenantStatus,
@@ -547,6 +547,12 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
                 )?,
                 digest: Arc::new(Sha256Digest),
                 clock: Arc::new(SystemClock),
+                administrators: AdministratorSessionService::new(
+                    Arc::new(database.clone()),
+                    Arc::new(PgAdministratorSessionStore),
+                    Arc::new(SystemClock),
+                ),
+                authentication: authorization.authentication.clone(),
             }),
         );
     match keys {

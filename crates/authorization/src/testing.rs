@@ -7,25 +7,28 @@ use crate::api::{
     Condition, ConditionInput, ConditionLanguage, EngineAnswer, EngineBinding, EngineBindingStore,
     EngineCapabilities, EngineId, EvaluationInput, Namespace, NativeRoleStore,
     PermissionDefinition, PermissionName, PolicySelection, PolicySimulator, Role, RoleAssignment,
-    RoleAssignmentStore, RoleContents, RoleDefinition, RoleKey, RoleName, SimulationAnswer,
-    Subject, SubjectAttributeSource, SubjectKind,
+    RoleAssignmentStore, RoleContents, RoleDefinition, RoleHolder, RoleKey, RoleName,
+    SimulationAnswer, Subject, SubjectAttributeSource, SubjectKind,
 };
 use hodor_kernel::clock::testing::FixedClock;
 use hodor_kernel::{
     DomainError, TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+/// When each user of each tenant was given each role.
+type AssignedAt = BTreeMap<(TenantId, UserId, Role), Timestamp>;
 
 /// Role assignments kept in memory.
 #[derive(Debug, Clone, Default)]
 pub struct InMemoryRoleAssignments {
-    rows: Arc<Mutex<BTreeSet<(TenantId, UserId, Role)>>>,
+    rows: Arc<Mutex<AssignedAt>>,
 }
 
 impl InMemoryRoleAssignments {
-    fn rows(&self) -> std::sync::MutexGuard<'_, BTreeSet<(TenantId, UserId, Role)>> {
+    fn rows(&self) -> std::sync::MutexGuard<'_, AssignedAt> {
         self.rows.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -37,11 +40,15 @@ impl RoleAssignmentStore for InMemoryRoleAssignments {
         uow: &mut dyn UnitOfWork,
         user_id: UserId,
         role: Role,
-        _now: Timestamp,
+        now: Timestamp,
     ) -> Result<bool, DomainError> {
-        Ok(self
-            .rows()
-            .insert((uow.tenant().tenant_id(), user_id, role)))
+        let mut rows = self.rows();
+        let key = (uow.tenant().tenant_id(), user_id, role);
+        if rows.contains_key(&key) {
+            return Ok(false);
+        }
+        rows.insert(key, now);
+        Ok(true)
     }
 
     async fn revoke(
@@ -52,7 +59,8 @@ impl RoleAssignmentStore for InMemoryRoleAssignments {
     ) -> Result<bool, DomainError> {
         Ok(self
             .rows()
-            .remove(&(uow.tenant().tenant_id(), user_id, role)))
+            .remove(&(uow.tenant().tenant_id(), user_id, role))
+            .is_some())
     }
 
     async fn roles_of(
@@ -63,10 +71,30 @@ impl RoleAssignmentStore for InMemoryRoleAssignments {
         let tenant = uow.tenant().tenant_id();
         Ok(self
             .rows()
-            .iter()
+            .keys()
             .filter(|(owner, user, _)| *owner == tenant && *user == user_id)
             .map(|(_, _, role)| *role)
             .collect())
+    }
+
+    async fn holders(&self, uow: &mut dyn UnitOfWork) -> Result<Vec<RoleHolder>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut holders: BTreeMap<UserId, RoleHolder> = BTreeMap::new();
+        for ((owner, user_id, role), at) in self.rows().iter() {
+            if *owner != tenant {
+                continue;
+            }
+            let holder = holders.entry(*user_id).or_insert_with(|| RoleHolder {
+                user_id: *user_id,
+                roles: Vec::new(),
+                since: *at,
+            });
+            holder.roles.push(*role);
+            holder.since = holder.since.min(*at);
+        }
+        let mut found: Vec<RoleHolder> = holders.into_values().collect();
+        found.sort_by_key(|holder| (holder.since, holder.user_id));
+        Ok(found)
     }
 }
 
@@ -151,6 +179,71 @@ pub async fn run_contract(ports: Ports<'_>) {
     assert!(!revoke(&ports, &tenant, ana, TenantAdministrator).await);
     assert_eq!(roles(&ports, &tenant, ana).await, [TenantAuditor]);
     assert_eq!(roles(&ports, &elsewhere, ana).await, [TenantAuditor]);
+
+    holders_are_listed_with_their_roles_the_earliest_first(&ports).await;
+}
+
+async fn holders(ports: &Ports<'_>, tenant: &TenantContext) -> Vec<RoleHolder> {
+    let mut uow = ports.units_of_work.begin(tenant).await.expect("begin");
+    ports
+        .assignments
+        .holders(uow.as_mut())
+        .await
+        .expect("holders")
+}
+
+async fn assign_at(
+    ports: &Ports<'_>,
+    tenant: &TenantContext,
+    user: UserId,
+    role: Role,
+    at: Timestamp,
+) {
+    let mut uow = ports.units_of_work.begin(tenant).await.expect("begin");
+    ports
+        .assignments
+        .assign(uow.as_mut(), user, role, at)
+        .await
+        .expect("assign");
+    uow.commit().await.expect("commit");
+}
+
+async fn holders_are_listed_with_their_roles_the_earliest_first(ports: &Ports<'_>) {
+    use Role::{CertificateSigner, TenantAdministrator, TenantAuditor};
+    let tenant = TenantContext::assume(TenantId::generate());
+    let elsewhere = TenantContext::assume(TenantId::generate());
+    assert!(holders(ports, &tenant).await.is_empty());
+    let (ana, bia, caio) = (UserId::generate(), UserId::generate(), UserId::generate());
+    let at = |hours: i64| Timestamp::UNIX_EPOCH + time::Duration::hours(hours);
+    assign_at(ports, &tenant, bia, TenantAuditor, at(3)).await;
+    assign_at(ports, &tenant, ana, TenantAdministrator, at(2)).await;
+    assign_at(ports, &tenant, bia, CertificateSigner, at(1)).await;
+    assign_at(ports, &elsewhere, caio, TenantAdministrator, at(0)).await;
+
+    assert_eq!(
+        holders(ports, &tenant).await,
+        [
+            RoleHolder {
+                user_id: bia,
+                roles: vec![TenantAuditor, CertificateSigner],
+                since: at(1),
+            },
+            RoleHolder {
+                user_id: ana,
+                roles: vec![TenantAdministrator],
+                since: at(2),
+            },
+        ]
+    );
+    assert_eq!(
+        holders(ports, &elsewhere)
+            .await
+            .iter()
+            .map(|holder| holder.user_id)
+            .collect::<Vec<_>>(),
+        [caio],
+        "a tenant's holders stay in their tenant"
+    );
 }
 
 /// Bindings kept in memory.

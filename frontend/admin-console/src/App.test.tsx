@@ -1,5 +1,5 @@
 import { LayerProvider } from "@astryxdesign/core/Layer";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { placeOf, type Screen } from "./address";
@@ -125,6 +125,96 @@ describe("who may use the console", () => {
   });
 });
 
+describe("the console session", () => {
+  const ended = (assurance?: string) => ({
+    ...meBody(),
+    console_session: assurance === undefined ? { state: "reauthentication_required" } : { state: "reauthentication_required", assurance },
+  });
+
+  it("shows an administrator without the security key the tenant requires only the way to add one", async () => {
+    const { sent } = show("/t/acme/console/users", {
+      "GET /console/api/me": [json(200, { ...meBody(), console_session: { state: "enrollment_required" } })],
+    });
+    expect(await screen.findByRole("heading", { name: en.enrollmentTitle })).toBeTruthy();
+    expect(screen.getByRole("link", { name: en.goToSecurity }).getAttribute("href")).toBe("/t/acme/account/security");
+    expect(screen.queryByRole("link", { name: en.users })).toBeNull();
+    expect(sent.map((request) => request.path)).toEqual(["/console/api/me"]);
+  });
+
+  it("asks a person whose console session ended to prove who they are, then opens the screen", async () => {
+    const { sent, user } = show("/t/acme/console/users", {
+      "GET /console/api/me": [json(200, ended()), json(200, meBody())],
+      "POST /console/api/step-up": [json(200, { status: "pending", step: "password", csrf_token: "token-of-the-step-up" })],
+      "POST /interaction/sign-in/steps/password": [json(200, { status: "completed" })],
+      [USERS]: [twoUsers()],
+    });
+    expect(await screen.findByRole("heading", { name: en.reauthenticationTitle })).toBeTruthy();
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(en.stepUpIdle)).toBeTruthy();
+    await user.type(await within(dialog).findByLabelText(en.stepUpPassword), "the password{Enter}");
+    expect(await screen.findByRole("link", { name: "Bia Souza" })).toBeTruthy();
+    const step = sent.find((request) => request.path === "/interaction/sign-in/steps/password");
+    expect(step?.body).toEqual({ password: "the password" });
+    expect(step?.csrfToken).toBe("token-of-the-step-up");
+  });
+
+  it("says when the tenant requires a security key of administrators", async () => {
+    show("/t/acme/console/users", {
+      "GET /console/api/me": [json(200, ended("phishing_resistant"))],
+      "POST /console/api/step-up": [json(200, { status: "pending", step: "webauthn", csrf_token: "token-of-the-step-up" })],
+    });
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(en.stepUpKeyRequired)).toBeTruthy();
+    expect(await within(dialog).findByRole("button", { name: en.useKey })).toBeTruthy();
+  });
+
+  it("offers to sign out to a person who cannot prove who they are in the console", async () => {
+    const { leave, user } = show("/t/acme/console/users", {
+      "GET /console/api/me": [json(200, ended())],
+      "POST /console/api/step-up": [problem(409, "console.step_up_unreachable")],
+      "DELETE /interaction/session": [empty(204)],
+    });
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(en.stepUpUnreachable)).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: en.signOutAndIn }));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/account/sign-in"));
+  });
+
+  it("warns two minutes before the idle limit, and keeps the session when asked", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { sent, user } = show("/t/acme/console/users", {
+        "GET /console/api/me": [json(200, meBody()), json(200, meBody())],
+        [USERS]: [twoUsers()],
+      });
+      await screen.findByRole("link", { name: "Bia Souza" });
+      expect(screen.queryByText(en.idleWarning)).toBeNull();
+      await act(async () => {
+        vi.advanceTimersByTime(12 * 60_000);
+      });
+      expect(screen.queryByText(en.idleWarning)).toBeNull();
+      await act(async () => {
+        vi.advanceTimersByTime(90_000);
+      });
+      expect(screen.getByText(en.idleWarning)).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: en.staySignedIn }));
+      await waitFor(() => expect(screen.queryByText(en.idleWarning)).toBeNull());
+      expect(sent.filter((request) => request.path === "/console/api/me")).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows when the console session ends, and why", async () => {
+    show("/t/acme/console/users", {
+      "GET /console/api/me": [json(200, meBody())],
+      [USERS]: [twoUsers()],
+    });
+    const until = await screen.findByTitle(en.sessionUntilHint(15));
+    expect(until.textContent).toContain("Console session until");
+  });
+});
+
 describe("the users screen", () => {
   it("lists the users, each a link to its page", async () => {
     const { go, user } = show("/t/acme/console/users", {
@@ -202,6 +292,60 @@ describe("the page of a user", () => {
     expect(await screen.findByText(en.suspendedBecause("left the company"))).toBeTruthy();
     expect(sent.find((request) => request.method === "POST")?.body).toEqual({ reason: "left the company" });
     expect(screen.queryByRole("button", { name: en.suspendUser })).toBeNull();
+  });
+
+  it("asks for a recent sign-in when the server refuses without one, then takes the action", async () => {
+    const { sent, user } = show(`/t/acme/console/users/${BIA}`, {
+      ...script(),
+      "GET /console/api/me": [json(200, meBody()), json(200, { ...meBody(), csrf_token: "token-after-the-step-up" })],
+      [`POST /console/api/users/${BIA}:suspend`]: [
+        problem(401, "console.step_up_required"),
+        json(200, userBody(BIA, "bia@example.com", { status: "suspended", status_reason: "left the company" })),
+      ],
+      "POST /console/api/step-up": [json(200, { status: "pending", step: "password", csrf_token: "token-of-the-step-up" })],
+      "POST /interaction/sign-in/steps/password": [
+        json(200, { status: "rejected", step: "password", attempts_left: 2, csrf_token: "token-of-the-step-up" }),
+        json(200, { status: "pending", step: "totp", csrf_token: "token-of-the-step-up" }),
+      ],
+      "POST /interaction/sign-in/steps/totp": [json(200, { status: "completed" })],
+    });
+    await user.click(await screen.findByRole("button", { name: en.suspendUser }));
+    const confirmation = await screen.findByRole("dialog");
+    await user.type(within(confirmation).getByLabelText(en.reasonLabel), "left the company");
+    await user.type(within(confirmation).getByLabelText(en.typeToConfirm("bia@example.com")), "bia@example.com");
+    await user.click(within(confirmation).getByRole("button", { name: en.suspendUser }));
+
+    const stepUp = (await screen.findByText(en.stepUpRecent)).closest("dialog, [role=dialog]") as HTMLElement;
+    await user.type(await within(stepUp).findByLabelText(en.stepUpPassword), "wrong{Enter}");
+    expect(await within(stepUp).findByText(en.stepUpRejected(2))).toBeTruthy();
+    await user.type(within(stepUp).getByLabelText(en.stepUpPassword), "the password{Enter}");
+    await user.type(await within(stepUp).findByLabelText(en.stepUpCode), "123456{Enter}");
+
+    expect(await screen.findByText(en.suspendedBecause("left the company"))).toBeTruthy();
+    const suspensions = sent.filter((request) => request.path === `/console/api/users/${BIA}:suspend`);
+    expect(suspensions.map((request) => request.csrfToken)).toEqual(["token-of-the-session", "token-after-the-step-up"]);
+    expect(suspensions[1]?.body).toEqual({ reason: "left the company" });
+  });
+
+  it("does not take the action when the person gives up proving who they are", async () => {
+    const { sent, user } = show(`/t/acme/console/users/${BIA}`, {
+      ...script(),
+      [`POST /console/api/users/${BIA}:suspend`]: [problem(401, "console.step_up_required")],
+      "POST /console/api/step-up": [json(200, { status: "pending", step: "password", csrf_token: "token-of-the-step-up" })],
+      "DELETE /interaction/sign-in": [empty(204)],
+    });
+    await user.click(await screen.findByRole("button", { name: en.suspendUser }));
+    const confirmation = await screen.findByRole("dialog");
+    await user.type(within(confirmation).getByLabelText(en.reasonLabel), "left the company");
+    await user.type(within(confirmation).getByLabelText(en.typeToConfirm("bia@example.com")), "bia@example.com");
+    await user.click(within(confirmation).getByRole("button", { name: en.suspendUser }));
+
+    const stepUp = (await screen.findByText(en.stepUpRecent)).closest("dialog, [role=dialog]") as HTMLElement;
+    await within(stepUp).findByLabelText(en.stepUpPassword);
+    await user.click(within(stepUp).getByRole("button", { name: en.cancel }));
+    expect(await screen.findByText(en.stepUpNotDone)).toBeTruthy();
+    await waitFor(() => expect(sent.some((request) => request.path === "/interaction/sign-in")).toBe(true));
+    expect(sent.filter((request) => request.path === `/console/api/users/${BIA}:suspend`)).toHaveLength(1);
   });
 
   it("shows the standard claims the person has, the telephone number with whether it is verified", async () => {

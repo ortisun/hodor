@@ -48,7 +48,119 @@ describe("the client of the console interface", () => {
     expect(me?.user.identifiers[0]?.value).toBe("ana@example.com");
     expect(me?.roles).toEqual(["tenant_auditor"]);
     expect(me?.permissions).toEqual(["audit:read"]);
-    expect(me?.consoleUntil).toBe("2026-11-22T02:03:11Z");
+    expect(me?.consoleSession).toEqual({
+      state: "active",
+      startedAt: "2026-11-21T14:03:11Z",
+      until: "2026-11-22T02:03:11Z",
+      idleSeconds: 900,
+    });
+  });
+
+  it("reads a console session that ended, or that waits for a security key", async () => {
+    const ended = { ...meBody(), console_session: { state: "reauthentication_required" } };
+    const keyed = { ...meBody(), console_session: { state: "reauthentication_required", assurance: "phishing_resistant" } };
+    const enrolling = { ...meBody(), console_session: { state: "enrollment_required" } };
+    const { client } = scripted({ "GET /console/api/me": [json(200, ended), json(200, keyed), json(200, enrolling)] });
+    expect((await client.me())?.consoleSession).toEqual({ state: "reauthenticationRequired", phishingResistant: false });
+    expect((await client.me())?.consoleSession).toEqual({ state: "reauthenticationRequired", phishingResistant: true });
+    expect((await client.me())?.consoleSession).toEqual({ state: "enrollmentRequired" });
+  });
+
+  it("tells a refusal that asks the person to prove who they are from one that signs them out", () => {
+    expect(new Failure("console.step_up_required", 401).needsStepUp).toBe(true);
+    expect(new Failure("console.step_up_required", 401).signedOut).toBe(false);
+    expect(new Failure("console.reauthentication_required", 401).needsStepUp).toBe(true);
+    expect(new Failure("console.not_authenticated", 401).signedOut).toBe(true);
+    expect(new Failure("console.not_authenticated", 401).needsStepUp).toBe(false);
+  });
+
+  it("sends a refused request again after the person proves who they are, with the raised session's token", async () => {
+    const raised = { ...meBody(), csrf_token: "token-after-the-step-up" };
+    const { client, sent } = scripted({
+      "GET /console/api/me": [json(200, meBody()), json(200, raised)],
+      [`DELETE /console/api/users/${ANA}/factors/recovery-codes`]: [problem(401, "console.step_up_required"), empty(204)],
+    });
+    const reasons: (string | null)[] = [];
+    client.handleStepUps(async (failure) => {
+      reasons.push(failure.code);
+      return true;
+    });
+    await client.me();
+    await client.removeRecoveryCodes(ANA);
+    expect(reasons).toEqual(["console.step_up_required"]);
+    expect(sent.map((request) => `${request.method} ${request.path} ${request.csrfToken}`)).toEqual([
+      "GET /console/api/me null",
+      `DELETE /console/api/users/${ANA}/factors/recovery-codes token-of-the-session`,
+      "GET /console/api/me null",
+      `DELETE /console/api/users/${ANA}/factors/recovery-codes token-after-the-step-up`,
+    ]);
+  });
+
+  it("asks once for requests refused together, and lets the refusal through when the person gives up", async () => {
+    const { client, sent } = scripted({
+      "GET /console/api/me": [json(200, meBody())],
+      "GET /console/api/users?limit=50": [
+        problem(401, "console.reauthentication_required"),
+        problem(401, "console.reauthentication_required"),
+      ],
+    });
+    let asked = 0;
+    client.handleStepUps(async () => {
+      asked += 1;
+      return false;
+    });
+    await client.me();
+    const both = await Promise.allSettled([client.listUsers(), client.listUsers()]);
+    expect(asked).toBe(1);
+    expect(both.map((result) => result.status)).toEqual(["rejected", "rejected"]);
+    expect(sent).toHaveLength(3);
+  });
+
+  it("lets a refusal through when nobody handles step-ups", async () => {
+    const { client } = scripted({
+      "GET /console/api/users?limit=50": [problem(401, "console.step_up_required")],
+    });
+    await expect(client.listUsers()).rejects.toMatchObject({ code: "console.step_up_required" });
+  });
+
+  it("runs a step-up with its own token, against the interaction interface", async () => {
+    const { client, sent } = scripted({
+      "GET /console/api/me": [json(200, meBody())],
+      "POST /console/api/step-up": [
+        json(200, { status: "pending", step: "password", csrf_token: "token-of-the-step-up" }),
+        json(200, { status: "pending", step: "password", csrf_token: "token-of-the-second" }),
+      ],
+      "POST /interaction/sign-in/steps/password": [
+        json(200, { status: "rejected", step: "password", attempts_left: 2, csrf_token: "token-of-the-step-up" }),
+      ],
+      "POST /interaction/sign-in/steps/totp": [json(200, { status: "completed" })],
+      "DELETE /interaction/sign-in": [empty(204)],
+    });
+    await client.me();
+    expect(await client.startStepUp()).toEqual({ status: "pending", step: "password", attemptsLeft: null });
+    expect(await client.submitStepUp("password", { password: "wrong" })).toEqual({
+      status: "rejected",
+      step: "password",
+      attemptsLeft: 2,
+    });
+    expect(await client.submitStepUp("totp", { code: "123456" })).toEqual({
+      status: "completed",
+      step: null,
+      attemptsLeft: null,
+    });
+    // A completed step-up leaves nothing to cancel.
+    await client.cancelStepUp();
+    await client.startStepUp();
+    await client.cancelStepUp();
+
+    expect(sent.map((request) => `${request.method} ${request.path} ${request.csrfToken}`)).toEqual([
+      "GET /console/api/me null",
+      "POST /console/api/step-up token-of-the-session",
+      "POST /interaction/sign-in/steps/password token-of-the-step-up",
+      "POST /interaction/sign-in/steps/totp token-of-the-step-up",
+      "POST /console/api/step-up token-of-the-session",
+      "DELETE /interaction/sign-in token-of-the-second",
+    ]);
   });
 
   it("sends the token of the session with what changes something, and only with that", async () => {

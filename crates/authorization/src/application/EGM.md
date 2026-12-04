@@ -28,6 +28,10 @@ tenant the unit of work is bound to.
   did not hold it.
 - `roles_of(uow, user_id) -> Vec<Role>`: the roles a user holds in the tenant,
   in a fixed order.
+- `holders(uow) -> Vec<RoleHolder>`: every user who holds a built-in role in
+  the tenant, `RoleHolder { user_id, roles, since }` with `since` the
+  earliest of their assignments, the earliest first; what the posture's
+  check of administrators without a security key or a passkey reads.
 
 `EngineBindingStore` (`ports.rs:EngineBindingStore`), implemented by
 `PgEngineBindingStore` in `crates/adapters-postgres/src/authorization.rs`
@@ -128,6 +132,8 @@ them in one unit of work. Port `DecisionLogStore` (`ports.rs`): `settings`,
 - `assign(tenant, user_id, role, caller)`: gives a user a role in the tenant.
 - `revoke(tenant, user_id, role, caller)`: takes a role away.
 - `roles_of(tenant, user_id) -> Vec<Role>`.
+- `holders(tenant) -> Vec<RoleHolder>`: the tenant's administrators, as the
+  store lists them.
 - `check(tenant, user_id, permission) -> Decision`: answers whether a user may
   do something in the tenant.
 

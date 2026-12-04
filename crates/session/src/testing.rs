@@ -1,8 +1,9 @@
 //! In-memory store and the contract every session store passes.
 
 use crate::api::{
-    Assurance, ClientInfo, Session, SessionId, SessionStore, SessionTimeouts, SessionToken,
-    TokenHash,
+    AdministratorSession, AdministratorSessionId, AdministratorSessionSnapshot,
+    AdministratorSessionStore, Assurance, ClientInfo, Session, SessionId, SessionStore,
+    SessionTimeouts, SessionToken, TokenHash,
 };
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{
@@ -93,6 +94,61 @@ impl SessionStore for InMemorySessions {
             (b.snapshot().started_at, b.id()).cmp(&(a.snapshot().started_at, a.id()))
         });
         Ok(found)
+    }
+}
+
+/// Administrator sessions kept in memory, beside the sessions they belong
+/// to.
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryAdministratorSessions {
+    sessions: InMemorySessions,
+    rows: Arc<Mutex<BTreeMap<(TenantId, SessionId), AdministratorSession>>>,
+}
+
+impl InMemoryAdministratorSessions {
+    /// Administrator sessions of the sessions kept in `sessions`.
+    #[must_use]
+    pub fn new(sessions: InMemorySessions) -> Self {
+        Self {
+            sessions,
+            rows: Arc::default(),
+        }
+    }
+
+    fn rows(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<(TenantId, SessionId), AdministratorSession>> {
+        self.rows.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+#[async_trait::async_trait]
+impl AdministratorSessionStore for InMemoryAdministratorSessions {
+    async fn find_for_session(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        session_id: SessionId,
+    ) -> Result<Option<AdministratorSession>, DomainError> {
+        Ok(self
+            .rows()
+            .get(&(uow.tenant().tenant_id(), session_id))
+            .cloned())
+    }
+
+    async fn put(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        administrator: &AdministratorSession,
+    ) -> Result<(), DomainError> {
+        let key = (uow.tenant().tenant_id(), administrator.session_id());
+        if !self.sessions.rows().contains_key(&key) {
+            return Err(DomainError::not_found(
+                "session.not_found",
+                "the session does not exist",
+            ));
+        }
+        self.rows().insert(key, administrator.clone());
+        Ok(())
     }
 }
 
@@ -380,4 +436,152 @@ async fn a_users_sessions_are_listed_newest_first_without_ended_ones(
     assert_eq!(list(ports, &tenant, user, later).await, [second.id()]);
     // In another tenant the user has none.
     assert!(list(ports, &self::tenant(), user, soon).await.is_empty());
+}
+
+/// The ports under test for administrator sessions: the sessions they
+/// belong to are stored through `sessions`.
+#[derive(Clone)]
+pub struct AdministratorPorts<'a> {
+    /// Starts units of work.
+    pub units_of_work: &'a dyn UnitOfWorkFactory,
+    /// Where the sessions are stored.
+    pub sessions: &'a dyn SessionStore,
+    /// The store under test.
+    pub administrators: &'a dyn AdministratorSessionStore,
+}
+
+impl std::fmt::Debug for AdministratorPorts<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AdministratorPorts").finish_non_exhaustive()
+    }
+}
+
+impl<'a> AdministratorPorts<'a> {
+    fn sessions(&self) -> Ports<'a> {
+        Ports {
+            units_of_work: self.units_of_work,
+            sessions: self.sessions,
+        }
+    }
+}
+
+fn administrator_of(session: &Session, started_at: Timestamp) -> AdministratorSession {
+    AdministratorSession::from_snapshot(AdministratorSessionSnapshot {
+        id: AdministratorSessionId::generate(),
+        session_id: session.id(),
+        user_id: session.user_id(),
+        started_at,
+        last_activity_at: started_at + Duration::seconds(45),
+        absolute_expires_at: started_at + AdministratorSession::ABSOLUTE,
+        assurance: Assurance::MultiFactor,
+    })
+}
+
+async fn put(
+    ports: &AdministratorPorts<'_>,
+    tenant: &TenantContext,
+    administrator: &AdministratorSession,
+) -> Result<(), DomainError> {
+    let mut uow = ports.units_of_work.begin(tenant).await?;
+    ports
+        .administrators
+        .put(uow.as_mut(), administrator)
+        .await?;
+    uow.commit().await
+}
+
+async fn find_administrator(
+    ports: &AdministratorPorts<'_>,
+    tenant: &TenantContext,
+    session_id: SessionId,
+) -> Option<AdministratorSession> {
+    let mut uow = ports.units_of_work.begin(tenant).await.expect("begin");
+    ports
+        .administrators
+        .find_for_session(uow.as_mut(), session_id)
+        .await
+        .expect("find")
+}
+
+/// Runs the contract of administrator session stores. Each case uses
+/// tenants of its own, so runs can share one database.
+///
+/// # Panics
+///
+/// Panics when the implementation breaks the contract.
+pub async fn run_administrator_contract(ports: AdministratorPorts<'_>) {
+    let random = SequentialRandom::default();
+    an_administrator_session_is_stored_and_found_by_its_session(&ports, &random).await;
+    a_new_administrator_session_replaces_the_one_before(&ports, &random).await;
+    an_administrator_session_stays_in_its_tenant(&ports, &random).await;
+}
+
+async fn an_administrator_session_is_stored_and_found_by_its_session(
+    ports: &AdministratorPorts<'_>,
+    random: &SequentialRandom,
+) {
+    let tenant = tenant();
+    let (session, _) = new_session(random, UserId::generate(), MOMENT);
+    let (other, _) = new_session(random, UserId::generate(), MOMENT);
+    insert(&ports.sessions(), &tenant, &session).await;
+    insert(&ports.sessions(), &tenant, &other).await;
+    assert_eq!(find_administrator(ports, &tenant, session.id()).await, None);
+
+    let administrator = administrator_of(&session, MOMENT);
+    put(ports, &tenant, &administrator).await.expect("put");
+    assert_eq!(
+        find_administrator(ports, &tenant, session.id()).await,
+        Some(administrator)
+    );
+    assert_eq!(find_administrator(ports, &tenant, other.id()).await, None);
+
+    let (unknown, _) = new_session(random, UserId::generate(), MOMENT);
+    let error = put(ports, &tenant, &administrator_of(&unknown, MOMENT))
+        .await
+        .expect_err("no such session");
+    assert_eq!(error.code(), "session.not_found");
+}
+
+async fn a_new_administrator_session_replaces_the_one_before(
+    ports: &AdministratorPorts<'_>,
+    random: &SequentialRandom,
+) {
+    let tenant = tenant();
+    let (session, _) = new_session(random, UserId::generate(), MOMENT);
+    insert(&ports.sessions(), &tenant, &session).await;
+    let first = administrator_of(&session, MOMENT);
+    put(ports, &tenant, &first).await.expect("put");
+    let second = administrator_of(&session, MOMENT + Duration::hours(1));
+    put(ports, &tenant, &second).await.expect("put again");
+
+    let stored = find_administrator(ports, &tenant, session.id())
+        .await
+        .expect("stored");
+    assert_eq!(stored, second);
+    assert_ne!(stored.id(), first.id());
+}
+
+async fn an_administrator_session_stays_in_its_tenant(
+    ports: &AdministratorPorts<'_>,
+    random: &SequentialRandom,
+) {
+    let (home, elsewhere) = (tenant(), tenant());
+    let (session, _) = new_session(random, UserId::generate(), MOMENT);
+    insert(&ports.sessions(), &home, &session).await;
+    let administrator = administrator_of(&session, MOMENT);
+    put(ports, &home, &administrator).await.expect("put");
+
+    assert_eq!(
+        find_administrator(ports, &elsewhere, session.id()).await,
+        None
+    );
+    let tampered = administrator_of(&session, MOMENT + Duration::hours(1));
+    let error = put(ports, &elsewhere, &tampered)
+        .await
+        .expect_err("cross-tenant");
+    assert_eq!(error.code(), "session.not_found");
+    assert_eq!(
+        find_administrator(ports, &home, session.id()).await,
+        Some(administrator)
+    );
 }

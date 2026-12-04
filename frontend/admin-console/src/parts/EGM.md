@@ -28,6 +28,18 @@ interface. They are built on `@astryxdesign/core` components.
   `title`, `lead` and `label` for a secret that is not a client's: an API key,
   an endpoint's signing secret.
   The secret is in an element with `data-testid="shown-once"`.
+- `StepUp.tsx:StepUp` - a form dialog (width 480) in which the person proves
+  who they are again (docs/architecture/admin-console.md, "A step-up inside
+  the console"). Props: `client`, `text`, `reason` (`idle`, `recent` or
+  `key`, which chooses the lead), `onDone(proven)` and `onSignOut`. It starts
+  the step-up with `client.startStepUp()` and shows the step the answer
+  names: a password, the code of an authenticator application, a security
+  key or a passkey (through `../webauthn.ts:askAuthenticator`), or a
+  recovery code, with the attempts left after a rejection. A failed
+  step-up offers to start again; `console.step_up_unreachable` or a step it
+  does not know offers to sign out and in again.
+- `StepUp.tsx:reasonOf(failure)` - `recent` for `console.step_up_required`,
+  `idle` otherwise.
 - `Loaded.tsx:Loading<T>` - `loading`, `failed` with a `Failure`, or `loaded`
   with a value.
 - `Loaded.tsx:useLoaded(load)` - returns `[state, again, replace]`.
@@ -48,6 +60,8 @@ interface. They are built on `@astryxdesign/core` components.
 - `Confirm.tsx:Confirm` keeps the dialog open and shows the failure when
   `onConfirm` throws; when it succeeds the dialog does not close itself, the
   caller closes it.
+- `StepUp.tsx:StepUp` calls `onDone(true)` only on a completed step-up;
+  cancelling or closing calls `client.cancelStepUp()` and `onDone(false)`.
 - `Loaded.tsx:useLoaded` starts in `loading`, settles to `loaded` or `failed`
   (through `asFailure`), drops results from runs that are no longer current,
   and loads again when `load` changes or `again()` is called; `again()` goes

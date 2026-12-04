@@ -37,11 +37,12 @@ import {
   UsersRound,
   Webhook,
 } from "lucide-react";
-import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { accountPath, isIdentifier, pathOf, type Place, type Screen, signInPath } from "./address";
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { accountPath, isIdentifier, pathOf, type Place, type Screen, securityPath, signInPath } from "./address";
 import type { Client, Me, Permission } from "./client";
 import { moment, named, type Messages } from "./messages";
 import { asFailure, Failed, type Loading, Waiting } from "./parts/Loaded";
+import { reasonOf, StepUp, type StepUpReason } from "./parts/StepUp";
 import { ApplicationScreen } from "./screens/ApplicationScreen";
 import { ApplicationsScreen } from "./screens/ApplicationsScreen";
 import { AuditScreen } from "./screens/AuditScreen";
@@ -174,6 +175,10 @@ export function App(props: AppProps) {
   const { place, client, text, leave } = props;
   const [me, setMe] = useState<Loading<Me>>({ state: "loading" });
   const [turn, setTurn] = useState(0);
+  const [proving, setProving] = useState(true);
+
+  // A step-up, or "Stay signed in", answers `/me` again.
+  useEffect(() => client.watchMe((found) => setMe({ state: "loaded", value: found })), [client]);
 
   useEffect(() => {
     let current = true;
@@ -183,7 +188,7 @@ export function App(props: AppProps) {
           return;
         }
         if (found === null) {
-          // Nobody is signed in, or the sign-in is too old for the console.
+          // Nobody is signed in.
           leave(signInPath(place.tenant));
         } else {
           setMe({ state: "loaded", value: found });
@@ -225,6 +230,47 @@ export function App(props: AppProps) {
       </Alone>
     );
   }
+  const held = me.value.consoleSession;
+  if (held.state === "enrollmentRequired") {
+    return (
+      <Alone title={text.enrollmentTitle}>
+        <Text>{text.enrollment(place.tenant)}</Text>
+        <Link href={securityPath(place.tenant)} hasUnderline>
+          {text.goToSecurity}
+        </Link>
+        <Button
+          label={text.backToConsole}
+          onClick={() => {
+            setMe({ state: "loading" });
+            setTurn((count) => count + 1);
+          }}
+        />
+      </Alone>
+    );
+  }
+  if (held.state === "reauthenticationRequired") {
+    return (
+      <Alone title={text.reauthenticationTitle}>
+        <Text>{text.reauthentication}</Text>
+        <Button variant="primary" label={text.proveAgain} onClick={() => setProving(true)} />
+        {proving ? (
+          <StepUp
+            client={client}
+            text={text}
+            reason={held.phishingResistant ? "key" : "idle"}
+            onDone={(proven) => {
+              setProving(false);
+              if (proven) {
+                setMe({ state: "loading" });
+                setTurn((count) => count + 1);
+              }
+            }}
+            onSignOut={() => void client.signOut().finally(() => leave(signInPath(place.tenant)))}
+          />
+        ) : null}
+      </Alone>
+    );
+  }
   if (entriesFor(me.value).length === 0) {
     return (
       <Alone title={text.noAccessTitle}>
@@ -245,7 +291,50 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
   const { tenant } = place;
   const [palette, setPalette] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [asking, setAsking] = useState<{ reason: StepUpReason; answer: (proven: boolean) => void } | null>(null);
+  // When the console interface last answered the frame; 0 until then, and
+  // then the first check counts from itself.
+  const lastActivity = useRef(0);
+  const [idlingOut, setIdlingOut] = useState(false);
   const showToast = useToast();
+
+  // A request refused until the person proves who they are again waits
+  // for the step-up dialog, then is sent once more.
+  useEffect(() => {
+    client.handleStepUps(
+      (failure) => new Promise<boolean>((answer) => setAsking({ reason: reasonOf(failure), answer })),
+    );
+    return () => client.handleStepUps(null);
+  }, [client]);
+
+  // The console session idles out without a request of the console: warn
+  // two minutes before, checking every 15 seconds. Nothing is sent while
+  // nobody uses the console, and a request only moves the time it is
+  // measured from.
+  const session = me.consoleSession;
+  const idleSeconds = session.state === "active" ? session.idleSeconds : null;
+  useEffect(
+    () =>
+      client.watchActivity((at) => {
+        lastActivity.current = at;
+        setIdlingOut(false);
+      }),
+    [client],
+  );
+  useEffect(() => {
+    if (idleSeconds === null) {
+      return undefined;
+    }
+    const timer = setInterval(() => {
+      const now = Date.now();
+      if (lastActivity.current === 0) {
+        lastActivity.current = now;
+      }
+      const left = lastActivity.current + idleSeconds * 1000 - now;
+      setIdlingOut(left > 0 && left <= 120_000);
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [idleSeconds]);
   const entries = useMemo(() => entriesFor(me), [me]);
   const path = useCallback((screen: Screen) => pathOf(tenant, screen), [tenant]);
   const say = useCallback((message: string) => void showToast({ body: message }), [showToast]);
@@ -341,12 +430,16 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
                 {me.roles.map((role) => (
                   <Badge key={role} label={named(text.roles, role)} />
                 ))}
-                <HStack gap={1} vAlign="center">
-                  <Icon icon={Clock} size="sm" color="secondary" />
-                  <Text type="supporting" color="secondary">
-                    <span title={text.sessionUntilHint}>{text.sessionUntil(moment(me.consoleUntil, text))}</span>
-                  </Text>
-                </HStack>
+                {session.state === "active" ? (
+                  <HStack gap={1} vAlign="center">
+                    <Icon icon={Clock} size="sm" color="secondary" />
+                    <Text type="supporting" color="secondary">
+                      <span title={text.sessionUntilHint(Math.round(session.idleSeconds / 60))}>
+                        {text.sessionUntil(moment(session.until, text))}
+                      </span>
+                    </Text>
+                  </HStack>
+                ) : null}
                 <IconButton
                   variant="ghost"
                   label={mode === "dark" ? text.switchToLight : text.switchToDark}
@@ -400,6 +493,16 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
           </SideNav>
         }
       >
+        {idlingOut ? (
+          <div className="console-page">
+            <Banner
+              status="warning"
+              title={text.idleWarning}
+              role="status"
+              endContent={<Button label={text.staySignedIn} onClick={() => void client.me().catch(() => undefined)} />}
+            />
+          </div>
+        ) : null}
         {screen?.name === "users" && allowed("users:read") ? <UsersScreen {...props} /> : null}
         {screen?.name === "user" && allowed("users:read") ? <UserScreen key={screen.id} id={screen.id} {...props} /> : null}
         {screen?.name === "audit" && allowed("audit:read") ? <AuditScreen {...props} /> : null}
@@ -455,6 +558,19 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
           </div>
         ) : null}
       </AppShell>
+
+      {asking !== null ? (
+        <StepUp
+          client={client}
+          text={text}
+          reason={asking.reason}
+          onDone={(proven) => {
+            asking.answer(proven);
+            setAsking(null);
+          }}
+          onSignOut={() => void signOut()}
+        />
+      ) : null}
 
       <CommandPalette
         isOpen={palette}

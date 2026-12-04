@@ -193,8 +193,8 @@ Every state-changing action in the admin console is assigned one of five levels.
 |---|---|---|
 | 0 — Reversible | Apply immediately; a toast offers **Undo** for 10 seconds | Rename a group, edit a description, add a member |
 | 1 — Confirm | A dialog names the object and the effect; the confirming button repeats the verb ("Suspend user") | Suspend a user, revoke one session, disable an application |
-| 2 — Type to confirm | Level 1, plus typing the object's name or slug | Delete a user, delete an application, revoke all sessions of a tenant, deactivate an identity provider |
-| 3 — Recent authentication | Level 2, plus fresh authentication: Hodor's API answers `step_up_required` ([API conventions](../api/api-spec.md)) and the console runs the step-up inline, with a passkey where possible | Rotate or revoke signing keys, change the tenant's multi-factor authentication policy, grant an administrator role, publish a policy or flow to production, export audit records, delete a tenant |
+| 2 — Type to confirm | Level 1, plus typing the object's name or slug, and a recent authentication: without a sign-in of the last five minutes Hodor's API answers `step_up_required` and the console runs the step-up inline ([Decision 0115](../decisions/0115-administrators-sessions.md)) | Delete a user, delete an application, revoke all sessions of a tenant, deactivate an identity provider |
+| 3 — Recent authentication | Level 2, whose recent authentication asks for a passkey where possible (not built: levels 2 and 3 ask the same today) | Rotate or revoke signing keys, change the tenant's multi-factor authentication policy, grant an administrator role, publish a policy or flow to production, export audit records, delete a tenant |
 | 4 — Second approver | Level 3, plus approval by a different administrator before it takes effect (Phase 7, Epic 27) | Grant a platform role, disable audit delivery, weaken a tenant-wide security policy |
 
 Rules shared by every level:

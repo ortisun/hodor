@@ -17,9 +17,16 @@ person sees from who they are (`Client.me`).
   `Theme(theme=hodorTheme, mode)`, `LayerProvider` and `App`. The module mounts
   it on `#root` only when `placeOf(window.location.pathname)` is not `null`.
 - `App.tsx:App`, `App.tsx:AppProps`, `App.tsx:Mode` - loads `client.me()` and
-  shows a spinner, a failure with try again, a no-access notice linking to
-  `accountPath(tenant)`, or the frame (top bar, side navigation filtered by
-  permission, command palette on mod+k, and the current screen).
+  shows a spinner, a failure with try again, the page that sends an
+  administrator without the security key the tenant requires to
+  `securityPath(tenant)` (`enrollmentRequired`), the page that asks a person
+  whose console session ended to prove who they are, with the step-up dialog
+  open (`reauthenticationRequired`), a no-access notice linking to
+  `accountPath(tenant)`, or the frame (top bar with the end of the console
+  session, side navigation filtered by permission, command palette on mod+k,
+  the warning two minutes before the idle limit with "Stay signed in", and
+  the current screen). It hears every new answer of `/me` through
+  `client.watchMe`.
 - `App.tsx:needsOf` - the permission a screen needs: `audit` needs
   `audit:read`; `providers` and `provider` need `identity-providers:read`;
   `applications`, `application` and `client` need `applications:read`;
@@ -70,6 +77,10 @@ person sees from who they are (`Client.me`).
   | Method | Request |
   | --- | --- |
   | `me()` | `GET /me` |
+  | `startStepUp()` | `POST /step-up` |
+  | `submitStepUp(step, answer)` | `POST /sign-in/steps/{password,totp,recovery_code,webauthn}` (interaction), with the step-up's own token |
+  | `stepUpKeyOptions()` | `POST /sign-in/steps/webauthn/options` (interaction) |
+  | `cancelStepUp()` | `DELETE /sign-in` (interaction), only while a step-up is in progress |
   | `signOut()` | `DELETE /session` (interaction) |
   | `listUsers(cursor)` | `GET /users?limit=50[&cursor=]` |
   | `getUser(id)` | `GET /users/{id}` |
@@ -127,8 +138,13 @@ person sees from who they are (`Client.me`).
   | `listTrustDomains(cursor)`, `getTrustDomain(id)` | `GET /trust-domains?limit=50[&cursor=]`, `GET /trust-domains/{id}` |
   | `addTrustDomain(name, settings)`, `replaceTrustDomain(id, settings)`, `removeTrustDomain(id)` | `POST /trust-domains` with `{ name, source, bundle?, bundle_endpoint_url? }`, `PUT /trust-domains/{id}` with the same body without `name`, `DELETE /trust-domains/{id}` |
 
-- `client.ts` types - `Failure` (`code`, `status`, `requestId`, `signedOut`),
-  `Permission`, `Identifier`, `User`, `Me`, `Session`, `AuditRecord`,
+- `client.ts` types - `Failure` (`code`, `status`, `requestId`, `signedOut`,
+  `needsStepUp` for `401` with `console.step_up_required` or
+  `console.reauthentication_required`), `Permission`, `Identifier`, `User`,
+  `Me` (with `consoleSession`), `ConsoleSession` (`active` with `startedAt`,
+  `until` and `idleSeconds`; `reauthenticationRequired` with
+  `phishingResistant`; `enrollmentRequired`), `StepUpAnswer`,
+  `StepUpHandler`, `Session`, `AuditRecord`,
   `Provider`, `NewProvider`, `ProviderChange`, `Application`,
   `ApplicationSettings`, `TokenPolicy`, `ApplicationClient` (an OAuth client:
   the name `Client` is this class), `ClientSettings`, `CreatedClient`,
@@ -164,6 +180,9 @@ person sees from who they are (`Client.me`).
 - `hodor-theme.d.ts` - declares the modules `@hodor-theme/hodor.js`
   (`hodorTheme: DefinedTheme`) and `@hodor-theme/hodor.css`; the alias is
   resolved by `../vite.config.ts`.
+- `webauthn.ts` - the hosted pages' WebAuthn helpers reduced to answering a
+  challenge (`requestOptions`, `answerOf`, `askAuthenticator`, which answers
+  `null` when the person cancels), for the step-up dialog.
 - `testing.ts`, `setup.ts` - test support only: a scripted `fetch` behind a
   `Client` for tenant `acme`, answer builders, and a `HTMLDialogElement` stand-in
   for the test environment.
@@ -172,7 +191,7 @@ person sees from who they are (`Client.me`).
   `hodor-layer-rules` plugin of `../vite.config.ts`.
 - Subdirectories: [messages](./messages/EGM.md) (copy in English and Brazilian
   Portuguese, failure text), [parts](./parts/EGM.md) (confirmation dialog,
-  identifier, loading state, a secret shown once), [screens](./screens/EGM.md)
+  identifier, loading state, a secret shown once, the step-up dialog), [screens](./screens/EGM.md)
   (users, one user, groups, one group, organizations, one organization,
   service accounts and agents, identity providers, one provider,
   applications, one application, one client, authorization, trust domains,
@@ -190,6 +209,17 @@ person sees from who they are (`Client.me`).
 - `client.ts:Client.me` returns `null` on a 401 (`Failure.signedOut`), and
   `App.tsx:App` then leaves for `signInPath(tenant)`. Other failures show the
   failure banner.
+- `client.ts:Client.#send` hands a console request refused with
+  `Failure.needsStepUp` to the handler `App.tsx:Frame` registers through
+  `handleStepUps`, which shows `parts/StepUp.tsx:StepUp`; requests refused
+  together wait for one dialog. When the person proved who they are, it
+  reads `/me` for the raised session's token and sends the request once
+  more; otherwise the refusal goes to the screen. Without a handler the
+  refusal goes through.
+- The idle warning is computed from the last answered request of the
+  console interface (`client.watchActivity`, kept in a ref so that a request
+  does not render the frame again), checked every 15 seconds; nothing is
+  sent while nobody uses the console.
 - `App.tsx:Frame` renders a screen only when `me.permissions` holds
   `needsOf(screen)`; a forbidden screen shows the same not-found page as an
   unknown address. `home` goes to the first allowed entry in the order users,
@@ -218,5 +248,6 @@ person sees from who they are (`Client.me`).
 ## Verification
 
 - Run from `frontend/admin-console`: `npm test` (Vitest: `App.test.tsx`,
-  `address.test.ts`, `client.test.ts`, `messages/messages.test.ts`),
+  `address.test.ts`, `client.test.ts`, `webauthn.test.ts`,
+  `messages/messages.test.ts`),
   `npm run typecheck`, `npm run lint`.

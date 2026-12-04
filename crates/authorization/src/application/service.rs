@@ -1,6 +1,6 @@
 //! The use cases of the authorization context.
 
-use crate::application::ports::RoleAssignmentStore;
+use crate::application::ports::{RoleAssignmentStore, RoleHolder};
 use crate::domain::event::AuthorizationEvent;
 use crate::domain::role::{Decision, Permission, Role};
 use hodor_kernel::{
@@ -106,6 +106,16 @@ impl AuthorizationService {
     ) -> Result<Vec<Role>, DomainError> {
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.assignments.roles_of(uow.as_mut(), user_id).await
+    }
+
+    /// Every user who holds a role in the tenant, the earliest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn holders(&self, tenant: &TenantContext) -> Result<Vec<RoleHolder>, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.assignments.holders(uow.as_mut()).await
     }
 
     /// Answers whether a user may do something in the tenant. Nothing is

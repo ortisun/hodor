@@ -501,6 +501,54 @@ pub struct SessionManagementPolicy {
     pub enabled: bool,
 }
 
+/// How long an administrator session of the console lasts without a
+/// request of the console, and whether one starts only on a
+/// phishing-resistant sign-in. Its 12 hours are fixed. Specified in
+/// `docs/architecture/contexts/tenant.md`, "Administrator session
+/// policy", and Decision 0115.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdministratorSessionPolicy {
+    /// Seconds without a request of the console after which an
+    /// administrator session ends, from 5 to 15 minutes.
+    pub idle_timeout_seconds: u32,
+    /// Whether an administrator session starts only on a session whose
+    /// assurance is phishing-resistant.
+    pub phishing_resistant_required: bool,
+}
+
+impl AdministratorSessionPolicy {
+    /// The shortest idle limit a tenant may set.
+    pub const SHORTEST_IDLE_SECONDS: u32 = 5 * MINUTE;
+    /// The longest idle limit, and the default: Requirement-Console-01.
+    pub const LONGEST_IDLE_SECONDS: u32 = 15 * MINUTE;
+
+    /// The idle limit as a duration.
+    #[must_use]
+    pub fn idle_timeout(&self) -> Duration {
+        Duration::seconds(i64::from(self.idle_timeout_seconds))
+    }
+
+    fn validate(&self) -> Result<(), DomainError> {
+        if !(Self::SHORTEST_IDLE_SECONDS..=Self::LONGEST_IDLE_SECONDS)
+            .contains(&self.idle_timeout_seconds)
+        {
+            return Err(invalid(
+                "the idle limit of administrator sessions must be between 5 and 15 minutes",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Default for AdministratorSessionPolicy {
+    fn default() -> Self {
+        Self {
+            idle_timeout_seconds: Self::LONGEST_IDLE_SECONDS,
+            phishing_resistant_required: false,
+        }
+    }
+}
+
 /// Whether the tenant offers client-initiated backchannel authentication,
 /// how long a request lives at most and how long a client waits between
 /// two polls; the least an approval must reach, whether the person is
@@ -651,6 +699,12 @@ pub struct TenantSettings {
     /// policy existed read as the default.
     #[serde(default)]
     pub session_management: SessionManagementPolicy,
+    /// How long administrators' sessions of the console last without
+    /// activity, and whether administrators sign in with a security key
+    /// or a passkey. Settings stored before this policy existed read as
+    /// the default: 15 minutes, no rule.
+    #[serde(default)]
+    pub administrator_sessions: AdministratorSessionPolicy,
     /// Whether backchannel authentication is offered, and its bounds.
     /// Settings stored before this policy existed read as the default,
     /// off.
@@ -677,6 +731,7 @@ impl TenantSettings {
     pub fn validate(&self) -> Result<(), DomainError> {
         self.password.validate()?;
         self.session.validate()?;
+        self.administrator_sessions.validate()?;
         self.lockout.validate()?;
         self.groups.validate()?;
         self.pushed_requests.validate()?;
@@ -891,6 +946,35 @@ mod tests {
             DpopPolicy::default(),
             "settings stored before the policy read as the default"
         );
+    }
+
+    #[test]
+    fn administrator_sessions_idle_out_after_15_minutes_unless_the_tenant_sets_less() {
+        let mut settings = TenantSettings::default();
+        assert_eq!(
+            settings.administrator_sessions.idle_timeout(),
+            Duration::minutes(15)
+        );
+        assert!(!settings.administrator_sessions.phishing_resistant_required);
+        let mut stored = serde_json::to_value(&settings).expect("serializes");
+        stored
+            .as_object_mut()
+            .expect("an object")
+            .remove("administrator_sessions");
+        let read: TenantSettings = serde_json::from_value(stored).expect("older settings read");
+        assert_eq!(
+            read.administrator_sessions,
+            AdministratorSessionPolicy::default(),
+            "settings stored before the policy read as the default"
+        );
+        for seconds in [5 * MINUTE, 10 * MINUTE, 15 * MINUTE] {
+            settings.administrator_sessions.idle_timeout_seconds = seconds;
+            settings.validate().expect("within 5 to 15 minutes");
+        }
+        for seconds in [5 * MINUTE - 1, 15 * MINUTE + 1, 30 * MINUTE] {
+            settings.administrator_sessions.idle_timeout_seconds = seconds;
+            assert!(settings.validate().is_err(), "{seconds} is refused");
+        }
     }
 
     #[test]

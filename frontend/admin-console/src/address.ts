@@ -180,3 +180,8 @@ export function signInPath(tenant: string): string {
 export function accountPath(tenant: string): string {
   return `/t/${tenant}/account`;
 }
+
+/** Where a person adds a security key or a passkey, which a tenant may require of its administrators. */
+export function securityPath(tenant: string): string {
+  return `/t/${tenant}/account/security`;
+}

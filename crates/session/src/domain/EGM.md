@@ -40,6 +40,27 @@ below are re-exported through `crate::api`.
   `signed_in_at`, replaces the token; `Conflict` `session.not_active` unless active);
   constant `ACTIVITY_RESOLUTION = Duration::minutes(1)`.
 
+### `administrator.rs`
+
+The console's own session beside the person's session (Decision 0115):
+
+- `AdministratorSession`: `id: AdministratorSessionId`, `session_id`,
+  `user_id`, `started_at`, `last_activity_at`, `absolute_expires_at`
+  (`started_at + ABSOLUTE`, 12 hours) and the `assurance` it started on;
+  `from_snapshot` and `snapshot` with `AdministratorSessionSnapshot`.
+- `AdministratorRequirement { idle: Duration, assurance: Assurance }`: the
+  tenant's idle limit and the assurance it requires, read at each request.
+- `ends_at(idle)`: the earlier of the last activity plus `idle` and the
+  absolute end. `in_force_at(session, requirement, now)`: same session, the
+  session active, `now` before the end, and the session's assurance at least
+  the requirement.
+- `admit(previous, session, requirement, now) -> Admission`: `Continued`
+  (activity recorded at most every `ACTIVITY_RESOLUTION`, 15 seconds;
+  `changed` says whether to store it), `Started` with
+  `SessionEvent::AdministratorSessionStarted` when the person signed in
+  less than `FRESH_SIGN_IN` (5 minutes) ago, after the end of the previous
+  one, with the assurance required; otherwise `ReauthenticationRequired`.
+
 ### `event.rs`
 
 `SessionEvent` (`Serialize`, untagged) implements `hodor_kernel::DomainEvent`:
@@ -49,6 +70,7 @@ below are re-exported through `crate::api`.
 | `Started` | `session_id`, `user_id`, `assurance: &'static str`, `methods: Vec<String>` | `session.started` |
 | `Raised` | `session_id`, `user_id`, `assurance: &'static str`, `methods: Vec<String>` (those the step-up proved) | `session.raised` |
 | `Revoked` | `session_id`, `user_id`, `reason: String` | `session.revoked` |
+| `AdministratorSessionStarted` | `administrator_session_id`, `session_id`, `user_id`, `assurance: &'static str` | `session.administrator_session_started` |
 
 ## Invariants
 
@@ -76,6 +98,9 @@ below are re-exported through `crate::api`.
   checks only revocation, not expiry (`session.rs:Session::revoke`).
 - `replace_token` returns `Conflict` `session.not_active` unless the session
   is active (`session.rs:Session::replace_token`).
+- An administrator session is never started again by the sign-in it
+  started on: a new one needs a sign-in at or after the end of the previous
+  one (`administrator.rs:AdministratorSession::admit`).
 - `Assurance::from_stored` returns an internal `session.stored_data_invalid`
   error for an unknown name.
 
