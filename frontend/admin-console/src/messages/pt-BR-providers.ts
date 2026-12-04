@@ -8,12 +8,17 @@ export const ptBRProviders: typeof enProviders = {
   providerKindNames: {
     openid_connect: "OpenID Connect",
     github: "GitHub",
+    apple: "Apple",
+    microsoft: "Microsoft",
     ldap: "Diretório",
     saml: "SAML",
   },
   providerKindHints: {
     openid_connect: "Um provedor que faz a entrada com OpenID Connect, como Google, Microsoft Entra ID ou Okta.",
     github: "O GitHub, ou um GitHub Enterprise Server, por meio de um aplicativo GitHub seu.",
+    apple: "Entrar com a Apple, por meio de um Services ID e de uma chave da sua conta de desenvolvedor da Apple.",
+    microsoft:
+      "Contas Microsoft de trabalho e escola das organizações que você escolher, ou de qualquer organização, e contas pessoais se você quiser.",
     ldap: "O diretório da sua organização, acessado por LDAP: as pessoas digitam o nome de usuário e a senha na página do Hodor.",
     saml: "Um provedor de identidade que faz a entrada com SAML 2.0, como o Active Directory Federation Services.",
   },
@@ -22,6 +27,34 @@ export const ptBRProviders: typeof enProviders = {
   githubIssuerHint: "Deixe vazio para o github.com. Para um GitHub Enterprise Server, o endereço dele, como https://github.example.com.",
   githubClientIdHint: "O identificador de cliente do seu aplicativo GitHub.",
   githubScopesHint: "Separados por espaços: read:user user:email, a menos que você mude.",
+  appleServicesIdLabel: "Services ID",
+  appleServicesIdHint: "O identificador do Services ID que você criou na Apple, como com.example.signin. Ele é o identificador de cliente.",
+  appleTeamIdLabel: "Identificador da equipe",
+  appleTeamIdHint: "10 letras maiúsculas e dígitos, mostrados na sua conta de desenvolvedor da Apple.",
+  appleKeyIdLabel: "Identificador da chave",
+  appleKeyIdHint: "10 letras maiúsculas e dígitos, dados com a chave que a Apple criou para Entrar com a Apple.",
+  appleKeyLabel: "Chave privada",
+  appleKeyHint:
+    "O arquivo .p8 que a Apple deixou você baixar uma vez. Ele é enviado uma vez, entregue ao provedor de chaves, e nunca mais mostrado, aqui ou em qualquer outro lugar.",
+  appleKeySet: "Guardada pelo provedor de chaves, e nunca mostrada",
+  appleScopesHint:
+    "Separados por espaços: name email, a menos que você mude. A Apple só dá o nome na primeira vez que uma pessoa entra.",
+  replaceAppleKey: "Substituir a chave",
+  replaceAppleKeyTitle: (name) => `Substituir a chave com que ${name} assina na Apple`,
+  replaceAppleKeyLead:
+    "A chave e o identificador dela mudam juntos. As entradas por este provedor usam a chave nova na hora. A antiga deixa de ser usada.",
+  newAppleKeyLabel: "Chave privada nova",
+  appleKeyReplaced: "Chave substituída",
+  microsoftClientIdHint: "O identificador de cliente do aplicativo, do registro dele no Microsoft Entra ID.",
+  microsoftIssuerHint:
+    "Deixe vazio para contas de trabalho e escola, https://login.microsoftonline.com/organizations/v2.0. https://login.microsoftonline.com/common/v2.0 deixa entrar também contas pessoais.",
+  microsoftTenantsLabel: "Organizações que podem entrar",
+  microsoftTenantsHint:
+    "O identificador de tenant de cada organização na Microsoft, um por linha, de 1 a 100, como 72f988bf-86f1-41af-91ab-2d7cd011db47.",
+  microsoftAnyTenantSwitch: "Deixar entrar qualquer organização",
+  microsoftAnyTenant: "Qualquer organização",
+  microsoftAnyTenantWarning:
+    "Qualquer pessoa pode criar uma organização na Microsoft e entrar por este provedor. Os endereços que ele dá não são confiáveis, então tomá-los como verificados fica desligado.",
   directoryAddressLabel: "Endereço do diretório",
   directoryAddressHint:
     "ldaps://host ou ldaps://host:porta, nada depois do host. O host e a porta precisam estar na lista de diretórios da instalação.",
@@ -104,6 +137,9 @@ export const ptBRProvidersInvalid: Record<string, string> = {
   "federation.custom_attributes_invalid":
     "Os atributos personalizados quebram as regras deles: no máximo 50, cada atributo do tenant nomeado uma vez, cada um de um nome do provedor.",
   "federation.kind_invalid": "Escolha um dos tipos de provedor.",
+  "federation.apple_invalid": "O identificador da equipe e o identificador da chave da Apple têm cada um 10 letras maiúsculas e dígitos.",
+  "federation.microsoft_invalid":
+    "As organizações quebram a regra delas: de 1 a 100 identificadores de tenant ou qualquer organização, nunca os dois; qualquer organização nunca com endereços tomados como verificados; e o emissor de organizações nunca com o tenant de contas pessoais.",
   "credential.api_key_overlap_invalid": "Os dias em que a chave atual continua funcionando vão de 0 a 30.",
   "webhooks.overlap_invalid": "As horas em que o segredo atual continua assinando vão de 0 a 168.",
 };
