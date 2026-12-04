@@ -13263,6 +13263,240 @@ async fn a_persons_data_is_exported_and_erased_in_their_tenant_only() {
 }
 
 #[tokio::test]
+async fn the_account_pages_of_one_tenant_show_and_end_nothing_of_another() {
+    let world = world().await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let (mut browser, session, csrf) = signed_in(&world, acme).await;
+    let (mut other, other_session, _) = signed_in(&world, globex).await;
+    let cookie = browser.cookies[SESSION_COOKIE].clone();
+
+    // The routes of the account's second factors, consents, password and
+    // address, with Acme's cookie and CSRF token, presented to Globex. The
+    // routes of sessions, links, the profile, the attributes and the
+    // person's data are presented by the cases above.
+    let key = format!("/factors/keys/{}", UserId::generate());
+    let registration = format!("/webauthn/registrations/{}", UserId::generate());
+    let empty = serde_json::json!({});
+    let routes = [
+        (Method::GET, "/factors", empty.clone()),
+        (
+            Method::POST,
+            "/factors/authenticator-application",
+            empty.clone(),
+        ),
+        (
+            Method::DELETE,
+            "/factors/authenticator-application",
+            empty.clone(),
+        ),
+        (
+            Method::POST,
+            "/factors/authenticator-application/confirmation",
+            serde_json::json!({ "code": "123456" }),
+        ),
+        (
+            Method::PATCH,
+            key.as_str(),
+            serde_json::json!({ "name": "Mine" }),
+        ),
+        (Method::DELETE, key.as_str(), empty.clone()),
+        (Method::POST, "/factors/recovery-codes", empty.clone()),
+        (Method::POST, "/webauthn/registrations", empty.clone()),
+        (
+            Method::POST,
+            registration.as_str(),
+            serde_json::json!({ "client_data": "e30", "attestation_object": "e30" }),
+        ),
+        (Method::GET, "/consents", empty.clone()),
+        (
+            Method::PUT,
+            "/password",
+            serde_json::json!({ "current_password": PASSWORD, "new_password": "another long password of hers" }),
+        ),
+        (
+            Method::POST,
+            "/email",
+            serde_json::json!({ "email": "mallory@example.com" }),
+        ),
+    ];
+    for (method, path, body) in &routes {
+        // With a body of the shape each route takes, so that the session is
+        // what is checked, not the shape of the request.
+        let mut request = Client::new()
+            .request(
+                method.clone(),
+                format!("{}/t/globex/interaction{path}", world.server.base),
+            )
+            .header(COOKIE, format!("{SESSION_COOKIE}={cookie}"))
+            .header("x-csrf-token", &csrf);
+        if *method != Method::GET {
+            request = request.json(body);
+        }
+        let response = request.send().await.expect("response");
+        let status = response.status();
+        let body: serde_json::Value = response.json().await.unwrap_or(serde_json::Value::Null);
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}: {body}");
+        assert_eq!(body["code"], "session.not_authenticated", "{method} {path}");
+    }
+
+    // On Acme's own account page, the person's sessions are Acme's alone:
+    // the session of the same address at Globex is neither listed nor
+    // ended, one by one or with every other session.
+    let (status, listed) = browser
+        .send(Method::GET, "/t/acme/interaction/sessions", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let listed: Vec<&str> = listed["sessions"]
+        .as_array()
+        .expect("sessions")
+        .iter()
+        .filter_map(|one| one["session_id"].as_str())
+        .collect();
+    assert_eq!(listed, vec![session.as_str()]);
+    let (status, body) = browser
+        .send(
+            Method::DELETE,
+            &format!("/t/acme/interaction/sessions/{other_session}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["code"], "session.not_found");
+    let (status, ended) = browser
+        .send(Method::DELETE, "/t/acme/interaction/sessions", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{ended}");
+    assert_eq!(ended["ended"], 0, "Acme has no other session of hers");
+
+    // Nor are the factors, the links or the consents of Globex's person.
+    let (status, factors) = browser
+        .send(Method::GET, "/t/acme/interaction/factors", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{factors}");
+    let (status, links) = browser
+        .send(Method::GET, "/t/acme/interaction/links", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{links}");
+    assert_eq!(links["links"], serde_json::json!([]));
+    let (status, consents) = browser
+        .send(Method::GET, "/t/acme/interaction/consents", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{consents}");
+    assert_eq!(consents["consents"], serde_json::json!([]));
+    for seen in [&factors, &links, &consents] {
+        let text = seen.to_string();
+        for other_one in [globex.ana.to_string(), other_session.clone()] {
+            assert!(!text.contains(other_one.as_str()), "{text}");
+        }
+    }
+
+    // Globex's person is still signed in, as herself.
+    let (status, body) = other
+        .send(Method::GET, "/t/globex/interaction/session", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["session_id"], other_session.as_str());
+    assert_eq!(body["user_id"], globex.ana.to_string());
+}
+
+#[tokio::test]
+async fn a_persons_data_exported_or_removed_through_the_console_is_of_its_tenant_alone() {
+    let world = world().await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    // Ana, with the same address and password in both tenants, administers
+    // both.
+    let authorization = AuthorizationService::new(
+        Arc::new(world.database.app().clone()),
+        Arc::new(PgRoleAssignmentStore),
+        Arc::new(SystemClock),
+    );
+    for tenant in [acme, globex] {
+        authorization
+            .assign(
+                &tenant.context,
+                tenant.ana,
+                Role::TenantAdministrator,
+                Caller::system(),
+            )
+            .await
+            .expect("role");
+    }
+    let (mut at_acme, _, _) = signed_in(&world, acme).await;
+    let (mut at_globex, globex_session, _) = signed_in(&world, globex).await;
+    let (status, me) = console(&mut at_acme, acme, Method::GET, "/me").await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+
+    // The console's export of Acme's person holds nothing of Globex's.
+    let (status, export) = console(
+        &mut at_acme,
+        acme,
+        Method::GET,
+        &format!("/users/{}/export", acme.ana),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{export}");
+    assert_eq!(export["person"]["id"], acme.ana.to_string());
+    assert_eq!(export["tenant"], "acme");
+    let text = export.to_string();
+    for other in [
+        globex.ana.to_string(),
+        globex.administrator.to_string(),
+        globex_session.clone(),
+    ] {
+        assert!(!text.contains(other.as_str()), "the export holds {other}");
+    }
+
+    // Acme's console naming Globex's person: no such user, to export or to
+    // remove.
+    for method in [Method::GET, Method::DELETE] {
+        let path = if method == Method::GET {
+            format!("/users/{}/export", globex.ana)
+        } else {
+            format!("/users/{}", globex.ana)
+        };
+        let (status, body) = console(&mut at_acme, acme, method.clone(), &path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}: {body}");
+        assert_eq!(body["code"], "identity.user_not_found", "{method} {path}");
+    }
+
+    // Acme's cookie and CSRF token at Globex's console: neither the person's
+    // export nor the audit log's.
+    let cookie = at_acme.cookies[SESSION_COOKIE].clone();
+    let csrf = at_acme.csrf_token.clone().expect("a CSRF token");
+    for path in [
+        format!("/users/{}/export", globex.ana),
+        "/audit-records/export".to_owned(),
+    ] {
+        let response = Client::new()
+            .get(format!("{}/t/globex/console/api{path}", world.server.base))
+            .header(COOKIE, format!("{SESSION_COOKIE}={cookie}"))
+            .header("x-csrf-token", &csrf)
+            .send()
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+        let body: serde_json::Value = response.json().await.expect("problem");
+        assert_eq!(body["code"], "console.not_authenticated", "{path}");
+    }
+
+    // Globex's person is whole, and exports her own data at Globex's
+    // console.
+    let (status, export) = console(
+        &mut at_globex,
+        globex,
+        Method::GET,
+        &format!("/users/{}/export", globex.ana),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{export}");
+    assert_eq!(export["person"]["identifiers"][0]["value"], EMAIL);
+    assert!(
+        !export.to_string().contains(&acme.ana.to_string()),
+        "{export}"
+    );
+}
+
+#[tokio::test]
 async fn one_tenants_domains_are_out_of_reach_of_another_and_a_held_name_is_held_once() {
     let world = world().await;
     let (acme, globex) = (&world.acme, &world.globex);
