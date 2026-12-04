@@ -58,6 +58,18 @@ pub trait SessionStore: Send + Sync {
         user_id: UserId,
         now: Timestamp,
     ) -> Result<Vec<Session>, DomainError>;
+
+    /// Returns every session of a user the tenant still keeps, active or
+    /// ended, newest first: for the export of the person's data.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn list_kept_for_user(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user_id: UserId,
+    ) -> Result<Vec<Session>, DomainError>;
 }
 
 /// Stores and loads administrator sessions, at most one per session.

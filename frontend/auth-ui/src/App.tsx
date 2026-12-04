@@ -8,6 +8,7 @@ import { AcceptInvitationPage } from "./pages/AcceptInvitationPage";
 import { ConfirmEmailPage } from "./pages/ConfirmEmailPage";
 import { ConsentPage } from "./pages/ConsentPage";
 import { FinishPage } from "./pages/FinishPage";
+import { DataPage } from "./pages/DataPage";
 import { IdentitiesPage } from "./pages/IdentitiesPage";
 import { AttributesPage } from "./pages/AttributesPage";
 import { ProfilePage } from "./pages/ProfilePage";
@@ -41,7 +42,7 @@ export interface AppProps {
   loginHint?: string | null;
   /** Where a completed sign-in goes when nothing else is said. */
   afterSignIn?: PageName;
-  /** Sends the person to sign in again and come back to the security, the profile or the linked identities page. */
+  /** Sends the person to sign in again and come back to the security, the profile, the linked identities or the data page. */
   reauthenticate?: () => void;
   /** The signed-out page goes on to the finish of an application's request to sign out. */
   continuesLogout?: boolean;
@@ -105,6 +106,8 @@ export function App({
       return <ProfilePage {...page} reauthenticate={reauthenticate} />;
     case "attributes":
       return <AttributesPage {...page} />;
+    case "data":
+      return <DataPage {...page} reauthenticate={reauthenticate} />;
     case "consent":
       return <ConsentPage {...page} />;
     case "accept-invitation":

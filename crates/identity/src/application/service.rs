@@ -3,7 +3,7 @@
 use crate::application::groups::leave_every_group;
 use crate::application::organizations::leave_every_organization;
 use crate::application::ports::{
-    GroupRepository, OrganizationRepository, PersonAccess, UserRepository,
+    GroupRepository, OrganizationRepository, PersonAccess, PersonalDataEraser, UserRepository,
 };
 use crate::domain::claims::StandardClaims;
 use crate::domain::event::UserEvent;
@@ -32,6 +32,10 @@ pub struct CreateUser {
 /// The reason given for what ends when an administrator suspends a person.
 pub const USER_SUSPENDED: &str = "user_suspended";
 
+/// The reason given for what ends when a person asks for their account's
+/// deletion.
+pub const DELETION_REQUESTED: &str = "deletion_requested";
+
 /// The reason given for what ends when an administrator removes a person.
 pub const USER_REMOVED: &str = "user_removed";
 
@@ -56,6 +60,7 @@ pub struct IdentityService {
     groups: Option<Arc<dyn GroupRepository>>,
     organizations: Option<Arc<dyn OrganizationRepository>>,
     access: Option<Arc<dyn PersonAccess>>,
+    eraser: Option<Arc<dyn PersonalDataEraser>>,
 }
 
 impl std::fmt::Debug for IdentityService {
@@ -79,6 +84,7 @@ impl IdentityService {
             groups: None,
             organizations: None,
             access: None,
+            eraser: None,
         }
     }
 
@@ -88,6 +94,15 @@ impl IdentityService {
     #[must_use]
     pub fn with_person_access(mut self, access: Arc<dyn PersonAccess>) -> Self {
         self.access = Some(access);
+        self
+    }
+
+    /// Erases what the other contexts keep of a person when the person is
+    /// marked Deleted. Without it, as in a test that gives none, only this
+    /// context's part is erased.
+    #[must_use]
+    pub fn with_eraser(mut self, eraser: Arc<dyn PersonalDataEraser>) -> Self {
+        self.eraser = Some(eraser);
         self
     }
 
@@ -423,11 +438,168 @@ impl IdentityService {
             })
             .await?;
         }
-        let user = self.mark_deleted_in(uow.as_mut(), id, caller).await?;
+        // What the person holds ends first, so that their applications are
+        // told, before the erasure removes the sessions.
         self.end_access(uow.as_mut(), id, USER_REMOVED, caller)
+            .await?;
+        let user = self.mark_deleted_in(uow.as_mut(), id, caller).await?;
+        uow.commit().await?;
+        Ok(user)
+    }
+
+    /// Marks the deletion the person asked for as due after `grace`, and
+    /// ends their sessions and grants with [`DELETION_REQUESTED`], in one
+    /// unit of work. See `docs/architecture/contexts/identity.md`,
+    /// "Deletion asked by the person".
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` if the tenant has no such user, and `Conflict`
+    /// with `identity.invalid_transition` unless the user is an active
+    /// person with no deletion due already.
+    pub async fn request_deletion(
+        &self,
+        tenant: &TenantContext,
+        id: UserId,
+        grace: time::Duration,
+        caller: Caller,
+    ) -> Result<User, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        let user = self
+            .request_deletion_in(uow.as_mut(), id, grace, caller)
             .await?;
         uow.commit().await?;
         Ok(user)
+    }
+
+    /// As [`IdentityService::request_deletion`], in the caller's unit of
+    /// work.
+    ///
+    /// # Errors
+    ///
+    /// As [`IdentityService::request_deletion`]. After an error the unit
+    /// of work must be abandoned.
+    pub async fn request_deletion_in(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: UserId,
+        grace: time::Duration,
+        caller: Caller,
+    ) -> Result<User, DomainError> {
+        let now = self.clock.now();
+        let user = self
+            .change_in(uow, id, caller, |user| {
+                Ok(vec![user.request_deletion(now + grace, now)?])
+            })
+            .await?;
+        self.end_access(uow, id, DELETION_REQUESTED, caller).await?;
+        Ok(user)
+    }
+
+    /// Cancels the deletion the person asked for, if one is due, in the
+    /// caller's unit of work: for the authentication context, when a
+    /// sign-in of the person completes. Answers whether one was cancelled.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` if the tenant has no such user. After an error
+    /// the unit of work must be abandoned.
+    pub async fn cancel_deletion_in(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: UserId,
+        caller: Caller,
+    ) -> Result<bool, DomainError> {
+        let now = self.clock.now();
+        let user = self.load(uow, id).await?;
+        if user.deletion_due_at().is_none() {
+            return Ok(false);
+        }
+        self.change_in(uow, id, caller, |user| {
+            Ok(user.cancel_deletion(now).into_iter().collect())
+        })
+        .await?;
+        Ok(true)
+    }
+
+    /// Removes the person, as [`IdentityService::remove_person`] does, with
+    /// Hodor itself as the actor, if the deletion they asked for is still
+    /// due; does nothing otherwise. Answers whether it removed them. For
+    /// the worker.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn carry_out_deletion(
+        &self,
+        tenant: &TenantContext,
+        id: UserId,
+    ) -> Result<bool, DomainError> {
+        let caller = Caller::system();
+        let now = self.clock.now();
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        let Some(user) = self.users.get(uow.as_mut(), id).await? else {
+            return Ok(false);
+        };
+        if !user.deletion_is_due(now) {
+            return Ok(false);
+        }
+        if user.status() != UserStatus::Deactivated {
+            self.change_in(uow.as_mut(), id, caller, |user| {
+                Ok(vec![user.deactivate(now)?])
+            })
+            .await?;
+        }
+        self.end_access(uow.as_mut(), id, USER_REMOVED, caller)
+            .await?;
+        self.mark_deleted_in(uow.as_mut(), id, caller).await?;
+        uow.commit().await?;
+        Ok(true)
+    }
+
+    /// Which of `ids` are users of the tenant, in any status: for the
+    /// export, which names no other user.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn users_among(
+        &self,
+        tenant: &TenantContext,
+        ids: &[UserId],
+    ) -> Result<std::collections::HashSet<UserId>, DomainError> {
+        if ids.is_empty() {
+            return Ok(std::collections::HashSet::new());
+        }
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        Ok(self
+            .users
+            .existing(uow.as_mut(), ids)
+            .await?
+            .into_iter()
+            .collect())
+    }
+
+    /// Records that the person's data was exported, with the caller as the
+    /// actor.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` if the tenant has no such user.
+    pub async fn record_export(
+        &self,
+        tenant: &TenantContext,
+        id: UserId,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.load(uow.as_mut(), id).await?;
+        self.record(
+            uow.as_mut(),
+            caller,
+            &[UserEvent::PersonalDataExported { user_id: id }],
+        )?;
+        uow.commit().await
     }
 
     /// Changes a person's display name, locale and username together, in
@@ -592,7 +764,20 @@ impl IdentityService {
     ) -> Result<User, DomainError> {
         let now = self.clock.now();
         let mut user = self.load(uow, id).await?;
+        let identifiers: Vec<(IdentifierKind, String)> = user
+            .identifiers()
+            .iter()
+            .map(|identifier| {
+                (
+                    identifier.value.kind(),
+                    identifier.value.normalized().to_owned(),
+                )
+            })
+            .collect();
         let event = user.mark_deleted(now)?;
+        if let Some(eraser) = &self.eraser {
+            eraser.erase(uow, id, &identifiers).await?;
+        }
         self.users.update(uow, &user).await?;
         self.record(uow, caller, &[event])?;
         if let Some(groups) = &self.groups {

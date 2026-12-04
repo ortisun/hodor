@@ -363,6 +363,73 @@ describe("the page of a user", () => {
     expect(sent.some((request) => request.method === "DELETE")).toBe(true);
   });
 
+  it("downloads the person's data after a recent sign-in, as a file named after the tenant and the person", async () => {
+    const exported = { export: "hodor.personal_data.v1", user: { id: BIA, status: "active" }, audit_records: { items: [], more: false } };
+    const saved: Blob[] = [];
+    const named: string[] = [];
+    const created = vi.fn((blob: Blob) => {
+      saved.push(blob);
+      return "blob:the-export";
+    });
+    const revoked = vi.fn();
+    Object.assign(URL, { createObjectURL: created, revokeObjectURL: revoked });
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      named.push(this.download);
+    });
+    const { sent, user } = show(`/t/acme/console/users/${BIA}`, {
+      "GET /console/api/me": [
+        json(200, meBody(["users:read", "users:export"])),
+        json(200, { ...meBody(["users:read", "users:export"]), csrf_token: "token-after-the-step-up" }),
+      ],
+      [`GET /console/api/users/${BIA}`]: [json(200, userBody(BIA, "bia@example.com", { display_name: "Bia Souza" }))],
+      [`GET /console/api/users/${BIA}/export`]: [problem(401, "console.step_up_required"), json(200, exported)],
+      "POST /console/api/step-up": [json(200, { status: "pending", step: "password", csrf_token: "token-of-the-step-up" })],
+      "POST /interaction/sign-in/steps/password": [json(200, { status: "completed" })],
+    });
+    await user.click(await screen.findByRole("button", { name: en.downloadUserData }));
+    const stepUp = (await screen.findByText(en.stepUpRecent)).closest("dialog, [role=dialog]") as HTMLElement;
+    await user.type(await within(stepUp).findByLabelText(en.stepUpPassword), "the password{Enter}");
+
+    const file = `hodor-acme-${BIA}.json`;
+    expect((await screen.findAllByText(en.userDataDownloaded(file))).length).toBeGreaterThan(0);
+    expect(named).toEqual([file]);
+    expect(JSON.parse(await (saved[0] as Blob).text())).toEqual(exported);
+    expect(sent.filter((request) => request.path === `/console/api/users/${BIA}/export`)).toHaveLength(2);
+    // The export goes from the answer to a file, never into the page.
+    expect(document.body.textContent).not.toContain("hodor.personal_data.v1");
+    clicked.mockRestore();
+  });
+
+  it("says why the person's data could not be downloaded, and saves nothing that is not an export", async () => {
+    const created = vi.fn(() => "blob:x");
+    Object.assign(URL, { createObjectURL: created, revokeObjectURL: vi.fn() });
+    const { user } = show(`/t/acme/console/users/${BIA}`, {
+      "GET /console/api/me": [json(200, meBody(["users:read", "users:export"]))],
+      [`GET /console/api/users/${BIA}`]: [json(200, userBody(BIA, "bia@example.com"))],
+      [`GET /console/api/users/${BIA}/export`]: [problem(403, "admin.forbidden"), json(200, { something: "else" })],
+    });
+    await user.click(await screen.findByRole("button", { name: en.downloadUserData }));
+    expect(await screen.findByText(en.forbidden)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: en.downloadUserData }));
+    expect(await screen.findByText(en.somethingWrong)).toBeTruthy();
+    expect(screen.queryByText(en.forbidden)).toBeNull();
+    expect(created).not.toHaveBeenCalled();
+  });
+
+  it("shows a deletion the person asked for, and offers no download without users:export", async () => {
+    show(`/t/acme/console/users/${BIA}`, {
+      ...script(),
+      [`GET /console/api/users/${BIA}`]: [
+        json(200, userBody(BIA, "bia@example.com", { deletion_due_at: "2026-12-18T12:00:00Z" })),
+      ],
+    });
+    const when = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(
+      new Date("2026-12-18T12:00:00Z"),
+    );
+    expect(await screen.findByText(en.deletionAskedFor(when))).toBeTruthy();
+    expect(screen.queryByRole("button", { name: en.downloadUserData })).toBeNull();
+  });
+
   it("does not offer a person their own suspension", async () => {
     show(`/t/acme/console/users/${ANA}`, {
       "GET /console/api/me": [json(200, meBody())],

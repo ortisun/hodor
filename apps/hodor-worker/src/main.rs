@@ -34,6 +34,9 @@ use hodor_adapters_postgres::{
     PgSimulationStore, PgUploadedDecisionStore, PolicyCheckJob, connect_pool, ping_pool,
 };
 use hodor_adapters_postgres::{
+    DueAccountDeletions, PgDueRefreshes, PgPersonalDataEraser, PgTrustDomainStore,
+};
+use hodor_adapters_postgres::{
     KeyReportSigner, PgApplicationStore, PgClientStore, PgDueLogoutDeliveries,
     PgLogoutDeliveryStore, PgPairwiseSecretStore, PgSessionClients, PgTenantDirectory,
     PgTenantPurgeStore, PgTenantRepository, TENANTS_PER_PASS, TenantPurgeJob,
@@ -45,11 +48,10 @@ use hodor_adapters_postgres::{
     PgOrganizationRepository, PgRefreshTokenStore, PgResourceServerStore, PgSessionStore,
     PgUserRepository,
 };
-use hodor_adapters_postgres::{PgDueRefreshes, PgTrustDomainStore};
 use hodor_adapters_smtp::SmtpSender;
 use hodor_audit::api::{AuditHandler, AuditService};
 use hodor_authorization_opa::api::{BundleService, PolicyService};
-use hodor_identity::api::IdentityService;
+use hodor_identity::api::{IdentityService, PersonAccess};
 use hodor_kernel::{
     Clock as _, DomainError, HttpClient, Secret, SystemClock, TenantContext, Timestamp,
 };
@@ -489,6 +491,9 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         platform.clone(),
         database.clone(),
     ));
+    // The deletions persons asked for, carried out once due.
+    let account_deletions =
+        CleanupJob::AccountDeletions(AccountDeletions::new(&platform, &database));
     // Bundles are public: they are fetched whether or not this worker has
     // keys.
     let bundle_refresher = Arc::new(bundle_refresher(
@@ -703,6 +708,12 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             stopped.clone(),
         ),
         cleanup_loop(
+            std::slice::from_ref(&account_deletions),
+            config.cleanup_batch_size,
+            Duration::from_millis(config.cleanup_interval_ms),
+            stopped.clone(),
+        ),
+        cleanup_loop(
             std::slice::from_ref(&audit_retention),
             config.cleanup_batch_size,
             Duration::from_millis(config.cleanup_interval_ms),
@@ -751,6 +762,8 @@ enum CleanupJob {
     /// Audit records past their tenant's retention, from the start of each
     /// chain.
     AuditRecords(AuditRetention),
+    /// Persons whose deletion, which they asked for, is due.
+    AccountDeletions(AccountDeletions),
 }
 
 impl CleanupJob {
@@ -762,6 +775,7 @@ impl CleanupJob {
             Self::DecisionLog(_) => "decision_log",
             Self::Expired(job) => job.kind().name(),
             Self::AuditRecords(_) => "audit_records",
+            Self::AccountDeletions(_) => "account_deletions",
         }
     }
 
@@ -770,6 +784,7 @@ impl CleanupJob {
             Self::PendingAuthorizations(job) => job.run(now, batch).await,
             Self::AccessTokens(job) => job.run(now, batch).await,
             Self::Expired(job) => job.run(now, batch).await,
+            Self::AccountDeletions(job) => job.run(now, batch).await,
             Self::AuditRecords(job) => {
                 let report = job.run(now, batch).await?;
                 if report.refused > 0 {
@@ -799,6 +814,98 @@ impl CleanupJob {
                 })
             }
         }
+    }
+}
+
+/// Carries out the deletions persons asked for once they are due: each is
+/// removed as an administrator removes a person, with Hodor itself as the
+/// actor, and erased from every context. See
+/// `docs/architecture/contexts/identity.md`, "Deletion asked by the
+/// person".
+#[derive(Clone)]
+struct AccountDeletions {
+    due: DueAccountDeletions,
+    identity: IdentityService,
+}
+
+impl AccountDeletions {
+    fn new(platform: &PgPool, database: &Database) -> Self {
+        let units = || -> Arc<dyn hodor_kernel::UnitOfWorkFactory> { Arc::new(database.clone()) };
+        let clock = Arc::new(SystemClock);
+        let access = WorkerPersonAccess {
+            sessions: SessionService::new(
+                units(),
+                Arc::new(PgSessionStore),
+                Arc::new(Sha256Digest),
+                Arc::new(OsRandom),
+                clock.clone(),
+            ),
+            grants: AuthorizationCodeService::new(AuthorizationCodePorts {
+                units_of_work: units(),
+                applications: Arc::new(PgApplicationStore),
+                clients: Arc::new(PgClientStore),
+                resource_servers: Arc::new(PgResourceServerStore),
+                requests: Arc::new(PgAuthorizationRequestStore),
+                grants: Arc::new(PgGrantStore),
+                memberships: Arc::new(ServerMemberships::over(database, clock.clone())),
+                codes: Arc::new(PgAuthorizationCodeStore),
+                verifier: Arc::new(AwsLcVerifier),
+                digest: Arc::new(Sha256Digest),
+                random: Arc::new(OsRandom),
+                clock: clock.clone(),
+            }),
+        };
+        Self {
+            due: DueAccountDeletions::new(platform.clone()),
+            identity: IdentityService::new(units(), Arc::new(PgUserRepository), clock)
+                .with_groups(Arc::new(PgGroupRepository))
+                .with_organizations(Arc::new(PgOrganizationRepository))
+                .with_person_access(Arc::new(access))
+                .with_eraser(Arc::new(PgPersonalDataEraser)),
+        }
+    }
+
+    /// Removes, in each tenant that has some, up to `batch` persons whose
+    /// deletion was due at `now`. A deletion cancelled since it was found
+    /// is left alone.
+    async fn run(&self, now: Timestamp, batch: u32) -> Result<CleanupReport, DomainError> {
+        let mut report = CleanupReport::default();
+        for (tenant, persons) in self.due.due(now, batch).await? {
+            report.tenants += 1;
+            for person in persons {
+                if self.identity.carry_out_deletion(&tenant, person).await? {
+                    report.removed += 1;
+                }
+            }
+        }
+        Ok(report)
+    }
+}
+
+/// Ends a person's sessions and grants when the worker removes them, as
+/// the server's revoker does for an administrator's removal.
+#[derive(Clone)]
+struct WorkerPersonAccess {
+    sessions: SessionService,
+    grants: AuthorizationCodeService,
+}
+
+#[async_trait::async_trait]
+impl PersonAccess for WorkerPersonAccess {
+    async fn revoke_access(
+        &self,
+        uow: &mut dyn hodor_kernel::UnitOfWork,
+        person: hodor_kernel::UserId,
+        reason: &'static str,
+        caller: hodor_kernel::Caller,
+    ) -> Result<(), DomainError> {
+        self.sessions
+            .revoke_all_for_user_in(uow, person, None, reason, caller)
+            .await?;
+        self.grants
+            .revoke_grants_of_in(uow, person, reason, caller)
+            .await?;
+        Ok(())
     }
 }
 
@@ -895,12 +1002,11 @@ fn cleanup_retentions(setting: &str) -> Result<HashMap<ExpiredKind, u32>, String
                 "HODOR_CLEANUP_RETENTION_DAYS: the retention of `{kind}` is fixed at 0"
             ));
         }
-        if kind == "audit_records" {
-            return Err(
-                "HODOR_CLEANUP_RETENTION_DAYS: the retention of `audit_records` is each tenant's, \
+        if matches!(kind, "audit_records" | "account_deletions") {
+            return Err(format!(
+                "HODOR_CLEANUP_RETENTION_DAYS: the retention of `{kind}` is each tenant's, \
                  set with its retention policy"
-                    .to_owned(),
-            );
+            ));
         }
         let kind: ExpiredKind = kind
             .parse()
@@ -1919,6 +2025,7 @@ mod cleanup_retention_tests {
             "pending_authorizations=1",
             "access_tokens=0",
             "audit_records=365",
+            "account_deletions=14",
         ] {
             assert!(
                 cleanup_retentions(setting).is_err(),

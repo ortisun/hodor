@@ -377,3 +377,111 @@ fn a_rotation_policy_that_drops_keys_too_soon_is_refused_at_start() {
     );
     assert!(shown.contains("65 minutes"), "{shown}");
 }
+
+/// A person of `tenant` who asked for their deletion, due after `grace`.
+async fn asking_person(
+    database: &TestDatabase,
+    tenant: &TenantContext,
+    email: &str,
+    grace: time::Duration,
+) -> hodor_kernel::UserId {
+    use hodor_identity::api::{CreateUser, IdentifierKind, IdentityService, Profile, UserKind};
+    let identity = IdentityService::new(
+        std::sync::Arc::new(database.app().clone()),
+        std::sync::Arc::new(hodor_adapters_postgres::PgUserRepository),
+        std::sync::Arc::new(hodor_kernel::SystemClock),
+    );
+    let caller = || hodor_kernel::Caller {
+        actor: Actor::System,
+        correlation_id: CorrelationId::generate(),
+    };
+    let id = identity
+        .create(
+            tenant,
+            CreateUser {
+                kind: UserKind::Human,
+                identifiers: vec![(IdentifierKind::Email, email.to_owned())],
+                profile: Profile::default(),
+                confirmed: true,
+            },
+            caller(),
+        )
+        .await
+        .expect("a person")
+        .id();
+    identity
+        .request_deletion(tenant, id, grace, caller())
+        .await
+        .expect("asked");
+    id
+}
+
+/// The status of a person and how many identifiers they have left.
+async fn standing(database: &TestDatabase, id: hodor_kernel::UserId) -> (String, i64) {
+    sqlx::query_as(
+        r#"SELECT u.status, (SELECT count(*) FROM identity.user_identifier i WHERE i.user_id = u.id)
+           FROM identity."user" u WHERE u.id = $1"#,
+    )
+    .bind(id.as_uuid())
+    .fetch_one(database.owner())
+    .await
+    .expect("read")
+}
+
+#[tokio::test]
+async fn a_running_worker_carries_out_the_deletions_that_are_due_and_no_other() {
+    let database = TestDatabase::start().await;
+    let tenant = TenantContext::assume(TenantId::generate());
+    let due = asking_person(&database, &tenant, "ana@example.com", time::Duration::ZERO).await;
+    let waiting = asking_person(
+        &database,
+        &tenant,
+        "bia@example.com",
+        time::Duration::days(14),
+    )
+    .await;
+
+    let worker = worker_command(&database)
+        .env("HODOR_CLEANUP_INTERVAL_MS", "100")
+        .spawn()
+        .expect("worker should start");
+    let mut now = standing(&database, due).await;
+    for _ in 0..100 {
+        if now.0 == "deleted" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        now = standing(&database, due).await;
+    }
+    assert_eq!(now, ("deleted".to_owned(), 0));
+    assert_eq!(
+        standing(&database, waiting).await,
+        ("active".to_owned(), 1),
+        "not due yet"
+    );
+
+    // Hodor itself is the actor of the removal, in the audit log.
+    let mut actors: Vec<(String, String)> = Vec::new();
+    for _ in 0..100 {
+        actors = sqlx::query_as(
+            "SELECT action, actor ->> 'kind' FROM audit.record
+             WHERE action IN ('identity.user_deactivated', 'identity.user_deleted')
+             ORDER BY sequence",
+        )
+        .fetch_all(database.owner())
+        .await
+        .expect("read");
+        if actors.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        actors,
+        [
+            ("identity.user_deactivated".to_owned(), "system".to_owned()),
+            ("identity.user_deleted".to_owned(), "system".to_owned()),
+        ]
+    );
+    stop(worker).await;
+}

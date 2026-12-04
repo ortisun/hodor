@@ -17,6 +17,7 @@ import { AttributesPage } from "./AttributesPage";
 import { ProfilePage } from "./ProfilePage";
 import { SecurityPage } from "./SecurityPage";
 import { SessionsPage } from "./SessionsPage";
+import { DataPage } from "./DataPage";
 import { IdentitiesPage } from "./IdentitiesPage";
 import { Frame } from "../parts/Frame";
 import { PreferencesContext } from "../parts/Preferences";
@@ -2648,7 +2649,7 @@ describe("the account page, its other pages and its history", () => {
       csrf_token: "of-the-session",
     });
 
-  it("links to the sessions and the linked identities, and folds the history of the agreements", async () => {
+  it("links to the sessions, the linked identities and the data, and folds the history of the agreements", async () => {
     const { props } = page({
       "GET /session": [session],
       "GET /consents": [json(200, { consents: [] })],
@@ -2666,6 +2667,7 @@ describe("the account page, its other pages and its history", () => {
     render(<AccountPage {...props} />);
     expect((await screen.findByRole("link", { name: en.sessionsLink })).getAttribute("href")).toBe("/t/acme/account/sessions");
     expect(screen.getByRole("link", { name: en.identitiesLink }).getAttribute("href")).toBe("/t/acme/account/identities");
+    expect(screen.getByRole("link", { name: en.dataLink }).getAttribute("href")).toBe("/t/acme/account/data");
     const history = screen.getByText(en.consentHistoryTitle).closest("details");
     expect(history).not.toBeNull();
     expect(history?.open).toBe(false);
@@ -2893,6 +2895,128 @@ describe("the linked identities page", () => {
       expect(await screen.findByText(said)).toBeTruthy();
       cleanup();
     }
+  });
+});
+
+describe("the data page", () => {
+  const session = () =>
+    json(200, {
+      user_id: "u",
+      session_id: "s-1",
+      signed_in_at: "2026-12-04T09:00:00Z",
+      expires_at: "2026-12-05T09:00:00Z",
+      csrf_token: "of-the-session",
+    });
+  const grace = (days: number) => () => json(200, { grace_days: days });
+  const exported = '{"export":"hodor.personal_data.v1","user":{"id":"u","email":"<b>ana@example.com</b>"}}';
+  const file = () => new Response(exported, { status: 200, headers: { "Content-Type": "application/json" } });
+
+  it("sends a person who is not signed in to sign in", async () => {
+    const { props, go } = page({ "GET /session": [nobody] });
+    render(<DataPage {...props} reauthenticate={vi.fn()} save={vi.fn()} />);
+    await waitFor(() => expect(go).toHaveBeenCalledWith("sign-in"));
+  });
+
+  it("saves the export as a file named after the tenant, and never shows it", async () => {
+    const save = vi.fn();
+    const { props, sent, user } = page({ "GET /session": [session], "GET /deletion": [grace(14)], "GET /data": [file] });
+    render(<DataPage {...props} reauthenticate={vi.fn()} save={save} />);
+    await user.click(await screen.findByRole("button", { name: en.downloadData }));
+    expect(await screen.findByText(en.dataDownloaded("hodor-acme-data.json"))).toBeTruthy();
+    expect(save).toHaveBeenCalledWith("hodor-acme-data.json", exported);
+    expect(sent.at(-1)).toMatchObject({ method: "GET", path: "/data", csrfToken: "of-the-session" });
+    expect(document.body.textContent).not.toContain("ana@example.com");
+    expect(document.querySelector("b")).toBeNull();
+  });
+
+  it("offers to sign in again when downloading needs a recent sign-in, with either status", async () => {
+    for (const status of [401, 403]) {
+      const reauthenticate = vi.fn();
+      const save = vi.fn();
+      const { props, go, user } = page({
+        "GET /session": [session],
+        "GET /deletion": [grace(14)],
+        "GET /data": [problem(status, "authentication.recent_sign_in_required")],
+      });
+      render(<DataPage {...props} reauthenticate={reauthenticate} save={save} />);
+      await user.click(await screen.findByRole("button", { name: en.downloadData }));
+      expect(await screen.findByText(en.dataSignInAgainLead)).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: en.signInAgain }));
+      expect(reauthenticate).toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+      expect(go).not.toHaveBeenCalled();
+      cleanup();
+    }
+  });
+
+  it("says how long the tenant waits, in days or within minutes", async () => {
+    for (const [days, said] of [
+      [14, "Your account is deleted in 14 days; signing in before then keeps it."],
+      [1, "Your account is deleted in 1 day; signing in before then keeps it."],
+      [0, "Your account is deleted within minutes."],
+    ] as const) {
+      const { props } = page({ "GET /session": [session], "GET /deletion": [grace(days)] });
+      render(<DataPage {...props} reauthenticate={vi.fn()} save={vi.fn()} />);
+      expect(await screen.findByText(said)).toBeTruthy();
+      cleanup();
+    }
+    expect(ptBR.deletionGrace(14)).toBe("Sua conta é excluída em 14 dias; entrar antes disso a mantém.");
+  });
+
+  it("keeps the button disabled until delete is typed, in any case", async () => {
+    const { props, user } = page({ "GET /session": [session], "GET /deletion": [grace(14)] });
+    render(<DataPage {...props} reauthenticate={vi.fn()} save={vi.fn()} />);
+    const button = await screen.findByRole("button", { name: en.deleteAccount });
+    expect(button.hasAttribute("disabled") || button.getAttribute("aria-disabled") === "true").toBe(true);
+    const field = screen.getByLabelText(en.deleteConfirmLabel);
+    await user.type(field, "delet");
+    expect(button.hasAttribute("disabled") || button.getAttribute("aria-disabled") === "true").toBe(true);
+    await user.clear(field);
+    await user.type(field, "  DELETE ");
+    await waitFor(() =>
+      expect(button.hasAttribute("disabled") || button.getAttribute("aria-disabled") === "true").toBe(false),
+    );
+  });
+
+  it("asks for the deletion, then offers only to sign in, which keeps the account", async () => {
+    const { props, sent, go, user } = page({
+      "GET /session": [session],
+      "GET /deletion": [grace(14)],
+      "POST /deletion": [json(202, { due_at: "2026-12-18T12:00:00Z" })],
+    });
+    render(<DataPage {...props} reauthenticate={vi.fn()} save={vi.fn()} />);
+    await user.type(await screen.findByLabelText(en.deleteConfirmLabel), "Delete{Enter}");
+    expect(await screen.findByText(en.deletionMessageSent)).toBeTruthy();
+    expect(sent.at(-1)).toMatchObject({ method: "POST", body: { confirmation: "delete" }, csrfToken: "of-the-session" });
+    const when = new Intl.DateTimeFormat("en", { dateStyle: "long", timeStyle: "short" }).format(
+      new Date("2026-12-18T12:00:00Z"),
+    );
+    expect(screen.getByText(en.deletionRequested(when))).toBeTruthy();
+    expect(screen.queryByRole("button", { name: en.downloadData })).toBeNull();
+    expect(screen.queryByRole("link", { name: en.backToAccount })).toBeNull();
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([en.signInToKeep]);
+    await user.click(screen.getByRole("button", { name: en.signInToKeep }));
+    expect(go).toHaveBeenCalledWith("sign-in");
+  });
+
+  it("says each refusal of a deletion in its own words", async () => {
+    const { props, user } = page({
+      "GET /session": [session],
+      "GET /deletion": [grace(14)],
+      "POST /deletion": [
+        problem(422, "identity.deletion_not_confirmed"),
+        problem(409, "identity.invalid_transition"),
+        problem(403, "authentication.recent_sign_in_required"),
+      ],
+    });
+    render(<DataPage {...props} reauthenticate={vi.fn()} save={vi.fn()} />);
+    const field = await screen.findByLabelText(en.deleteConfirmLabel);
+    await user.type(field, "delete{Enter}");
+    await waitFor(() => expect(describing(field)).toContain(en.deletionNotConfirmed));
+    await user.type(field, "{Enter}");
+    expect((await alertShown()).textContent).toBe(en.deletionNotHere);
+    await user.type(field, "{Enter}");
+    expect(await screen.findByText(en.dataSignInAgainLead)).toBeTruthy();
   });
 });
 

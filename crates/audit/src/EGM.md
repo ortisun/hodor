@@ -18,6 +18,9 @@ The modules `application` and `domain` are private; other crates use only
 
 - `AuditLog` (port trait), `AuditHandler`, `AuditService`, `AuditRecord`,
   `ChainBreak`, `ChainHead`, `Verification`, `Verifier`.
+- The records about a person, for the export of a person's data:
+  `MOST_RECORDS_ABOUT_A_PERSON`, `RecordsAbout`, `RecordAboutPerson` and
+  `about_person`.
 
 ### `testing.rs` (public test support)
 
@@ -36,8 +39,8 @@ is, with the crate feature `testing`.
 - [application](./application/EGM.md): `AuditService`, `AuditHandler` and the
   `AuditLog` port.
 - [domain](./domain/EGM.md): `AuditRecord`, `ChainHead`, `ChainAnchor`,
-  `ChainBreak`, `Verification`, `Verifier`, `AuditQuery` and the format of
-  an export and of the hashes kept outside.
+  `ChainBreak`, `Verification`, `Verifier`, `AuditQuery`, the format of
+  an export and of the hashes kept outside, and the records about a person.
 
 ## Invariants
 

@@ -83,6 +83,28 @@ struct World {
     messages: InMemoryMessages,
     /// People's passwords, for a test that gives a temporary one.
     credentials: CredentialService,
+    /// People, for a test that adds one or reads one.
+    identity: IdentityService,
+}
+
+/// Ends a person's sessions when they ask for their deletion, as the
+/// server's revoker does with their grants as well.
+struct EndSessions(SessionService);
+
+#[async_trait::async_trait]
+impl hodor_identity::api::PersonAccess for EndSessions {
+    async fn revoke_access(
+        &self,
+        uow: &mut dyn hodor_kernel::UnitOfWork,
+        person: UserId,
+        reason: &'static str,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        self.0
+            .revoke_all_for_user_in(uow, person, None, reason, caller)
+            .await
+            .map(|_| ())
+    }
 }
 
 impl World {
@@ -124,12 +146,20 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         Arc::new(tenant_rows),
         clock.clone(),
     );
+    let sessions = SessionService::new(
+        units(),
+        Arc::new(InMemorySessions::default()),
+        digest.clone(),
+        Arc::new(SequentialRandom::default()),
+        clock.clone(),
+    );
     let users = Arc::new(InMemoryUsers::default());
-    let identity = IdentityService::new(units(), users.clone(), clock.clone());
+    let identity = IdentityService::new(units(), users.clone(), clock.clone())
+        .with_person_access(Arc::new(EndSessions(sessions.clone())));
     let attributes = hodor_identity::api::AttributeService::new(
         units(),
         Arc::new(hodor_identity::testing::InMemoryAttributeSchema::default()),
-        users,
+        users.clone(),
         identity.clone(),
         clock.clone(),
     );
@@ -137,13 +167,6 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         units(),
         Arc::new(InMemoryPasswords::default()),
         Arc::new(FakeHasher::default()),
-        clock.clone(),
-    );
-    let sessions = SessionService::new(
-        units(),
-        Arc::new(InMemorySessions::default()),
-        digest.clone(),
-        Arc::new(SequentialRandom::default()),
         clock.clone(),
     );
     let guard = AttemptGuard::new(
@@ -291,23 +314,53 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         .await
         .expect("password");
 
+    let factors = hodor_authentication::api::FactorService::new(
+        identity.clone(),
+        tenants.clone(),
+        webauthn_service(units_of_work.clone(), clock.clone()),
+        recovery_codes.clone(),
+    )
+    .with_totp(totp.clone());
+    let personal_data = hodor_protocol_http::PersonalData {
+        identity: identity.clone(),
+        groups: hodor_identity::api::GroupService::new(
+            units(),
+            Arc::new(hodor_identity::testing::InMemoryGroups::default()),
+            users.clone(),
+            Arc::new(hodor_identity::testing::FixedGroupPolicy(5)),
+            clock.clone(),
+        ),
+        organizations: hodor_identity::api::OrganizationService::new(
+            units(),
+            Arc::new(hodor_identity::testing::InMemoryOrganizations::default()),
+            Arc::new(hodor_identity::testing::InMemoryInvitations::default()),
+            users.clone(),
+            clock.clone(),
+        ),
+        factors: factors.clone(),
+        sessions: sessions.clone(),
+        consents: None,
+        federation: None,
+        audit: hodor_audit::api::AuditService::new(
+            units(),
+            Arc::new(hodor_audit::testing::InMemoryAuditLog::default()),
+            digest.clone(),
+            clock.clone(),
+        ),
+        clock: clock.clone(),
+    };
     let state = InteractionState {
         authentication,
         accounts,
         sessions,
-        factors: hodor_authentication::api::FactorService::new(
-            identity.clone(),
-            tenants.clone(),
-            webauthn_service(units_of_work.clone(), clock.clone()),
-            recovery_codes.clone(),
-        )
-        .with_totp(totp.clone()),
+        factors,
         external: None,
         digest,
         clock: clock.clone(),
         front_channel: None,
         attributes: Some(attributes.clone()),
         consents: None,
+        personal_data: Some(personal_data),
     };
     let router = public_router_behind(
         Arc::new(Tenants {
@@ -330,6 +383,7 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         attributes,
         messages,
         credentials,
+        identity,
     }
 }
 
@@ -2663,4 +2717,222 @@ async fn a_link_to_a_new_address_does_nothing_in_another_tenant() {
         )
         .await;
     assert_eq!(here.status, StatusCode::OK);
+}
+
+// The person's data: Issue-177, Decision 0122.
+
+impl World {
+    /// Another person of Acme, with the same password as Ana.
+    async fn another_person(&self, email: &str) -> UserId {
+        let id = self
+            .identity
+            .create(
+                &self.acme,
+                CreateUser {
+                    kind: UserKind::Human,
+                    identifiers: vec![(IdentifierKind::Email, email.to_owned())],
+                    profile: Profile::default(),
+                    confirmed: true,
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("user")
+            .id();
+        let password = Secret::from(PASSWORD.to_owned());
+        self.credentials
+            .set_password(
+                &self.acme,
+                id,
+                NewPassword {
+                    password: &password,
+                    rules: PasswordRules {
+                        min_length: 12,
+                        max_length: 128,
+                        history_depth: 5,
+                        reject_breached: false,
+                        refuse_when_unreachable: false,
+                    },
+                    own_names: &[],
+                },
+                false,
+                Caller::system(),
+            )
+            .await
+            .expect("password");
+        id
+    }
+}
+
+#[tokio::test]
+async fn a_person_downloads_their_own_data_and_nobody_elses() {
+    let world = world().await;
+    let bia = world.another_person("bia@example.com").await;
+    let mut theirs = Browser::default();
+    assert!(theirs.signs_in(&world, "bia@example.com", PASSWORD).await);
+    let mut browser = Browser::default();
+    assert!(browser.signs_in(&world, "ana@example.com", PASSWORD).await);
+    browser.whoami(&world).await;
+
+    let export = browser
+        .send(&world, Method::GET, "/t/acme/interaction/data", None)
+        .await;
+
+    assert_eq!(export.status, StatusCode::OK, "{}", export.body);
+    assert_eq!(
+        export.headers[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"hodor-acme-data.json\""
+    );
+    assert_eq!(export.headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(export.headers[header::CONTENT_TYPE], "application/json");
+    assert_eq!(export.body["export"], "hodor.personal_data.v1");
+    assert_eq!(export.body["person"]["id"], world.ana.to_string());
+    assert_eq!(
+        export.body["person"]["deletion_due_at"],
+        serde_json::Value::Null
+    );
+    assert_eq!(export.body["sessions"].as_array().map(Vec::len), Some(1));
+    let text = export.body.to_string();
+    assert!(!text.contains(&bia.to_string()));
+    assert!(!text.contains("bia@example.com"));
+    for cookie in browser.cookies.values().chain(theirs.cookies.values()) {
+        assert!(!text.contains(cookie.as_str()), "a session's token");
+    }
+}
+
+#[tokio::test]
+async fn the_download_needs_a_session_a_recent_sign_in_and_the_csrf_token() {
+    let world = world().await;
+    let nobody = Browser::default()
+        .send(&world, Method::GET, "/t/acme/interaction/data", None)
+        .await;
+    assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);
+
+    let mut browser = Browser::default();
+    assert!(browser.signs_in(&world, "ana@example.com", PASSWORD).await);
+    browser.whoami(&world).await;
+    let mut without_token = browser.clone();
+    without_token.csrf_token = None;
+    let refused = without_token
+        .send(&world, Method::GET, "/t/acme/interaction/data", None)
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+
+    world.clock.advance(Duration::minutes(6));
+    let stale = browser
+        .send(&world, Method::GET, "/t/acme/interaction/data", None)
+        .await;
+    assert_eq!(stale.status, StatusCode::FORBIDDEN);
+    assert_eq!(stale.code(), "authentication.recent_sign_in_required");
+
+    // Ana's session means nothing at Globex.
+    let elsewhere = browser
+        .send(&world, Method::GET, "/t/globex/interaction/data", None)
+        .await;
+    assert_eq!(elsewhere.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn asking_for_deletion_signs_the_person_out_everywhere_and_a_sign_in_cancels_it() {
+    let world = world().await;
+    let mut elsewhere = Browser::default();
+    assert!(
+        elsewhere
+            .signs_in(&world, "ana@example.com", PASSWORD)
+            .await
+    );
+    let mut browser = Browser::default();
+    assert!(browser.signs_in(&world, "ana@example.com", PASSWORD).await);
+    browser.whoami(&world).await;
+
+    let grace = browser
+        .send(&world, Method::GET, "/t/acme/interaction/deletion", None)
+        .await;
+    assert_eq!(grace.status, StatusCode::OK);
+    assert_eq!(grace.body["grace_days"], 14);
+
+    for typed in ["", "remove", "delete it"] {
+        let refused = browser
+            .post(
+                &world,
+                "deletion",
+                serde_json::json!({ "confirmation": typed }),
+            )
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{typed}");
+        assert_eq!(refused.code(), "identity.deletion_not_confirmed", "{typed}");
+    }
+    let asked = browser
+        .post(
+            &world,
+            "deletion",
+            serde_json::json!({ "confirmation": " Delete " }),
+        )
+        .await;
+    assert_eq!(asked.status, StatusCode::ACCEPTED, "{}", asked.body);
+    assert_eq!(asked.body["due_at"], "1970-01-15T00:00:00Z");
+    assert!(
+        asked
+            .set_cookies()
+            .iter()
+            .any(|cookie| cookie.contains("Max-Age=0")),
+        "the browser forgets its session"
+    );
+    assert!(world.templates().contains(&"account_deletion_requested"));
+
+    // Every session ended, the other browser's too.
+    for mut ended in [browser.clone(), elsewhere.clone()] {
+        let gone = ended.whoami(&world).await;
+        assert_eq!(gone.status, StatusCode::UNAUTHORIZED);
+    }
+    let user = world
+        .identity
+        .get(&world.acme, world.ana)
+        .await
+        .expect("ana");
+    assert!(user.deletion_due_at().is_some());
+
+    // Signing in again within the grace period keeps the account.
+    world.clock.advance(Duration::days(13));
+    let mut back = Browser::default();
+    assert!(back.signs_in(&world, "ana@example.com", PASSWORD).await);
+    let user = world
+        .identity
+        .get(&world.acme, world.ana)
+        .await
+        .expect("ana");
+    assert_eq!(user.deletion_due_at(), None);
+}
+
+#[tokio::test]
+async fn asking_for_deletion_needs_a_recent_sign_in() {
+    let world = world().await;
+    let anonymous = Browser::default()
+        .post(
+            &world,
+            "deletion",
+            serde_json::json!({ "confirmation": "delete" }),
+        )
+        .await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+
+    let mut browser = Browser::default();
+    assert!(browser.signs_in(&world, "ana@example.com", PASSWORD).await);
+    browser.whoami(&world).await;
+    world.clock.advance(Duration::minutes(6));
+    let stale = browser
+        .post(
+            &world,
+            "deletion",
+            serde_json::json!({ "confirmation": "delete" }),
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::FORBIDDEN);
+    assert_eq!(stale.code(), "authentication.recent_sign_in_required");
+    let user = world
+        .identity
+        .get(&world.acme, world.ana)
+        .await
+        .expect("ana");
+    assert_eq!(user.deletion_due_at(), None);
 }

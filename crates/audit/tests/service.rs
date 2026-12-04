@@ -7,7 +7,9 @@ use hodor_audit::testing::{
 use hodor_kernel::clock::testing::FixedClock;
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::uow::testing::InMemoryUnitOfWorkFactory;
-use hodor_kernel::{EventHandler, TenantContext, TenantId, Timestamp, UnitOfWorkFactory};
+use hodor_kernel::{
+    Actor, EventHandler, TenantContext, TenantId, Timestamp, UnitOfWorkFactory, UserId,
+};
 use std::sync::Arc;
 use time::Duration;
 
@@ -554,4 +556,76 @@ async fn a_search_reads_a_page_and_a_cursor_in_its_order() {
             .collect::<Vec<_>>(),
         [3, 2]
     );
+}
+
+impl World {
+    /// Records one event with `actor` and `details`, as the dispatcher
+    /// would.
+    async fn record_one(&self, tenant: &TenantContext, actor: Actor, details: serde_json::Value) {
+        let mut event = sample_event(tenant.tenant_id(), "identity.profile_changed", 0);
+        event.metadata.actor = actor;
+        event.payload = details;
+        let mut uow = self.units_of_work.begin(tenant).await.expect("begin");
+        self.handler
+            .handle(uow.as_mut(), &event)
+            .await
+            .expect("recorded");
+        uow.commit().await.expect("commit");
+    }
+}
+
+#[tokio::test]
+async fn the_records_about_a_person_are_those_they_caused_and_those_naming_them() {
+    let world = world();
+    let (ana, bia) = (UserId::generate(), UserId::generate());
+    world
+        .record_one(&world.tenant, Actor::User(ana), serde_json::json!({}))
+        .await;
+    world
+        .record_one(
+            &world.tenant,
+            Actor::User(bia),
+            serde_json::json!({ "user_id": ana.to_string() }),
+        )
+        .await;
+    world
+        .record_one(
+            &world.tenant,
+            Actor::User(bia),
+            serde_json::json!({ "user_id": bia.to_string() }),
+        )
+        .await;
+    world
+        .record_one(
+            &world.tenant,
+            Actor::Anonymous,
+            serde_json::json!({ "user_id": ana.to_string() }),
+        )
+        .await;
+    let elsewhere = TenantContext::assume(TenantId::generate());
+    world
+        .record_one(
+            &elsewhere,
+            Actor::User(ana),
+            serde_json::json!({ "user_id": ana.to_string() }),
+        )
+        .await;
+
+    let about = world
+        .service
+        .records_about(&world.tenant, ana)
+        .await
+        .expect("about");
+
+    assert_eq!(
+        about
+            .records
+            .iter()
+            .map(|record| record.sequence)
+            .collect::<Vec<_>>(),
+        [4, 2, 1],
+        "newest first, once each, of this tenant only"
+    );
+    assert!(!about.more);
+    assert_eq!(about.candidates(ana), [bia]);
 }

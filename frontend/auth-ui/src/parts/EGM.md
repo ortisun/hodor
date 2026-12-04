@@ -48,8 +48,10 @@ width, accessible roles). None of them talk to the server.
   the control by `htmlFor`; the hint and the error are tied to it by
   `aria-describedby`, with `aria-invalid` and `aria-required`. Styled by
   `.auth-native-field` in `auth-ui.css`.
-- `Submit.tsx:Submit({ label, busy, text })` - the primary submit `Button`;
-  while `busy` its label is `text.working` and it shows loading.
+- `Submit.tsx:Submit({ label, busy, text, disabled })` - the primary submit `Button`;
+  while `busy` its label is `text.working` and it shows loading; `disabled`
+  (default `false`) keeps it from being pressed until the form holds what
+  it asks for.
 - `Submit.tsx:Action({ label, variant, busy, onClick })` - a non-submit
   `Button`, `variant` `"primary" | "secondary" | "ghost"` (default
   `"secondary"`).

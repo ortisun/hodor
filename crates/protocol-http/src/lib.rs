@@ -29,6 +29,7 @@ mod key_set;
 mod logout;
 mod openid;
 mod pages;
+mod personal_data;
 mod policy_agent;
 mod problem;
 mod registration;
@@ -70,6 +71,7 @@ pub use pages::{
     CONSOLE_ASSETS_PATH, CONSOLE_CONTENT_SECURITY_POLICY, CONSOLE_PATHS, PAGE_ASSETS_PATH,
     PAGE_PATHS, PAGES_CONTENT_SECURITY_POLICY, PROVIDER_CALLBACK_PAGE, Pages,
 };
+pub use personal_data::PersonalData;
 pub use policy_agent::policy_agent_routes;
 pub use problem::Problem;
 pub use registration::{RegistrationState, registration_routes};

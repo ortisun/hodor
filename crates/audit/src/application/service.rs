@@ -1,6 +1,7 @@
 //! The use cases of the audit context.
 
 use crate::application::ports::AuditLog;
+use crate::domain::about::{MOST_RECORDS_ABOUT_A_PERSON, RecordsAbout};
 use crate::domain::export::{EXPORT_LIMIT, ExportStart, end_line, hex, record_line, start_line};
 use crate::domain::query::AuditQuery;
 use crate::domain::record::{AuditRecord, ChainAnchor, ChainHead, Verification, Verifier};
@@ -8,6 +9,7 @@ use crate::domain::signal::SignalCount;
 use hodor_kernel::{
     Actor, Clock, CorrelationId, Cursor, Digest, DomainError, EventEnvelope, EventHandler,
     EventMetadata, Page, PageRequest, TenantContext, Timestamp, UnitOfWork, UnitOfWorkFactory,
+    UserId,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -189,6 +191,57 @@ impl AuditService {
             })
             .flatten();
         Ok(Page { items, next_cursor })
+    }
+
+    /// The records about `person`: those they caused and those whose
+    /// details name them, newest first, at most
+    /// [`MOST_RECORDS_ABOUT_A_PERSON`]. See
+    /// `docs/architecture/contexts/audit.md`, "Records about a person".
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn records_about(
+        &self,
+        tenant: &TenantContext,
+        person: UserId,
+    ) -> Result<RecordsAbout, DomainError> {
+        let most = MOST_RECORDS_ABOUT_A_PERSON;
+        let limit = u32::try_from(most + 1).unwrap_or(u32::MAX);
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        let caused = self
+            .log
+            .search(
+                uow.as_mut(),
+                &AuditQuery {
+                    actor: Some(Actor::User(person)),
+                    newest_first: true,
+                    limit,
+                    ..AuditQuery::default()
+                },
+            )
+            .await?;
+        let named = self
+            .log
+            .search(
+                uow.as_mut(),
+                &AuditQuery {
+                    target: Some(person.to_string()),
+                    newest_first: true,
+                    limit,
+                    ..AuditQuery::default()
+                },
+            )
+            .await?;
+        let mut records: BTreeMap<u64, AuditRecord> = BTreeMap::new();
+        for record in caused.into_iter().chain(named) {
+            records.entry(record.sequence).or_insert(record);
+        }
+        let more = records.len() > most;
+        Ok(RecordsAbout {
+            records: records.into_values().rev().take(most).collect(),
+            more,
+        })
     }
 
     /// Counts the tenant's records of each signal of the posture between

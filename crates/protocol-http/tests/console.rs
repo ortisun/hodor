@@ -463,6 +463,7 @@ async fn world() -> World {
             tenant_rows,
             clock.clone(),
         ),
+        personal_data: None,
         accounts: hodor_authentication::api::AccountService::new(
             units(),
             Arc::new(hodor_authentication::testing::InMemoryVerificationTokens::default()),

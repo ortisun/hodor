@@ -9,8 +9,8 @@ use crate::domain::flow::AuthFlow;
 use crate::domain::transaction::{AuthTransaction, TransactionId, TransactionState};
 use hodor_identity::api::{BreakGlassService, BreakGlassUse, IdentifierKind, IdentityService};
 use hodor_kernel::{
-    Caller, Clock, Digest, DomainError, ErrorKind, EventEnvelope, EventMetadata, RandomSource,
-    Secret, TenantContext, UnitOfWork, UnitOfWorkFactory, UserId,
+    Actor, Caller, Clock, CorrelationId, Digest, DomainError, ErrorKind, EventEnvelope,
+    EventMetadata, RandomSource, Secret, TenantContext, UnitOfWork, UnitOfWorkFactory, UserId,
 };
 use hodor_session::api::{
     Assurance, ClientInfo, Session, SessionId, SessionService, SessionTimeouts, SessionToken,
@@ -722,6 +722,19 @@ impl AuthenticationService {
         }
 
         let mut uow = self.units_of_work.begin(tenant).await?;
+        // A sign-in of the person keeps an account whose deletion they
+        // asked for: see `docs/architecture/contexts/identity.md`,
+        // "Deletion asked by the person".
+        self.identity
+            .cancel_deletion_in(
+                uow.as_mut(),
+                user_id,
+                Caller {
+                    actor: Actor::User(user_id),
+                    correlation_id: CorrelationId::generate(),
+                },
+            )
+            .await?;
         let event = AuthenticationEvent::Succeeded {
             user_id,
             session_id: session.id().to_string(),

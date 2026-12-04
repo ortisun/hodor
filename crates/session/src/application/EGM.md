@@ -24,6 +24,7 @@ and by `InMemorySessions` in [the test-support module](../EGM.md).
 | `find_by_token_hash` | `(&self, uow, hash: &TokenHash) -> Result<Option<Session>, DomainError>` | Loads the session whose token has the given hash. |
 | `update` | `(&self, uow, session: &Session) -> Result<(), DomainError>` | Stores the changeable parts: token hash, last activity, revocation. Documented to return `NotFound` if the tenant has no such session. |
 | `list_for_user` | `(&self, uow, user_id: UserId, now: Timestamp) -> Result<Vec<Session>, DomainError>` | A user's sessions that are not revoked and whose absolute expiry is after `now`, newest first. The caller filters out idle sessions. |
+| `list_kept_for_user` | `(&self, uow, user_id: UserId) -> Result<Vec<Session>, DomainError>` | Every session of a user the tenant still keeps, active or ended, newest first: for the export of the person's data. |
 
 `AdministratorSessionStore` (`#[async_trait]`, `Send + Sync`), implemented
 by `PgAdministratorSessionStore` and by `InMemoryAdministratorSessions` in
@@ -55,6 +56,7 @@ by `PgAdministratorSessionStore` and by `InMemoryAdministratorSessions` in
 | `start(&self, tenant: &TenantContext, command: StartSession, caller: Caller)` | `(Session, SessionToken)` | Starts a session; the token is not available again. |
 | `find_by_token(&self, tenant, presented: &str)` | `Option<Session>` | The active session a presented token belongs to; records activity. |
 | `list_for_user(&self, tenant, user_id: UserId)` | `Vec<Session>` | A user's active sessions, newest first. |
+| `kept_for_user(&self, tenant, user_id: UserId)` | `Vec<Session>` | Every session of a user the tenant still keeps, active or ended, newest first, through `list_kept_for_user`; for the export of the person's data. |
 | `revoke(&self, tenant, id: SessionId, reason: &str, caller)` | `()` | Ends one session; repeating it changes nothing. |
 | `revoke_for_user(&self, tenant, user_id, id, reason, caller)` | `()` | Ends a session only if it belongs to the user and is active (the self-service entry point). |
 | `revoke_all_for_user(&self, tenant, user_id, keep: Option<SessionId>, reason, caller)` | `usize` | Ends all of a user's sessions except `keep`; returns how many ended. |

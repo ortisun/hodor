@@ -278,6 +278,14 @@ change sends the tag of what the person saw (Decision 0118).
   claims that have a value, each labelled `text.claimLabel(claim)`, the
   telephone number with a badge `verified` or `notVerified`; with none it
   says `noStandardClaims`. The console shows them and does not change them.
+  A deletion the person asked for shows as a warning banner
+  `deletionAskedFor(moment(deletionDueAt))`. With `users:export`, "Download
+  the person's data" (`downloadUserData`) calls `client.exportUser(id)`,
+  whose refusal for want of a recent sign-in the client's step-up handles,
+  and saves the answer with `../parts/download.ts:saveFile` as
+  `hodor-{tenant}-{id}.json`, then says `userDataDownloaded(file)`; a
+  failure shows through `FormFailure`. It is a read, not an action of the
+  catalog: no `Confirm`.
 - `ProvidersScreen.tsx:ProvidersScreen` - the identity provider table, loaded
   with `client.listProviders()`; "Add provider" (`addProvider`) opens
   `ProviderForm`, which calls `client.addProvider(added)`.
@@ -413,7 +421,9 @@ change sends the tag of what the person saw (Decision 0118).
   reason and days, is the confirmation the ladder row of the specification
   asks for.
 - `UserScreen.tsx:UserScreen` lists sessions only when `me.permissions`
-  includes `sessions:read`, and offers "Suspend user" only for an `active` user
+  includes `sessions:read`, offers "Download the person's data" only when
+  they include `users:export`, never puts the export in the page, and
+  offers "Suspend user" only for an `active` user
   who is not `me.user.id`. Suspending needs a non-empty reason and, being level
   2, the typed primary identifier value (or the user identifier when there is
   none).
@@ -454,6 +464,8 @@ change sends the tag of what the person saw (Decision 0118).
   changing, disabling or enabling a provider replaces the shown value with the
   answer; suspending a user and ending a session reload the sessions; replacing
   a secret reloads the provider.
+- `UserScreen.tsx` downloads a file through the browser when the person's
+  data is exported.
 - `ProviderScreen.tsx` clears the typed secret whenever a dialog closes.
 
 ## Verification

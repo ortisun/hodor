@@ -487,6 +487,12 @@ impl ProvisioningService {
                 .change_in(uow, id, caller, |user| Ok(vec![user.deactivate(now)?]))
                 .await?;
         }
+        // What the person holds ends first, so that their applications are
+        // told, before a deletion's erasure removes the sessions.
+        self.ports
+            .access
+            .revoke_access(uow, id, DEPROVISIONED, caller)
+            .await?;
         match policy {
             Deprovisioning::Delete => {
                 self.ports.identity.mark_deleted_in(uow, id, caller).await?;
@@ -513,10 +519,7 @@ impl ProvisioningService {
             }
             Deprovisioning::Deactivate => {}
         }
-        self.ports
-            .access
-            .revoke_access(uow, id, DEPROVISIONED, caller)
-            .await
+        Ok(())
     }
 
     /// A page of the users that match the query, and how many match.

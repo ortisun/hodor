@@ -543,7 +543,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 230, "every documented operation was tried");
+    assert_eq!(tried, 231, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -12844,4 +12844,120 @@ async fn a_tenants_posture_its_acceptances_and_its_scores_are_its_own() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{signals}");
+}
+
+#[tokio::test]
+async fn a_persons_data_is_exported_and_erased_in_their_tenant_only() {
+    let world = world().await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let (mut browser, _, csrf) = signed_in(&world, acme).await;
+    let (_, other_session, _) = signed_in(&world, globex).await;
+    let cookie = browser.cookies[SESSION_COOKIE].clone();
+    let others = [
+        globex.ana.to_string(),
+        globex.administrator.to_string(),
+        acme.administrator.to_string(),
+        other_session.clone(),
+        "globex".to_owned(),
+    ];
+
+    // The person's own download holds nothing of the person with the same
+    // address and password at Globex.
+    let (status, export) = browser
+        .send(Method::GET, "/t/acme/interaction/data", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{export}");
+    assert_eq!(export["person"]["id"], acme.ana.to_string());
+    let text = export.to_string();
+    for other in &others {
+        assert!(!text.contains(other.as_str()), "the export holds {other}");
+    }
+
+    // An administrator's export, of their tenant's person only.
+    let (status, export) = world
+        .admin(
+            acme,
+            &acme.administrator_token,
+            Method::GET,
+            &format!("/users/{}/export", acme.ana),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{export}");
+    let text = export.to_string();
+    for other in &others {
+        assert!(!text.contains(other.as_str()), "the export holds {other}");
+    }
+    let (status, answer) = world
+        .admin(
+            globex,
+            &globex.administrator_token,
+            Method::GET,
+            &format!("/users/{}/export", acme.ana),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(answer["code"], "identity.user_not_found");
+    let (status, _) = world
+        .admin(
+            globex,
+            &acme.administrator_token,
+            Method::GET,
+            &format!("/users/{}/export", globex.ana),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Acme's session neither downloads nor asks for a deletion at Globex.
+    for (method, path) in [
+        (Method::GET, "/data"),
+        (Method::GET, "/deletion"),
+        (Method::POST, "/deletion"),
+    ] {
+        let (status, body) = world
+            .with_session_cookie(globex, method.clone(), path, &cookie, Some(&csrf))
+            .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
+        assert_eq!(body["code"], "session.not_authenticated");
+    }
+
+    // Asking at Acme, then removed at once by Acme's administrator: the
+    // person with the same address at Globex keeps everything.
+    let (status, asked) = browser
+        .send(
+            Method::POST,
+            "/t/acme/interaction/deletion",
+            Some(serde_json::json!({ "confirmation": "delete" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{asked}");
+    let (status, removed) = world
+        .admin(
+            acme,
+            &acme.administrator_token,
+            Method::DELETE,
+            &format!("/users/{}", acme.ana),
+            None,
+        )
+        .await;
+    assert!(status.is_success(), "{status} {removed}");
+    let (_, body) = Browser::new(&world.server)
+        .sign_in(acme.slug, EMAIL, PASSWORD)
+        .await;
+    assert_ne!(body["status"], "completed", "erased at Acme");
+    let (mut still, _, _) = signed_in(&world, globex).await;
+    let (status, export) = still
+        .send(Method::GET, "/t/globex/interaction/data", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(export["person"]["identifiers"][0]["value"], EMAIL);
+    assert_eq!(export["person"]["deletion_due_at"], serde_json::Value::Null);
+    assert_eq!(
+        export["sessions"].as_array().map(Vec::len),
+        Some(2),
+        "Globex's sessions are Globex's: {}",
+        export["sessions"]
+    );
 }

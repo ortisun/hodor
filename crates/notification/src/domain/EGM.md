@@ -48,6 +48,7 @@ through `crate::api`.
 | `EmailInUse` | `email_in_use` | `tenant_name` |
 | `EmailChanged` | `email_changed` | `tenant_name` |
 | `SecondFactorAdded` | `second_factor_added` | `tenant_name` |
+| `AccountDeletionRequested` | `account_deletion_requested` | `tenant_name`, `due_at` |
 
 - `Email { recipient, subject, body }`; its `Debug` shows only the subject.
 

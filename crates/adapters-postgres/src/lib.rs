@@ -17,6 +17,7 @@ mod cleanup;
 mod credential;
 mod database;
 mod decision_log;
+mod erasure;
 mod federation;
 mod group;
 mod identity;
@@ -73,7 +74,8 @@ pub use authorization::{PgEngineBindingStore, PgNativeRoleStore, PgRoleAssignmen
 pub use break_glass::PgBreakGlassAccountStore;
 pub use certificate_authority::PgAuthorityStore;
 pub use cleanup::{
-    AccessTokenCleanup, CleanupReport, ExpiredKind, ExpiredRowCleanup, PendingAuthorizationCleanup,
+    AccessTokenCleanup, CleanupReport, DueAccountDeletions, ExpiredKind, ExpiredRowCleanup,
+    PendingAuthorizationCleanup,
 };
 pub use credential::{
     PgAccessTokenStore, PgPasswordStore, PgRecoveryCodeStore, PgTotpStore, PgWebAuthnStore,
@@ -82,6 +84,7 @@ pub use database::{Database, TenantTransaction, connect_pool, ping_pool};
 pub use decision_log::{
     DAYS_PREPARED_AHEAD, DecisionLogMaintenance, DecisionLogMaintenanceReport, PgDecisionLogStore,
 };
+pub use erasure::{ERASED_TABLES, KEPT_TABLES, PgPersonalDataEraser};
 pub use federation::{PgLinkStore, PgPendingAuthorizationStore, PgProviderStore};
 pub use group::{PgGroupPolicy, PgGroupRepository};
 pub use identity::{PgUserRepository, PgWorkloadRepository};

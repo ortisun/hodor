@@ -487,6 +487,21 @@ function text(value: unknown): string | null {
 
 const STATUSES: readonly SignInStatus[] = ["pending", "rejected", "failed", "completed"];
 
+/** The failure a refused answer stands for, from its problem document's fields. */
+function failureOf(response: Response, fields: Record<string, unknown>): Failure {
+  const seconds = Number(response.headers.get("Retry-After"));
+  return new Failure(
+    text(fields["code"]),
+    response.status,
+    text(fields["request_id"]) ?? response.headers.get("X-Request-Id"),
+    Number.isFinite(seconds) && seconds > 0 ? seconds : null,
+    text(fields["detail"]),
+  );
+}
+
+/** The most days a tenant waits before deleting an account its person asked to delete. */
+const MOST_GRACE_DAYS = 30;
+
 export class Client {
   /** The token to send back with requests that change something. */
   #csrfToken: string | null = null;
@@ -534,14 +549,7 @@ export class Client {
     const fields =
       typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
     if (!response.ok) {
-      const seconds = Number(response.headers.get("Retry-After"));
-      throw new Failure(
-        text(fields["code"]),
-        response.status,
-        text(fields["request_id"]) ?? response.headers.get("X-Request-Id"),
-        Number.isFinite(seconds) && seconds > 0 ? seconds : null,
-        text(fields["detail"]),
-      );
+      throw failureOf(response, fields);
     }
     const token = text(fields["csrf_token"]);
     if (token !== null) {
@@ -1145,6 +1153,73 @@ export class Client {
   /** Unlinks one of the person's identities. */
   async unlink(id: string): Promise<void> {
     await this.#send("DELETE", `/links/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Everything kept about the person, as the text of the JSON file the
+   * server answered, to be saved as it is. It hands over everything at
+   * once, so it carries the session's token as a change does: needs
+   * `session()` to have answered first.
+   */
+  async downloadData(): Promise<string> {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (this.#csrfToken !== null) {
+      headers["X-CSRF-Token"] = this.#csrfToken;
+    }
+    let response: Response;
+    let body: string;
+    try {
+      response = await this.#fetch(`${this.#base}/data`, {
+        method: "GET",
+        headers,
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+      });
+      body = await response.text();
+    } catch {
+      throw new Failure(null, 0);
+    }
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      // Not JSON: refused below.
+    }
+    const fields = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+    if (!response.ok) {
+      throw failureOf(response, fields ?? {});
+    }
+    // Only a document of the export's own format is saved.
+    if (fields === null || typeof fields["export"] !== "string" || !fields["export"].startsWith("hodor.personal_data.")) {
+      throw new Failure(null, response.status);
+    }
+    return body;
+  }
+
+  /** How many days the tenant waits before deleting an account its person asked to delete. */
+  async deletionGrace(): Promise<number> {
+    const reply = await this.#send("GET", "/deletion");
+    const days = reply.body["grace_days"];
+    if (typeof days !== "number" || !Number.isInteger(days) || days < 0 || days > MOST_GRACE_DAYS) {
+      throw new Failure(null, reply.status);
+    }
+    return days;
+  }
+
+  /**
+   * Asks for the account's deletion, with the word the person typed, and
+   * answers when it is due. Every session of the person ends, this one
+   * included. Needs `session()` to have answered first.
+   */
+  async requestDeletion(confirmation: string): Promise<string> {
+    const reply = await this.#send("POST", "/deletion", { confirmation });
+    this.#csrfToken = null;
+    const due = text(reply.body["due_at"]);
+    if (due === null || Number.isNaN(Date.parse(due))) {
+      throw new Failure(null, reply.status);
+    }
+    return due;
   }
 
   /** The person's second factors. */

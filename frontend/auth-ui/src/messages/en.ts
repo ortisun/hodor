@@ -414,6 +414,36 @@ export const en = {
   identityUnlinked: (provider: string) => `The identity of ${provider} is unlinked.`,
   lastWayIn: "This is the last way to sign in to your account. Set a password or link another identity first.",
   linkGone: "That link is no longer there. The list is up to date now.",
+
+  dataLink: "Your data, and deleting your account",
+  dataTitle: "Your data",
+  downloadHeading: "Download your data",
+  downloadLead:
+    "One file, in JSON, with everything kept about you here: your profile, addresses and attributes, groups, second factors without their secrets, sessions, agreements, linked identities, and the records of what was done to your account.",
+  downloadData: "Download your data",
+  dataDownloaded: (file: string) => `Your data is saved as ${file}.`,
+  deleteHeading: "Delete your account",
+  deleteLead:
+    "Deleting your account removes your profile, addresses, attributes, password, second factors, linked identities, sessions and agreements. The record of what was done to your account is kept, and names you by an identifier only.",
+  deletionGrace: (days: number) => {
+    if (days === 0) {
+      return "Your account is deleted within minutes.";
+    }
+    return days === 1
+      ? "Your account is deleted in 1 day; signing in before then keeps it."
+      : `Your account is deleted in ${days} days; signing in before then keeps it.`;
+  },
+  deleteSignsOut: "Asking signs you out everywhere, on this device too.",
+  deleteConfirmLabel: "Type delete to confirm",
+  deleteAccount: "Delete your account",
+  deletionNotConfirmed: "Type delete to confirm.",
+  deletionNotHere: "The account cannot be deleted from here; an administrator can.",
+  deletionRequested: (when: string) => `Your account will be deleted on ${when}.`,
+  deletionMessageSent: "A message saying so is on its way to your email address. You are signed out everywhere.",
+  deletionKeep: "Signing in before then keeps your account.",
+  signInToKeep: "Sign in to keep your account",
+  dataSignInAgainLead:
+    "To download your data or delete your account, sign in again first. Both are allowed for five minutes after you sign in.",
 };
 
 export type Messages = typeof en;

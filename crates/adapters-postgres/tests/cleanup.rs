@@ -431,3 +431,111 @@ fn kinds_are_named_once_each() {
     }
     assert!("audit_records".parse::<ExpiredKind>().is_err());
 }
+
+mod account_deletions {
+    //! Finding the persons whose deletion, which they asked for, is due.
+    //! See `docs/architecture/contexts/identity.md`, "Deletion asked by the
+    //! person".
+
+    use super::now;
+    use hodor_adapters_postgres::testing::TestDatabase;
+    use hodor_adapters_postgres::{DueAccountDeletions, PgUserRepository};
+    use hodor_identity::api::{CreateUser, IdentifierKind, IdentityService, Profile, UserKind};
+    use hodor_kernel::clock::testing::FixedClock;
+    use hodor_kernel::{Caller, TenantContext, TenantId, UnitOfWorkFactory, UserId};
+    use std::sync::Arc;
+    use time::Duration;
+
+    async fn person(
+        identity: &IdentityService,
+        tenant: &TenantContext,
+        email: &str,
+        grace_days: Option<i64>,
+    ) -> UserId {
+        let id = identity
+            .create(
+                tenant,
+                CreateUser {
+                    kind: UserKind::Human,
+                    identifiers: vec![(IdentifierKind::Email, email.to_owned())],
+                    profile: Profile::default(),
+                    confirmed: true,
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("a person")
+            .id();
+        if let Some(days) = grace_days {
+            identity
+                .request_deletion(tenant, id, Duration::days(days), Caller::system())
+                .await
+                .expect("asked");
+        }
+        id
+    }
+
+    #[tokio::test]
+    async fn the_persons_due_are_found_in_every_tenant_a_batch_in_each() {
+        let database = TestDatabase::start().await;
+        // The requests are made 20 days before the moment looked at.
+        let clock = Arc::new(FixedClock::at(now() - Duration::days(20)));
+        let identity = IdentityService::new(
+            Arc::new(database.app().clone()),
+            Arc::new(PgUserRepository),
+            clock,
+        );
+        let (acme, globex) = (
+            TenantContext::assume(TenantId::generate()),
+            TenantContext::assume(TenantId::generate()),
+        );
+        let mut due_at_acme = Vec::new();
+        for (n, days) in [3, 1, 2].into_iter().enumerate() {
+            due_at_acme.push((
+                days,
+                person(&identity, &acme, &format!("a{n}@example.com"), Some(days)).await,
+            ));
+        }
+        person(&identity, &acme, "later@example.com", Some(30)).await;
+        person(&identity, &acme, "kept@example.com", None).await;
+        let at_globex = person(&identity, &globex, "g@example.com", Some(0)).await;
+        // One asked, then signed in.
+        let cancelled = person(&identity, &globex, "back@example.com", Some(0)).await;
+        let mut uow = UnitOfWorkFactory::begin(database.app(), &globex)
+            .await
+            .expect("begin");
+        identity
+            .cancel_deletion_in(uow.as_mut(), cancelled, Caller::system())
+            .await
+            .expect("cancelled");
+        uow.commit().await.expect("commit");
+
+        let finder = DueAccountDeletions::new(database.platform().clone());
+        let found = finder.due(now(), 2).await.expect("found");
+
+        let mut by_tenant: Vec<(TenantId, Vec<UserId>)> = found
+            .into_iter()
+            .map(|(tenant, users)| (tenant.tenant_id(), users))
+            .collect();
+        by_tenant.sort_by_key(|(tenant, _)| *tenant);
+        let mut expected = vec![
+            (acme.tenant_id(), {
+                // The longest due first, two of three.
+                due_at_acme.sort_by_key(|(days, _)| *days);
+                vec![due_at_acme[0].1, due_at_acme[1].1]
+            }),
+            (globex.tenant_id(), vec![at_globex]),
+        ];
+        expected.sort_by_key(|(tenant, _)| *tenant);
+        assert_eq!(by_tenant, expected);
+
+        assert!(
+            finder
+                .due(now() - Duration::days(20) - Duration::seconds(1), 10)
+                .await
+                .expect("found")
+                .is_empty(),
+            "nothing is due before it was asked"
+        );
+    }
+}

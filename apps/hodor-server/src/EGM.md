@@ -144,6 +144,21 @@ Routers, as assembled in `run`:
   (`ApiKeyService::revoke_all_of_in`, `revoke_credentials`). `api_keys`
   builds the `ApiKeyService` over `PgApiKeyStore` that the administration
   interface and the Authorization API (`ApiKeyAccess`) use.
+- The identity services that remove people are given
+  `with_eraser(Arc::new(PgPersonalDataEraser))`: the `IdentityService` of
+  `administration`, the one inside its `WorkloadService`, and the one of the
+  SCIM `ProvisioningService`. A user marked Deleted through any of them, a
+  person or a workload, is erased from every context in the same unit of
+  work.
+- `personal_data(config, database)` builds the `PersonalData` that the
+  export of a person's data reads, each part from its own context: identity,
+  groups, organizations, factors (`factor_service`, with WebAuthn on the
+  relying party of `HODOR_PUBLIC_URL`), sessions, consents, the audit log
+  and, only when `HODOR_SECRET_KEYS` is set, the `FederationService` for
+  linked accounts. It is always given to the `InteractionState` of
+  `interaction` and to the `AdminState` of `administration`, as
+  `personal_data`; a relying party that does not read from
+  `HODOR_PUBLIC_URL` stops the server at startup.
 - `HODOR_CERTIFICATE_AUTHORITY` (`certificate_authority`, read by
   `AuthoritySetting::parse`): `off` by default; `on` or `development`
   builds an `AuthorityService` in `authority` (over `PgAuthorityStore`,
@@ -282,7 +297,7 @@ secret box and `AwsLcHmacSha256`, given to the token endpoint, to
 the consent routes and the administration interface use, and which
 `interaction` also gives its `InteractionState` as `consents`, for the
 applications signed in with each session and for signing one out),
-`administration`,
+`administration`, `personal_data`,
 `development_hosts`, `directory_hosts`, `wait_for`, `stop_signal`, `main`
 and `run`.
 

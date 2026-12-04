@@ -1,0 +1,306 @@
+//! Erasing a person from every context when the person is marked Deleted.
+//!
+//! One adapter over the tables of every context, as the purge of a tenant
+//! is: the identity context asks it through `PersonalDataEraser`, in its
+//! unit of work, before it erases its own part. See
+//! `docs/architecture/contexts/identity.md`, "Erasure", and Decision 0122.
+//!
+//! [`ERASED_TABLES`] and [`KEPT_TABLES`] name every table that can name a
+//! person; a test of this crate fails for a table that is in neither.
+
+use crate::uow::{connection, database_error};
+use hodor_identity::api::{IdentifierKind, PersonalDataEraser};
+use hodor_kernel::{DomainError, UnitOfWork, UserId};
+
+/// The tables the eraser removes a person's rows from, besides what the
+/// identity context erases itself.
+pub const ERASED_TABLES: [&str; 25] = [
+    "authentication.attempt_counter",
+    "authentication.email_sign_in",
+    "authentication.transaction",
+    "authentication.verification_token",
+    "authorization.decision_log",
+    "credential.access_token",
+    "credential.password",
+    "credential.password_history",
+    "credential.recovery_code",
+    "credential.recovery_code_set",
+    "credential.totp",
+    "credential.webauthn_credential",
+    "credential.webauthn_registration",
+    "federation.external_identity",
+    "federation.pending_authorization",
+    "identity.break_glass_account",
+    "identity.organization_invitation",
+    "notification.message",
+    "oauth.authorization_request",
+    "oauth.backchannel_authentication_request",
+    "oauth.consent",
+    "oauth.consent_history",
+    "provisioning.user_attribute",
+    "session.administrator_session",
+    "session.session",
+];
+
+/// The tables that can name a person and keep what they hold of them, and
+/// why. See `docs/architecture/contexts/identity.md`, "Erasure".
+pub const KEPT_TABLES: [(&str, &str); 30] = [
+    (
+        "identity.user",
+        "the person's row: identifier, kind, status Deleted and times",
+    ),
+    (
+        "identity.user_identifier",
+        "emptied by marking the person Deleted",
+    ),
+    (
+        "identity.group_member",
+        "left by marking the person Deleted",
+    ),
+    (
+        "identity.organization_member",
+        "left by marking the person Deleted",
+    ),
+    (
+        "identity.organization_member_unit",
+        "left by marking the person Deleted",
+    ),
+    (
+        "identity.workload_owner",
+        "the identifier of an owner, for a review",
+    ),
+    (
+        "authorization.role_assignment",
+        "the identifier of a holder, for a review",
+    ),
+    (
+        "authorization.access_entry",
+        "the identifier of a principal, for a review",
+    ),
+    (
+        "credential.api_key",
+        "held by service accounts and agents, never by a person",
+    ),
+    (
+        "oauth.access_token",
+        "revoked, by hash; its own cleanup removes it",
+    ),
+    (
+        "oauth.authorization_code",
+        "revoked, by hash; its own cleanup removes it",
+    ),
+    (
+        "oauth.authorization_grant",
+        "revoked; its own cleanup removes it",
+    ),
+    (
+        "oauth.refresh_token_family",
+        "revoked; its own cleanup removes it",
+    ),
+    (
+        "oauth.logout_delivery",
+        "a logout token owed to an application; its own cleanup removes it",
+    ),
+    (
+        "oauth.client",
+        "the principal of a client is a service account or an agent",
+    ),
+    (
+        "audit.record",
+        "never changed; names the person by identifier",
+    ),
+    (
+        "platform.outbox",
+        "events waiting to be recorded, by identifier; the dispatcher removes them",
+    ),
+    (
+        "webhooks.delivery",
+        "events by identifier; their own cleanup removes them",
+    ),
+    (
+        "tenant.idempotency_key",
+        "a kept answer, sealed, removed after 24 hours",
+    ),
+    ("tenant.resource_lock", "who holds a lock for 30 seconds"),
+    (
+        "tenant.posture_acceptance",
+        "the administrator who accepted a finding",
+    ),
+    ("tenant.support_grant", "the operator who asked for a grant"),
+    ("tenant.purge", "who asked for the tenant's deletion"),
+    ("tenant.tenant", "who asked for the tenant's deletion"),
+    (
+        "federation.identity_provider",
+        "a provider's settings, of no person",
+    ),
+    (
+        "authorization.policy_bundle",
+        "the administrator who wrote a policy",
+    ),
+    (
+        "authorization.policy_version",
+        "the administrator who wrote a policy",
+    ),
+    (
+        "identity.attribute_definition",
+        "who may edit an attribute, as a kind, of no person",
+    ),
+    (
+        "keys.intermediate",
+        "the subject of a certificate of the installation, of no person",
+    ),
+    (
+        "oauth.client_certificate_authority",
+        "the subject of a certificate authority, of no person",
+    ),
+];
+
+/// [`PersonalDataEraser`] over the tables of every context, in the
+/// caller's unit of work.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PgPersonalDataEraser;
+
+/// Removals by the person's identifier, in an order that leaves no row
+/// pointing at a removed one.
+const BY_PERSON: [&str; 21] = [
+    "DELETE FROM credential.password_history WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM credential.password WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM credential.totp WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM credential.webauthn_credential WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM credential.webauthn_registration WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM credential.recovery_code WHERE tenant_id = $1 AND set_id IN \
+     (SELECT id FROM credential.recovery_code_set WHERE tenant_id = $1 AND user_id = $2)",
+    "DELETE FROM credential.recovery_code_set WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM credential.access_token WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM federation.external_identity WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM federation.pending_authorization WHERE tenant_id = $1 AND link_user_id = $2",
+    "DELETE FROM session.administrator_session WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM session.session WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM authentication.transaction WHERE tenant_id = $1 AND candidate_user_id = $2",
+    "DELETE FROM authentication.email_sign_in WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM authentication.verification_token WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM oauth.consent WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM oauth.backchannel_authentication_request WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM oauth.authorization_request WHERE tenant_id = $1 AND consent_user_id = $2",
+    "DELETE FROM identity.break_glass_account WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM identity.organization_invitation WHERE tenant_id = $1 AND accepted_by = $2",
+    "DELETE FROM provisioning.user_attribute WHERE tenant_id = $1 AND user_id = $2",
+];
+
+/// Removals by what the person's login identifiers are counted and sent
+/// to: `$2` holds the person's email addresses, normalized, and `$3` the
+/// keys their attempts are counted by, before hashing.
+const BY_IDENTIFIERS: [&str; 6] = [
+    "DELETE FROM authentication.verification_token WHERE tenant_id = $1 AND lower(email) = ANY($2)",
+    "DELETE FROM notification.message WHERE tenant_id = $1 AND lower(recipient) = ANY($2)",
+    "DELETE FROM identity.organization_invitation WHERE tenant_id = $1 AND lower(email) = ANY($2)",
+    "DELETE FROM authentication.attempt_counter WHERE tenant_id = $1 \
+     AND subject_kind = 'identifier' AND subject_key IN \
+     (SELECT sha256(convert_to(key, 'UTF8')) FROM unnest($3::text[]) AS key)",
+    "DELETE FROM authentication.email_sign_in WHERE tenant_id = $1 AND identifier_key IN \
+     (SELECT sha256(convert_to(key, 'UTF8')) FROM unnest($3::text[]) AS key)",
+    "DELETE FROM authentication.transaction WHERE tenant_id = $1 AND identifier_key IN \
+     (SELECT sha256(convert_to(key, 'UTF8')) FROM unnest($3::text[]) AS key)",
+];
+
+/// The keys the authentication context counts attempts at an identifier
+/// by: the identifier itself, and for an address, asking to register, to
+/// recover and to sign in by email.
+fn counted_keys(identifiers: &[(IdentifierKind, String)]) -> Vec<String> {
+    let mut keys = Vec::new();
+    for (kind, normalized) in identifiers {
+        keys.push(format!("{}:{normalized}", kind.as_str()));
+        if *kind == IdentifierKind::Email {
+            for scope in ["registration", "recovery", "email_sign_in"] {
+                keys.push(format!("{scope}:{normalized}"));
+            }
+        }
+    }
+    keys
+}
+
+#[async_trait::async_trait]
+impl PersonalDataEraser for PgPersonalDataEraser {
+    async fn erase(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        person: UserId,
+        identifiers: &[(IdentifierKind, String)],
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let emails: Vec<String> = identifiers
+            .iter()
+            .filter(|(kind, _)| *kind == IdentifierKind::Email)
+            .map(|(_, normalized)| normalized.to_lowercase())
+            .collect();
+        let keys = counted_keys(identifiers);
+        let connection = connection(uow)?;
+        for statement in BY_PERSON {
+            sqlx::query(statement)
+                .bind(tenant.as_uuid())
+                .bind(person.as_uuid())
+                .execute(&mut *connection)
+                .await
+                .map_err(|e| database_error(&e))?;
+        }
+        for statement in BY_IDENTIFIERS {
+            sqlx::query(statement)
+                .bind(tenant.as_uuid())
+                .bind(&emails)
+                .bind(&keys)
+                .execute(&mut *connection)
+                .await
+                .map_err(|e| database_error(&e))?;
+        }
+        // The history of consents, which the application's role may not
+        // change itself (migration 0176).
+        sqlx::query("SELECT oauth.erase_consent_history($1)")
+            .bind(person.as_uuid())
+            .execute(&mut *connection)
+            .await
+            .map_err(|e| database_error(&e))?;
+        sqlx::query(
+            r#"DELETE FROM "authorization".decision_log
+               WHERE tenant_id = $1 AND subject_kind = 'user' AND subject_id = $2"#,
+        )
+        .bind(tenant.as_uuid())
+        .bind(person.to_string())
+        .execute(&mut *connection)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_is_counted_by_every_key_the_authentication_context_uses() {
+        let keys = counted_keys(&[
+            (IdentifierKind::Email, "ana@example.com".to_owned()),
+            (IdentifierKind::Username, "ana".to_owned()),
+        ]);
+        assert_eq!(
+            keys,
+            [
+                "email:ana@example.com",
+                "registration:ana@example.com",
+                "recovery:ana@example.com",
+                "email_sign_in:ana@example.com",
+                "username:ana",
+            ]
+        );
+    }
+
+    #[test]
+    fn no_table_is_both_erased_and_kept() {
+        for table in ERASED_TABLES {
+            assert!(
+                KEPT_TABLES.iter().all(|(kept, _)| *kept != table),
+                "{table}"
+            );
+        }
+    }
+}

@@ -4,7 +4,7 @@
 
 The hosted pages a person sees: sign-in, asking for a registration or
 recovery link, finishing a registration or a password reset, the account
-page, the sessions page, the linked identities page, the profile page where
+page, the sessions page, the linked identities page, the data page, the profile page where
 a person gives their standard claims, the signed-out page that tells the person's applications they signed out, and
 the page an identity provider sends the person back to. Each page
 is a React component given `PageProps`. It talks to the server only through
@@ -157,7 +157,7 @@ address.
   `historyWhen` and, when it has scopes, `historyScopes`; it is read only;
   links to the sessions page (`text.sessionsLink`), the linked identities
   page (`text.identitiesLink`), the
-  profile page (`text.profileLink`), the attributes page (`text.attributesLink`) and the security page, in that order, and a sign-out `Action` that calls
+  profile page (`text.profileLink`), the attributes page (`text.attributesLink`), the security page and the data page (`text.dataLink`), in that order, and a sign-out `Action` that calls
   `client.signOut()`, then `client.signedOutFrames()` (a failure counts
   as none): with frames it `leave`s to `/t/{tenant}/account/signed-out`,
   whose frames tell the session's applications before it goes on to the
@@ -206,6 +206,29 @@ address.
   `federation.link_not_found` says `linkGone` and reads the list again;
   `federation.last_way_in` is described as `lastWayIn`; a 401 means
   `go("sign-in")`. A link goes back to the account page.
+- `DataPage.tsx:DataPage({ ...PageProps, reauthenticate, save })` - what
+  the person may do with their data. `client.session()` (none means
+  `go("sign-in")`; asking also gives the token both actions need), then
+  `client.deletionGrace()`. A `section` "Download your data"
+  (`downloadLead`, an `Action` `downloadData`) calls `client.downloadData()`
+  and passes the text it answers to `save("hodor-{tenant}-data.json",
+  text)`, then says `dataDownloaded(file)`; `save` defaults to `saveFile`,
+  which makes a `Blob` URL, clicks a link with `download` and revokes the
+  URL, so the export is never put in the page. A `section` "Delete your
+  account" says `deleteLead`, `deletionGrace(days)` and `deleteSignsOut`,
+  with a form of one field (`deleteConfirmLabel`) whose `Submit`
+  `deleteAccount` stays disabled until the field holds `delete`, trimmed,
+  in any case; it sends `client.requestDeletion("delete")`. Once asked,
+  the page shows only `deletionRequested(when)` (date and time in the
+  person's language), `deletionMessageSent`, `deletionKeep` and an
+  `Action` `signInToKeep` that calls `go("sign-in")`: every session has
+  ended, this one included. `authentication.recent_sign_in_required`,
+  checked before the status since it may come as 401 or 403, shows
+  `dataSignInAgainLead` and an `Action` that calls `reauthenticate`
+  (`continue=data`); `identity.deletion_not_confirmed` marks the field
+  with `deletionNotConfirmed`; another 401 means `go("sign-in")`; anything
+  else, `identity.invalid_transition` included, is described. A link goes
+  back to the account page.
 - `ProfilePage.tsx:ProfilePage({ ...PageProps, reauthenticate })` - the
   person's email address, display name and standard claims.
   `client.session()` (none means `go("sign-in")`), then `client.profile()`.
@@ -347,6 +370,7 @@ address.
   on statuses 404, 409 and 422, and shows the failure on any other. For a
   link, every refusal other than an identity linked already is said in the
   same words, `link-refused`.
+- `DataPage` never shows the export: it goes from the answer to a file.
 - `SessionsPage` never offers to end this browser's session, and
   `IdentitiesPage` decides nothing about the last way in: the server
   refuses with `federation.last_way_in`, and the page says so.
@@ -371,7 +395,9 @@ address.
   application's logout.
 - `SessionsPage` may sign an application out of a session, end another
   session, or end every other session. `IdentitiesPage` may link and unlink
-  identities of other providers.
+  identities of other providers. `DataPage` downloads a file through the
+  browser and may ask for the account's deletion, which ends every session
+  of the person.
 - `SignedOutPage` loads the front-channel logout addresses of applications
   in hidden, sandboxed frames.
 - Through `Frame`, every page sets `document.title` and moves focus to its

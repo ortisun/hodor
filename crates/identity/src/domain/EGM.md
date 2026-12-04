@@ -16,7 +16,7 @@ model are described in [the application layer](../application/EGM.md).
 - `UserKind`: `Human`, `ServiceAccount`, `Agent`. `as_str()` gives `human`, `service_account`, `agent`; `from_stored(&str)` reads them back.
 - `UserStatus`: `Pending`, `Active`, `Suspended`, `Deactivated`, `Deleted`. `as_str()` gives `pending`, `active`, `suspended`, `deactivated`, `deleted`; `from_stored(&str)` reads them back.
 - `Profile { display_name: Option<String>, locale: Option<String> }`, with `Profile::MAX_DISPLAY_NAME_LENGTH = 200`.
-- `UserSnapshot`: the stored state (`id`, `kind`, `status`, `status_reason`, `profile`, `claims` (a `StandardClaims`, empty for a workload), `attributes` (an `AttributeValues`, empty for a workload), `identifiers` oldest first, `created_at`, `updated_at`, `version` for optimistic locking).
+- `UserSnapshot`: the stored state (`id`, `kind`, `status`, `status_reason`, `profile`, `claims` (a `StandardClaims`, empty for a workload), `attributes` (an `AttributeValues`, empty for a workload), `identifiers` oldest first, `deletion_due_at` (when a deletion the person asked for is carried out, `None` when none is due), `created_at`, `updated_at`, `version` for optimistic locking).
 - `User`, with `User::MAX_IDENTIFIERS = 10`:
   - `create(kind, identifiers: Vec<NormalizedIdentifier>, profile, confirmed, now) -> (User, Vec<UserEvent>)`.
   - `from_snapshot`, `snapshot`, `id`, `kind`, `status`, `identifiers`.
@@ -29,6 +29,7 @@ model are described in [the application layer](../application/EGM.md).
   - `change_claims(claims: StandardClaims, now) -> Option<UserEvent>`: replaces the standard claims as a whole, after `StandardClaims::checked`; `None` when they are what the user already has.
   - `change_own_claims(claims, now) -> Option<UserEvent>`: as `change_claims`, for claims the person gives on the account page. Whatever `phone_number_verified` they hold is replaced: the number stays verified only when it is, once normalized, the number already kept and that one was verified.
   - `change_attributes(values: AttributeValues, now) -> Option<UserEvent>`: replaces the custom attributes with values the schema already checked; `None` when unchanged. A workload is refused with `identity.workload_attributes_refused`. `mark_deleted` erases them with the standard claims.
+  - Deletion asked by the person: `request_deletion(due_at, now) -> UserEvent` (`DeletionRequested`), `cancel_deletion(now) -> Option<UserEvent>` (`DeletionCancelled`, or `None` and no change when none is due), `deletion_due_at()`, and `deletion_is_due(now)`, true when a deletion is due at or before `now` and the user is not `Deleted`.
   - Queries: `identifier_matching(&NormalizedIdentifier)`, `primary_identifier(IdentifierKind)`.
 
 ### `claims.rs`
@@ -107,6 +108,9 @@ A person marked as one of the tenant's break-glass accounts, with the uses count
 | `PrimaryIdentifierChanged` | `user_id`, `identifier_id`, `identifier_kind` | `identity.primary_identifier_changed` |
 | `ProfileChanged` | `user_id` | `identity.profile_changed` |
 | `AttributesChanged` | `user_id` | `identity.attributes_changed` |
+| `DeletionRequested` | `user_id`, `due_at` | `identity.deletion_requested` |
+| `DeletionCancelled` | `user_id` | `identity.deletion_cancelled` |
+| `PersonalDataExported` | `user_id`; the actor is whoever exported, the person or an administrator | `identity.personal_data_exported` |
 
 ## Invariants
 
@@ -117,8 +121,9 @@ A person marked as one of the tenant's break-glass accounts, with the uses count
   - `reactivate`: `Suspended` to `Active`.
   - `deactivate`: `Pending`, `Active` or `Suspended` to `Deactivated`.
   - `restore`: `Deactivated` to `Active`. A `Human` with no identifier left cannot be restored (`Invalid` `identity.identifier_required`).
-  - `mark_deleted`: `Deactivated` to `Deleted`. Clears every login identifier, resets the profile to `Profile::default()` and the claims to `StandardClaims::default()`; only the user identifier remains.
+  - `mark_deleted`: `Deactivated` to `Deleted`. Clears the deletion due, every login identifier, resets the profile to `Profile::default()` and the claims to `StandardClaims::default()`; only the user identifier remains.
   - Leaving `Suspended` clears `status_reason` (`User::transition`).
+  - `request_deletion` is for an `Active` `Human` with no deletion due already; anything else fails with `Conflict` `identity.invalid_transition`. It changes no status.
 - `User::create`: a `Human` needs at least one identifier (`Invalid` `identity.identifier_required`). The user starts `Active` when `confirmed`, otherwise `Pending`. Its `UserId` is generated, its version starts at 0, and it emits `Created` followed by one `IdentifierAdded` per identifier.
 - A `Deleted` user cannot change: `add_identifier`, `verify_identifier`, `choose_primary`, `remove_identifier`, `change_profile` and `change_claims` fail with `Conflict` `identity.invalid_transition` (`User::require_not_deleted`).
 - Login identifiers (`User` methods):

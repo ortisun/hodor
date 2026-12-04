@@ -1404,8 +1404,9 @@ enum TenantCommand {
         #[arg(long = "level")]
         levels: Vec<String>,
     },
-    /// Set how long the tenant keeps its audit records and ended sessions;
-    /// without an option, print the policy in force.
+    /// Set how long the tenant keeps its audit records and ended sessions,
+    /// and how long an account waits for the deletion its person asked
+    /// for; without an option, print the policy in force.
     Retention {
         /// The tenant's slug.
         #[arg(long)]
@@ -1416,6 +1417,10 @@ enum TenantCommand {
         /// Days ended sessions are kept, 0 to 3650, or `installation`.
         #[arg(long)]
         sessions: Option<String>,
+        /// Days an account waits for the deletion its person asked for,
+        /// 0 to 30.
+        #[arg(long)]
+        account_deletion_grace: Option<u32>,
     },
 }
 
@@ -2018,14 +2023,16 @@ async fn run_tenant(
             slug,
             audit_records,
             sessions,
+            account_deletion_grace,
         } => {
             let entry = existing(service, &slug).await?;
             let tenant = TenantContext::assume(entry.tenant_id);
             let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
-            if audit_records.is_some() || sessions.is_some() {
+            if audit_records.is_some() || sessions.is_some() || account_deletion_grace.is_some() {
                 let RetentionPolicy {
                     audit_records_days,
                     sessions_days,
+                    account_deletion_grace_days,
                 } = settings.retention;
                 settings.retention = RetentionPolicy {
                     audit_records_days: match audit_records {
@@ -2036,6 +2043,8 @@ async fn run_tenant(
                         Some(given) => days_or(&given, "installation")?,
                         None => sessions_days,
                     },
+                    account_deletion_grace_days: account_deletion_grace
+                        .unwrap_or(account_deletion_grace_days),
                 };
                 settings = service
                     .change_settings(&tenant, settings, caller())
@@ -2046,7 +2055,7 @@ async fn run_tenant(
             }
             let retention = settings.retention;
             Ok(format!(
-                "{} retention audit-records {} sessions {}",
+                "{} retention audit-records {} sessions {} account-deletion-grace {}",
                 entry.slug,
                 retention
                     .audit_records_days
@@ -2054,6 +2063,7 @@ async fn run_tenant(
                 retention
                     .sessions_days
                     .map_or_else(|| "installation".to_owned(), |days| days.to_string()),
+                retention.account_deletion_grace_days,
             ))
         }
     }

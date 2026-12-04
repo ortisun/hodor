@@ -58,6 +58,11 @@ the tenant the unit of work is bound to.
     session's identifier. A person not marked records nothing; a use that
     cannot be recorded fails the sign-in, so no break-glass sign-in goes
     unrecorded (Decision 0117).
+  - When a sign-in or a step-up completes, `complete` cancels a deletion
+    the person asked for, if one is due, through
+    `IdentityService::cancel_deletion_in` with the person as the actor, in
+    the unit of work that records `AuthenticationEvent::Succeeded`
+    (Decision 0122).
   - `start_step_up(tenant, client, StepUpRequest { session_id, user_id, carried, demanded }) -> StepUp`
     (`Started(StartedSignIn)`, `Unreachable`, `NotNeeded`): a step-up of a
     session, counted against the person's primary identifier; completing it
@@ -169,6 +174,17 @@ the tenant the unit of work is bound to.
   - `replace_temporary_password(tenant, user, password, caller)`: the
     password the person chooses at the `new_password` step, by the policy;
     the temporary one cannot be chosen again.
+  - `deletion_grace(tenant) -> u32`: the tenant's
+    `retention.account_deletion_grace_days`.
+  - `request_deletion(tenant, user, confirmation, caller) -> Timestamp`: the
+    signed-in person asks for their account's deletion (Decision 0122). The
+    confirmation must be the word `delete`, trimmed and in any case, or the
+    answer is `Invalid` `identity.deletion_not_confirmed`. In one unit of
+    work it calls `IdentityService::request_deletion_in` with the tenant's
+    grace period, which ends every session and grant, and sends
+    `AccountDeletionRequested` to the person's primary email address, if
+    any, with the tenant's name and the moment. Answers when the deletion
+    is due. The caller checks that the sign-in is recent.
 
 ### Attempt counting (`guard.rs`)
 

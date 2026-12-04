@@ -418,4 +418,34 @@ export const ptBR: Messages = {
   identityUnlinked: (provider) => `A identidade de ${provider} foi desvinculada.`,
   lastWayIn: "Esta é a última forma de entrar na sua conta. Defina uma senha ou vincule outra identidade antes.",
   linkGone: "Esse vínculo não está mais lá. A lista está atualizada agora.",
+
+  dataLink: "Seus dados, e excluir sua conta",
+  dataTitle: "Seus dados",
+  downloadHeading: "Baixar seus dados",
+  downloadLead:
+    "Um arquivo, em JSON, com tudo o que é guardado sobre você aqui: seu perfil, endereços e atributos, grupos, segundos fatores sem os segredos, sessões, autorizações, identidades vinculadas e os registros do que foi feito com a sua conta.",
+  downloadData: "Baixar seus dados",
+  dataDownloaded: (file) => `Seus dados foram salvos como ${file}.`,
+  deleteHeading: "Excluir sua conta",
+  deleteLead:
+    "Excluir sua conta remove seu perfil, endereços, atributos, senha, segundos fatores, identidades vinculadas, sessões e autorizações. O registro do que foi feito com a sua conta é mantido, e só o identifica por um identificador.",
+  deletionGrace: (days) => {
+    if (days === 0) {
+      return "Sua conta é excluída em poucos minutos.";
+    }
+    return days === 1
+      ? "Sua conta é excluída em 1 dia; entrar antes disso a mantém."
+      : `Sua conta é excluída em ${days} dias; entrar antes disso a mantém.`;
+  },
+  deleteSignsOut: "Pedir encerra todas as suas sessões, também neste dispositivo.",
+  deleteConfirmLabel: "Digite delete para confirmar",
+  deleteAccount: "Excluir sua conta",
+  deletionNotConfirmed: "Digite delete para confirmar.",
+  deletionNotHere: "A conta não pode ser excluída por aqui; um administrador pode.",
+  deletionRequested: (when) => `Sua conta será excluída em ${when}.`,
+  deletionMessageSent: "Uma mensagem dizendo isso está a caminho do seu endereço de email. Todas as suas sessões foram encerradas.",
+  deletionKeep: "Entrar antes disso mantém a sua conta.",
+  signInToKeep: "Entrar para manter a sua conta",
+  dataSignInAgainLead:
+    "Para baixar seus dados ou excluir sua conta, entre de novo antes. Os dois são permitidos por cinco minutos depois que você entra.",
 };

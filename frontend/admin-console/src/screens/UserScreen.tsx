@@ -13,12 +13,14 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type MouseEvent, useCallback, useState } from "react";
 import { may } from "../actions";
-import type { PersonFactors, PersonKey, Session, User } from "../client";
+import type { Failure, PersonFactors, PersonKey, Session, User } from "../client";
 import { moment, named } from "../messages";
 import { Confirm, Consequence } from "../parts/Confirm";
+import { saveFile } from "../parts/download";
+import { FormFailure } from "../parts/FormFailure";
 import { RoleAssignments } from "./RoleAssignments";
 import { Identifier } from "../parts/Identifier";
-import { Failed, useLoaded, Waiting } from "../parts/Loaded";
+import { asFailure, Failed, useLoaded, Waiting } from "../parts/Loaded";
 import { Page, type ScreenProps } from "./shared";
 import { UserGroups, UserOrganizations } from "./UserMemberships";
 import { nameOf, StatusBadge } from "./UsersScreen";
@@ -29,7 +31,7 @@ type KeyRow = { id: string; key: PersonKey };
 /** What is being removed from a person, when the dialog is open. */
 type Removing = { kind: "application" } | { kind: "key"; key: PersonKey } | { kind: "codes" };
 
-export function UserScreen({ id, client, me, text, go, path, say }: ScreenProps & { id: string }) {
+export function UserScreen({ id, client, tenant, me, text, go, path, say }: ScreenProps & { id: string }) {
   const loadUser = useCallback(() => client.getUser(id), [client, id]);
   const [user, againUser, replaceUser] = useLoaded<User>(loadUser);
   const maySeeSessions = me.permissions.includes("sessions:read");
@@ -56,6 +58,31 @@ export function UserScreen({ id, client, me, text, go, path, say }: ScreenProps 
   const [suspending, setSuspending] = useState(false);
   const [reason, setReason] = useState("");
   const [ending, setEnding] = useState<Session | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadFailure, setDownloadFailure] = useState<Failure | null>(null);
+  const mayExport = me.permissions.includes("users:export");
+
+  /**
+   * Saves everything kept about the person, for an administrator who
+   * answers the person's request. A sign-in of the last five minutes is
+   * asked for by the client's step-up, and the request sent again after it.
+   */
+  async function downloadData() {
+    if (downloading) {
+      return;
+    }
+    setDownloading(true);
+    setDownloadFailure(null);
+    try {
+      const file = `hodor-${tenant}-${id}.json`;
+      saveFile(file, await client.exportUser(id));
+      say(text.userDataDownloaded(file));
+    } catch (thrown) {
+      setDownloadFailure(asFailure(thrown));
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   function back(event: MouseEvent) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) {
@@ -100,14 +127,27 @@ export function UserScreen({ id, client, me, text, go, path, say }: ScreenProps 
       above={above}
       lead={<StatusBadge status={shown.status} text={text} />}
       actions={
-        may(me.permissions, "suspendUser") && shown.status === "active" && shown.id !== me.user.id ? (
-          <Button variant="destructive" label={text.suspendUser} onClick={() => setSuspending(true)} />
-        ) : null
+        <HStack gap={2} wrap="wrap">
+          {mayExport ? (
+            <Button
+              label={text.downloadUserData}
+              isLoading={downloading}
+              onClick={() => void downloadData()}
+            />
+          ) : null}
+          {may(me.permissions, "suspendUser") && shown.status === "active" && shown.id !== me.user.id ? (
+            <Button variant="destructive" label={text.suspendUser} onClick={() => setSuspending(true)} />
+          ) : null}
+        </HStack>
       }
     >
       {shown.status === "suspended" && shown.statusReason !== null ? (
         <Banner status="warning" title={text.suspendedBecause(shown.statusReason)} />
       ) : null}
+      {shown.deletionDueAt !== null ? (
+        <Banner status="warning" title={text.deletionAskedFor(moment(shown.deletionDueAt, text))} />
+      ) : null}
+      <FormFailure failure={downloadFailure} text={text} />
 
       <div className="console-split">
         <Card>

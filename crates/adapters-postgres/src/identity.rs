@@ -128,7 +128,7 @@ async fn load_user(
 ) -> Result<Option<User>, DomainError> {
     let row: Option<PgRow> = sqlx::query(concat!(
         "SELECT id, kind, status, status_reason, display_name, locale, created_at, updated_at, \
-         version, attributes, ",
+         version, attributes, deletion_due_at, ",
         claim_columns!(),
         r#" FROM identity."user" WHERE tenant_id = $1 AND id = $2"#
     ))
@@ -150,6 +150,7 @@ async fn load_user(
     let created_at: Timestamp = row.try_get("created_at").map_err(read)?;
     let updated_at: Timestamp = row.try_get("updated_at").map_err(read)?;
     let version: i32 = row.try_get("version").map_err(read)?;
+    let deletion_due_at: Option<Timestamp> = row.try_get("deletion_due_at").map_err(read)?;
     let claims = claims_of(&row).map_err(read)?;
     let Json(attributes): Json<AttributeValues> = row
         .try_get("attributes")
@@ -197,6 +198,7 @@ async fn load_user(
         claims,
         attributes,
         identifiers,
+        deletion_due_at,
         created_at,
         updated_at,
         version: u32::try_from(version).map_err(|_| corrupted("negative version"))?,
@@ -339,6 +341,25 @@ impl UserRepository for PgUserRepository {
         Ok(query.page(found))
     }
 
+    async fn existing(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        ids: &[UserId],
+    ) -> Result<Vec<UserId>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let ids: Vec<Uuid> = ids.iter().map(UserId::as_uuid).collect();
+        let connection = connection(uow)?;
+        let found: Vec<Uuid> = sqlx::query_scalar(
+            r#"SELECT id FROM identity."user" WHERE tenant_id = $1 AND id = ANY($2)"#,
+        )
+        .bind(tenant.as_uuid())
+        .bind(&ids)
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(found.into_iter().map(UserId::from_uuid).collect())
+    }
+
     async fn update(&self, uow: &mut dyn UnitOfWork, user: &User) -> Result<(), DomainError> {
         let tenant = uow.tenant().tenant_id();
         let state = user.snapshot();
@@ -355,7 +376,7 @@ impl UserRepository for PgUserRepository {
                    phone_number_verified = $20, address_formatted = $21,
                    address_street_address = $22, address_locality = $23,
                    address_region = $24, address_postal_code = $25, address_country = $26,
-                   attributes = $27
+                   attributes = $27, deletion_due_at = $28
                WHERE tenant_id = $1 AND id = $2 AND version = $8"#,
         )
         .bind(tenant.as_uuid())
@@ -368,6 +389,7 @@ impl UserRepository for PgUserRepository {
         .bind(version);
         let updated = bind_claims(query, &state.claims)
             .bind(Json(&state.attributes))
+            .bind(state.deletion_due_at)
             .execute(&mut *connection)
             .await
             .map_err(|e| database_error(&e))?

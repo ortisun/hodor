@@ -30,6 +30,7 @@ bound to. Implemented outside this crate by `PgUserRepository` in
 | `update(uow, user)` | Stores changes to a user loaded earlier, identifiers included. The user's version must be the loaded one; on success the stored version is one higher. `Conflict` `identity.user_modified_concurrently` on a version mismatch, `Conflict` `identity.identifier_taken` if an identifier belongs to another user, `NotFound` if the user does not exist in the tenant. |
 | `attribute_values(uow, name) -> Vec<Value>` | Every value of the custom attribute the tenant's people hold. |
 | `remove_attribute(uow, name, now) -> u64` | Removes every value of it, each person's version moving on; answers how many held one. |
+| `existing(uow, ids) -> Vec<UserId>` | Which of `ids` are users of the tenant, in any status. The default method calls `get` once per identifier. |
 
 `AttributeSchemaRepository` stores the tenant's definitions: `lock` (one change of the schema at a time, and every definition held against a change of values), `all`, `all_for_values` (each definition under a shared lock), `insert`, `update` (at the version loaded; `identity.attribute_modified_concurrently` otherwise) and `remove`. Implemented by `PgAttributeSchemaRepository` and `InMemoryAttributeSchema`.
 
@@ -47,8 +48,11 @@ bound to. Implemented outside this crate by `PgUserRepository` in
 - `list(tenant, page: &PageRequest) -> Page<User>`: creation order, one page at a time. The cursor is a user identifier; a cursor that does not parse as `UserId` gives `Invalid` with code `request.cursor_invalid`. Asks the repository for `limit + 1` users to decide whether `next_cursor` is set.
 - `find_by_login(tenant, typed: &str) -> Option<User>`: interprets the typed text with `NormalizedIdentifier::from_login`; a malformed value returns `Ok(None)` without touching storage.
 - Lifecycle: `activate`, `suspend(…, reason, …)`, `reactivate`, `deactivate`, `restore`, `mark_deleted`. Each takes `(tenant, id, caller)` and returns the changed `User`. `mark_deleted_in(uow, id, caller)` does what `mark_deleted` does in the caller's unit of work. `suspend` also ends the person's access with `USER_SUSPENDED`, in its unit of work.
-- An administrator's management of a person (Decision 0111), each in one unit of work: `reactivate_person(tenant, id, caller)` reactivates a Suspended person or restores a Deactivated one; `remove_person(tenant, id, caller)` deactivates, marks Deleted and ends access with `USER_REMOVED`, answers a Deleted person as is and refuses a workload with `Invalid` `identity.workload_removal_refused`; `change_person(tenant, id, PersonChanges { display_name, locale, username }, caller)` changes what is given, `username: Some(None)` removing it; `replace_email_in(uow, id, email, caller)` makes a verified address the primary one and removes the earlier primary address, for the authentication context's confirmation of a link.
+- An administrator's management of a person (Decision 0111), each in one unit of work: `reactivate_person(tenant, id, caller)` reactivates a Suspended person or restores a Deactivated one; `remove_person(tenant, id, caller)` deactivates, ends access with `USER_REMOVED`, then marks Deleted (access ends first, so that the person's applications are told before the erasure removes the sessions), answers a Deleted person as is and refuses a workload with `Invalid` `identity.workload_removal_refused`; `change_person(tenant, id, PersonChanges { display_name, locale, username }, caller)` changes what is given, `username: Some(None)` removing it; `replace_email_in(uow, id, email, caller)` makes a verified address the primary one and removes the earlier primary address, for the authentication context's confirmation of a link.
 - `with_person_access(access: Arc<dyn PersonAccess>)`: what ends a suspended or removed person's sessions and grants. Without it the transitions are made and nothing else ends.
+- `with_eraser(eraser: Arc<dyn PersonalDataEraser>)`: `mark_deleted_in` reads the user's login identifiers, then asks the eraser to erase the person from every other context in the same unit of work, before it stores the user. Without it only this context's part is erased.
+- Deletion asked by the person (Decision 0122): `request_deletion(tenant, id, grace, caller)` and `request_deletion_in(uow, …)` mark the deletion due at now plus `grace` and end the person's access with `DELETION_REQUESTED`; only an active person with no deletion due already may ask (`identity.invalid_transition`). `cancel_deletion_in(uow, id, caller) -> bool` clears a deletion that is due, for the authentication context when a sign-in completes, and answers whether one was. `carry_out_deletion(tenant, id) -> bool`, for the worker, with `Caller::system()`: if the deletion is still due, deactivates the person when needed, ends access with `USER_REMOVED` and marks Deleted, in one unit of work; otherwise does nothing.
+- The export of a person's data: `users_among(tenant, ids) -> HashSet<UserId>`, which of `ids` are users of the tenant (`UserRepository::existing`), so that the export names no other user; `record_export(tenant, id, caller)` records `identity.personal_data_exported` with the caller as the actor.
 - Login identifiers: `add_identifier(tenant, id, kind, value, caller)`, `verify_identifier(tenant, id, identifier: IdentifierId, caller)`, `choose_primary(…)`, `remove_identifier(…)`.
 - `change_profile(tenant, id, profile, caller)`.
 - `change_claims(tenant, id, claims: StandardClaims, caller)`: replaces a person's standard claims, as an administrator or an operator does. Claims that are what the person already has change nothing and record nothing.
@@ -83,6 +87,7 @@ bound to. Implemented outside this crate by `PgUserRepository` in
 ### Ports of people (`ports.rs`)
 
 - `PersonAccess`: `revoke_access(uow, person, reason, caller)`, in the caller's unit of work. Implemented by `ServerAccessRevoker` in `apps/hodor-server`; `testing::RecordingPersonAccess` remembers each call.
+- `PersonalDataEraser`: `erase(uow, person, identifiers)`, where `identifiers` are the person's login identifiers as each kind normalizes them; removes the person's rows from every other context in the caller's unit of work, before this context erases its own part. Implemented by `PgPersonalDataEraser` in `crates/adapters-postgres`; `testing::RecordingEraser` remembers each call and erases nothing.
 
 ### Ports of workloads (`ports.rs`)
 
@@ -100,7 +105,7 @@ bound to. Implemented outside this crate by `PgUserRepository` in
 
 ## Side Effects
 
-- Storage through `UserRepository`: `insert` (`create_in`, `create_with_claims_in`), `get` (`get`, `change`), `find_by_identifier` (`find_by_login`), `list` (`list`), `update` (`change`).
+- Storage through `UserRepository`: `insert` (`create_in`, `create_with_claims_in`), `get` (`get`, `change`), `find_by_identifier` (`find_by_login`), `list` (`list`), `existing` (`users_among`), `update` (`change`).
 - Events: each `UserEvent` is wrapped in `EventEnvelope::new(EventMetadata::new(tenant_id, caller.actor, caller.correlation_id, clock), event)` and passed to `uow.record_event` in the same unit of work as the storage write (`IdentityService::record`). Nothing is recorded for reads.
 - Commits: `create` and `change` call `uow.commit()`; `create_in`, `get`, `list` and `find_by_login` do not.
 - Clock: `clock.now()` gives the timestamp passed to each domain operation, and the clock is passed to `EventMetadata::new`.

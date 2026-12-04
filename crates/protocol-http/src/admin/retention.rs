@@ -1,5 +1,6 @@
-//! How long the tenant keeps its audit records and ended sessions, as the
-//! administration and console interfaces manage it.
+//! How long the tenant keeps its audit records, its ended sessions and an
+//! account whose person asked for its deletion, as the administration and
+//! console interfaces manage it.
 //!
 //! Specified in `docs/api/admin-api.md`, "Retention". The rules are the
 //! tenant context's (`docs/architecture/contexts/tenant.md`, "Retention
@@ -21,9 +22,9 @@ pub(super) fn routes() -> Router<Shared> {
     Router::new().route("/retention", get(read).put(replace))
 }
 
-/// The policy as the interface writes and takes it. Both fields are
-/// required in a `PUT`; `null` keeps records forever and sessions as the
-/// installation does.
+/// The policy as the interface writes and takes it. The first two fields
+/// are required in a `PUT`; `null` keeps records forever and sessions as
+/// the installation does. The grace is optional, kept when left out.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
@@ -31,6 +32,8 @@ struct Document {
     audit_records_days: Option<u32>,
     #[serde(deserialize_with = "present")]
     sessions_days: Option<u32>,
+    #[serde(default)]
+    account_deletion_grace_days: Option<u32>,
 }
 
 /// Reads a field that must be there, even as `null`.
@@ -43,6 +46,7 @@ impl From<RetentionPolicy> for Document {
         Self {
             audit_records_days: policy.audit_records_days,
             sessions_days: policy.sessions_days,
+            account_deletion_grace_days: Some(policy.account_deletion_grace_days),
         }
     }
 }
@@ -77,6 +81,9 @@ async fn replace(
             settings.retention = RetentionPolicy {
                 audit_records_days: asked.audit_records_days,
                 sessions_days: asked.sessions_days,
+                account_deletion_grace_days: asked
+                    .account_deletion_grace_days
+                    .unwrap_or(settings.retention.account_deletion_grace_days),
             };
             let changed = state
                 .tenants

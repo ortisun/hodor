@@ -36,6 +36,7 @@ use time::format_description::well_known::Rfc3339;
 
 mod account;
 mod attributes;
+mod data;
 pub(crate) mod factors;
 mod links;
 mod profile;
@@ -75,6 +76,9 @@ pub struct InteractionState {
     /// out of a session. `None` when this installation has no consent use
     /// cases: no session lists an application then.
     pub consents: Option<ConsentService>,
+    /// The export of the person's data. `None` when this installation
+    /// does not export it: `GET /interaction/data` is refused then.
+    pub personal_data: Option<crate::personal_data::PersonalData>,
 }
 
 impl std::fmt::Debug for InteractionState {
@@ -132,6 +136,8 @@ pub fn interaction_routes(state: InteractionState) -> Router {
             delete(sign_application_out),
         )
         .route("/links", get(links::list_links))
+        .route("/data", get(data::download))
+        .route("/deletion", get(data::grace).post(data::request))
         // A provider's alias to link one, or a link's identifier to unlink
         // it: one place in the path, one name.
         .route(

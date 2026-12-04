@@ -10,6 +10,8 @@
 use super::{
     Shared, UserBody, authorize, body, failed, parameter, problem, respond, user_not_found, written,
 };
+use crate::personal_data::attachment;
+use crate::tenant::TenantSlug;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{RawPathParams, State};
@@ -121,6 +123,37 @@ pub(super) async fn remove_user(
                 .await
                 .map_err(failed)?;
             Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        .await,
+    )
+}
+
+/// `GET /users/{user_id}/export`: everything Hodor keeps about a person,
+/// on their request. See `docs/api/admin-api.md`, "Exporting a person's
+/// data".
+pub(super) async fn export_user(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+) -> Response {
+    respond(
+        async {
+            let caller =
+                authorize(&state, &tenant, &headers, "GET", "/users/{user_id}/export").await?;
+            let id: UserId = parameter(&parameters, "user").ok_or_else(user_not_found)?;
+            let personal_data = state.personal_data.as_ref().ok_or_else(|| {
+                failed(hodor_kernel::DomainError::internal(
+                    "identity.export_unavailable",
+                    "this installation does not export a person's data",
+                ))
+            })?;
+            let bytes = personal_data
+                .export(&tenant, &slug, id, caller)
+                .await
+                .map_err(failed)?;
+            Ok(attachment(bytes, &format!("hodor-{slug}-{id}.json")))
         }
         .await,
     )

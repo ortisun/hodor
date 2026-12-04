@@ -353,6 +353,8 @@ pub async fn run_contract(ports: Ports<'_>) {
     users_are_listed_in_the_order_they_were_created(&ports).await;
     standard_claims_are_stored_changed_and_erased(&ports).await;
     custom_attributes_are_stored_removed_and_erased_within_the_tenant(&ports).await;
+    a_deletion_due_is_stored_and_cleared(&ports).await;
+    the_existing_users_are_those_of_the_tenant(&ports).await;
 }
 
 /// A value of every type, the longest text included, so that a store that
@@ -371,6 +373,38 @@ pub fn every_kind_of_attribute() -> AttributeValues {
     .into_iter()
     .map(|(name, value)| (name.to_owned(), value))
     .collect()
+}
+
+async fn a_deletion_due_is_stored_and_cleared(ports: &Ports<'_>) {
+    let tenant = tenant();
+    let mut user = person(vec![email("ana@example.com")]);
+    store(ports, &tenant, &user).await.expect("insert");
+    let due = MOMENT + time::Duration::days(14);
+    user.request_deletion(due, MOMENT)
+        .expect("an active person");
+    save(ports, &tenant, &user).await.expect("update");
+    let mut stored = load(ports, &tenant, user.id()).await.expect("stored");
+    assert_eq!(stored.deletion_due_at(), Some(due));
+    stored.cancel_deletion(MOMENT).expect("one was due");
+    save(ports, &tenant, &stored).await.expect("update");
+    let stored = load(ports, &tenant, user.id()).await.expect("stored");
+    assert_eq!(stored.deletion_due_at(), None);
+}
+
+async fn the_existing_users_are_those_of_the_tenant(ports: &Ports<'_>) {
+    let (home, elsewhere) = (tenant(), tenant());
+    let ana = person(vec![email("ana@example.com")]);
+    let bia = person(vec![email("bia@example.com")]);
+    store(ports, &home, &ana).await.expect("insert");
+    store(ports, &elsewhere, &bia).await.expect("insert");
+    let nobody = UserId::generate();
+    let mut uow = ports.units_of_work.begin(&home).await.expect("begin");
+    let found = ports
+        .users
+        .existing(uow.as_mut(), &[nobody, ana.id(), bia.id()])
+        .await
+        .expect("existing");
+    assert_eq!(found, [ana.id()]);
 }
 
 async fn custom_attributes_are_stored_removed_and_erased_within_the_tenant(ports: &Ports<'_>) {
@@ -2495,6 +2529,46 @@ impl crate::api::PersonAccess for RecordingPersonAccess {
             uow.tenant().tenant_id(),
             person,
             reason,
+        ));
+        Ok(())
+    }
+}
+
+/// What a [`RecordingEraser`] was asked: the tenant, the person and their
+/// login identifiers.
+pub type ErasureCall = (TenantId, UserId, Vec<(crate::api::IdentifierKind, String)>);
+
+/// A [`crate::api::PersonalDataEraser`] that remembers whom it was asked
+/// to erase, and erases nothing.
+#[derive(Debug, Clone, Default)]
+pub struct RecordingEraser {
+    calls: Arc<Mutex<Vec<ErasureCall>>>,
+}
+
+impl RecordingEraser {
+    /// Whom it was asked to erase, in order.
+    ///
+    /// # Panics
+    ///
+    /// Never in practice: the lock is only poisoned by a panic elsewhere.
+    #[must_use]
+    pub fn calls(&self) -> Vec<ErasureCall> {
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::api::PersonalDataEraser for RecordingEraser {
+    async fn erase(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        person: UserId,
+        identifiers: &[(crate::api::IdentifierKind, String)],
+    ) -> Result<(), DomainError> {
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).push((
+            uow.tenant().tenant_id(),
+            person,
+            identifiers.to_vec(),
         ));
         Ok(())
     }

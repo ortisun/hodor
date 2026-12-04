@@ -212,6 +212,25 @@ impl SessionStore for PgSessionStore {
         .map_err(|e| database_error(&e))?;
         rows.into_iter().map(to_session).collect()
     }
+
+    async fn list_kept_for_user(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user_id: UserId,
+    ) -> Result<Vec<Session>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS} FROM session.session
+             WHERE tenant_id = $1 AND user_id = $2
+             ORDER BY started_at DESC, id DESC"
+        )))
+        .bind(tenant.as_uuid())
+        .bind(user_id.as_uuid())
+        .fetch_all(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        rows.into_iter().map(to_session).collect()
+    }
 }
 
 /// [`AdministratorSessionStore`] on `session.administrator_session`.

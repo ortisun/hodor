@@ -181,6 +181,9 @@ export function AccountPage({ tenant, client, text, go, leave, path }: PageProps
             <li>
               <PageLink href={path("security")}>{text.securityLink}</PageLink>
             </li>
+            <li>
+              <PageLink href={path("data")}>{text.dataLink}</PageLink>
+            </li>
           </Ways>
           <Action label={busy ? text.working : text.signOut} busy={busy} onClick={() => void signOut()} />
         </>

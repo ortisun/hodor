@@ -27,6 +27,9 @@ loading state of anything fetched from the console interface. They are built on 
 - `SettingsForm.tsx:linesIn(typed)` - the lines of a text area, trimmed,
   without the empty ones. `SettingsForm.tsx:wholeIn(typed)` - a whole number
   typed, or `null`.
+- `download.ts:saveFile(name, contents)` - saves text as a JSON file
+  through the browser's download: a `Blob` URL, a link with `download`
+  clicked, the URL revoked; the contents never go into the page.
 - `FormFailure.tsx:FormFailure` - an error banner titled
   `describe(failure, text)`, nothing when `failure` is `null`; for a stale
   failure (`412`) with `onLatest` given, a "Show the latest" button that
