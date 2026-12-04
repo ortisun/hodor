@@ -3047,6 +3047,8 @@ impl World {
                         creates_users: true,
                         trusts_email: false,
                         directory: None,
+                        apple: None,
+                        microsoft: None,
                         custom_attributes: Default::default(),
                     },
                     client_secret: Secret::from("secret".to_owned()),
