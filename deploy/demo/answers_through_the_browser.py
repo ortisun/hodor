@@ -55,6 +55,13 @@ def fragment_of(location):
     return dict(urllib.parse.parse_qsl(location.split("#", 1)[1]))
 
 
+def marked_clients_of(findings):
+    """The findings of the posture about clients marked for access tokens
+    answered through the browser. The posture holds others too, such as each
+    administrator without a security key or a passkey (Decision 0115)."""
+    return [item for item in findings if item.get("check") == "client_marked_for_browser_access_tokens"]
+
+
 def left_half_hash(value):
     """`c_hash` or `at_hash` of `value` for an ID token signed with ES256:
     the left half of its SHA-256, in base64url."""
@@ -225,8 +232,8 @@ def an_access_token_for_a_marked_client(admin, browser):
           "the administrator marked it, and Hodor kept who did and when")
     findings = admin.call("GET", "/posture/findings").get("items", [])
     shown(f"the posture: {[(item['check'], item['severity'], item['object']['id']) for item in findings]}")
-    check(len(findings) == 1 and findings[0]["check"] == "client_marked_for_browser_access_tokens"
-          and findings[0]["object"]["id"] == client["id"],
+    marked_findings = marked_clients_of(findings)
+    check(len(marked_findings) == 1 and marked_findings[0]["object"]["id"] == client["id"],
           "the security posture shows it as a finding")
 
     answer, parameters, _ = notes.ask(browser, "id_token token")
@@ -243,7 +250,7 @@ def an_access_token_for_a_marked_client(admin, browser):
           "the token reads UserInfo for her")
 
     admin.call("PATCH", f"/clients/{client['id']}", {"response_types": ["code"], "browser_access_tokens": None})
-    check(admin.call("GET", "/posture/findings").get("items") == [],
+    check(marked_clients_of(admin.call("GET", "/posture/findings").get("items", [])) == [],
           "with the mark removed, the finding is gone")
     answer, _, _ = notes.ask(browser, "id_token token")
     check(fragment_of(answer.headers.get("Location", "")).get("error") == "unauthorized_client",
