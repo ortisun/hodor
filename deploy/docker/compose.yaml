@@ -15,6 +15,8 @@
 #                   http://localhost:9400
 # What the development receiver of webhooks got:
 #                   http://localhost:9600/received
+# What the development syslog receiver got from audit streams:
+#                   http://localhost:9700/received
 # OpenBao, whose root token is development-root-token:
 #                   http://localhost:8200
 #
@@ -27,7 +29,8 @@
 #
 #   HODOR_HTTP_PORT=18080 HODOR_OPS_PORT=19090 HODOR_VM_PORT=18428 \
 #   HODOR_TRACES_PORT=20428 HODOR_MAIL_PORT=18025 HODOR_PROVIDER_PORT=19400 \
-#   HODOR_WEBHOOK_RECEIVER_PORT=19600 HODOR_OPENBAO_PORT=18200 \
+#   HODOR_WEBHOOK_RECEIVER_PORT=19600 HODOR_SYSLOG_RECEIVER_PORT=19700 \
+#   HODOR_OPENBAO_PORT=18200 \
 #     docker compose -f deploy/docker/compose.yaml up --build --wait
 
 name: hodor
@@ -160,6 +163,29 @@ services:
       timeout: 2s
       retries: 30
 
+  # A syslog receiver for development: it takes the audit streams of the
+  # format `syslog` over TLS, with a certificate for `syslog-receiver`
+  # signed by the certificate authority in deploy/dev-syslog-receiver,
+  # and shows what it got at /received. Hodor reaches it as
+  # `syslog-receiver:6514`, this machine its view as `localhost`.
+  syslog-receiver:
+    image: node:24-bookworm-slim
+    command: ["node", "/receiver/receiver.mjs"]
+    user: node
+    environment:
+      PORT: "9700"
+      SYSLOG_PORT: "6514"
+      FOLDER: /receiver
+    volumes:
+      - ../dev-syslog-receiver:/receiver:ro
+    ports:
+      - "127.0.0.1:${HODOR_SYSLOG_RECEIVER_PORT:-9700}:9700"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9700/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
   # An LDAP directory for development, with one person in it: dora,
   # whose password is written in deploy/dev-directory/people.ldif.
   # Reachable from inside the stack only.
@@ -236,9 +262,10 @@ services:
       HODOR_OPENBAO_APPROLE_ROLE_ID: development-hodor-role
       HODOR_OPENBAO_APPROLE_SECRET_ID: development-hodor-secret
       # The development provider and the receiver of webhooks are at
-      # private addresses, over plain HTTP. This is the setting that allows
-      # them; never set it anywhere real.
-      HODOR_OUTBOUND_DEVELOPMENT_HOSTS: provider:9400,localhost:${HODOR_PROVIDER_PORT:-9400},directory:389,localhost:${HODOR_SAML_PROVIDER_PORT:-9500},webhook-receiver:9600
+      # private addresses, over plain HTTP, and the syslog receiver at a
+      # private address. This is the setting that allows them; never set it
+      # anywhere real.
+      HODOR_OUTBOUND_DEVELOPMENT_HOSTS: provider:9400,localhost:${HODOR_PROVIDER_PORT:-9400},directory:389,localhost:${HODOR_SAML_PROVIDER_PORT:-9500},webhook-receiver:9600,syslog-receiver:6514
       # The development directory, the one directory this stack may use.
       HODOR_DIRECTORY_HOSTS: directory:389
       # The shared Open Policy Agent instance resource servers bound to it
@@ -326,14 +353,20 @@ services:
       HODOR_PUBLIC_URL: http://localhost:${HODOR_HTTP_PORT:-8080}
       HODOR_SMTP_URL: smtp://mail:1025
       HODOR_MAIL_FROM: Hodor <no-reply@hodor.localhost>
-      # The receiver of webhooks, at a private address over plain HTTP, as
-      # for the server; never set it anywhere real.
-      HODOR_OUTBOUND_DEVELOPMENT_HOSTS: webhook-receiver:9600
+      # The receiver of webhooks, at a private address over plain HTTP, and
+      # the syslog receiver, at a private address, as for the server; never
+      # set it anywhere real.
+      HODOR_OUTBOUND_DEVELOPMENT_HOSTS: webhook-receiver:9600,syslog-receiver:6514
       # A delivery that keeps failing is set aside after three attempts,
       # one and then two seconds apart, so that the demonstration of
       # Milestone 8 sees it in seconds rather than hours.
       HODOR_WEBHOOK_MAX_ATTEMPTS: "3"
       HODOR_WEBHOOK_FIRST_RETRY_MS: "1000"
+      # In the same way, an audit stream is failing after three failed
+      # attempts in a row, one and then two seconds apart, so that the
+      # demonstration of Milestone 22 sees it in seconds.
+      HODOR_AUDIT_STREAM_MAX_ATTEMPTS: "3"
+      HODOR_AUDIT_STREAM_FIRST_RETRY_MS: "1000"
       # A tenant past its deletion date is purged within five seconds
       # rather than a minute, so that the demonstration of Milestone 21
       # reads its report at once.
