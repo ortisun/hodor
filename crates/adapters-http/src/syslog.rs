@@ -15,9 +15,15 @@ use rustls_pki_types::{CertificateDer, ServerName};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::time::Instant;
 use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
+
+/// The longest wait, after the notice that ends TLS, for the receiver to
+/// close its side.
+const CLOSING_WAIT: Duration = Duration::from_secs(5);
 
 fn forbidden() -> DomainError {
     failure(
@@ -193,7 +199,7 @@ impl TlsSyslogSender {
         address: &str,
         certificate_authority: Option<&str>,
         frames: &[Vec<u8>],
-    ) -> Result<(), DomainError> {
+    ) -> Result<TlsStream<TcpStream>, DomainError> {
         let (host, port) = split(address)?;
         let config = self.config(certificate_authority)?;
         let server_name = ServerName::try_from(host.to_owned()).map_err(|_| url_invalid())?;
@@ -228,8 +234,27 @@ impl TlsSyslogSender {
         written.await.map_err(|error| {
             tracing::warn!(kind = ?error.kind(), "a syslog receiver stopped taking messages");
             unreachable()
-        })
+        })?;
+        Ok(tls)
     }
+}
+
+/// Reads what the receiver still sends, such as the session tickets of
+/// TLS 1.3, until it closes its side or `until`. Closing a connection with
+/// some of it unread makes this machine reset the connection, and a reset
+/// can throw away the messages the receiver has not read yet.
+async fn closed_by_the_receiver(tls: &mut TlsStream<TcpStream>, until: Instant) {
+    let mut rest = [0_u8; 4096];
+    let drained = async {
+        while let Ok(read) = tls.read(&mut rest).await {
+            if read == 0 {
+                break;
+            }
+        }
+    };
+    // A receiver that keeps its side open got every message all the same:
+    // the wait ends, and the connection closes.
+    let _ = tokio::time::timeout_at(until, drained).await;
 }
 
 #[async_trait::async_trait]
@@ -253,12 +278,21 @@ impl SyslogSender for TlsSyslogSender {
         frames: &[Vec<u8>],
         time_limit: Duration,
     ) -> Result<(), DomainError> {
-        tokio::time::timeout(
+        let started = Instant::now();
+        let mut tls = tokio::time::timeout(
             time_limit,
             self.deliver(address, certificate_authority, frames),
         )
         .await
-        .map_err(|_| timed_out())?
+        .map_err(|_| timed_out())??;
+        // The messages are written and the notice that ends TLS sent: the
+        // wait for the receiver's close stays within the time limit.
+        closed_by_the_receiver(
+            &mut tls,
+            (started + time_limit).min(Instant::now() + CLOSING_WAIT),
+        )
+        .await;
+        Ok(())
     }
 }
 

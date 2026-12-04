@@ -215,6 +215,79 @@ async fn an_address_that_is_not_public_is_refused_before_anything_connects() {
     assert!(received.lock().expect("lock").is_empty());
 }
 
+/// The demonstration of Milestone 22 lost the last messages of a batch: the
+/// sender closed while the receiver's TLS 1.3 session tickets were unread,
+/// so its machine, Linux, reset the connection, and the receiver, which had
+/// not yet read the messages, lost them with it. The sender now reads until
+/// the receiver closes; here the receiver reads late, and gets everything.
+#[tokio::test]
+async fn a_receiver_that_reads_late_still_gets_every_frame() {
+    let authority = new_authority();
+    let (listener, address) = listener().await;
+    let acceptor = TlsAcceptor::from(authority.server.clone());
+    let reader = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("a connection");
+        let mut tls = acceptor.accept(stream).await.expect("TLS");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut bytes = Vec::new();
+        tls.read_to_end(&mut bytes)
+            .await
+            .map(|_| bytes)
+            .map_err(|error| error.to_string())
+    });
+    let frames: Vec<Vec<u8>> = (0..200)
+        .map(|index| {
+            let message = format!("{index:03} {}", "x".repeat(200));
+            format!("{} {message}", message.len()).into_bytes()
+        })
+        .collect();
+    sender(&address)
+        .send(
+            &address,
+            Some(&authority.pem),
+            &frames,
+            Duration::from_secs(5),
+        )
+        .await
+        .expect("sent");
+    let received = reader.await.expect("the reader").expect("every byte");
+    assert_eq!(received, frames.concat(), "every frame, none lost");
+}
+
+#[tokio::test]
+async fn a_receiver_that_keeps_its_side_open_took_the_batch_within_the_time_limit() {
+    let authority = new_authority();
+    let (listener, address) = listener().await;
+    let acceptor = TlsAcceptor::from(authority.server.clone());
+    let (taken, mut got) = tokio::sync::mpsc::channel(1);
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("a connection");
+        let mut tls = acceptor.accept(stream).await.expect("TLS");
+        let mut bytes = vec![0_u8; 7];
+        tls.read_exact(&mut bytes).await.expect("the frame");
+        taken.send(bytes).await.expect("kept");
+        // Never closes its side while the test runs.
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        drop(tls);
+    });
+    let started = std::time::Instant::now();
+    sender(&address)
+        .send(
+            &address,
+            Some(&authority.pem),
+            &[b"5 first".to_vec()],
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("delivered: every message was written and the notice sent");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(got.recv().await.expect("the frame"), b"5 first");
+}
+
 #[tokio::test]
 async fn a_receiver_that_does_not_finish_in_time_fails_the_attempt() {
     let authority = new_authority();
