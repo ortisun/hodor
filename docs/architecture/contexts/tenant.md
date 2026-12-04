@@ -881,5 +881,4 @@ For every request under `/t/{slug}`, `hodor-server` looks the slug up in the dir
 | Cancelling a deletion and listing tenants through the administration interface, and the console's screens for them | Not scheduled: `hodor-cli` does both |
 | Deleting a tenant's keys in OpenBao | Not planned: Hodor's policy refuses it on purpose; the report names them |
 | Caching of the slug lookup in the server | When measurements call for it |
-| The console's screens of a tenant's support grants | Issue-175 |
 | Reading a tenant through a support grant from the console | Later: a platform administrator reads through the administration interface |

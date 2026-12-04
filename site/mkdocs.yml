@@ -140,6 +140,7 @@ nav:
           - guide/applications/add-claims-to-tokens.md
           - guide/applications/let-clients-register-themselves.md
           - guide/applications/set-the-oauth-settings.md
+          - guide/applications/trust-authorities-for-client-certificates.md
           - guide/applications/security.md
           - guide/applications/quotas.md
           - guide/applications/troubleshooting.md
@@ -157,6 +158,7 @@ nav:
       - People:
           - guide/people/README.md
           - guide/people/manage-a-person.md
+          - guide/people/withdraw-a-consent.md
           - guide/people/change-an-email-address.md
           - guide/people/give-a-temporary-password.md
           - guide/people/set-the-policies-for-people.md
@@ -181,6 +183,10 @@ nav:
           - guide/administration/read-the-security-posture.md
           - guide/administration/receive-security-alerts.md
           - guide/administration/troubleshooting.md
+      - Keys and certificates:
+          - guide/keys/README.md
+          - guide/keys/rotate-and-revoke-signing-keys.md
+          - guide/keys/run-a-certificate-authority.md
   - Get started:
       - Quick-start: operations/quick-start.md
       - Local setup: development/local-setup.md
@@ -365,6 +371,7 @@ nav:
       - decisions/0117-break-glass-accounts-and-support-grants.md
       - decisions/0118-the-console-catalog-of-operations.md
       - decisions/0119-the-account-pages-completed.md
+      - decisions/0120-the-consoles-security-directory-and-tenant-screens.md
       - decisions/0121-alerts-and-audit-streams.md
       - decisions/0122-a-persons-data-exported-and-erased.md
       - decisions/0123-verified-domains.md

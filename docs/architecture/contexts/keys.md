@@ -815,4 +815,4 @@ A tenant table under row-level security. An index on `public_key_sha256` serves 
 | Showing which provider holds a version, in the administration interface and `hodor-cli keys` | When someone asks |
 | Removing intermediates long expired; one that was withdrawn must still refuse its key | Not scheduled |
 | `spiffe_jwt` for `hodor-cert-manager-issuer`, and more than one replica of it | Not scheduled ([Decision 0074](../../decisions/0074-hodor-cert-manager-issuer.md)) |
-| Managing the certificate authority from the command-line tool, beyond signing, listing and withdrawing intermediates, and from the console | Not scheduled |
+| Managing the certificate authority from the command-line tool, beyond signing, listing and withdrawing intermediates; the console manages it whole ([the admin console](../admin-console.md#the-certificate-authority)) | Not scheduled |

@@ -15,7 +15,7 @@ The people who run your installation, the administrators of its system tenant, r
 
 - To answer and end grants, a token whose role holds `support-grants:write` in your tenant, such as `tenant_administrator`; to see them, `support-grants:read`, which `tenant_auditor` holds too.
 - To ask for and read through a grant, a person of the system tenant who holds `support-grants:write` there, and their access token of the system tenant ([the first administrator](../../api/admin-api.md#the-first-administrator) of the system tenant is made with `hodor-cli admin bootstrap --tenant system`).
-- Through the console's interface, approving needs a sign-in of the last five minutes.
+- In the console, approving needs a sign-in of the last five minutes: the console asks you to prove who you are again otherwise.
 
 ## To ask for a grant, as a platform administrator
 
@@ -28,6 +28,16 @@ curl -s -X POST http://localhost:8080/t/system/api/v1/admin/tenants/acme/support
 The answer is the grant, in the state `requested`, with its `id`. The scope holds permissions that only read, those of the `tenant_auditor` role but `tenants:read` and `support-grants:read`; the minutes are from 15 to 480, counted from the approval. Tell the tenant's administrators the grant's identifier: they see it waiting, and it expires after 24 hours without an answer. `GET /t/system/api/v1/admin/tenants/acme/support-grants/{grant_id}` says when it is approved.
 
 ## To answer a grant, as the tenant's administrator
+
+#### With the administration console
+
+1. Under **Security**, choose **Support grants**. A grant that waits for your answer is at the top.
+2. Choose the grant. Read who asks, the reason, each permission, and the minutes it would last once approved.
+3. Choose **Approve**, type your tenant's slug to confirm, and choose **Approve grant**; or choose **Deny**, then **Deny grant**.
+
+The grant's state and when it ends show in the table.
+
+#### With the administration interface
 
 List the grants asked of your tenant, newest first:
 
@@ -65,6 +75,12 @@ curl -s -X POST http://localhost:8080/t/system/api/v1/admin/tenants/acme/support
 ```
 
 ## To end a grant, as the tenant's administrator
+
+#### With the administration console
+
+On **Support grants**, choose the grant, then **End**, and **End grant** in the dialog.
+
+#### With the administration interface
 
 ```bash
 curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/support-grants/<grant id>:end \

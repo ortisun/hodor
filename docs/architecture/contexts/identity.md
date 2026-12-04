@@ -812,10 +812,8 @@ A tenant table under row-level security. That the workload is a service account 
 
 | Item | Planned in |
 |---|---|
-| Editing a person's custom attributes in the admin console, and the schema | Issue-175 |
 | An export of a person's data with `hodor-cli`: the administration interface and the console export it | Not scheduled |
 | A person's data in other formats than JSON, or sent to another provider | Not scheduled |
-| Marking break-glass accounts in the admin console | Issue-175 |
 | Bringing a provider's custom attributes up to date on later sign-ins | Milestone 24 |
 | Custom attributes of several values, of an object, or set through another extension of SCIM than the enterprise one | Not scheduled |
 | Editing a person's standard claims in the admin console, which shows them | With the console's user pages |

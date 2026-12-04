@@ -4,11 +4,19 @@ Suspend a person who must not sign in for now, let them back in, change their na
 
 ## Before you begin
 
-- The person's identifier, from `GET /users` of [the administration interface](../../api/admin-api.md#listing-users).
-- A token of an administrator whose role holds `users:write`.
-- To avoid overwriting another administrator's change, read the person first and send their `ETag` back in `If-Match` ([the conventions of the interface](../../api/admin-conventions.md#changing-what-someone-else-changed)).
+- The permission `users:write`, which the role `tenant_administrator` holds.
+- In the console, a sign-in of the last five minutes to suspend or remove a person: the console asks you to prove who you are again otherwise.
+- Through the administration interface, the person's identifier, from `GET /users` ([listing users](../../api/admin-api.md#listing-users)), and a token of an administrator. To avoid overwriting another administrator's change, read the person first and send their `ETag` back in `If-Match` ([the conventions of the interface](../../api/admin-conventions.md#changing-what-someone-else-changed)); the console does this for you.
 
 ## To suspend a person
+
+#### With the administration console
+
+1. Under **Directory**, choose **Users**, then the person.
+2. Choose **Suspend**, type the reason, and type the person's address to confirm.
+3. Choose **Suspend user**.
+
+#### With the administration interface
 
 ```bash
 curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a:suspend \
@@ -20,6 +28,13 @@ The answer is the person, with `"status": "suspended"` and the reason. Every ses
 
 ## To let a person back in
 
+#### With the administration console
+
+1. On the person's page, choose **Reactivate**. It is offered for a suspended or deactivated person.
+2. Choose **Reactivate user** in the dialog.
+
+#### With the administration interface
+
 ```bash
 curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a:reactivate \
   -H "Authorization: Bearer <the token>"
@@ -28,6 +43,14 @@ curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d
 The answer is the person, `"status": "active"`. Reactivating works for a suspended person and for one a SCIM client deactivated. The person signs in again: nothing that the suspension ended comes back.
 
 ## To change a person's name, language or username
+
+#### With the administration console
+
+1. On the person's page, choose **Change**.
+2. Change **Display name**, **Language**, a tag such as `pt-BR`, or **Username**. Leave a field empty to remove it.
+3. Choose **Save**. When another administrator changed the person since you opened the page, the form says so; choose **Show the latest** and make your change again.
+
+#### With the administration interface
 
 ```bash
 curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a \
@@ -39,6 +62,13 @@ curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7
 Only what you send changes; `null` removes the name, the language or the username. A new username replaces the old one at once, and the person signs in with it from then on. The email address has [its own task](change-an-email-address.md).
 
 ## To remove a person
+
+#### With the administration console
+
+1. On the person's page, choose **Remove**.
+2. Read what is erased, type the person's address to confirm, and choose **Remove user**.
+
+#### With the administration interface
 
 ```bash
 curl -s -X DELETE http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a \

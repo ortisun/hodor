@@ -4,11 +4,20 @@ When a person cannot recover their password by email, because their mail does no
 
 ## Before you begin
 
-- The person's identifier, and a token whose role holds `credentials:write`.
+- The permission `credentials:write`, which the role `tenant_administrator` holds; in the console, a sign-in of the last five minutes. Through the administration interface, the person's identifier and a token.
 - A way to give the password to the person that you trust, such as a telephone call to a number you already know.
 - A password the tenant's [password policy](set-the-policies-for-people.md) accepts and that is not in a list of breached passwords.
 
 ## To give a temporary password
+
+#### With the administration console
+
+1. Under **Directory**, choose **Users**, then the person.
+2. Choose **Give a temporary password**.
+3. Type the password twice, and the person's address to confirm.
+4. Choose **Give the password**. The console forgets the password as the dialog closes: no screen shows it again.
+
+#### With the administration interface
 
 ```bash
 curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a/password \

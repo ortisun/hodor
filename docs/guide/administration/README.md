@@ -50,7 +50,7 @@ The pages on how administration works, its concepts, a first administrator and i
 
 ## What is not built yet
 
-Break-glass accounts, support grants, alerts and audit streams have no screen in the console yet: the administration interface and `hodor-cli` manage them, and the screens come with Issue-175. A platform administrator reads through a grant with the administration interface, not the console. An administrator who signs in only through an identity provider, or with a passkey alone, cannot prove who they are again inside the console: they sign out and sign in again.
+Alerts and audit streams have no screen in the console yet: the administration interface and `hodor-cli` manage them, and the screens come with Issue-175. A platform administrator reads through a grant with the administration interface, not the console. An administrator who signs in only through an identity provider, or with a passkey alone, cannot prove who they are again inside the console: they sign out and sign in again.
 
 ## How to start
 

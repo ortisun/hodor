@@ -4,11 +4,18 @@ The admin console protects itself in three ways ([Decision 0115](../../decisions
 
 ## Before you begin
 
-- `hodor-cli` on a machine that reaches the tenant's database, or a token whose role holds `users:write`.
-- To change the policy through the console's interface, a sign-in of the last five minutes: the change is one of the operations that need one.
+- The permission `users:write`, which the role `tenant_administrator` holds, for the console and the administration interface; or `hodor-cli` on a machine that reaches the tenant's database.
+- In the console, a sign-in of the last five minutes: the change is one of the operations that need one.
 - Before you require security keys or passkeys, check that every administrator has one (below), or they will reach only the page that sends them to add one.
 
 ## To set how long an idle console stays open
+
+#### With the administration console
+
+1. Under **Settings**, choose **Tenant settings**.
+2. On the card **Administrators' sessions**, choose **Change**.
+3. Set **Minutes without activity**, from 5 to 15, and, if you choose, **Administrators sign in with a security key or a passkey**.
+4. Type the tenant's slug to confirm, and choose **Save administrators' sessions**. It applies from the next request of the console, yours included.
 
 #### With hodor-cli
 
