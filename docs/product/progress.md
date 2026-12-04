@@ -2,7 +2,7 @@
 
 What has been built, issue by issue. This page is updated with every merge into `develop`; the plan it tracks is in [epics.md](epics.md). What each released version holds is in the [changelog](https://github.com/ortisun/hodor/blob/main/CHANGELOG.md).
 
-Last updated: 2026-12-03.
+Last updated: 2026-12-04.
 
 ## Milestone 1: Walking skeleton
 
@@ -335,6 +335,8 @@ Planned in [the epics](epics.md#milestone-13-requests-that-say-what-they-need); 
 
 0.5.0 was released on 2026-12-03, as a pre-release, with the work of 0.6.0 built by then; [its section of the changelog](https://github.com/ortisun/hodor/blob/main/CHANGELOG.md#050---2026-12-03) says what it holds and what it is not ready for. Issue-141, the last of Milestone 16, is done once the night's run of every plan passes from `main`, which the release begins. Asking for the certification of 0.5.0 is the owner's ([how certification is obtained](../operations/certification.md)).
 
+0.6.0 was released on 2026-12-04, as a pre-release, with Milestones 17 to 19 whole and the work of 0.7.0 built by then; [its section of the changelog](https://github.com/ortisun/hodor/blob/main/CHANGELOG.md#060---2026-12-04) says what it holds and what it is not ready for. Asking for the certification of its FAPI and FAPI-CIBA profiles is the owner's.
+
 | Version | Milestone | Slices | Done | Total |
 |---|---|---|---|---|
 | 0.5.0 | 13 — Requests that say what they need | Request objects and pushed requests; claims and the parameters of a request | 7 | 7 |
@@ -423,10 +425,12 @@ Planned in [the epics](epics.md#milestone-13-requests-that-say-what-they-need); 
 
 Planned in [the epics](epics.md#milestone-20-limits-origins-and-breached-passwords); [Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md) says what each version holds, what stays out of 1.0.0, what only the owner can do, and when 1.0.0 is released.
 
+What Milestones 20 and 21 had built by 2026-12-04 shipped in 0.6.0, ahead of 0.7.0; their acceptances, Issue-162 and Issue-168, are not done.
+
 | Version | Milestone | Slices | Done | Total |
 |---|---|---|---|---|
 | 0.7.0 | 20 — Limits, origins and breached passwords | Limits; breached passwords | 3 | 4 |
-| 0.7.0 | 21 — The administration interface completed | The interface; audit and the life of a tenant | 4 | 6 |
+| 0.7.0 | 21 — The administration interface completed | The interface; audit and the life of a tenant | 5 | 6 |
 | 0.7.0 | 22 — The console protects itself | Administrators; alerts | 0 | 5 |
 | 0.7.0 | 23 — The consoles completed | The admin console; the account pages | 0 | 5 |
 | 0.8.0 | 24 — Every provider, and the way to the right one | Domains and connectors; linking and routing | 0 | 7 |

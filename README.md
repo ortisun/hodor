@@ -39,9 +39,9 @@ People sign in on the tenant's hosted pages, with a password, a passkey, or a co
 
 ## Where it stands
 
-The latest release is **0.5.0**, a pre-release of 2026-12-03. It holds every OpenID Connect and logout profile that the OpenID Foundation certifies for an OpenID Provider, with every OpenID Connect and logout plan of the conformance suite passing in continuous integration, and the work of 0.6.0 built by then. **0.6.0**, FAPI and client-initiated backchannel authentication, is being finished on `develop`: its features are built, and what is left is the acceptance of its three milestones, which runs the FAPI and FAPI-CIBA plans of the conformance suite once the suite's stack has an address for mutual TLS. Hodor is not certified yet; asking for it is the owner's ([certification](docs/operations/certification.md)).
+The latest release is **0.6.0**, a pre-release of 2026-12-04. It holds FAPI and client-initiated backchannel authentication, with every FAPI 2.0, FAPI 1.0 Advanced and FAPI-CIBA plan of the conformance suite passing in continuous integration, besides every OpenID Connect and logout profile of 0.5.0, whose plans pass too, and the work of 0.7.0 built by then. Hodor is not certified yet; asking for it is the owner's ([certification](docs/operations/certification.md)).
 
-**Hodor is not ready to hold real accounts.** 0.7.0 makes it ready ([Decision 0097](docs/decisions/0097-what-0.7.0-to-1.0.0-hold.md)). Its limits on the number of requests, the origins of a client and the refusal of breached passwords are built; still to come are the acceptance of that milestone (Issue-162), and the administration interface and the consoles completed (Milestones 21 to 23). 0.8.0, 0.9.0 and 1.0.0 then hold the rest of the [roadmap](docs/product/roadmap.md), up to general availability. The [changelog](CHANGELOG.md) says what each release holds and what it is not ready for, and [progress](docs/product/progress.md) tracks every issue and every known gap.
+**Hodor is not ready to hold real accounts.** 0.7.0 makes it ready ([Decision 0097](docs/decisions/0097-what-0.7.0-to-1.0.0-hold.md)). Its limits on the number of requests, the origins of a client, the refusal of breached passwords and most of the administration interface completed are built and shipped in 0.6.0; still to come are the acceptances of those two milestones (Issue-162 and Issue-168), the console protecting itself and the consoles completed (Milestones 22 and 23). 0.8.0, 0.9.0 and 1.0.0 then hold the rest of the [roadmap](docs/product/roadmap.md), up to general availability. The [changelog](CHANGELOG.md) says what each release holds and what it is not ready for, and [progress](docs/product/progress.md) tracks every issue and every known gap.
 
 | Capability | Status |
 |---|---|
@@ -50,17 +50,17 @@ The latest release is **0.5.0**, a pre-release of 2026-12-03. It holds every Ope
 | Multi-factor authentication, and step-up when an application asks for a stronger sign-in | Built |
 | Sign-in through an OpenID Connect provider, GitHub, a SAML identity provider or an LDAP directory | Built. SAML needs a review from outside the project before production ([Decision 0019](docs/decisions/0019-saml-signature-verification.md)) |
 | OAuth 2.0 authorization server and OpenID Provider: the authorization code with PKCE, refresh tokens, client credentials, token exchange, every response type and response mode, request objects and pushed requests, clients that register themselves, front-channel and back-channel logout, session management | Built. Every OpenID Connect and logout plan of the conformance suite passes in continuous integration |
-| FAPI 2.0 Security Profile and Message Signing, FAPI 1.0 Advanced, DPoP, mutual TLS for clients, JSON Web Encryption | Built. Their conformance plans run with 0.6.0 |
-| Client-initiated backchannel authentication, in poll, ping and push modes, and FAPI-CIBA | Built. Its conformance plans run with 0.6.0 |
+| FAPI 2.0 Security Profile and Message Signing, FAPI 1.0 Advanced, DPoP, mutual TLS for clients, JSON Web Encryption | Built. Every FAPI 2.0 and FAPI 1.0 Advanced plan of the conformance suite passes in continuous integration |
+| Client-initiated backchannel authentication, in poll, ping and push modes, and FAPI-CIBA | Built. Every FAPI-CIBA plan of the conformance suite passes in continuous integration |
 | Authorization decisions from roles, permissions and access control lists, or from Open Policy Agent, through the Authorization API | Built |
 | Groups, organizations, and provisioning through SCIM | Built |
 | Service accounts and agents, and signed webhooks | Built |
 | Workloads that prove who they are with their service mesh's certificates, Istio and Linkerd checking Hodor's tokens, and an optional certificate authority per tenant | Built. The meshes were tried on kind alone |
 | Signing keys per tenant that rotate, optionally kept in OpenBao, and an audit log chained with SHA-256 so that a changed record is found | Built |
 | The admin console, the administration interface with its OpenAPI document, and `hodor-cli` | Built. The console does not manage every setting yet; the administration interface does |
-| Limits on the number of requests, per address, per client and per tenant, counted in PostgreSQL and set by the operator and each tenant | Built, for 0.7.0 ([limits on requests](docs/architecture/contexts/tenant.md#limits-on-requests)) |
-| The origins a client lists, from which an application in a browser may call the token endpoint, the revocation endpoint and UserInfo | Built, for 0.7.0 ([calls from a browser on another origin](docs/architecture/contexts/oauth.md#calls-from-a-browser-on-another-origin)) |
-| New passwords refused when they are found in a list of breached passwords, as the tenant chooses | Built, for 0.7.0 ([passwords found in breach lists](docs/architecture/contexts/credential.md#passwords-found-in-breach-lists)) |
+| Limits on the number of requests, per address, per client and per tenant, counted in PostgreSQL and set by the operator and each tenant | Built, for 0.7.0 and shipped in 0.6.0 ([limits on requests](docs/architecture/contexts/tenant.md#limits-on-requests)) |
+| The origins a client lists, from which an application in a browser may call the token endpoint, the revocation endpoint and UserInfo | Built, for 0.7.0 and shipped in 0.6.0 ([calls from a browser on another origin](docs/architecture/contexts/oauth.md#calls-from-a-browser-on-another-origin)) |
+| New passwords refused when they are found in a list of breached passwords, as the tenant chooses | Built, for 0.7.0 and shipped in 0.6.0 ([passwords found in breach lists](docs/architecture/contexts/credential.md#passwords-found-in-breach-lists)) |
 | Installation with Docker Compose, or on Kubernetes with a Helm chart | Built |
 
 <p align="center">
