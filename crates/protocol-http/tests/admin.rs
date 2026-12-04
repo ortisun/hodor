@@ -1517,13 +1517,13 @@ async fn an_administrator_defines_custom_attributes_and_sets_a_persons_values() 
         .as_administrator(
             Method::PUT,
             &format!("/users/{id}/attributes"),
-            Some(serde_json::json!({ "department": "Sales", "badge_number": 4512 })),
+            Some(serde_json::json!({ "department": "Sales", "badge_number": 739182465 })),
         )
         .await;
     assert_eq!(set.status, StatusCode::OK, "{}", set.body);
     assert_eq!(
         set.body["attributes"],
-        serde_json::json!({ "department": "Sales", "badge_number": 4512 })
+        serde_json::json!({ "department": "Sales", "badge_number": 739182465 })
     );
     // A value that breaks the schema is refused, naming the attribute and
     // never the value.
@@ -1533,7 +1533,7 @@ async fn an_administrator_defines_custom_attributes_and_sets_a_persons_values() 
             "identity.attribute_invalid",
         ),
         (
-            serde_json::json!({ "department": "Sales", "badge_number": "4512" }),
+            serde_json::json!({ "department": "Sales", "badge_number": "739182465" }),
             "identity.attribute_invalid",
         ),
         (
@@ -1652,7 +1652,7 @@ async fn an_administrator_defines_custom_attributes_and_sets_a_persons_values() 
     ] {
         assert!(everything.contains(event), "{event}");
     }
-    for value in ["Sales", "4512", "Marketing"] {
+    for value in ["Sales", "739182465", "Marketing"] {
         assert!(!everything.contains(value), "{value} is in the audit log");
     }
 }
