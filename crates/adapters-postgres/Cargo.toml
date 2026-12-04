@@ -62,6 +62,7 @@ hodor-keys = { workspace = true, features = ["testing"] }
 hodor-tenant = { workspace = true, features = ["testing"] }
 hodor-webhooks = { workspace = true, features = ["testing"] }
 async-trait.workspace = true
+base64.workspace = true
 hodor-adapters-postgres = { path = ".", features = ["testing"] }
 hodor-kernel = { workspace = true, features = ["testing"] }
 serde.workspace = true

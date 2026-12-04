@@ -5,26 +5,51 @@
 //! faithful stand-in in the use case tests.
 
 use crate::api::{
-    Bound, ClaimId, Counter, DirectoryEntry, Fingerprint, IdempotencyKey, IdempotencyStore,
-    LimitedEndpoint, LockHolderId, NewClaim, RequestLimiter, ResourceLocks, Slug, StoredClaim,
-    StoredKey, Tenant, TenantDirectory, TenantRepository, Window,
+    AuditChainEnd, Bound, ClaimId, Counter, DirectoryEntry, Fingerprint, IdempotencyKey,
+    IdempotencyStore, LimitedEndpoint, LockHolderId, NewClaim, ReportSigner, RequestLimiter,
+    ResourceLocks, Slug, StoredClaim, StoredKey, Tenant, TenantDirectory, TenantPurge,
+    TenantPurgeStore, TenantRepository, TenantStatus, Window, compact_report, report_signing_input,
 };
 use hodor_kernel::{
-    DomainError, SealedSecret, TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory,
-    UserId,
+    DomainError, PublicKey, SealedSecret, SignatureAlgorithm, SignatureVerifier, TenantContext,
+    TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-/// Tenants kept in memory, implementing both ports.
+/// Tenants kept in memory, implementing both ports. A tenant whose row is
+/// purged stays in the directory as deleted, as the directory of
+/// PostgreSQL keeps it.
 #[derive(Debug, Clone, Default)]
 pub struct InMemoryTenants {
     rows: Arc<Mutex<BTreeMap<TenantId, Tenant>>>,
+    purged: Arc<Mutex<BTreeMap<TenantId, DirectoryEntry>>>,
 }
 
 impl InMemoryTenants {
     fn rows(&self) -> std::sync::MutexGuard<'_, BTreeMap<TenantId, Tenant>> {
         self.rows.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn purged(&self) -> std::sync::MutexGuard<'_, BTreeMap<TenantId, DirectoryEntry>> {
+        self.purged.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Removes a tenant's row, keeping its directory entry as deleted.
+    fn purge_row(&self, tenant_id: TenantId) -> u64 {
+        let Some(tenant) = self.rows().remove(&tenant_id) else {
+            return 0;
+        };
+        self.purged().insert(tenant_id, entry(&tenant));
+        1
+    }
+
+    /// The status the directory gives a tenant, if it knows it.
+    fn status_of(&self, tenant_id: TenantId) -> Option<TenantStatus> {
+        self.rows()
+            .get(&tenant_id)
+            .map(Tenant::status)
+            .or_else(|| self.purged().get(&tenant_id).map(|entry| entry.status))
     }
 }
 
@@ -45,7 +70,9 @@ impl TenantRepository for InMemoryTenants {
             ));
         }
         let slug = &tenant.snapshot().slug;
-        if rows.values().any(|other| &other.snapshot().slug == slug) {
+        if rows.values().any(|other| &other.snapshot().slug == slug)
+            || self.purged().values().any(|other| &other.slug == slug)
+        {
             return Err(DomainError::conflict(
                 "tenant.slug_taken",
                 "another tenant already has this slug",
@@ -84,15 +111,22 @@ impl TenantRepository for InMemoryTenants {
 #[async_trait::async_trait]
 impl TenantDirectory for InMemoryTenants {
     async fn find_by_slug(&self, slug: &str) -> Result<Option<DirectoryEntry>, DomainError> {
-        Ok(self
+        let live = self
             .rows()
             .values()
             .find(|tenant| tenant.snapshot().slug.as_str() == slug)
-            .map(entry))
+            .map(entry);
+        Ok(live.or_else(|| {
+            self.purged()
+                .values()
+                .find(|entry| entry.slug.as_str() == slug)
+                .cloned()
+        }))
     }
 
     async fn list(&self) -> Result<Vec<DirectoryEntry>, DomainError> {
         let mut entries: Vec<DirectoryEntry> = self.rows().values().map(entry).collect();
+        entries.extend(self.purged().values().cloned());
         entries.sort_by(|a, b| a.slug.as_str().cmp(b.slug.as_str()));
         Ok(entries)
     }
@@ -910,4 +944,322 @@ pub async fn run_lock_contract(units_of_work: &dyn UnitOfWorkFactory, locks: &dy
         take_once(units_of_work, locks, &tenant, resource, first, 33).await,
         "past its time"
     );
+}
+
+/// What the in-memory purge store holds.
+#[derive(Debug, Default)]
+struct PurgeState {
+    tables: Vec<String>,
+    rows: BTreeMap<(String, TenantId), u64>,
+    records: BTreeMap<(TenantId, TenantId), TenantPurge>,
+    chains: BTreeMap<TenantId, AuditChainEnd>,
+    keys: BTreeMap<TenantId, Vec<String>>,
+    removals_before_failure: Option<usize>,
+}
+
+/// The purge's storage in memory: tables of row counts per tenant, beside
+/// [`InMemoryTenants`], whose rows are the table `tenant.tenant`.
+#[derive(Debug, Clone)]
+pub struct InMemoryPurgeStore {
+    tenants: InMemoryTenants,
+    state: Arc<Mutex<PurgeState>>,
+}
+
+/// The table the tenants themselves are in.
+const TENANT_TABLE: &str = "tenant.tenant";
+
+impl InMemoryPurgeStore {
+    /// A store of `tables`, in purge order, beside `tenants`. Include
+    /// `tenant.tenant` to have the tenants' own rows purged.
+    #[must_use]
+    pub fn new(tenants: InMemoryTenants, tables: &[&str]) -> Self {
+        Self {
+            tenants,
+            state: Arc::new(Mutex::new(PurgeState {
+                tables: tables.iter().map(|table| (*table).to_owned()).collect(),
+                ..PurgeState::default()
+            })),
+        }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, PurgeState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Puts `rows` rows of `tenant` in `table`.
+    pub fn put_rows(&self, table: &str, tenant: TenantId, rows: u64) {
+        *self
+            .state()
+            .rows
+            .entry((table.to_owned(), tenant))
+            .or_insert(0) += rows;
+    }
+
+    /// The rows of `tenant` left in every table, its own row included.
+    #[must_use]
+    pub fn rows_of(&self, tenant: TenantId) -> u64 {
+        let in_tables: u64 = self
+            .state()
+            .rows
+            .iter()
+            .filter(|((_, owner), _)| *owner == tenant)
+            .map(|(_, rows)| *rows)
+            .sum();
+        in_tables + u64::from(self.tenants.rows().contains_key(&tenant))
+    }
+
+    /// Gives `tenant` an audit chain that ends at `end`.
+    pub fn set_audit_chain_end(&self, tenant: TenantId, end: AuditChainEnd) {
+        self.state().chains.insert(tenant, end);
+    }
+
+    /// Gives `tenant` keys held elsewhere.
+    pub fn set_keys_held_elsewhere(&self, tenant: TenantId, keys: &[&str]) {
+        self.state()
+            .keys
+            .insert(tenant, keys.iter().map(|key| (*key).to_owned()).collect());
+    }
+
+    /// Lets `removals` more removals of rows succeed, then fails every
+    /// one, as a worker killed in the middle of a purge would.
+    pub fn fail_after(&self, removals: usize) {
+        self.state().removals_before_failure = Some(removals);
+    }
+
+    /// Lets every removal succeed again.
+    pub fn stop_failing(&self) {
+        self.state().removals_before_failure = None;
+    }
+
+    fn system_of(uow: &dyn UnitOfWork, tenants: &InMemoryTenants) -> Result<TenantId, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let is_system = tenants
+            .rows()
+            .get(&tenant)
+            .is_some_and(|row| row.snapshot().slug.is_system());
+        if is_system {
+            Ok(tenant)
+        } else {
+            Err(DomainError::internal(
+                "tenant.purge_outside_system",
+                "a tenant is purged only from inside the system tenant",
+            ))
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl TenantPurgeStore for InMemoryPurgeStore {
+    async fn due(&self, now: Timestamp, limit: u32) -> Result<Vec<TenantId>, DomainError> {
+        let finished: Vec<TenantId> = self
+            .state()
+            .records
+            .values()
+            .filter(|record| record.is_finished())
+            .map(|record| record.tenant_id)
+            .collect();
+        let mut due: Vec<TenantId> = self
+            .tenants
+            .rows()
+            .values()
+            .filter(|tenant| !tenant.is_system())
+            .filter(|tenant| match tenant.status() {
+                TenantStatus::PendingDeletion => tenant
+                    .snapshot()
+                    .deletion_scheduled_for
+                    .is_some_and(|date| date <= now),
+                TenantStatus::Deleted => !finished.contains(&tenant.id()),
+                _ => false,
+            })
+            .map(Tenant::id)
+            .collect();
+        due.extend(
+            self.tenants
+                .purged()
+                .keys()
+                .filter(|tenant| !finished.contains(tenant))
+                .copied(),
+        );
+        due.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        Ok(due)
+    }
+
+    async fn tables(&self) -> Result<Vec<String>, DomainError> {
+        Ok(self.state().tables.clone())
+    }
+
+    async fn audit_chain_end(
+        &self,
+        tenant: TenantId,
+    ) -> Result<Option<AuditChainEnd>, DomainError> {
+        Ok(self.state().chains.get(&tenant).copied())
+    }
+
+    async fn keys_held_elsewhere(&self, tenant: TenantId) -> Result<Vec<String>, DomainError> {
+        Ok(self.state().keys.get(&tenant).cloned().unwrap_or_default())
+    }
+
+    async fn get(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        tenant: TenantId,
+    ) -> Result<Option<TenantPurge>, DomainError> {
+        let system = uow.tenant().tenant_id();
+        Ok(self.state().records.get(&(system, tenant)).cloned())
+    }
+
+    async fn insert(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        purge: &TenantPurge,
+    ) -> Result<(), DomainError> {
+        let system = Self::system_of(uow, &self.tenants)?;
+        let mut state = self.state();
+        if state.records.contains_key(&(system, purge.tenant_id)) {
+            return Err(DomainError::conflict(
+                "tenant.purge_started",
+                "the purge of this tenant has started already",
+            ));
+        }
+        state
+            .records
+            .insert((system, purge.tenant_id), purge.clone());
+        Ok(())
+    }
+
+    async fn update(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        purge: &TenantPurge,
+    ) -> Result<(), DomainError> {
+        let system = Self::system_of(uow, &self.tenants)?;
+        let mut state = self.state();
+        let stored = state
+            .records
+            .get_mut(&(system, purge.tenant_id))
+            .filter(|stored| stored.version == purge.version)
+            .ok_or_else(|| {
+                DomainError::conflict(
+                    "tenant.purge_modified_concurrently",
+                    "the purge's record was changed by someone else",
+                )
+            })?;
+        *stored = TenantPurge {
+            version: purge.version + 1,
+            ..purge.clone()
+        };
+        Ok(())
+    }
+
+    async fn remove_rows(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        tenant: TenantId,
+        table: &str,
+    ) -> Result<u64, DomainError> {
+        Self::system_of(uow, &self.tenants)?;
+        if self.tenants.status_of(tenant) != Some(TenantStatus::Deleted) {
+            return Err(DomainError::internal(
+                "tenant.purge_of_a_live_tenant",
+                "only a deleted tenant is purged",
+            ));
+        }
+        {
+            let mut state = self.state();
+            if !state.tables.iter().any(|known| known == table) {
+                return Err(DomainError::internal(
+                    "tenant.purge_table_unknown",
+                    "not a tenant table",
+                ));
+            }
+            if let Some(left) = state.removals_before_failure.as_mut() {
+                if *left == 0 {
+                    return Err(DomainError::internal(
+                        "storage.unavailable",
+                        "the worker stopped",
+                    ));
+                }
+                *left -= 1;
+            }
+        }
+        if table == TENANT_TABLE {
+            return Ok(self.tenants.purge_row(tenant));
+        }
+        Ok(self
+            .state()
+            .rows
+            .remove(&(table.to_owned(), tenant))
+            .unwrap_or(0))
+    }
+}
+
+/// The public key every report of [`ReversingSigner`] is checked with.
+#[must_use]
+pub fn reversing_key() -> PublicKey {
+    PublicKey::P256 {
+        x: vec![1; 32],
+        y: vec![2; 32],
+    }
+}
+
+/// Signs a report with its signing input reversed, under the key version
+/// `reversing`: enough to see what is signed, and that a changed report
+/// does not verify with [`ReversingVerifier`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ReversingSigner;
+
+#[async_trait::async_trait]
+impl ReportSigner for ReversingSigner {
+    async fn sign(&self, _system: &TenantContext, payload: &[u8]) -> Result<String, DomainError> {
+        let input = report_signing_input("reversing", payload);
+        let signature: Vec<u8> = input.as_bytes().iter().rev().copied().collect();
+        Ok(compact_report(&input, &signature))
+    }
+
+    async fn public_key(
+        &self,
+        _system: &TenantContext,
+        key_id: &str,
+    ) -> Result<Option<PublicKey>, DomainError> {
+        Ok((key_id == "reversing").then(reversing_key))
+    }
+}
+
+/// Checks the signatures of [`ReversingSigner`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ReversingVerifier;
+
+impl SignatureVerifier for ReversingVerifier {
+    fn verify(
+        &self,
+        algorithm: SignatureAlgorithm,
+        key: &PublicKey,
+        message: &[u8],
+        signature: &[u8],
+    ) -> bool {
+        algorithm == SignatureAlgorithm::Es256
+            && *key == reversing_key()
+            && message.iter().rev().copied().collect::<Vec<u8>>() == signature
+    }
+}
+
+/// A purge service over `tenants`, with no table but `tenant.tenant`, the
+/// reversing signer and verifier, and a fake digest: enough for the
+/// interfaces that schedule deletions and read reports.
+#[must_use]
+pub fn in_memory_purge(
+    units_of_work: Arc<dyn UnitOfWorkFactory>,
+    tenants: InMemoryTenants,
+    clock: Arc<dyn hodor_kernel::Clock>,
+) -> crate::api::TenantPurgeService {
+    crate::api::TenantPurgeService::new(crate::api::PurgePorts {
+        units_of_work,
+        tenants: Arc::new(tenants.clone()),
+        directory: Arc::new(tenants.clone()),
+        store: Arc::new(InMemoryPurgeStore::new(tenants, &[TENANT_TABLE])),
+        signer: Arc::new(ReversingSigner),
+        verifier: Arc::new(ReversingVerifier),
+        digest: Arc::new(hodor_kernel::random::testing::FakeDigest),
+        clock,
+    })
 }

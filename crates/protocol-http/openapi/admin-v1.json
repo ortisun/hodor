@@ -16291,6 +16291,171 @@
           }
         }
       }
+    },
+    "/tenants/{slug}": {
+      "delete": {
+        "operationId": "scheduleTenantDeletion",
+        "summary": "Schedule another tenant's deletion. Served only in the system tenant; anywhere else the path does not exist",
+        "x-hodor-permission": "tenants:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "description": "The slug of the tenant, never `system`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "grace_days",
+            "in": "query",
+            "required": false,
+            "description": "Days before the tenant is purged, 30 when left out.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3650
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The deletion is scheduled; the tenant no longer serves requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantDeletion"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No tenant has the slug, or the caller's tenant is not the system tenant.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The slug is `system` (`tenant.system_tenant_protected`), or the tenant is neither active nor suspended (`tenant.invalid_transition`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`grace_days` is not a whole number from 1 to 3650.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tenants/{slug}/purge-report": {
+      "get": {
+        "operationId": "getTenantPurgeReport",
+        "summary": "Read the signed report of a deleted tenant's purge. Served only in the system tenant; anywhere else the path does not exist",
+        "x-hodor-permission": "tenants:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "description": "The slug of the tenant, never `system`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The report and its signature.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantPurgeReport"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The tenant is not deleted, its purge has not finished (`tenant.purge_report_not_found`), or the caller's tenant is not the system tenant.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -22861,6 +23026,167 @@
           },
           "in_force": {
             "description": "Not read."
+          }
+        }
+      },
+      "TenantDeletion": {
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "slug",
+          "status",
+          "deletion_date"
+        ],
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending_deletion"
+            ]
+          },
+          "deletion_date": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The moment after which the worker purges the tenant."
+          }
+        }
+      },
+      "TenantPurgeReport": {
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "slug",
+          "report",
+          "signed_report"
+        ],
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "report": {
+            "type": "object",
+            "description": "What `signed_report` signs.",
+            "required": [
+              "tenant_id",
+              "slug",
+              "deletion_requested_by",
+              "deleted_at",
+              "purge_started_at",
+              "purge_finished_at",
+              "tables",
+              "rows",
+              "audit_chain",
+              "keys_held_elsewhere"
+            ],
+            "properties": {
+              "tenant_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "slug": {
+                "type": "string"
+              },
+              "deletion_requested_by": {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "user",
+                      "client",
+                      "system",
+                      "anonymous"
+                    ]
+                  },
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              "deleted_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "purge_started_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "purge_finished_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "tables": {
+                "type": "array",
+                "description": "Every tenant table, in the order the purge visited them, with the rows removed; 0 for a table that held none of the tenant's.",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "table",
+                    "rows"
+                  ],
+                  "properties": {
+                    "table": {
+                      "type": "string"
+                    },
+                    "rows": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "audit_chain": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "The tenant's last audit record when the purge began; null when it had none.",
+                "required": [
+                  "records",
+                  "last_hash"
+                ],
+                "properties": {
+                  "records": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "last_hash": {
+                    "type": "string",
+                    "description": "SHA-256 in lowercase hexadecimal."
+                  }
+                }
+              },
+              "keys_held_elsewhere": {
+                "type": "array",
+                "description": "The names of the tenant's keys in OpenBao, which Hodor cannot delete.",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "signed_report": {
+            "type": "string",
+            "description": "A JSON Web Signature in compact form over `report`, with the system tenant's ES256 key that its `kid` names; `typ` is `hodor-tenant-purge-report`."
           }
         }
       }

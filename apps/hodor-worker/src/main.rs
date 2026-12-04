@@ -31,15 +31,16 @@ use hodor_adapters_postgres::{
     PolicyCheckJob, connect_pool, ping_pool,
 };
 use hodor_adapters_postgres::{
+    KeyReportSigner, PgApplicationStore, PgClientStore, PgDueLogoutDeliveries,
+    PgLogoutDeliveryStore, PgPairwiseSecretStore, PgSessionClients, PgTenantDirectory,
+    PgTenantPurgeStore, PgTenantRepository, TENANTS_PER_PASS, TenantPurgeJob,
+};
+use hodor_adapters_postgres::{
     PgAccessTokenRecordStore, PgAuthorizationCodeStore, PgAuthorizationRequestStore,
     PgBackchannelNotificationStore, PgBackchannelRequestStore, PgClaimMapperStore,
     PgClientAssertionStore, PgDueBackchannelNotifications, PgGrantStore, PgGroupRepository,
     PgOrganizationRepository, PgRefreshTokenStore, PgResourceServerStore, PgSessionStore,
     PgUserRepository,
-};
-use hodor_adapters_postgres::{
-    PgApplicationStore, PgClientStore, PgDueLogoutDeliveries, PgLogoutDeliveryStore,
-    PgPairwiseSecretStore, PgSessionClients, PgTenantDirectory, PgTenantRepository,
 };
 use hodor_adapters_postgres::{PgDueRefreshes, PgTrustDomainStore};
 use hodor_adapters_smtp::SmtpSender;
@@ -64,7 +65,7 @@ use hodor_oauth::api::{
 use hodor_observability::{LogFormat, Telemetry};
 use hodor_protocol_http::{Health, ReadinessCheck, ops_router, serve};
 use hodor_session::api::SessionService;
-use hodor_tenant::api::TenantService;
+use hodor_tenant::api::{PurgePorts, TenantPurgeService, TenantService};
 use hodor_webhooks::api::{
     DeliverySettings, RetryPolicy, SenderPorts, WebhookFanOut, WebhookSender,
 };
@@ -174,6 +175,10 @@ struct Config {
         default_value_t = 600_000
     )]
     key_rotation_interval_ms: u64,
+
+    /// Pause between passes of the purge of deleted tenants.
+    #[arg(long, env = "HODOR_TENANT_PURGE_INTERVAL_MS", default_value_t = 60_000)]
+    tenant_purge_interval_ms: u64,
 
     /// The `opa` binary that checks, tests and simulates policy versions.
     /// Unset, no version is checked, and so none can be published.
@@ -501,7 +506,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             None
         }
     };
-    let rotation = match root_keys {
+    let (rotation, purge) = match root_keys {
         Some(root) => {
             let keys = KeyService::new(
                 Arc::new(database.clone()),
@@ -509,13 +514,20 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
                 key_provider(root)?,
                 Arc::new(SystemClock),
             );
-            Some(KeyRotationJob::new(platform.clone(), keys, rotation_policy))
+            (
+                Some(KeyRotationJob::new(
+                    platform.clone(),
+                    keys.clone(),
+                    rotation_policy,
+                )),
+                Some(tenant_purge(&platform, &database, keys)),
+            )
         }
-        None => None,
+        None => (None, None),
     };
     if rotation.is_none() {
         tracing::warn!(
-            "HODOR_SECRET_KEYS is not set: keys do not rotate, no tenant gets one, and no webhook is sent"
+            "HODOR_SECRET_KEYS is not set: keys do not rotate, no tenant gets one, no webhook is sent, and no deleted tenant is purged"
         );
     }
     let policy_checks = match &config.open_policy_agent_binary {
@@ -664,6 +676,11 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         rotation_loop(
             rotation.as_ref(),
             Duration::from_millis(config.key_rotation_interval_ms),
+            stopped.clone(),
+        ),
+        purge_loop(
+            purge.as_ref(),
+            Duration::from_millis(config.tenant_purge_interval_ms),
             stopped.clone(),
         ),
         policy_check_loop(
@@ -982,6 +999,92 @@ async fn rotation_loop(
             Err(error) => {
                 passes.add(1, &[KeyValue::new("outcome", "error")]);
                 tracing::warn!(code = error.code(), detail = ?error.detail(), "key rotation pass failed");
+                Some(interval.max(MIN_ERROR_PAUSE))
+            }
+        };
+        if let Some(pause) = pause {
+            tokio::select! {
+                () = tokio::time::sleep(pause) => {}
+                _ = stopped.changed() => {}
+            }
+        }
+    }
+}
+
+/// The purge of deleted tenants: it signs each report with the system
+/// tenant's key, so it needs the root keys.
+fn tenant_purge(platform: &PgPool, database: &Database, keys: KeyService) -> TenantPurgeJob {
+    let purge = TenantPurgeService::new(PurgePorts {
+        units_of_work: Arc::new(database.clone()),
+        tenants: Arc::new(PgTenantRepository),
+        directory: Arc::new(PgTenantDirectory::new(database.clone())),
+        store: Arc::new(PgTenantPurgeStore::new(platform.clone())),
+        signer: Arc::new(KeyReportSigner::new(keys, database.clone())),
+        verifier: Arc::new(AwsLcVerifier),
+        digest: Arc::new(Sha256Digest),
+        clock: Arc::new(SystemClock),
+    });
+    TenantPurgeJob::new(platform.clone(), purge)
+}
+
+/// Purges the tenants past their deletion date until asked to stop. A pass
+/// that purged as many tenants as it may is followed at once by another.
+async fn purge_loop(
+    purge: Option<&TenantPurgeJob>,
+    interval: Duration,
+    mut stopped: watch::Receiver<bool>,
+) {
+    let Some(purge) = purge else {
+        return;
+    };
+    let meter = opentelemetry::global::meter("hodor.worker");
+    let passes: Counter<u64> = meter
+        .u64_counter("hodor.tenant.purge.passes")
+        .with_description("Passes of the purge of deleted tenants, by outcome")
+        .build();
+    let tenants: Counter<u64> = meter
+        .u64_counter("hodor.tenant.purge.tenants")
+        .with_description("Tenants whose purge finished or failed, by outcome")
+        .build();
+    let rows: Counter<u64> = meter
+        .u64_counter("hodor.tenant.purge.rows")
+        .with_description("Rows of deleted tenants removed by the purge")
+        .build();
+
+    while !*stopped.borrow() {
+        let pause = match purge.run().await {
+            Ok(pass) if pass.skipped => {
+                passes.add(1, &[KeyValue::new("outcome", "skipped")]);
+                Some(interval)
+            }
+            Ok(pass) => {
+                passes.add(1, &[KeyValue::new("outcome", "ok")]);
+                let run = &pass.run;
+                rows.add(run.removed, &[]);
+                tenants.add(run.finished, &[KeyValue::new("outcome", "purged")]);
+                let failed = u64::try_from(run.failures.len()).unwrap_or(u64::MAX);
+                tenants.add(failed, &[KeyValue::new("outcome", "failed")]);
+                if run.finished > 0 {
+                    tracing::info!(
+                        tenants = run.finished,
+                        rows = run.removed,
+                        "deleted tenants purged"
+                    );
+                }
+                for (tenant, error) in &run.failures {
+                    tracing::warn!(
+                        %tenant,
+                        code = error.code(),
+                        detail = ?error.detail(),
+                        "tenant purge failed"
+                    );
+                }
+                let full = run.tenants >= u64::from(TENANTS_PER_PASS);
+                (!full || !run.failures.is_empty()).then_some(interval)
+            }
+            Err(error) => {
+                passes.add(1, &[KeyValue::new("outcome", "error")]);
+                tracing::warn!(code = error.code(), detail = ?error.detail(), "tenant purge pass failed");
                 Some(interval.max(MIN_ERROR_PAUSE))
             }
         };

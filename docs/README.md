@@ -11,6 +11,7 @@ The user guide explains Hodor to the people who use it, one capability at a time
 | Guide | Pages |
 |---|---|
 | [Applications](guide/applications/README.md): applications that sign people in with OAuth 2.0 and OpenID Connect | [How it works](guide/applications/how-it-works.md), [concepts](guide/applications/concepts.md), [getting started](guide/applications/getting-started.md), [register a client](guide/applications/register-a-client.md), [rotate a client's secret](guide/applications/rotate-a-client-secret.md), [security](guide/applications/security.md), [quotas](guide/applications/quotas.md), [troubleshooting](guide/applications/troubleshooting.md) |
+| [Tenants](guide/tenants/README.md): the tenants of an installation, and deleting one | [Delete a tenant](guide/tenants/delete-a-tenant.md) |
 
 ## Deliverable map
 

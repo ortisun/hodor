@@ -136,6 +136,12 @@ Symbols:
   or `Expired(ExpiredRowCleanup)`, and `name` is its `job` attribute, the
   kind's name for `Expired`.
 - `rotation_loop` calls `KeyRotationJob::run(now)`.
+- `purge_loop` calls `TenantPurgeJob::run()` every
+  `HODOR_TENANT_PURGE_INTERVAL_MS` (60 000 by default), at once again after
+  a full pass without failures; `tenant_purge` builds the job, with
+  `HODOR_SECRET_KEYS` only, over `PgTenantPurgeStore` and `KeyReportSigner`.
+  It counts `hodor.tenant.purge.passes`, `.tenants` and `.rows` and logs
+  `tenant purge failed` per failed tenant.
 - `policy_check_loop` calls `PolicyCheckJob::run()`; `policy_service` builds
   `PolicyService` over the PostgreSQL stores.
 - `mail_sender` builds the optional `SmtpSender`.

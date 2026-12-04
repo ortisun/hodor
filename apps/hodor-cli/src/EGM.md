@@ -40,6 +40,9 @@ Commands, as typed, from the clap enums in `main.rs`:
 | `hodor-cli tenant list` | none | `TenantService::list` (`TenantCommand::List`) |
 | `hodor-cli tenant suspend` | `--slug`, `--reason` | `TenantService::suspend` (`TenantCommand::Suspend`) |
 | `hodor-cli tenant reactivate` | `--slug` | `TenantService::reactivate` (`TenantCommand::Reactivate`) |
+| `hodor-cli tenant delete` | `--slug`, `--grace-days` | `TenantService::schedule_deletion` (`TenantCommand::Delete`) |
+| `hodor-cli tenant cancel-deletion` | `--slug` | `TenantService::cancel_deletion` (`TenantCommand::CancelDeletion`) |
+| `hodor-cli tenant purge-report` | `--slug` | `TenantPurgeService::report` and `PurgeReport::verify` (`TenantCommand::PurgeReport`) |
 | `hodor-cli tenant second-factor` | `--slug`, `--policy` (`required`, `not-required`) | `TenantService::change_settings` with `authentication.second_factor` (`TenantCommand::SecondFactor`) |
 | `hodor-cli tenant breached-passwords` | `--slug`, `--reject` (`on`, `off`) and `--when-unreachable` (`allow`, `refuse`), each optional; neither to only print | `TenantService::change_settings` with `password.reject_breached` and `password.breached_unreachable`, only what was given; prints `<slug> breached-passwords reject <on\|off> when-unreachable <allow\|refuse>` |
 | `hodor-cli tenant email-sign-in` | `--slug`, `--code` and `--link` (`on`, `off`), each optional; neither to only print | `TenantService::change_settings` with `authentication.email_sign_in`, only what was given; prints `<slug> email-sign-in code <on\|off> link <on\|off>` (`TenantCommand::EmailSignIn`) |

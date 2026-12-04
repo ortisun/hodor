@@ -2,7 +2,7 @@
 
 use crate::domain::limits::{Bound, LimitedEndpoint};
 use crate::domain::settings::TenantSettings;
-use hodor_kernel::{DomainEvent, TenantId, Timestamp};
+use hodor_kernel::{Actor, DomainEvent, TenantId, Timestamp};
 use serde::Serialize;
 
 /// An event of the tenant context.
@@ -48,10 +48,27 @@ pub enum TenantEvent {
         /// The tenant.
         tenant_id: TenantId,
     },
-    /// The tenant was marked deleted.
+    /// The tenant was marked deleted by the purge. Recorded in the system
+    /// tenant's audit log, not the tenant's own.
     Deleted {
         /// The tenant.
         tenant_id: TenantId,
+        /// Its slug, which is never given again.
+        slug: String,
+        /// Who scheduled the deletion.
+        deletion_requested_by: Actor,
+    },
+    /// The purge of a deleted tenant finished. Recorded in the system
+    /// tenant's audit log.
+    Purged {
+        /// The tenant.
+        tenant_id: TenantId,
+        /// Its slug.
+        slug: String,
+        /// The rows removed, in every table.
+        rows: u64,
+        /// The SHA-256 of the signed report, in lowercase hexadecimal.
+        report_sha256: String,
     },
     /// The tenant's settings were replaced.
     SettingsChanged {
@@ -89,6 +106,7 @@ impl DomainEvent for TenantEvent {
             Self::DeletionScheduled { .. } => "tenant.deletion_scheduled",
             Self::DeletionCancelled { .. } => "tenant.deletion_cancelled",
             Self::Deleted { .. } => "tenant.deleted",
+            Self::Purged { .. } => "tenant.purged",
             Self::SettingsChanged { .. } => "tenant.settings_changed",
             Self::RequestLimitReached { .. } => "tenant.request_limit_reached",
         }

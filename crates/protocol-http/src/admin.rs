@@ -68,6 +68,7 @@ mod groups;
 mod organizations;
 mod posture;
 mod request_limits;
+mod tenants;
 mod trust_domains;
 mod webhooks;
 mod workloads;
@@ -747,6 +748,13 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/agents/{agent_id}/api-keys/{api_key_id}",
         Permission::WorkloadsWrite,
     ),
+    // Served only in the system tenant.
+    ("DELETE", "/tenants/{slug}", Permission::TenantsWrite),
+    (
+        "GET",
+        "/tenants/{slug}/purge-report",
+        Permission::TenantsRead,
+    ),
 ];
 
 /// Whether a change of a resource requires `If-Match`.
@@ -1130,6 +1138,12 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
 pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
     (
         "DELETE",
+        "/tenants/{slug}",
+        "another tenant's deletion, which no read of one resource shows and its own state \
+         refuses twice",
+    ),
+    (
+        "DELETE",
         "/users/{user_id}/consents/{client_id}",
         "a consent no read of one resource shows",
     ),
@@ -1371,6 +1385,9 @@ pub struct AdminState {
     /// The idempotency keys and the locks of resources of the
     /// conventions of the interface.
     pub guards: hodor_tenant::api::InterfaceGuards,
+    /// Deleting other tenants and reading their purge reports, from the
+    /// system tenant.
+    pub tenant_purge: hodor_tenant::api::TenantPurgeService,
 }
 
 /// What the console interface needs on top of the administration
@@ -1516,6 +1533,7 @@ fn shared_routes() -> Router<Shared> {
         .merge(webhooks::routes())
         .merge(trust_domains::routes())
         .merge(request_limits::routes())
+        .merge(tenants::routes())
 }
 
 /// One assurance level, as the interface writes it.

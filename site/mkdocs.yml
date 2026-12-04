@@ -139,6 +139,9 @@ nav:
           - guide/applications/security.md
           - guide/applications/quotas.md
           - guide/applications/troubleshooting.md
+      - Tenants:
+          - guide/tenants/README.md
+          - guide/tenants/delete-a-tenant.md
   - Get started:
       - Quick-start: operations/quick-start.md
       - Local setup: development/local-setup.md
@@ -312,6 +315,7 @@ nav:
       - decisions/0107-breached-passwords.md
       - decisions/0108-diagrams-are-drawn-with-d2.md
       - decisions/0109-the-conventions-of-the-administration-interface.md
+      - decisions/0110-deleting-a-tenant.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

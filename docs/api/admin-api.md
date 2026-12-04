@@ -252,6 +252,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `POST /agents/{agent_id}/api-keys` | `workloads:write` | Make an API key for it, shown once |
 | `POST /agents/{agent_id}/api-keys/{api_key_id}:rotate` | `workloads:write` | Replace a key with a new one, shown once; the old one keeps working for an overlap |
 | `DELETE /agents/{agent_id}/api-keys/{api_key_id}` | `workloads:write` | Revoke a key at once |
+| `DELETE /tenants/{slug}` | `tenants:write` | Schedule another tenant's deletion. Routed only in the system tenant |
+| `GET /tenants/{slug}/purge-report` | `tenants:read` | Read the signed report of a deleted tenant's purge. Routed only in the system tenant |
 
 ### A user
 
@@ -1524,6 +1526,58 @@ Specified in [API keys](../architecture/contexts/credential.md#api-keys). A key,
 | A name, a lifetime or an overlap that breaks its rule | `422` | `credential.api_key_name_invalid`, `credential.api_key_lifetime_invalid`, `credential.api_key_overlap_invalid` |
 | The workload already holds 10 keys that work | `409` | `credential.too_many_api_keys` |
 | Rotating a key that was replaced, revoked or expired | `409` | `credential.api_key_not_rotatable` |
+
+### Tenants
+
+The platform's administrators, the administrators of the system tenant, delete other tenants and read what their deletion removed ([deletion and the purge](../architecture/contexts/tenant.md#deletion-and-the-purge), [Decision 0110](../decisions/0110-deleting-a-tenant.md)). These routes are served only under `/t/system/api/v1/admin`. In any other tenant a request is checked like any other, its token first and then its permission, and a request that passes both is answered `404` like a path that does not exist.
+
+`DELETE /tenants/{slug}?grace_days=30` schedules the deletion of the tenant with that slug. `grace_days`, from 1 to 3650, is the time before the tenant is purged, 30 when it is left out. The tenant stops serving requests at once, and the answer is `202`:
+
+```json
+{
+  "tenant_id": "0193b2c4-8c1e-7d2a-9f4e-2b6a1c3d5e7f",
+  "slug": "acme",
+  "status": "pending_deletion",
+  "deletion_date": "2027-01-02T09:30:00Z"
+}
+```
+
+The deletion is recorded as `tenant.deletion_scheduled` in the tenant's audit log, with the platform administrator as the actor, and the tenant keeps who asked until it is purged. `hodor-cli tenant cancel-deletion` cancels it before the deletion date.
+
+`GET /tenants/{slug}/purge-report` answers the record of the tenant's purge once it has finished:
+
+```json
+{
+  "tenant_id": "0193b2c4-8c1e-7d2a-9f4e-2b6a1c3d5e7f",
+  "slug": "acme",
+  "report": {
+    "tenant_id": "0193b2c4-8c1e-7d2a-9f4e-2b6a1c3d5e7f",
+    "slug": "acme",
+    "deletion_requested_by": { "kind": "user", "id": "0193a0f1-2b3c-7d4e-8f90-1a2b3c4d5e6f" },
+    "deleted_at": "2027-01-02T09:31:12Z",
+    "purge_started_at": "2027-01-02T09:31:12Z",
+    "purge_finished_at": "2027-01-02T09:31:40Z",
+    "tables": [
+      { "table": "identity.user", "rows": 1204 },
+      { "table": "audit.record", "rows": 58211 }
+    ],
+    "rows": 61872,
+    "audit_chain": { "records": 58211, "last_hash": "9f2c…" },
+    "keys_held_elsewhere": []
+  },
+  "signed_report": "eyJhbGciOiJFUzI1NiIsImtpZCI6Ii4uLiIsInR5cCI6Imhv…"
+}
+```
+
+`report` is what `signed_report` signs, shortened above to two tables; [the report](../architecture/contexts/tenant.md#the-report) gives every member. `signed_report` is a JSON Web Signature in compact form, made with the system tenant's ES256 key that its `kid` names: it is checked with the system tenant's key set, `/t/system/.well-known/jwks.json`, or with `hodor-cli tenant purge-report`.
+
+| Situation | Status | Code |
+|---|---|---|
+| No tenant has the slug | `404` | `tenant.not_found` |
+| The slug is `system` | `409` | `tenant.system_tenant_protected` |
+| The tenant is neither active nor suspended | `409` | `tenant.invalid_transition` |
+| `grace_days` is not a whole number from 1 to 3650 | `422` | `tenant.deletion_grace_too_short`, `tenant.deletion_grace_too_long`, or `request.query_invalid` when it is not a number |
+| The tenant is not deleted, or its purge has not finished | `404` | `tenant.purge_report_not_found` |
 
 ## Not built yet
 

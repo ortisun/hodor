@@ -54,8 +54,10 @@ reach other crates through `hodor_authorization::api`.
   | `CertificateAuthorityWrite` | `certificate-authority:write` |
   | `CertificateAuthoritySign` | `certificate-authority:sign` |
   | `BackchannelAuthenticationAnswer` | `backchannel-authentication:answer` |
+  | `TenantsRead` | `tenants:read` |
+  | `TenantsWrite` | `tenants:write` |
 
-  `Permission::ALL` lists all thirty-seven, `certificate-authority:read`, `certificate-authority:write`, `certificate-authority:sign` and `backchannel-authentication:answer` the last; `from_name(name) -> Option<Permission>`.
+  `Permission::ALL` lists all thirty-nine, `backchannel-authentication:answer`, `tenants:read` and `tenants:write` the last; the two of tenants are served only in the system tenant (Decision 0110); `from_name(name) -> Option<Permission>`.
   The auditor holds every permission that ends in `:read`, and nothing else.
 - `AUTHORIZATION_API_SCOPES` (`authz:evaluate`, `authz:simulate`, `authz:explain`) and `check_key_scopes(scopes, names_application)`: the rule every interface that makes an API key follows; a scope is a `Permission` name or one of those three (`authorization.scope_unknown`), and a scope of the Authorization API comes with an application, which comes with one (`authorization.scope_needs_application`, `authorization.application_without_scope`).
 - `Role` (`role.rs:Role`): `TenantAdministrator` (`tenant_administrator`),

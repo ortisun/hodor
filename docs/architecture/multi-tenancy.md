@@ -72,7 +72,7 @@ Large or regulated customers who need physical isolation get a dedicated Hodor d
 
 ![The states of a tenant. Create makes it Provisioning. It becomes Active once its keys are made, its first administrator is invited and its default flow and roles are seeded. An operator or billing action makes an Active tenant Suspended, and reactivating makes it Active again. A delete request makes an Active or Suspended tenant Pending deletion; cancelling within the grace period makes it Suspended, and the end of the grace period makes it Deleted, which is the end](../images/diagrams/tenant-lifecycle.svg)
 
-The exact rules of each transition are in [the tenant context](contexts/tenant.md#lifecycle). A suspended tenant keeps its data but refuses authentication, token issuance and API calls with a distinct error. Deletion is a worker job that purges table by table, destroys the tenant's keys and leaves a tombstone audit record in the `system` tenant.
+The exact rules of each transition are in [the tenant context](contexts/tenant.md#lifecycle). A suspended tenant keeps its data but refuses authentication, token issuance and API calls with a distinct error. Deletion is a worker job that purges table by table, taking the tables from the catalog, destroys the tenant's keys and leaves a tombstone audit record and a signed report in the `system` tenant ([deletion and the purge](contexts/tenant.md#deletion-and-the-purge)).
 
 ## Validation
 

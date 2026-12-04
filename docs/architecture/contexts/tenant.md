@@ -14,6 +14,7 @@ How isolation is enforced in every layer is described in [multi-tenancy](../mult
 | Status | Where the tenant is in its life; see [lifecycle](#lifecycle) |
 | Settings | The policies that apply inside the tenant; see [settings](#settings) |
 | Deletion date | Set while deletion is pending: the moment after which the tenant's data may be purged |
+| Deletion requested by | Who scheduled the deletion: an administrator of the system tenant, or the system for `hodor-cli`. Kept until the tenant is purged, and copied into [the purge's report](#the-report) |
 
 ### Slug rules
 
@@ -44,12 +45,81 @@ Rules:
 
 - Every transition not drawn above is rejected.
 - Suspending records a reason.
-- Scheduling deletion sets the deletion date to now plus the grace period, which is 30 days unless the caller gives another. A grace period shorter than one day is rejected.
+- Scheduling deletion sets the deletion date to now plus the grace period, which is 30 days unless the caller gives another. A grace period shorter than one day is rejected, and so is one longer than 3650 days.
+- The system tenant can never be scheduled for deletion: `tenant.system_tenant_protected`.
 - Cancelling deletion returns the tenant to Suspended, never straight to Active. Someone has to decide to reactivate it.
-- A tenant can be marked Deleted only after its deletion date.
+- A tenant can be marked Deleted only after its deletion date, and only by [the purge](#deletion-and-the-purge).
+- A deleted tenant's slug is never given again: its row in [the directory](#platformtenant_directory) stays, and a new tenant asking for the slug is refused with `tenant.slug_taken` ([Decision 0110](../../decisions/0110-deleting-a-tenant.md)).
 - Each successful transition produces one event (see [events](#events)).
 
-The purge itself, removing the tenant's rows and destroying its keys, is a worker job that does not exist yet.
+## Deletion and the purge
+
+Deleting a tenant takes two steps and some time between them. Someone schedules the deletion, with `hodor-cli tenant delete` or `DELETE /tenants/{slug}` of [the system tenant's administration interface](../../api/admin-api.md#tenants), and the tenant stops serving requests at once. Once the deletion date has passed, the worker **purges** it: it removes every row of the tenant from every tenant table, its audit log, key versions and sealed secrets included, and leaves a signed report in the system tenant. Why it is built this way is [Decision 0110](../../decisions/0110-deleting-a-tenant.md); how an operator does it is [delete a tenant](../../guide/tenants/delete-a-tenant.md).
+
+![How a deleted tenant is purged: hodor-worker marks the tenant's directory row deleted, opens the purge's record in the system tenant, removes the rows of every tenant table of the deleted tenant, signs the report with the system tenant's signing key and records it in the system tenant's audit log; the platform administrators read the purge's record](../../images/diagrams/tenant-purge.svg)
+
+1. The worker finds a tenant pending deletion whose deletion date has passed, and marks it Deleted. The directory row follows, and from then on a request to the tenant gets `404`.
+2. It opens the purge's record in the system tenant, with the tenant's slug, who asked, the end of its audit chain and the names of its keys held in OpenBao, and records `tenant.deleted` in the system tenant's audit log.
+3. It removes the tenant's rows, one tenant table at a time, each in a transaction of its own that adds the count to the purge's record.
+4. When a whole pass over the tables finds no row of the tenant, it signs the report with the system tenant's ES256 key.
+5. It stores the signed report and records `tenant.purged` in the system tenant's audit log.
+6. The platform's administrators read the report through the administration interface or `hodor-cli tenant purge-report`.
+
+### Which tables
+
+The purge takes its tables from PostgreSQL's catalog: every table that carries the `tenant_isolation` policy and a `tenant_id` column. That is what [the schema rules](../multi-tenancy.md#validation) require of every table that is not on the short platform list, so a table added later is purged without any change. Two tests hold this:
+
+- one compares the tables the purge visits with the tables the schema rules check, and fails when one is missing;
+- one adds a tenant table of its own, puts a row of the tenant in it, and sees the purge remove it.
+
+Tables are emptied children first: a table is visited only after every tenant table whose foreign key refers to it. A test fails if those foreign keys ever form a cycle, other than a table that refers to itself.
+
+The rows are removed by one function, `platform.purge_tenant_rows`, owned by the schema's owner, so that it may remove what the application role may not: key versions, the sealing state, intermediates, policy bundles, the history of consents and audit records. The application role may call it, and the function refuses unless it is called inside the system tenant, the tenant it purges is `deleted` in the directory and is not the system tenant, and the table carries the policy and the column. It returns how many rows it removed.
+
+### Resuming
+
+Every step can be repeated, so a purge that stops, because the worker was killed or the database went away, finishes on a later pass:
+
+| Step | If the worker stops after it |
+|---|---|
+| The tenant marked Deleted | The next pass finds a deleted tenant without a finished purge, and goes on |
+| The purge's record opened | The next pass finds the record and goes on with the tables |
+| A table emptied | Its rows and its count were committed together: the next pass finds the table empty and adds nothing |
+| The report signed and stored | The purge is finished; nothing is done again |
+
+The purge passes over every table until a whole pass removes nothing, at most three passes each time the worker runs: an event still in the tenant's outbox may become an audit record while the purge runs, and the next pass removes it. A purge runs one tenant at a time, under an advisory lock, so two workers never purge together.
+
+### The audit log
+
+The tenant's audit records are removed with every other row: deletion ends the retention of a tenant's records. The trigger that keeps records from being removed lets the purge function through for the tenant it purges, and nothing else ([append-only](audit.md#append-only)). What remains:
+
+- the end of the chain, the sequence and hash of the tenant's last record when the purge began, in the purge's record and its report;
+- `tenant.deleted` and `tenant.purged` in the system tenant's audit log, with the tenant's identifier and slug.
+
+An operator who must keep a tenant's records exports them before the deletion date.
+
+### Keys and secrets
+
+Key versions and sealed secrets are rows, and are removed like any other. A version of the local provider holds its key wrapped under the root keys, so removing the row destroys the key; a secret sealed under the tenant's data keys can no longer be opened. A key held in OpenBao cannot be deleted by Hodor, whose policy refuses it: the report names each one, signing keys and the key of the certificate authority, for the operator to delete. The database's backups keep the tenant until they expire.
+
+### The report
+
+The report is a JSON document, signed as a JSON Web Signature (RFC 7515) in compact form with the system tenant's ES256 key: `alg` `ES256`, `kid` the key version, `typ` `hodor-tenant-purge-report`. Its members:
+
+| Member | What it holds |
+|---|---|
+| `tenant_id`, `slug` | The tenant that was purged |
+| `deletion_requested_by` | Who scheduled the deletion: `{ "kind": "user", "id": "…" }` or `{ "kind": "system" }` |
+| `deleted_at` | When the tenant was marked Deleted |
+| `purge_started_at`, `purge_finished_at` | When the purge began and ended |
+| `tables` | Every tenant table, in the order visited, with the rows removed from it: `{ "table": "identity.user", "rows": 42 }`. A table with no row of the tenant is listed with 0 |
+| `rows` | The total |
+| `audit_chain` | `{ "records": 1207, "last_hash": "…" }`, the sequence and the SHA-256 in hexadecimal of the tenant's last audit record, or `null` for a tenant that had none |
+| `keys_held_elsewhere` | The names of the tenant's keys in OpenBao, for the operator to delete; empty when it had none |
+
+The signature is checked with the system tenant's key version that `kid` names. The system tenant publishes it in its key set, `/t/system/.well-known/jwks.json`, while it is in force, and a version is never removed, so `hodor-cli tenant purge-report` checks a report of any age.
+
+The system tenant is never purged, and nothing purges a tenant that is not past its deletion date.
 
 ## Settings
 
@@ -307,9 +377,10 @@ A lock names one resource of the interface by the path of its read, such as `/cl
 | `tenant.activated` | Provisioning finished |
 | `tenant.suspended` | Suspended; carries the reason |
 | `tenant.reactivated` | Returned to Active |
-| `tenant.deletion_scheduled` | Deletion scheduled; carries the deletion date |
+| `tenant.deletion_scheduled` | Deletion scheduled; carries the deletion date. Its actor is the platform administrator who asked, by their identifier in the system tenant, or the system for `hodor-cli` |
 | `tenant.deletion_cancelled` | Deletion cancelled |
-| `tenant.deleted` | Marked Deleted |
+| `tenant.deleted` | Marked Deleted by the purge. Recorded in the **system tenant's** audit log, not the tenant's own: carries the tenant's identifier and slug, and who asked for the deletion |
+| `tenant.purged` | The purge finished. Recorded in the system tenant's audit log, with the tenant's identifier and slug, the rows removed, and the SHA-256 of the signed report |
 | `tenant.settings_changed` | Settings replaced |
 | `tenant.request_limit_reached` | A bound of a [limited endpoint](#limits-on-requests) refused a request for the first time in its window. Carries the endpoint, the bound, its count a minute, when the window started, and, for a bound per client, the client's identifier as the request named it; never the address. Recorded once a window at most for each counter, by the request that takes the count one past the bound, with the actor anonymous |
 
@@ -320,7 +391,9 @@ A lock names one resource of the interface by the path of its read, such as `/cl
 | Create tenant | Validates the slug and name, creates the tenant in Provisioning with default settings, activates it, and stores it with its events. The reserved `system` slug is accepted only when the caller asks for the system tenant |
 | Get tenant | Returns the tenant of the current context |
 | Suspend, reactivate | Apply the transition and store the event |
-| Schedule and cancel deletion | Apply the transition and store the event |
+| Schedule and cancel deletion | Apply the transition, keep who asked, and store the event. Refused for the system tenant |
+| Purge a tenant (`TenantPurgeService`) | Run by the worker for every tenant past its deletion date, and for every deleted tenant whose purge is not finished: [deletion and the purge](#deletion-and-the-purge) |
+| Read a purge's report | Returns the record of a tenant's purge, with its signed report, to the system tenant |
 | Change settings | Validates and replaces the settings |
 | Find by slug | Returns the identifier and status for a slug; used to resolve requests |
 | List tenants | Returns slug, identifier and status of every tenant; used by the command-line tool |
@@ -336,6 +409,8 @@ A lock names one resource of the interface by the path of its read, such as `/cl
 | `RequestLimiter` | Add one to a counter of a window and answer its count: the one limiter port, in PostgreSQL for the server and in memory for tests | One tenant: takes a unit of work |
 | `IdempotencyStore` | Claim a key for a fingerprint, keep its sealed answer, give it back | One tenant: takes a unit of work |
 | `ResourceLocks` | Take a lock of a resource for a holder until a moment, and give it back | One tenant: takes a unit of work |
+| `TenantPurgeStore` | Find the tenants due for a purge, list the tenant tables in purge order, read the end of a tenant's audit chain and its keys held elsewhere, remove a tenant's rows from one table, and store the purge's record | The record and the removal: the system tenant's unit of work. Finding and reading: across tenants, through the platform connection |
+| `ReportSigner` | Sign a report with the system tenant's ES256 key, made on demand, and give the public key of a version to check one. Filled by the keys context | The system tenant |
 
 ## Storage
 
@@ -354,6 +429,7 @@ One row per tenant, under the same row-level security as every tenant table. Its
 | `settings` | `jsonb` | Validated by the typed settings before it is written |
 | `deletion_scheduled_for` | `timestamptz` | Set only while deletion is pending |
 | `created_at`, `updated_at` | `timestamptz` | |
+| `deletion_requested_by` | `jsonb` | Who scheduled the deletion, as an audit record writes an actor; set exactly while deletion is pending or the tenant is deleted (migration 0151) |
 | `version` | `integer` | Incremented on every update; an update with a stale version is rejected |
 
 ### `tenant.request_counter`
@@ -403,6 +479,25 @@ The [locks of resources](#locks-of-a-resource), under row-level security (migrat
 | `expires_at` | `timestamptz` | 30 seconds after it was taken |
 
 A lock is taken by one `INSERT … ON CONFLICT DO UPDATE … WHERE expires_at <= now`, and given back by deleting the row of its holder. The worker removes a lock past its 30 seconds, the cleanup kind `resource_locks`.
+### `tenant.purge`
+
+The record of each purge, one row per purged tenant, kept by the system tenant: its `tenant_id` is the system tenant's, never the purged tenant's, so the purge never removes it (migration 0151).
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id` | `uuid` | The system tenant |
+| `id` | `uuid` | The purged tenant; primary key with `tenant_id` |
+| `slug` | `text` | The purged tenant's slug |
+| `deletion_requested_by` | `jsonb` | Who scheduled the deletion |
+| `deleted_at` | `timestamptz` | When the tenant was marked Deleted |
+| `started_at`, `finished_at` | `timestamptz` | `finished_at` is null while the purge runs |
+| `removed` | `jsonb` | The rows removed so far, an object of table names and counts |
+| `audit_sequence`, `audit_hash` | `bigint`, `bytea` | The end of the tenant's audit chain when the purge began; both null when it had no record |
+| `keys_held_elsewhere` | `text[]` | The names of the tenant's keys in OpenBao |
+| `report` | `text` | The signed report, a JSON Web Signature in compact form; set exactly when finished |
+| `version` | `integer` | |
+
+A tenant table under row-level security. The application role may insert, read and update its rows, never delete them.
 
 ### `platform.tenant_directory`
 
@@ -415,6 +510,7 @@ Resolving a request starts from a slug, before any tenant is known, so it cannot
 | `status` | `text` | Copied from the tenant |
 
 - A trigger on `tenant.tenant` keeps the directory in step; nothing else writes to it. The application role can only read it.
+- A deleted tenant's row stays after the purge, with the status `deleted`: it is the record that the tenant existed, and it keeps the slug from being given again.
 - It holds no settings, names or any other tenant data.
 - Because of it, `hodor-server` needs no cross-tenant database role: it reads the directory, then works inside the tenant it found.
 - It is on the short list of tables the schema rules exempt from tenant isolation, with this page as the justification.
@@ -428,6 +524,9 @@ Resolving a request starts from a slug, before any tenant is known, so it cannot
 | `hodor-cli tenant list` | Lists every tenant, ordered by slug | One line per tenant: slug, identifier, status |
 | `hodor-cli tenant suspend --slug <slug> --reason <text>` | Suspends a tenant | The tenant's new status |
 | `hodor-cli tenant reactivate --slug <slug>` | Reactivates a suspended tenant | The tenant's new status |
+| `hodor-cli tenant delete --slug <slug> [--grace-days <1 to 3650>]` | Schedules the tenant's deletion, 30 days from now unless `--grace-days` says otherwise. Refuses the system tenant | `<slug> pending_deletion <deletion date>` |
+| `hodor-cli tenant cancel-deletion --slug <slug>` | Cancels a scheduled deletion; the tenant becomes Suspended | `<slug> suspended` |
+| `hodor-cli tenant purge-report --slug <slug>` | Reads the report of a deleted tenant's purge from the system tenant, and checks its signature with the key version it names | The report as JSON, then `signature verified with key <kid>`; exits with a non-zero status if the purge has not finished or the signature does not hold |
 | `hodor-cli tenant second-factor --slug <slug> --policy <required\|not-required>` | Sets the [authentication policy](#authentication-policy) | The policy now in force |
 | `hodor-cli tenant breached-passwords --slug <slug> [--reject <on\|off>] [--when-unreachable <allow\|refuse>]` | Sets the [password policy](#password-policy) on breached passwords; what is not given stays as it was | The policy now in force: `<slug> breached-passwords reject <on\|off> when-unreachable <allow\|refuse>` |
 | `hodor-cli tenant group-depth --slug <slug> --depth <1 to 10>` | Sets the [group policy](#group-policy) | The depth now allowed |
@@ -454,5 +553,6 @@ For every request under `/t/{slug}`, `hodor-server` looks the slug up in the dir
 |---|---|
 | Verified domains and custom issuer hosts | Phase 3 |
 | Branding and quotas | Phases 4 and 7 |
-| The purge job that removes a deleted tenant's data and keys | Later in Phase 1 |
+| Cancelling a deletion and listing tenants through the administration interface, and the console's screens for them | Not scheduled: `hodor-cli` does both |
+| Deleting a tenant's keys in OpenBao | Not planned: Hodor's policy refuses it on purpose; the report names them |
 | Caching of the slug lookup in the server | When measurements call for it |

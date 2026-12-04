@@ -141,8 +141,9 @@ impl TenantService {
     ///
     /// # Errors
     ///
-    /// Returns `Conflict` if the tenant is neither active nor suspended, and
-    /// `Invalid` if the grace period is shorter than one day.
+    /// Returns `Conflict` for the system tenant and if the tenant is neither
+    /// active nor suspended, and `Invalid` if the grace period is shorter
+    /// than one day or longer than ten years.
     pub async fn schedule_deletion(
         &self,
         context: &TenantContext,
@@ -151,7 +152,7 @@ impl TenantService {
     ) -> Result<Tenant, DomainError> {
         let now = self.clock.now();
         self.change(context, caller, |tenant| {
-            tenant.schedule_deletion(grace, now)
+            tenant.schedule_deletion(grace, caller.actor, now)
         })
         .await
     }

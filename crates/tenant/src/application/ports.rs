@@ -1,8 +1,9 @@
 //! What the tenant context needs from storage.
 
+use crate::domain::purge::{AuditChainEnd, TenantPurge};
 use crate::domain::slug::Slug;
 use crate::domain::tenant::{Tenant, TenantStatus};
-use hodor_kernel::{DomainError, TenantId, UnitOfWork};
+use hodor_kernel::{DomainError, PublicKey, TenantContext, TenantId, Timestamp, UnitOfWork};
 
 /// Stores and loads the tenant aggregate. Every method works inside the
 /// tenant the unit of work is bound to.
@@ -65,4 +66,116 @@ pub trait TenantDirectory: Send + Sync {
     ///
     /// Returns an error if the lookup fails.
     async fn list(&self) -> Result<Vec<DirectoryEntry>, DomainError>;
+}
+
+/// What the purge of deleted tenants needs from storage. Finding work and
+/// reading a tenant's audit chain and keys cross tenants; keeping the
+/// purge's record and removing rows are done in the system tenant's unit
+/// of work, so that rows removed and rows counted are one transaction.
+#[async_trait::async_trait]
+pub trait TenantPurgeStore: Send + Sync {
+    /// Tenants pending deletion whose deletion date is at or before `now`,
+    /// and deleted tenants whose purge has not finished; never the system
+    /// tenant. At most `limit`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn due(&self, now: Timestamp, limit: u32) -> Result<Vec<TenantId>, DomainError>;
+
+    /// Every tenant table, in the order the purge empties them: a table
+    /// comes after every table whose foreign key refers to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn tables(&self) -> Result<Vec<String>, DomainError>;
+
+    /// The tenant's last audit record, if it has any.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn audit_chain_end(&self, tenant: TenantId)
+    -> Result<Option<AuditChainEnd>, DomainError>;
+
+    /// The names of the tenant's keys held where Hodor cannot delete them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn keys_held_elsewhere(&self, tenant: TenantId) -> Result<Vec<String>, DomainError>;
+
+    /// The record of a tenant's purge, read in the system tenant.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn get(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        tenant: TenantId,
+    ) -> Result<Option<TenantPurge>, DomainError>;
+
+    /// Stores a new record in the system tenant.
+    ///
+    /// # Errors
+    ///
+    /// Returns a `Conflict` error if the tenant has one already.
+    async fn insert(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        purge: &TenantPurge,
+    ) -> Result<(), DomainError>;
+
+    /// Stores the changes to a record read earlier, if it still has the
+    /// version it was read at.
+    ///
+    /// # Errors
+    ///
+    /// Returns a `Conflict` error if it changed since.
+    async fn update(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        purge: &TenantPurge,
+    ) -> Result<(), DomainError>;
+
+    /// Removes every row of `tenant` from `table`, and answers how many.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the tenant is not deleted, the table is not a
+    /// tenant table, or storage fails.
+    async fn remove_rows(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        tenant: TenantId,
+        table: &str,
+    ) -> Result<u64, DomainError>;
+}
+
+/// Signs the reports of purges with the system tenant's key, and gives the
+/// public key that checks one.
+#[async_trait::async_trait]
+pub trait ReportSigner: Send + Sync {
+    /// Signs `payload` with the system tenant's ES256 key, made first if it
+    /// has none, and answers the report in compact form (see
+    /// `crate::domain::purge::signing_input`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no key can sign.
+    async fn sign(&self, system: &TenantContext, payload: &[u8]) -> Result<String, DomainError>;
+
+    /// The public key of the system tenant's key version `key_id`, in any
+    /// state, if it exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn public_key(
+        &self,
+        system: &TenantContext,
+        key_id: &str,
+    ) -> Result<Option<PublicKey>, DomainError>;
 }

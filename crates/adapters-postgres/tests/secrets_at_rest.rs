@@ -410,6 +410,11 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "the latest link of the chain of hashes",
     ),
     (
+        "tenant.purge",
+        "audit_hash",
+        "the last link of a purged tenant's chain of hashes",
+    ),
+    (
         "federation.pending_authorization",
         "state_hash",
         "a hash of a random state",

@@ -28,7 +28,7 @@ A user belongs to exactly one tenant. The same person in two tenants is two user
 | Active | Yes, if a person | Normal. A service account or an agent never signs in, whatever its status |
 | Suspended | No | Blocked by an administrator or a security rule; carries a reason |
 | Deactivated | No | Closed, by the user or an administrator; can be restored |
-| Deleted | No | Personal data has been erased; only the identifier remains so that references stay valid |
+| Deleted | No | Personal data has been erased; only the identifier remains so that references stay valid. The last row goes when the tenant is [purged](tenant.md#deletion-and-the-purge) |
 
 Rules:
 
@@ -534,5 +534,4 @@ A tenant table under row-level security. That the workload is a service account 
 | Phone numbers as login identifiers | Phase 4 |
 | Linked external identities | Phase 3 |
 | Non-ASCII email addresses | Not scheduled |
-| Purging the remaining row of a Deleted user | With the tenant purge job |
 | Listing the clients bound to a workload, and the workloads a person owns | Not scheduled. The console's pages of Issue-97 name a client's principal on the client's page instead |

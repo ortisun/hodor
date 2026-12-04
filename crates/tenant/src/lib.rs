@@ -13,7 +13,9 @@ pub mod testing;
 
 /// What other crates may use from this context.
 pub mod api {
-    pub use crate::application::ports::{DirectoryEntry, TenantDirectory, TenantRepository};
+    pub use crate::application::ports::{
+        DirectoryEntry, ReportSigner, TenantDirectory, TenantPurgeStore, TenantRepository,
+    };
     pub use crate::application::service::{CreateTenant, TenantService};
     pub use crate::domain::event::TenantEvent;
     pub use crate::domain::settings::{
@@ -25,6 +27,17 @@ pub mod api {
     };
     pub use crate::domain::slug::Slug;
     pub use crate::domain::tenant::{Tenant, TenantSnapshot, TenantStatus};
+
+    /// Deleting a tenant: `docs/architecture/contexts/tenant.md`,
+    /// "Deletion and the purge".
+    pub use crate::application::purge::{
+        CheckedReport, PASSES_PER_RUN, PurgeOutcome, PurgePorts, PurgeRun, TenantPurgeService,
+    };
+    pub use crate::domain::purge::{
+        AuditChain, AuditChainEnd, PurgeReport, REPORT_ALGORITHM, REPORT_TYPE, SignedReport,
+        TableRows, TenantPurge, compact as compact_report, hex,
+        signing_input as report_signing_input,
+    };
     pub use hodor_kernel::Caller;
 
     /// The guards of the administration interface:

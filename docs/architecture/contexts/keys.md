@@ -725,7 +725,7 @@ A tenant table under row-level security. The database holds the rules too:
 
 - a partial unique index allows one `active` row per tenant, use and algorithm, so two activations racing each other cannot both succeed;
 - checks tie the algorithm to the use, the public key to the algorithm, and each state to the times it needs;
-- the application role may not delete a version. A version is revoked, never removed, so that a signature can always be traced to the key that made it.
+- the application role may not delete a version. A version is revoked, never removed, so that a signature can always be traced to the key that made it. Only [the purge](tenant.md#deletion-and-the-purge) of a deleted tenant removes its versions, and with them its keys.
 
 When an activation replaces a version, the replaced version is written first and the activated one after, so that the unique index holds after every statement.
 

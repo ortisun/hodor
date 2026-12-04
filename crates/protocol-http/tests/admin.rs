@@ -47,6 +47,7 @@ use tower::ServiceExt as _;
 struct Tenants {
     acme: TenantContext,
     globex: TenantContext,
+    system: TenantContext,
 }
 
 #[async_trait::async_trait]
@@ -55,6 +56,7 @@ impl TenantResolver for Tenants {
         let context = match slug {
             "acme" => self.acme.clone(),
             "globex" => self.globex.clone(),
+            "system" => self.system.clone(),
             _ => return Ok(None),
         };
         Ok(Some(ResolvedTenant {
@@ -77,6 +79,8 @@ struct World {
     recorded: AtomicUsize,
     acme: TenantContext,
     globex: TenantContext,
+    /// The system tenant, the only one that deletes others.
+    system: TenantContext,
     /// The tenants, for changing their policy.
     tenants: hodor_tenant::api::TenantService,
     /// People's keys, given as a finished registration would.
@@ -327,7 +331,7 @@ async fn world_with_keys(with_keys: bool) -> World {
     let tenants = TenantService::new(
         units(),
         Arc::new(tenant_rows.clone()),
-        Arc::new(tenant_rows),
+        Arc::new(tenant_rows.clone()),
         clock.clone(),
     );
     let mut contexts = Vec::new();
@@ -347,6 +351,19 @@ async fn world_with_keys(with_keys: bool) -> World {
         contexts.push(TenantContext::assume(created.id()));
     }
     let (acme, globex) = (contexts[0].clone(), contexts[1].clone());
+    let system = tenants
+        .create(
+            CreateTenant {
+                slug: "system".to_owned(),
+                display_name: "System".to_owned(),
+                open_registration: false,
+                system: true,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("system tenant");
+    let system = TenantContext::assume(system.id());
     let (factor_service, keys_of_people, totp) =
         factors(&units_of_work, clock.clone(), &identity, &tenants);
     let oauth = applications(&units_of_work, clock.clone());
@@ -488,11 +505,13 @@ async fn world_with_keys(with_keys: bool) -> World {
             digest: Arc::new(FakeDigest),
             clock: clock.clone(),
         }),
+        tenant_purge: hodor_tenant::testing::in_memory_purge(units(), tenant_rows, clock.clone()),
     };
     let router = public_router(
         Arc::new(Tenants {
             acme: acme.clone(),
             globex: globex.clone(),
+            system: system.clone(),
         }),
         Router::new().nest("/api/v1/admin", admin_routes(state)),
         Router::new(),
@@ -512,6 +531,7 @@ async fn world_with_keys(with_keys: bool) -> World {
         recorded: AtomicUsize::new(0),
         acme,
         globex,
+        system,
         tenants,
         keys_of_people,
         totp,
@@ -849,7 +869,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 185);
+    assert_eq!(served.len(), 187);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -1159,6 +1179,12 @@ async fn every_documented_operation_is_answered_for_an_administrator() {
         assert_ne!(reply.status, StatusCode::UNAUTHORIZED, "{label}");
         assert_ne!(reply.status, StatusCode::FORBIDDEN, "{label}");
         assert_ne!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "{label}");
+        // Deleting tenants is served only in the system tenant.
+        if operation.template.starts_with("/tenants/") {
+            assert_eq!(reply.status, StatusCode::NOT_FOUND, "{label}");
+            assert_eq!(reply.code(), "route.not_found", "{label}");
+            continue;
+        }
         assert_ne!(reply.code(), "route.not_found", "{label}");
         assert!(!reply.status.is_server_error(), "{label}");
     }
@@ -9515,4 +9541,110 @@ async fn applications_clients_and_providers_are_read_a_page_at_a_time() {
         providers("filter[status]=disabled").await,
         Vec::<String>::new()
     );
+}
+
+#[tokio::test]
+async fn a_platform_administrator_deletes_a_tenant_from_the_system_tenant_only() {
+    let world = world().await;
+    let system = world.system.clone();
+    let (platform_administrator, token) = world
+        .person(
+            &system,
+            "root@platform.example",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let (_, auditor) = world
+        .person(&system, "auditor@platform.example", &[Role::TenantAuditor])
+        .await;
+    let bearer = format!("Bearer {token}");
+    let delete = |path: &str| format!("/t/system/api/v1/admin/tenants/{path}");
+
+    // From Acme, even its administrator finds no such route.
+    let reply = world
+        .as_administrator(Method::DELETE, "/tenants/globex", None)
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    assert_eq!(reply.code(), "route.not_found");
+
+    // An auditor of the system tenant may not delete.
+    let reply = world
+        .send(
+            Method::DELETE,
+            &delete("globex"),
+            Some(&format!("Bearer {auditor}")),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+
+    for (path, status, code) in [
+        ("initech", StatusCode::NOT_FOUND, "tenant.not_found"),
+        (
+            "system",
+            StatusCode::CONFLICT,
+            "tenant.system_tenant_protected",
+        ),
+        (
+            "globex?grace_days=0",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.deletion_grace_too_short",
+        ),
+        (
+            "globex?grace_days=3651",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.deletion_grace_too_long",
+        ),
+        (
+            "globex?grace_days=soon",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "request.query_invalid",
+        ),
+    ] {
+        let reply = world
+            .send(Method::DELETE, &delete(path), Some(&bearer), None)
+            .await;
+        assert_eq!(reply.status, status, "{path}");
+        assert_eq!(reply.code(), code, "{path}");
+    }
+
+    let reply = world
+        .send(
+            Method::DELETE,
+            &delete("globex?grace_days=2"),
+            Some(&bearer),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::ACCEPTED);
+    assert_eq!(
+        reply.body["tenant_id"],
+        world.globex.tenant_id().to_string()
+    );
+    assert_eq!(reply.body["slug"], "globex");
+    assert_eq!(reply.body["status"], "pending_deletion");
+    assert_eq!(reply.body["deletion_date"], "1970-01-03T00:00:00Z");
+    let globex = world.tenants.get(&world.globex).await.expect("globex");
+    assert_eq!(
+        globex.snapshot().deletion_requested_by,
+        Some(hodor_kernel::Actor::User(platform_administrator))
+    );
+
+    let reply = world
+        .send(Method::DELETE, &delete("globex"), Some(&bearer), None)
+        .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT);
+    assert_eq!(reply.code(), "tenant.invalid_transition");
+
+    // No report until the purge has finished; the auditor may ask.
+    let reply = world
+        .send(
+            Method::GET,
+            &delete("globex/purge-report"),
+            Some(&format!("Bearer {auditor}")),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    assert_eq!(reply.code(), "tenant.purge_report_not_found");
 }

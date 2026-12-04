@@ -103,6 +103,17 @@ Each version of a tenant's key is a Transit key of its own, named `tenant-<tenan
 
 A key Hodor finds under that name and did not make, one that is exportable, has a plaintext backup, was imported or rotated, is refused. The [keys context](../architecture/contexts/keys.md#the-openbao-provider) has the rest.
 
+## When a tenant is deleted
+
+Hodor's policy does not let it delete a key in OpenBao, so the keys of a tenant that is [purged](../architecture/contexts/tenant.md#deletion-and-the-purge) stay in the Transit engine. The purge's report lists their names under `keys_held_elsewhere`, `tenant-<tenant>-version-<version>` for each signing key and the name of the key of its certificate authority. Delete each with a token of OpenBao's administrators, not Hodor's: allow `deletion_allowed` on the key, then delete it.
+
+```bash
+bao write hodor-transit/keys/tenant-<tenant>-version-<version>/config deletion_allowed=true
+bao delete hodor-transit/keys/tenant-<tenant>-version-<version>
+```
+
+Nothing in Hodor refers to the key any more once the tenant is purged, so deleting it changes no answer Hodor gives.
+
 ## Errors
 
 | Code | Meaning | What to do |
