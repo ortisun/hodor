@@ -614,6 +614,55 @@ Ana approves with an authenticator application rather than a passkey; the script
 
 It ends with `The demonstration of Milestone 19 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 18. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_WEBHOOK_RECEIVER_URL` where the receiver of webhooks is.
 
+## The demonstration of Milestone 20
+
+[Milestone 20](../product/epics.md#milestone-20-limits-origins-and-breached-passwords) limits what a stranger can send to every endpoint, per tenant, client and address, across every server of an installation; answers an application running in a browser on the origins its client lists; and refuses a password found in a breach. Its demonstration plays two administrators, a client that guesses its secret, an application in a browser and two people:
+
+```bash
+python3 deploy/demo/limits_origins_and_breached_passwords.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants, their administrators, and a client in each | Two tenants, each with a signing key, a first administrator made with the command-line tool and an application whose client asks for tokens with a secret; Ana in the first, choosing a password through a recovery link |
+| Each administrator sets the tenant's own bounds | `GET /request-limits` shows no bound of the tenant's own and the installation's ceiling in force. Replaced without the `ETag` of a read, the document is refused with `428`; with it, the first tenant takes 5 requests a minute per client at the token endpoint and 3 at the pushed request endpoint, the second 4 per client at the token endpoint |
+| A client that guesses its secret | Five wrong secrets in one minute are answered `401` `invalid_client`, `RateLimit` counting down what is left; the sixth is `429` with `Retry-After`, `RateLimit` naming the bound per client, `RateLimit-Policy` and `temporarily_unavailable`, and so is the right secret until the minute ends. The same client identifier, guessing from the same address at the other tenant, is answered `401`: one tenant's bounds never count another's requests |
+| The refusal in the audit log | `tenant.request_limit_reached`, once, naming the endpoint, the bound and the client, and never the address |
+| Two servers count together | A second server, started with `docker compose run` on the stack's database at `HODOR_SECOND_SERVER_PORT`, 8082 unless given: a client of the other tenant guesses at both in turn, four times in all, and its fifth guess is refused by either, past the bound of 4 they counted together. The second server is removed at the end |
+| Pushed requests past a client's bound | Three pushed requests are answered `201`, the fourth `429` |
+| Codes by email past the bound of an address | The tenant lets people sign in with a code by email; after five codes asked for Ana's address, the next ask is `429` `authentication.too_many_attempts`, by the tenant's lockout policy, and she received five messages |
+| An application in a browser | A wildcard origin and an origin with a path are refused with `oauth.client_allowed_origin_invalid`; a public client lists `https://spa.acme.example`. Ana signs in and the page gets a code; the browser's preflight of the token endpoint is answered `204` for the origin; the code is redeemed from it, and the answer names the origin in `Access-Control-Allow-Origin`, without `Access-Control-Allow-Credentials`; UserInfo answers the page the same way |
+| The same calls from another origin | A preflight, UserInfo and the token endpoint called from `https://elsewhere.example` carry no cross-origin header, UserInfo only `Vary: Origin`; discovery and the key set are readable from any origin |
+| A password found in a breach | Carla registers with `passwordpassword`, which the stack's list holds, and is refused with `credential.password_breached`; the same link then takes a password of her own, and she signs in |
+
+The development stack reads its breached passwords from a list file, `deploy/docker/breached-passwords.txt`, and asks no service outside. That a request to the range service carries the first five characters of the hash and nothing else, and that nothing of the password reaches the server's output, is shown by the server's tests ([passwords found in breach lists](../architecture/contexts/credential.md#passwords-found-in-breach-lists)).
+
+It ends with `The demonstration of Milestone 20 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 19. A step that counts waits, when the minute is about to end, for the next one, so that its requests fall in one window. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_SECOND_SERVER_PORT` where the second server listens.
+
+## The demonstration of Milestone 21
+
+[Milestone 21](../product/epics.md#milestone-21-the-administration-interface-completed) completes the administration interface: two administrators never overwrite each other, a repeated creation never makes two, every list is searched, and a tenant's people, attributes, audit log and whole existence are managed through it. Its demonstration plays two administrators, an operator and the people of a tenant:
+
+```bash
+python3 deploy/demo/administration_interface.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants, an administrator in each, and an application | Two tenants made with the command-line tool, each with a signing key and a first administrator; an application of the first whose client signs people in; Ana, choosing a password through a recovery link |
+| Two administrators change one client | The client is read with its `ETag`; a change sent with that tag in `If-Match` is made and answers a new tag; a second change with the first read's tag is refused with `412` `request.precondition_failed` and the current `ETag`, and changes nothing. Read with `If-None-Match` and the current tag, it is `304`. `PUT /request-limits`, a document replaced whole, is refused without `If-Match` with `428` |
+| One key, one person | `POST /users` sent twice with one `Idempotency-Key` answers `201` both times, the second with `Idempotent-Replayed: true` and the same person: the tenant has one person with the address. The same key with another body is `422` `request.idempotency_key_reused` |
+| Lists | Ivo, Ines and Iris join. A search by the start of an address finds Ines alone; the people whose names start with `i`, ordered by name descending, are read one a page with the cursor; a filter the list does not have is `422` `request.query_invalid`, naming those it has |
+| A person's life | Ivo, signed in, is suspended with the tag of his read: his session ends and he cannot sign in, and the list of suspended people names him alone. Reactivated, he signs in again. The administrator changes his address: until he follows the link sent to the new address, the old one signs him in and the new one does not; after, the new one is his only address, verified, and the old one is nobody's. Given a temporary password, he signs in with it and is asked for his own before any session; the temporary one is refused, his own completes the sign-in. Removed, his session ends, he signs in no more, and only his identifier is kept |
+| Custom attributes | The tenant's schema gets `department`, with three allowed values, which administrators alone edit. A value outside them is refused with `identity.attribute_invalid`, naming the attribute and not the value; Ana is put in Sales, and a claim mapper of the application's client puts `department` in her ID token, whose signature is checked against the tenant's key set |
+| The audit log searched | Searched by the administrator as actor and `identity.user_suspended` as event type, it finds one record, Ivo's suspension, with the address the request came from; the change of Ana's attributes is recorded without the value |
+| The audit log exported and verified offline | The tenant keeps its audit records 365 days. `GET /audit-records/export` answers NDJSON, which `hodor-cli audit verify --file` finds intact with no database; a copy in which the suspension's reason was changed is found broken at that record. `GET /audit-chain` shows a chain never cut |
+| A tenant deleted | A third tenant, with an administrator and a person, is deleted with `hodor-cli tenant delete --grace-days 1`, and refuses every request with `403` from then on. The script moves its deletion date into the past in the stack's database, standing in for the day of grace; the worker purges it within seconds, and its address answers `404`. `hodor-cli tenant purge-report` prints the report, every tenant table with the rows removed, its people and its audit chain among them, and checks its signature with the system tenant's key. The other tenants are still answered |
+
+The stack's worker purges every five seconds, `HODOR_TENANT_PURGE_INTERVAL_MS` in `deploy/docker/compose.yaml`, rather than every minute. The cut of a chain by the tenant's retention, which keeps records 30 days at least, is not shown: the server's tests cut a chain and verify it from its anchor ([retention and the anchor](../architecture/contexts/audit.md#retention-and-the-anchor)).
+
+It ends with `The demonstration of Milestone 21 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 20. The variables of [the first demonstration](#the-demonstration) tell it where the stack is.
+
 ## Stop
 
 Stop the stack and delete its data:
