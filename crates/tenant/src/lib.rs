@@ -59,7 +59,7 @@ pub mod api {
     /// Verified domains: `docs/architecture/contexts/tenant.md`,
     /// "Verified domains".
     pub use crate::application::domains::{
-        CHECK_SKIPPED, DomainCheckLease, DomainChecker, DomainPorts, DomainService,
+        CHECK_SKIPPED, DomainCheckLease, DomainChecker, DomainPorts, DomainService, LookupFailures,
     };
     pub use crate::application::ports::{
         DomainHolders, DomainResolver, DomainStore, DueDomainChecks,

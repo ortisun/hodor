@@ -197,10 +197,13 @@ DNS `TXT` record holding a token it is given, and keeps proving.
   `CHECK_INTERVAL` = 24 hours; verified and not found becomes failing,
   checked every `RETRY_INTERVAL` = hour; failing and found recovers;
   failing and not found for `GRACE` = 72 hours from the first failure
-  becomes unverified with `lost_at`, every kind of failure counting.
+  becomes unverified with `lost_at`. Only `record_missing` and
+  `record_mismatch` count; `lookup_failed` keeps the state, sets
+  `lookup_failing_since` on a held domain, checks again in an hour and
+  never loses the domain, and any answer of DNS clears it.
   `is_due(now)`, `lease(now, until)` (`Conflict` `tenant.domain_changed`
-  when not due), `needs_attention()` (failing, or lost and not verified
-  again) and `released()`.
+  when not due), `needs_attention()` (failing, verified with its
+  lookups failing, or lost and not verified again) and `released()`.
 - `TenantDomainEvent`, untagged, none carrying the token: `Claimed`
   (`tenant.domain_claimed`), `Verified`, `CheckFailed { outcome }`,
   `CheckRecovered { failing_since }`, `VerificationLost { outcome,

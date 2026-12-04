@@ -124,7 +124,12 @@ what routing needs to know about a tenant.
   limit of a lookup and 20 seconds), skipping those another worker holds;
   `check(lease)` looks the record up and records the check as the system
   if the domain is still of the leased version, answering the outcome's
-  name or `CHECK_SKIPPED`. `CONCURRENCY` = 8.
+  name or `CHECK_SKIPPED`. `CONCURRENCY` = 8. The leases of one
+  `lease_due` are one pass (`DomainCheckLease::pass`); once a pass's last
+  check is done, `take_failed_lookups()` answers its `LookupFailures {
+  domains, tenants, record_names }` if a lookup failed, and
+  `is_the_resolvers()` when more than one tenant's did, which the worker
+  logs once.
 
 ### The security posture (`posture.rs`)
 

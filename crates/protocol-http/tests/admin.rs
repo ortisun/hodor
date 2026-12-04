@@ -13857,6 +13857,7 @@ async fn an_administrator_claims_verifies_and_releases_a_domain() {
         "verified_at",
         "last_check",
         "failing_since",
+        "lookup_failing_since",
         "lost_at",
         "next_check_at",
     ] {
@@ -14100,10 +14101,11 @@ async fn an_auditor_reads_domains_and_changes_none() {
 }
 
 #[tokio::test]
-async fn the_posture_finds_a_failing_domain_and_a_lost_one() {
+async fn the_posture_finds_a_failing_domain_one_whose_lookups_fail_and_a_lost_one() {
     let world = world().await;
     let failing = claim_domain(&world, "failing.example.com").await;
     let lost = claim_domain(&world, "lost.example.com").await;
+    let unanswered = claim_domain(&world, "unanswered.example.com").await;
     claim_domain(&world, "unproved.example.com").await;
     let acme = world.acme.tenant_id();
     let id_of = |body: &serde_json::Value| {
@@ -14119,8 +14121,13 @@ async fn the_posture_finds_a_failing_domain_and_a_lost_one() {
     });
     world.domains.change(acme, id_of(&lost), |domain| {
         domain.record_check(CheckOutcome::Found, start);
+        domain.record_check(CheckOutcome::RecordMissing, start + Duration::days(1));
+        domain.record_check(CheckOutcome::RecordMissing, start + Duration::days(4));
+    });
+    world.domains.change(acme, id_of(&unanswered), |domain| {
+        domain.record_check(CheckOutcome::Found, start);
         domain.record_check(CheckOutcome::LookupFailed, start + Duration::days(1));
-        domain.record_check(CheckOutcome::LookupFailed, start + Duration::days(4));
+        domain.record_check(CheckOutcome::LookupFailed, start + Duration::days(5));
     });
     let reply = world
         .as_administrator(Method::GET, "/posture/findings", None)
@@ -14128,7 +14135,7 @@ async fn the_posture_finds_a_failing_domain_and_a_lost_one() {
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     let found = of_check(&reply.body, "domain_verification_failing");
     let found = found.as_array().expect("findings");
-    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found.len(), 3, "{found:?}");
     let failing_finding = found
         .iter()
         .find(|finding| finding["object"]["name"] == "failing.example.com")
@@ -14149,4 +14156,21 @@ async fn the_posture_finds_a_failing_domain_and_a_lost_one() {
         .expect("the lost domain");
     assert_eq!(lost_finding["detail"]["status"], "unverified");
     assert_eq!(lost_finding["detail"]["lost_at"], "1970-01-05T00:00:00Z");
+    // Its lookups fail: still verified, and the finding says why.
+    let unanswered_finding = found
+        .iter()
+        .find(|finding| finding["object"]["name"] == "unanswered.example.com")
+        .expect("the domain whose lookups fail");
+    assert_eq!(unanswered_finding["detail"]["status"], "verified");
+    assert_eq!(unanswered_finding["detail"]["outcome"], "lookup_failed");
+    assert_eq!(unanswered_finding["since"], "1970-01-02T00:00:00Z");
+    let read = world
+        .as_administrator(
+            Method::GET,
+            &format!("/domains/{}", unanswered["id"].as_str().expect("id")),
+            None,
+        )
+        .await;
+    assert_eq!(read.body["status"], "verified");
+    assert_eq!(read.body["lookup_failing_since"], "1970-01-02T00:00:00Z");
 }

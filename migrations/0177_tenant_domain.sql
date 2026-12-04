@@ -15,6 +15,7 @@ CREATE TABLE tenant.domain (
     checked_at    timestamptz,
     check_outcome text,
     failing_since timestamptz,
+    lookup_failing_since timestamptz,
     lost_at       timestamptz,
     next_check_at timestamptz,
     leased_until  timestamptz,
@@ -41,6 +42,12 @@ CREATE TABLE tenant.domain (
         CHECK (lost_at IS NULL OR status = 'unverified'),
     CONSTRAINT domain_failing_since_fits
         CHECK ((status = 'failing' OR lost_at IS NOT NULL) = (failing_since IS NOT NULL)),
+    -- A failed lookup never changes the state: a held domain whose last
+    -- lookup failed says since when its lookups fail.
+    CONSTRAINT domain_lookup_failing_since_fits CHECK (
+        (lookup_failing_since IS NOT NULL)
+        = (status <> 'unverified' AND check_outcome IS NOT DISTINCT FROM 'lookup_failed')
+    ),
     CONSTRAINT domain_version_counted CHECK (version >= 0)
 );
 

@@ -30,7 +30,7 @@ surface through `pub mod api`.
     `posture_score`, `posture_acceptance_not_found`, `TREND_DAYS` and the
     bounds of an acceptance.
   - Verified domains (Decision 0123): `DomainService`, `DomainPorts`,
-    `DomainChecker`, `DomainCheckLease`, `CHECK_SKIPPED`, the ports
+    `DomainChecker`, `DomainCheckLease`, `LookupFailures`, `CHECK_SKIPPED`, the ports
     `DomainStore`, `DomainHolders`, `DueDomainChecks` and `DomainResolver`,
     `TenantDomain`, `TenantDomainId`, `TenantDomainSnapshot`,
     `TenantDomainEvent`, `DomainName`, `DomainStatus`, `CheckOutcome`,

@@ -1618,7 +1618,11 @@ impl LeasedSends for DomainChecker {
     }
 
     async fn send_one(&self, lease: Self::Lease) -> Result<&'static str, DomainError> {
-        self.check(lease).await
+        let checked = self.check(lease).await;
+        for failed in self.take_failed_lookups() {
+            tell_failed_lookups(&failed);
+        }
+        checked
     }
 }
 
@@ -1632,6 +1636,24 @@ impl LeasedSends for BundleRefresher {
 
     async fn send_one(&self, lease: Self::Lease) -> Result<&'static str, DomainError> {
         self.refresh(lease).await.map(|outcome| outcome.as_str())
+    }
+}
+
+/// Logs the lookups of one pass of the domain check loop that failed:
+/// once, as the resolver's failure, when more than one tenant's failed;
+/// otherwise each record's name. No domain loses its verification for a
+/// failed lookup (Decision 0123).
+fn tell_failed_lookups(failed: &hodor_tenant::api::LookupFailures) {
+    if failed.is_the_resolvers() {
+        tracing::warn!(
+            domains = failed.domains,
+            tenants = failed.tenants,
+            "the DNS resolver failed: the lookups of several tenants' verified domains failed in one pass; no domain loses its verification for it"
+        );
+        return;
+    }
+    for name in &failed.record_names {
+        tracing::warn!(record = %name, "the lookup of a verified domain's record failed; the domain keeps its state");
     }
 }
 

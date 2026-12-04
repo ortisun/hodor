@@ -285,6 +285,9 @@ Symbols:
   `hodor.tenant.domain_check.checks` (attribute `outcome`: `found`,
   `record_missing`, `record_mismatch`, `lookup_failed`, `skipped`) and
   `hodor.tenant.domain_check.passes` (attribute `outcome`: `ok`, `error`).
+  A failed lookup never unverifies a domain; `tell_failed_lookups` logs
+  one warning for a pass in which more than one tenant's lookups failed,
+  as the resolver's failure, and otherwise each record's name.
 - Sends webhook deliveries over HTTPS, through `GuardedHttpClient`, to the
   endpoints tenants registered, and records each attempt
   (`sending_loop`); counts them in `hodor.webhooks.attempts` (attribute

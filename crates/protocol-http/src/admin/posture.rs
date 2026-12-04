@@ -620,10 +620,18 @@ async fn domains(state: &AdminState, tenant: &TenantContext) -> Result<Vec<Found
         .filter(|domain| domain.needs_attention())
         .map(|domain| {
             let snapshot = domain.snapshot();
+            // A failed lookup is the resolver's: the domain keeps its state.
+            let reason =
+                if snapshot.failing_since.is_none() && snapshot.lookup_failing_since.is_some() {
+                    "The lookup of the domain's verification record failed: the domain keeps its \
+                 verification, and is tried every hour until the resolver answers"
+                } else {
+                    "The domain's verification record is no longer found: once its grace ends, \
+                 routing on it stops and another tenant can prove it"
+                };
             Found::new(
                 PostureCheck::DomainVerificationFailing,
-                "The domain's verification record is no longer found: once its grace ends, \
-                 routing on it stops and another tenant can prove it",
+                reason,
                 json!({
                     "type": "domain",
                     "id": domain.id().to_string(),
@@ -635,7 +643,7 @@ async fn domains(state: &AdminState, tenant: &TenantContext) -> Result<Vec<Found
                     "lost_at": snapshot.lost_at.map(written),
                 }),
             )
-            .since(snapshot.failing_since)
+            .since(snapshot.failing_since.or(snapshot.lookup_failing_since))
         })
         .collect())
 }

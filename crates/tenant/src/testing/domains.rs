@@ -481,18 +481,33 @@ async fn a_change_is_stored_with_a_higher_version_and_a_stale_one_refused(
         .expect_err("no such domain");
     assert_eq!(missing.code(), "tenant.domain_not_found");
 
-    // Failing is still held; lost is not.
+    // Failing is still held, its lookups failing too; lost is not.
     let failing = checked(
         &stored,
-        CheckOutcome::LookupFailed,
+        CheckOutcome::RecordMismatch,
         MOMENT + crate::api::CHECK_INTERVAL,
     );
     ports.update(&tenant, &failing).await.expect("failing");
+    let stored = ports.get(&tenant, domain.id()).await.expect("stored");
+    let unanswered = checked(
+        &stored,
+        CheckOutcome::LookupFailed,
+        MOMENT + crate::api::CHECK_INTERVAL + crate::api::RETRY_INTERVAL,
+    );
+    ports
+        .update(&tenant, &unanswered)
+        .await
+        .expect("unanswered");
+    let stored = ports.get(&tenant, domain.id()).await.expect("stored");
+    assert_eq!(
+        stored.snapshot().lookup_failing_since,
+        Some(MOMENT + crate::api::CHECK_INTERVAL + crate::api::RETRY_INTERVAL)
+    );
+    assert_eq!(stored.status(), crate::api::DomainStatus::Failing);
     assert_eq!(
         ports.holder(domain.name().as_str()).await,
         Some(tenant.tenant_id())
     );
-    let stored = ports.get(&tenant, domain.id()).await.expect("stored");
     let lost = checked(
         &stored,
         CheckOutcome::RecordMissing,
@@ -503,7 +518,7 @@ async fn a_change_is_stored_with_a_higher_version_and_a_stale_one_refused(
     assert_eq!(ports.holder(domain.name().as_str()).await, None);
     assert_eq!(
         ports.get(&tenant, domain.id()).await,
-        Some(with_version(&lost, 3))
+        Some(with_version(&lost, 4))
     );
 }
 

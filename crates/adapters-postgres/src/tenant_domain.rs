@@ -26,7 +26,8 @@ const TAKEN: &str = "verified_domain_taken";
 const HELD_KEY: &str = "verified_domain_pkey";
 
 const COLUMNS: &str = "id, name, token, status, claimed_by, claimed_at, verified_at, checked_at, \
-     check_outcome, failing_since, lost_at, next_check_at, leased_until, version";
+     check_outcome, failing_since, lookup_failing_since, lost_at, next_check_at, leased_until, \
+     version";
 
 /// [`DomainStore`] on `tenant.domain`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -42,6 +43,7 @@ type Row = (
     Option<Timestamp>,
     Option<Timestamp>,
     Option<String>,
+    Option<Timestamp>,
     Option<Timestamp>,
     Option<Timestamp>,
     Option<Timestamp>,
@@ -69,6 +71,7 @@ fn to_domain(row: Row) -> Result<TenantDomain, DomainError> {
         checked_at,
         check_outcome,
         failing_since,
+        lookup_failing_since,
         lost_at,
         next_check_at,
         leased_until,
@@ -88,6 +91,7 @@ fn to_domain(row: Row) -> Result<TenantDomain, DomainError> {
             .map(CheckOutcome::from_name)
             .transpose()?,
         failing_since,
+        lookup_failing_since,
         lost_at,
         next_check_at,
         leased_until,
@@ -153,9 +157,9 @@ impl DomainStore for PgDomainStore {
         let state = domain.snapshot();
         sqlx::query(
             "INSERT INTO tenant.domain (tenant_id, id, name, token, status, claimed_by, claimed_at,
-                 verified_at, checked_at, check_outcome, failing_since, lost_at, next_check_at,
-                 leased_until, version)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+                 verified_at, checked_at, check_outcome, failing_since, lookup_failing_since, lost_at,
+                 next_check_at, leased_until, version)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -168,6 +172,7 @@ impl DomainStore for PgDomainStore {
         .bind(state.checked_at)
         .bind(state.check_outcome.map(CheckOutcome::as_str))
         .bind(state.failing_since)
+        .bind(state.lookup_failing_since)
         .bind(state.lost_at)
         .bind(state.next_check_at)
         .bind(state.leased_until)
@@ -246,9 +251,9 @@ impl DomainStore for PgDomainStore {
         let updated = sqlx::query(
             "UPDATE tenant.domain
              SET status = $3, verified_at = $4, checked_at = $5, check_outcome = $6,
-                 failing_since = $7, lost_at = $8, next_check_at = $9, leased_until = $10,
-                 version = version + 1
-             WHERE tenant_id = $1 AND id = $2 AND version = $11",
+                 failing_since = $7, lookup_failing_since = $8, lost_at = $9, next_check_at = $10,
+                 leased_until = $11, version = version + 1
+             WHERE tenant_id = $1 AND id = $2 AND version = $12",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -257,6 +262,7 @@ impl DomainStore for PgDomainStore {
         .bind(state.checked_at)
         .bind(state.check_outcome.map(CheckOutcome::as_str))
         .bind(state.failing_since)
+        .bind(state.lookup_failing_since)
         .bind(state.lost_at)
         .bind(state.next_check_at)
         .bind(state.leased_until)

@@ -263,6 +263,45 @@ pub struct DomainCheckLease {
     pub record_name: String,
     /// Its version once leased; the check is recorded only on this one.
     pub version: u32,
+    /// The pass of the worker that leased it: the domains leased together.
+    pub pass: u64,
+}
+
+/// The lookups of one pass of the worker that failed, told once the pass
+/// ends: by more than one tenant, the resolver's failure, not theirs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LookupFailures {
+    /// How many domains' lookups failed.
+    pub domains: usize,
+    /// How many tenants those domains are of.
+    pub tenants: usize,
+    /// The names their records are published under, in the order checked.
+    pub record_names: Vec<String>,
+}
+
+impl LookupFailures {
+    /// Whether the lookups of more than one tenant failed together, which
+    /// says the resolver failed rather than any domain.
+    #[must_use]
+    pub fn is_the_resolvers(&self) -> bool {
+        self.tenants > 1
+    }
+}
+
+/// A pass whose checks are not all done.
+#[derive(Debug, Default)]
+struct OpenPass {
+    remaining: usize,
+    tenants: std::collections::BTreeSet<TenantId>,
+    record_names: Vec<String>,
+}
+
+/// The passes of one worker, and what the ended ones have to tell.
+#[derive(Debug, Default)]
+struct Passes {
+    next: u64,
+    open: std::collections::BTreeMap<u64, OpenPass>,
+    ended: Vec<LookupFailures>,
 }
 
 /// How much longer than a lookup a lease lasts, for recording the check.
@@ -273,6 +312,7 @@ const LEASE_MARGIN: time::Duration = time::Duration::seconds(20);
 pub struct DomainChecker {
     service: DomainService,
     due: Arc<dyn DueDomainChecks>,
+    passes: Arc<std::sync::Mutex<Passes>>,
 }
 
 impl std::fmt::Debug for DomainChecker {
@@ -299,7 +339,11 @@ impl DomainChecker {
     /// `due`.
     #[must_use]
     pub fn new(service: DomainService, due: Arc<dyn DueDomainChecks>) -> Self {
-        Self { service, due }
+        Self {
+            service,
+            due,
+            passes: Arc::default(),
+        }
     }
 
     /// Leases up to `limit` domains whose check is due.
@@ -337,7 +381,23 @@ impl DomainChecker {
                 id,
                 record_name: domain.record_name(),
                 version: domain.version() + 1,
+                pass: 0,
             });
+        }
+        if !leases.is_empty() {
+            let mut passes = self.lock_passes();
+            let pass = passes.next;
+            passes.next += 1;
+            passes.open.insert(
+                pass,
+                OpenPass {
+                    remaining: leases.len(),
+                    ..OpenPass::default()
+                },
+            );
+            for lease in &mut leases {
+                lease.pass = pass;
+            }
         }
         Ok(leases)
     }
@@ -350,6 +410,56 @@ impl DomainChecker {
     ///
     /// Returns an error if storage fails.
     pub async fn check(&self, lease: DomainCheckLease) -> Result<&'static str, DomainError> {
+        let (pass, tenant, record_name) = (lease.pass, lease.tenant, lease.record_name.clone());
+        let checked = self.check_leased(lease).await;
+        let failed =
+            matches!(checked, Ok(outcome) if outcome == CheckOutcome::LookupFailed.as_str());
+        self.count(pass, failed.then_some((tenant, record_name)));
+        checked
+    }
+
+    /// The lookups that failed in each pass ended since the last call, a
+    /// pass told only when one failed. The worker logs them: once for the
+    /// pass when more than one tenant's failed.
+    #[must_use]
+    pub fn take_failed_lookups(&self) -> Vec<LookupFailures> {
+        std::mem::take(&mut self.lock_passes().ended)
+    }
+
+    fn lock_passes(&self) -> std::sync::MutexGuard<'_, Passes> {
+        self.passes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Counts one check of `pass` done, with the lookup that failed if it
+    /// did, and keeps what the pass has to tell once its last check is done.
+    fn count(&self, pass: u64, failed: Option<(TenantId, String)>) {
+        let mut passes = self.lock_passes();
+        let Some(open) = passes.open.get_mut(&pass) else {
+            return;
+        };
+        if let Some((tenant, record_name)) = failed {
+            open.tenants.insert(tenant);
+            open.record_names.push(record_name);
+        }
+        open.remaining = open.remaining.saturating_sub(1);
+        if open.remaining > 0 {
+            return;
+        }
+        let Some(ended) = passes.open.remove(&pass) else {
+            return;
+        };
+        if !ended.record_names.is_empty() {
+            passes.ended.push(LookupFailures {
+                domains: ended.record_names.len(),
+                tenants: ended.tenants.len(),
+                record_names: ended.record_names,
+            });
+        }
+    }
+
+    async fn check_leased(&self, lease: DomainCheckLease) -> Result<&'static str, DomainError> {
         let service = &self.service;
         let ports = &service.ports;
         let answer = ports.resolver.txt(&lease.record_name).await;

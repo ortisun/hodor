@@ -315,8 +315,12 @@ pub struct TenantDomainSnapshot {
     pub checked_at: Option<Timestamp>,
     /// What that check found.
     pub check_outcome: Option<CheckOutcome>,
-    /// When the first of the checks that failed in a row was made.
+    /// When the first of the definitive failures in a row was found: the
+    /// record missing or not matching.
     pub failing_since: Option<Timestamp>,
+    /// When the first of the lookups that failed in a row was made, while
+    /// the domain is held.
+    pub lookup_failing_since: Option<Timestamp>,
     /// When it lost its verification.
     pub lost_at: Option<Timestamp>,
     /// When the worker checks it next.
@@ -393,6 +397,7 @@ impl TenantDomain {
                 checked_at: None,
                 check_outcome: None,
                 failing_since: None,
+                lookup_failing_since: None,
                 lost_at: None,
                 next_check_at: None,
                 leased_until: None,
@@ -475,6 +480,11 @@ impl TenantDomain {
     /// Records a check made at `now` that found `outcome`, by an
     /// administrator or the worker, and answers its event when it changed
     /// the domain's state. Ends any lease.
+    ///
+    /// Only a definitive answer, the record missing or not matching, starts
+    /// or ends the grace. A lookup that failed says nothing about who
+    /// controls the domain: the domain keeps its state, is checked again
+    /// in an hour, and is never lost for it.
     pub fn record_check(
         &mut self,
         outcome: CheckOutcome,
@@ -484,9 +494,18 @@ impl TenantDomain {
         state.checked_at = Some(now);
         state.check_outcome = Some(outcome);
         state.leased_until = None;
-        let found = outcome == CheckOutcome::Found;
         let name = state.name.to_string();
         let domain_id = state.id;
+        if outcome == CheckOutcome::LookupFailed {
+            if state.status.is_held() {
+                state.lookup_failing_since.get_or_insert(now);
+                state.next_check_at = Some(now + RETRY_INTERVAL);
+            }
+            return None;
+        }
+        // DNS answered, whatever it said.
+        state.lookup_failing_since = None;
+        let found = outcome == CheckOutcome::Found;
         match (state.status, found) {
             (DomainStatus::Unverified, true) => {
                 state.status = DomainStatus::Verified;
@@ -564,14 +583,14 @@ impl TenantDomain {
         Ok(())
     }
 
-    /// Whether the posture reports it: failing, or lost and neither
-    /// verified again nor released.
+    /// Whether the posture reports it: failing, verified and its lookups
+    /// failing, or lost and neither verified again nor released.
     #[must_use]
     pub fn needs_attention(&self) -> bool {
         match self.snapshot.status {
             DomainStatus::Failing => true,
             DomainStatus::Unverified => self.snapshot.lost_at.is_some(),
-            DomainStatus::Verified => false,
+            DomainStatus::Verified => self.snapshot.lookup_failing_since.is_some(),
         }
     }
 
@@ -887,16 +906,16 @@ mod tests {
             Some(first + RETRY_INTERVAL)
         );
 
-        // Every kind of failure counts, and none says more until the end.
+        // Each definitive failure counts, and none says more until the end.
         let mut at = first;
-        for outcome in [CheckOutcome::LookupFailed, CheckOutcome::RecordMismatch] {
+        for outcome in [CheckOutcome::RecordMismatch, CheckOutcome::RecordMissing] {
             at += Duration::hours(30);
             assert_eq!(domain.record_check(outcome, at), None);
             assert_eq!(domain.status(), DomainStatus::Failing);
         }
         let just_before = first + GRACE - Duration::seconds(1);
         assert_eq!(
-            domain.record_check(CheckOutcome::LookupFailed, just_before),
+            domain.record_check(CheckOutcome::RecordMissing, just_before),
             None
         );
 
@@ -927,7 +946,7 @@ mod tests {
     fn a_failing_domain_that_finds_its_record_recovers() {
         let mut domain = verified();
         let first = NOW + CHECK_INTERVAL;
-        domain.record_check(CheckOutcome::LookupFailed, first);
+        domain.record_check(CheckOutcome::RecordMismatch, first);
         let back = first + Duration::hours(5);
         let event = domain
             .record_check(CheckOutcome::Found, back)
@@ -945,6 +964,59 @@ mod tests {
                 .is_some()
         );
         assert_eq!(domain.snapshot().failing_since, Some(later));
+    }
+
+    #[test]
+    fn a_failed_lookup_keeps_the_state_and_never_loses_the_domain() {
+        // Verified: still verified, checked hourly, shown on the posture.
+        let mut domain = verified();
+        let first = NOW + CHECK_INTERVAL;
+        assert_eq!(domain.record_check(CheckOutcome::LookupFailed, first), None);
+        assert_eq!(domain.status(), DomainStatus::Verified);
+        assert_eq!(domain.snapshot().lookup_failing_since, Some(first));
+        assert_eq!(domain.snapshot().failing_since, None);
+        assert_eq!(
+            domain.snapshot().next_check_at,
+            Some(first + RETRY_INTERVAL)
+        );
+        assert!(domain.needs_attention());
+        let later = first + GRACE * 2;
+        assert_eq!(domain.record_check(CheckOutcome::LookupFailed, later), None);
+        assert_eq!(domain.status(), DomainStatus::Verified);
+        assert_eq!(domain.snapshot().lookup_failing_since, Some(first));
+
+        // The next answer of DNS clears it, and a missing record starts
+        // the grace then, not when the lookups started failing.
+        let answered = later + RETRY_INTERVAL;
+        assert!(
+            domain
+                .record_check(CheckOutcome::RecordMissing, answered)
+                .is_some()
+        );
+        assert_eq!(domain.status(), DomainStatus::Failing);
+        assert_eq!(domain.snapshot().lookup_failing_since, None);
+        assert_eq!(domain.snapshot().failing_since, Some(answered));
+
+        // Failing: lookups that fail past the grace lose nothing.
+        let past = answered + GRACE * 2;
+        assert_eq!(domain.record_check(CheckOutcome::LookupFailed, past), None);
+        assert_eq!(domain.status(), DomainStatus::Failing);
+        assert_eq!(domain.snapshot().lookup_failing_since, Some(past));
+        // The next definitive failure ends the grace that ran meanwhile.
+        let lost = domain
+            .record_check(CheckOutcome::RecordMissing, past + RETRY_INTERVAL)
+            .expect("lost");
+        assert_eq!(lost.event_type(), "tenant.domain_verification_lost");
+        assert_eq!(domain.snapshot().lookup_failing_since, None);
+
+        // Unverified: a failed lookup is kept as the outcome, and no more.
+        assert_eq!(
+            domain.record_check(CheckOutcome::LookupFailed, past + GRACE),
+            None
+        );
+        assert_eq!(domain.status(), DomainStatus::Unverified);
+        assert_eq!(domain.snapshot().lookup_failing_since, None);
+        assert_eq!(domain.snapshot().next_check_at, None);
     }
 
     #[test]

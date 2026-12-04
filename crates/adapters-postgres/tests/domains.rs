@@ -246,6 +246,39 @@ async fn the_database_refuses_a_domain_whose_fields_do_not_fit_its_state() {
     ] {
         assert!(run(&database, tenant, statement).await.is_err(), "{why}");
     }
+    // A failed lookup is kept only on a held domain whose last check it is.
+    let lookup =
+        |status: &str, name: &str, outcome: &str| {
+            format!(
+            "INSERT INTO tenant.domain (tenant_id, id, name, token, status, claimed_by, claimed_at,
+                 verified_at, checked_at, check_outcome, lookup_failing_since, next_check_at)
+             VALUES ('{tenant}', gen_random_uuid(), '{name}', '{token}', '{status}',
+                 '{{\"kind\":\"system\"}}', now(), now(), now(), '{outcome}', now(), {})",
+            if status == "unverified" { "NULL" } else { "now()" },
+        )
+        };
+    for (statement, why) in [
+        (
+            lookup("unverified", "f.example.com", "lookup_failed"),
+            "a failed lookup kept while unverified",
+        ),
+        (
+            lookup("verified", "g.example.com", "found"),
+            "a failed lookup kept after an answer",
+        ),
+    ] {
+        assert!(run(&database, tenant, statement).await.is_err(), "{why}");
+    }
+    let kept = run(
+        &database,
+        tenant,
+        lookup("verified", "h.example.com", "lookup_failed"),
+    )
+    .await;
+    assert!(
+        kept.is_ok(),
+        "a verified domain whose lookups fail: {kept:?}"
+    );
     let accepted = run(
         &database,
         tenant,

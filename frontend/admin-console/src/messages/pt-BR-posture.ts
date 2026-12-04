@@ -29,7 +29,7 @@ export const ptBRPosture: typeof enPosture = {
     client_weakened_setting: "Cliente com uma configuração enfraquecida",
     registration_without_pkce: "O registro de clientes deixa clientes confidenciais sem PKCE",
     identity_provider_trusts_email: "Provedor de identidade em quem se confia para todo endereço",
-    domain_verification_failing: "Domínio verificado cujo registro não é mais encontrado",
+    domain_verification_failing: "Domínio verificado cujo registro não é mais encontrado ou não pode ser consultado",
     password_policy_below_baseline: "Política de senhas abaixo da referência",
     client_secret_expiring: "Segredo de cliente que expira em até 14 dias",
     session_lifetime_above_baseline: "Durações de sessão acima da referência",
@@ -56,7 +56,7 @@ export const ptBRPosture: typeof enPosture = {
     identity_provider_trusts_email:
       "Pare de tomar todo endereço que o provedor dá como garantido, a menos que ele garanta cada um.",
     domain_verification_failing:
-      "Publique de novo o registro TXT do domínio e verifique-o, ou libere-o se o tenant não o usa mais.",
+      "Publique de novo o registro TXT do domínio e verifique-o, ou libere-o se o tenant não o usa mais. Se a consulta falhou, peça ao operador que verifique o resolvedor: o domínio continua verificado enquanto isso.",
     password_policy_below_baseline:
       "Aumente o tamanho mínimo para 12 e recuse senhas encontradas em listas de vazamentos.",
     client_secret_expiring: "Dê um novo segredo ao cliente e coloque-o na aplicação antes que o antigo expire.",

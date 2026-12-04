@@ -419,27 +419,19 @@ async fn a_record_that_disappears_is_given_72_hours_then_the_domain_is_lost() {
     assert_eq!(failing.snapshot().failing_since, Some(first_failure));
     assert!(failing.needs_attention());
 
-    // Hourly checks, each kind of failure counting, until the grace ends.
-    let mut hours = 0;
-    while hours < 71 {
+    // Hourly checks until the grace ends, the record missing at each.
+    for hour in 1..72 {
         world.clock.advance(RETRY_INTERVAL);
-        hours += 1;
-        if hours == 30 {
-            world
-                .resolver
-                .answer(&domain.record_name(), TxtAnswer::Failed);
-        }
-        let outcomes = world.run_worker().await;
-        assert_eq!(outcomes.len(), 1, "hour {hours}");
+        assert_eq!(world.run_worker().await, ["record_missing"], "hour {hour}");
         let still = world
             .service
             .get(&world.acme, domain.id())
             .await
             .expect("domain");
-        assert_eq!(still.status(), DomainStatus::Failing, "hour {hours}");
+        assert_eq!(still.status(), DomainStatus::Failing, "hour {hour}");
     }
     world.clock.advance(RETRY_INTERVAL);
-    assert_eq!(world.run_worker().await, ["lookup_failed"]);
+    assert_eq!(world.run_worker().await, ["record_missing"]);
     let lost = world
         .service
         .get(&world.acme, domain.id())
@@ -459,7 +451,7 @@ async fn a_record_that_disappears_is_given_72_hours_then_the_domain_is_lost() {
     );
     let lost_event = &world.units_of_work.committed_events()[3];
     assert_eq!(lost_event.metadata.actor, Actor::System);
-    assert_eq!(lost_event.payload["outcome"], "lookup_failed");
+    assert_eq!(lost_event.payload["outcome"], "record_missing");
 
     // Lost, it is no longer checked, and another tenant can hold the name.
     world.clock.advance(CHECK_INTERVAL * 3);
@@ -468,14 +460,154 @@ async fn a_record_that_disappears_is_given_72_hours_then_the_domain_is_lost() {
 }
 
 #[tokio::test]
-async fn a_failing_domain_whose_record_comes_back_recovers() {
+async fn a_domain_stays_verified_through_four_days_of_failed_lookups() {
     let world = world();
     let domain = world.verified(&world.acme, "example.com").await;
     world
         .resolver
         .answer(&domain.record_name(), TxtAnswer::Failed);
     world.clock.advance(CHECK_INTERVAL);
-    assert_eq!(world.run_worker().await, ["lookup_failed"]);
+    let first_failure = world.clock.now();
+    for hour in 0..96 {
+        if hour > 0 {
+            world.clock.advance(RETRY_INTERVAL);
+        }
+        assert_eq!(world.run_worker().await, ["lookup_failed"], "hour {hour}");
+        let still = world
+            .service
+            .get(&world.acme, domain.id())
+            .await
+            .expect("domain");
+        assert_eq!(still.status(), DomainStatus::Verified, "hour {hour}");
+        assert_eq!(still.snapshot().lookup_failing_since, Some(first_failure));
+        assert_eq!(still.snapshot().failing_since, None);
+        assert!(still.needs_attention(), "the posture shows it");
+    }
+    // Still held: another tenant can neither prove nor claim it.
+    let theirs = world.claim(&world.globex, "other.example.com").await;
+    assert_eq!(theirs.status(), DomainStatus::Unverified);
+    let refused = world
+        .service
+        .claim(&world.globex, "example.com", administrator())
+        .await
+        .expect_err("held");
+    assert_eq!(refused.code(), "tenant.domain_taken");
+    // A failed lookup is the resolver's, not the tenant's: no event.
+    assert_eq!(
+        world.event_types(),
+        [
+            "tenant.domain_claimed",
+            "tenant.domain_verified",
+            "tenant.domain_claimed",
+        ]
+    );
+
+    // The resolver answers again: the record is there, and all is well.
+    world.resolver.publish(&domain);
+    world.clock.advance(RETRY_INTERVAL);
+    assert_eq!(world.run_worker().await, ["found"]);
+    let well = world
+        .service
+        .get(&world.acme, domain.id())
+        .await
+        .expect("domain");
+    assert_eq!(well.status(), DomainStatus::Verified);
+    assert_eq!(well.snapshot().lookup_failing_since, None);
+    assert!(!well.needs_attention());
+}
+
+#[tokio::test]
+async fn a_failing_domain_is_not_lost_while_its_lookups_fail_and_is_lost_at_the_next_answer() {
+    let world = world();
+    let domain = world.verified(&world.acme, "example.com").await;
+    world
+        .resolver
+        .answer(&domain.record_name(), TxtAnswer::NoRecords);
+    world.clock.advance(CHECK_INTERVAL);
+    let first_failure = world.clock.now();
+    assert_eq!(world.run_worker().await, ["record_missing"]);
+
+    // The resolver fails for 100 hours, past the grace: nothing is lost.
+    world
+        .resolver
+        .answer(&domain.record_name(), TxtAnswer::Failed);
+    for hour in 1..=100 {
+        world.clock.advance(RETRY_INTERVAL);
+        assert_eq!(world.run_worker().await, ["lookup_failed"], "hour {hour}");
+    }
+    let still = world
+        .service
+        .get(&world.acme, domain.id())
+        .await
+        .expect("domain");
+    assert_eq!(still.status(), DomainStatus::Failing);
+    assert_eq!(still.snapshot().failing_since, Some(first_failure));
+    assert!(still.snapshot().lookup_failing_since.is_some());
+
+    // DNS answers again that the record is missing: the grace had ended.
+    world
+        .resolver
+        .answer(&domain.record_name(), TxtAnswer::NoRecords);
+    world.clock.advance(RETRY_INTERVAL);
+    assert_eq!(world.run_worker().await, ["record_missing"]);
+    let lost = world
+        .service
+        .get(&world.acme, domain.id())
+        .await
+        .expect("domain");
+    assert_eq!(lost.status(), DomainStatus::Unverified);
+    assert_eq!(lost.snapshot().lookup_failing_since, None);
+}
+
+#[tokio::test]
+async fn failed_lookups_of_several_tenants_in_one_pass_are_told_once() {
+    let world = world();
+    let acme = world.verified(&world.acme, "acme.example").await;
+    let globex = world.verified(&world.globex, "globex.example").await;
+    let second = world.verified(&world.acme, "eu.acme.example").await;
+    for domain in [&acme, &globex, &second] {
+        world
+            .resolver
+            .answer(&domain.record_name(), TxtAnswer::Failed);
+    }
+    world.clock.advance(CHECK_INTERVAL);
+    assert_eq!(world.run_worker().await.len(), 3);
+    let told = world.checker.take_failed_lookups();
+    assert_eq!(told.len(), 1, "one pass, told once");
+    assert_eq!(told[0].domains, 3);
+    assert_eq!(told[0].tenants, 2);
+    assert!(told[0].is_the_resolvers());
+    assert!(world.checker.take_failed_lookups().is_empty());
+
+    // One tenant's failed lookup alone is its own, with its record's name.
+    world.resolver.publish(&globex);
+    world.resolver.publish(&second);
+    world.clock.advance(RETRY_INTERVAL);
+    let mut outcomes = world.run_worker().await;
+    outcomes.sort_unstable();
+    assert_eq!(outcomes, ["found", "found", "lookup_failed"]);
+    let told = world.checker.take_failed_lookups();
+    assert_eq!(told.len(), 1);
+    assert_eq!((told[0].domains, told[0].tenants), (1, 1));
+    assert!(!told[0].is_the_resolvers());
+    assert_eq!(told[0].record_names, [acme.record_name()]);
+
+    // A pass whose lookups all answered tells nothing.
+    world.resolver.publish(&acme);
+    world.clock.advance(RETRY_INTERVAL);
+    assert_eq!(world.run_worker().await, ["found"]);
+    assert!(world.checker.take_failed_lookups().is_empty());
+}
+
+#[tokio::test]
+async fn a_failing_domain_whose_record_comes_back_recovers() {
+    let world = world();
+    let domain = world.verified(&world.acme, "example.com").await;
+    world
+        .resolver
+        .answer(&domain.record_name(), TxtAnswer::NoRecords);
+    world.clock.advance(CHECK_INTERVAL);
+    assert_eq!(world.run_worker().await, ["record_missing"]);
     world.resolver.publish(&domain);
     // An administrator may check it at once, as the guide says.
     let recovered = world

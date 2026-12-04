@@ -178,7 +178,9 @@ impl DnsResolver {
             }
             Err(error) if error.is_no_records_found() => TxtAnswer::NoRecords,
             Err(error) => {
-                tracing::warn!(error = %error, "a lookup of a verified domain's record failed");
+                // The worker tells failed lookups once a pass, as the
+                // resolver's failure when several tenants' fail together.
+                tracing::debug!(error = %error, name = %qualified, "a lookup of a verified domain's record failed");
                 TxtAnswer::Failed
             }
         }

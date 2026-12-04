@@ -46,6 +46,7 @@ struct DomainBody {
     verified_at: Option<String>,
     last_check: Option<CheckBody>,
     failing_since: Option<String>,
+    lookup_failing_since: Option<String>,
     lost_at: Option<String>,
     next_check_at: Option<String>,
 }
@@ -73,6 +74,7 @@ impl From<&TenantDomain> for DomainBody {
                     outcome: outcome.as_str(),
                 }),
             failing_since: state.failing_since.map(written),
+            lookup_failing_since: state.lookup_failing_since.map(written),
             lost_at: state.lost_at.map(written),
             next_check_at: state.next_check_at.map(written),
         }
