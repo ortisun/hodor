@@ -2466,7 +2466,7 @@ async fn run_provider(
                 }),
             };
             let microsoft =
-                (!allowed_tenants.is_empty() || any_tenant).then(|| MicrosoftSettings {
+                (!allowed_tenants.is_empty() || any_tenant).then_some(MicrosoftSettings {
                     allowed_tenants,
                     any_tenant,
                 });

@@ -3362,10 +3362,13 @@ async fn a_person_signs_in_with_apple_by_a_form_post_and_is_the_same_user_every_
     assert!(world.refusals().is_empty(), "{:?}", world.refusals());
 }
 
+/// A change of the claims of a token.
+type ChangeClaims = Box<dyn Fn(&mut Value)>;
+
 #[tokio::test]
 async fn apples_answer_is_refused_for_another_nonce_issuer_or_signature() {
     let (world, _) = apple_world().await;
-    let cases: [(&str, Box<dyn Fn(&mut Value)>, bool); 3] = [
+    let cases: [(&str, ChangeClaims, bool); 3] = [
         (
             "another nonce",
             Box::new(|claims: &mut Value| claims["nonce"] = json!("another-request")),
