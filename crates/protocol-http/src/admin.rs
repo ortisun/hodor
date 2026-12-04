@@ -36,9 +36,10 @@ use hodor_authentication::api::{
 use hodor_authorization::api::{AuthorizationService, DecisionLog, Permission};
 use hodor_credential::api::{AccessTokenService, ApiKey, ApiKeyService, looks_like_api_key};
 use hodor_federation::api::{
-    ChangeProvider, ClaimAttributes, CreateProvider, DirectorySettings, FederationService,
-    IdentityProvider, ProviderId, ProviderKind, ProviderSettings, ProviderStatus, SamlSettings,
-    callback_address, saml_metadata_address,
+    AppleSettings, ChangeProvider, ClaimAttributes, CreateProvider, DirectorySettings,
+    FederationService, IdentityProvider, MicrosoftSettings, ProviderId, ProviderKind,
+    ProviderSettings, ProviderStatus, SamlSettings, callback_address, form_post_address,
+    saml_metadata_address,
 };
 use hodor_identity::api::{CreateUser, IdentifierKind, IdentityService, Profile, User, UserKind};
 use hodor_kernel::{
@@ -3888,6 +3889,8 @@ struct ProviderBody {
     directory: Option<DirectoryBody>,
     saml: Option<SamlBody>,
     metadata_address: Option<String>,
+    apple: Option<AppleBody>,
+    microsoft: Option<MicrosoftBody>,
     custom_attributes: hodor_federation::api::CustomAttributes,
     created_at: String,
     updated_at: String,
@@ -3910,9 +3913,13 @@ fn provider_body(provider: &IdentityProvider, public_url: &str, slug: &str) -> P
         custom_attributes: state.settings.custom_attributes.clone(),
         status: state.status.as_str(),
         // Nobody leaves for a directory, so nobody comes back from one. A
-        // SAML provider is given Hodor's metadata instead.
-        callback_address: (!matches!(state.kind, ProviderKind::Ldap | ProviderKind::Saml))
-            .then(|| callback_address(public_url, slug, state.alias.as_str())),
+        // SAML provider is given Hodor's metadata instead. Apple posts its
+        // answer to an address of its own.
+        callback_address: match state.kind {
+            ProviderKind::Ldap | ProviderKind::Saml => None,
+            ProviderKind::Apple => Some(form_post_address(public_url, slug, state.alias.as_str())),
+            _ => Some(callback_address(public_url, slug, state.alias.as_str())),
+        },
         directory: state
             .settings
             .directory
@@ -3934,6 +3941,18 @@ fn provider_body(provider: &IdentityProvider, public_url: &str, slug: &str) -> P
         }),
         metadata_address: (state.kind == ProviderKind::Saml)
             .then(|| saml_metadata_address(public_url, slug, state.alias.as_str())),
+        apple: state.settings.apple.as_ref().map(|apple| AppleBody {
+            team_id: apple.team_id.clone(),
+            key_id: apple.key_id.clone(),
+        }),
+        microsoft: state
+            .settings
+            .microsoft
+            .as_ref()
+            .map(|microsoft| MicrosoftBody {
+                allowed_tenants: microsoft.allowed_tenants.clone(),
+                any_tenant: microsoft.any_tenant,
+            }),
         created_at: written(state.created_at),
         updated_at: written(state.updated_at),
     }
@@ -4014,6 +4033,57 @@ impl SamlInput {
     }
 }
 
+/// What only Sign in with Apple has, as an administrator reads it. The
+/// key itself is never written out.
+#[derive(Debug, Serialize)]
+struct AppleBody {
+    team_id: String,
+    key_id: String,
+}
+
+/// Sign in with Apple's settings as given to create a provider.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppleInput {
+    team_id: String,
+    key_id: String,
+}
+
+/// A change of Apple's settings: the key identifier changes only with
+/// the key.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppleChanges {
+    team_id: Option<String>,
+}
+
+/// The Microsoft tenants a provider lets in, as an administrator reads
+/// them.
+#[derive(Debug, Serialize)]
+struct MicrosoftBody {
+    allowed_tenants: Vec<String>,
+    any_tenant: bool,
+}
+
+/// The Microsoft tenants let in, as given: replaced whole in a change.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MicrosoftInput {
+    #[serde(default)]
+    allowed_tenants: Vec<String>,
+    #[serde(default)]
+    any_tenant: bool,
+}
+
+impl From<MicrosoftInput> for MicrosoftSettings {
+    fn from(given: MicrosoftInput) -> Self {
+        Self {
+            allowed_tenants: given.allowed_tenants,
+            any_tenant: given.any_tenant,
+        }
+    }
+}
+
 /// No `Debug`: this holds a client secret until it is sealed.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -4033,6 +4103,8 @@ struct NewProviderBody {
     trusts_email: Option<bool>,
     directory: Option<DirectoryInput>,
     saml: Option<SamlInput>,
+    apple: Option<AppleInput>,
+    microsoft: Option<MicrosoftInput>,
     custom_attributes: Option<hodor_federation::api::CustomAttributes>,
 }
 
@@ -4047,6 +4119,8 @@ struct ProviderChangesBody {
     trusts_email: Option<bool>,
     directory: Option<DirectoryInput>,
     saml: Option<SamlInput>,
+    apple: Option<AppleChanges>,
+    microsoft: Option<MicrosoftInput>,
     custom_attributes: Option<hodor_federation::api::CustomAttributes>,
 }
 
@@ -4055,6 +4129,8 @@ struct ProviderChangesBody {
 #[serde(deny_unknown_fields)]
 struct ClientSecretBody {
     client_secret: String,
+    /// For Apple only: the identifier of the new key.
+    key_id: Option<String>,
 }
 
 fn provider_not_found() -> Box<Response> {
@@ -4122,10 +4198,12 @@ async fn create_provider(
                 Some("github") => ProviderKind::GitHub,
                 Some("ldap") => ProviderKind::Ldap,
                 Some("saml") => ProviderKind::Saml,
+                Some("apple") => ProviderKind::Apple,
+                Some("microsoft") => ProviderKind::Microsoft,
                 Some(_) => {
                     return Err(failed(DomainError::invalid(
                         "federation.kind_invalid",
-                        "an identity provider is of the kind `openid_connect`, `github`, `ldap` or `saml`",
+                        "an identity provider is of the kind `openid_connect`, `github`, `ldap`, `saml`, `apple` or `microsoft`",
                     )));
                 }
             };
@@ -4156,6 +4234,12 @@ async fn create_provider(
                     directory: new
                         .directory
                         .map(|given| given.over(DirectorySettings::new("", ""))),
+                    // Given for its own kind; refused for any other.
+                    apple: new.apple.map(|given| AppleSettings {
+                        team_id: given.team_id,
+                        key_id: given.key_id,
+                    }),
+                    microsoft: new.microsoft.map(MicrosoftSettings::from),
                     custom_attributes: new.custom_attributes.unwrap_or_default(),
                 },
                 client_secret: Secret::from(new.client_secret),
@@ -4230,7 +4314,24 @@ async fn change_provider(
                     (Some(given), None) => Some(given.over(DirectorySettings::new("", ""))),
                     (None, was) => was,
                 },
+                // Only the team changes here: the key identifier changes
+                // with the key. Given for another kind, it is refused.
+                apple: match (changes.apple, now.apple) {
+                    (Some(given), Some(was)) => Some(AppleSettings {
+                        team_id: given.team_id.unwrap_or(was.team_id),
+                        key_id: was.key_id,
+                    }),
+                    (Some(given), None) => Some(AppleSettings {
+                        team_id: given.team_id.unwrap_or_default(),
+                        key_id: String::new(),
+                    }),
+                    (None, was) => was,
+                },
                 // Replaced whole when given.
+                microsoft: changes
+                    .microsoft
+                    .map(MicrosoftSettings::from)
+                    .or(now.microsoft),
                 custom_attributes: changes.custom_attributes.unwrap_or(now.custom_attributes),
             };
             let provider = federation
@@ -4258,7 +4359,13 @@ async fn change_provider_secret(
                 parameter(&parameters, "provider").ok_or_else(provider_not_found)?;
             let new: ClientSecretBody = body(&bytes)?;
             federation(&state)?
-                .change_provider_secret(&tenant, id, &Secret::from(new.client_secret), caller)
+                .change_provider_secret_with_key(
+                    &tenant,
+                    id,
+                    &Secret::from(new.client_secret),
+                    new.key_id.as_deref(),
+                    caller,
+                )
                 .await
                 .map_err(failed)?;
             Ok(StatusCode::NO_CONTENT.into_response())

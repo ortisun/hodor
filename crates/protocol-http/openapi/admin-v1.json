@@ -3010,6 +3010,8 @@
               "enum": [
                 "openid_connect",
                 "github",
+                "apple",
+                "microsoft",
                 "ldap",
                 "saml"
               ]
