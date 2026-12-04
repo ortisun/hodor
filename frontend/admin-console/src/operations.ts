@@ -86,6 +86,9 @@ export const READS = [
   "GET /custom-attributes/{name}",
   "GET /audit-chain",
   "GET /retention",
+  "GET /alerts",
+  "GET /audit-streams",
+  "GET /audit-streams/{audit_stream_id}",
   "GET /keys/{key_set}",
   "GET /password-policy",
   "GET /session-policy",
@@ -194,25 +197,20 @@ export const READ_OF: Readonly<Record<string, string>> = {
   "PUT /request-limits": "/request-limits",
   "PUT /assurance-levels": "/assurance-levels",
   "PUT /retention": "/retention",
+  "PUT /alerts": "/alerts",
+  "DELETE /audit-streams/{audit_stream_id}": "/audit-streams/{audit_stream_id}",
+  "POST /audit-streams/{audit_stream_id}:retry": "/audit-streams/{audit_stream_id}",
+  "POST /audit-streams/{audit_stream_id}:rotate-secret": "/audit-streams/{audit_stream_id}",
 };
 
 const ISSUE_182 = "Issue-182: the domains screen comes with the routing rules that choose providers by verified domain";
 const PLATFORM =
   "Not a tenant console's: an operation of the system tenant on another tenant; the platform's screens are not scheduled";
-const ISSUE_175 = "Issue-175: the screens of alerts and audit streams, which follow on this branch";
 const DEVICE =
   "Not a tenant console's: the answer to a backchannel request, given for the person by the authentication device service the tenant trusts";
 
-/** Every other operation of the interface, with why it is not a tenant console's (Decision 0120), or the issue that brings it. */
+/** Every other operation of the interface, with why it is not a tenant console's (Decision 0120), or the later issue that brings it. */
 export const NOT_IN_THE_CONSOLE: Readonly<Record<string, string>> = {
-  "GET /alerts": ISSUE_175,
-  "PUT /alerts": ISSUE_175,
-  "GET /audit-streams": ISSUE_175,
-  "POST /audit-streams": ISSUE_175,
-  "GET /audit-streams/{audit_stream_id}": ISSUE_175,
-  "DELETE /audit-streams/{audit_stream_id}": ISSUE_175,
-  "POST /audit-streams/{audit_stream_id}:retry": ISSUE_175,
-  "POST /audit-streams/{audit_stream_id}:rotate-secret": ISSUE_175,
   "GET /domains": ISSUE_182,
   "POST /domains": ISSUE_182,
   "GET /domains/{domain_id}": ISSUE_182,

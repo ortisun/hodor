@@ -254,7 +254,7 @@ const SHAPES: Record<Severity, ReactNode> = {
 };
 
 /** The severity of a finding: a shape and a word, and a color with them. */
-function SeverityMark({ severity, text }: { severity: Severity; text: Messages }) {
+export function SeverityMark({ severity, text }: { severity: Severity; text: Messages }) {
   return (
     <span className={`console-severity console-severity--${severity}`}>
       <svg viewBox="0 0 12 12" aria-hidden="true">

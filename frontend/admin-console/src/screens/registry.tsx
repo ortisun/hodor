@@ -7,9 +7,12 @@
 import type { ReactNode } from "react";
 import type { Screen } from "../address";
 import type { Permission } from "../client";
+import { AlertsScreen } from "./AlertsScreen";
 import { ApplicationScreen } from "./ApplicationScreen";
 import { ApplicationsScreen } from "./ApplicationsScreen";
 import { AuditScreen } from "./AuditScreen";
+import { AuditStreamScreen } from "./AuditStreamScreen";
+import { AuditStreamsScreen } from "./AuditStreamsScreen";
 import { AuthorizationScreen } from "./AuthorizationScreen";
 import { BreakGlassAccountsScreen } from "./BreakGlassAccountsScreen";
 import { CertificateAuthorityScreen } from "./CertificateAuthorityScreen";
@@ -160,6 +163,13 @@ export const SCREENS: { [Name in Screen["name"]]: Registered<Name> } = {
     needs: "webhooks:read",
     under: "webhooks",
     show: (screen, props) => <WebhookScreen key={screen.id} id={screen.id} {...props} />,
+  },
+  alerts: { needs: "webhooks:read", under: "alerts", show: (_, props) => <AlertsScreen {...props} /> },
+  auditStreams: { needs: "webhooks:read", under: "auditStreams", show: (_, props) => <AuditStreamsScreen {...props} /> },
+  auditStream: {
+    needs: "webhooks:read",
+    under: "auditStreams",
+    show: (screen, props) => <AuditStreamScreen key={screen.id} id={screen.id} {...props} />,
   },
   trustDomains: { needs: "keys:read", under: "trustDomains", show: (_, props) => <TrustDomainsScreen {...props} /> },
   trustDomain: {

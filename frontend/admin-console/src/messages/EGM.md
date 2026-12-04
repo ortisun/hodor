@@ -48,8 +48,8 @@ read it from a `Messages` object.
   `en-tenant.ts:enTenant` (the tenant's settings, support grants, the audit
   log's chain and export) and `en-providers.ts:enProviders` (identity
   providers of every kind, choosing members, owners and principals by name,
-  rotating API keys and an endpoint's secret), with their `…Invalid`
-  tables; and in `en.ts` the hints of `ChooseByName` (`chooseUserHint`,
+  rotating API keys and an endpoint's secret) and `en-alerts.ts:enAlerts`
+  (security alerts and audit streams), with their `…Invalid` tables; and in `en.ts` the hints of `ChooseByName` (`chooseUserHint`,
   `chooseGroupHint`, `chooseNothingFound`) and `serverReason`.
 - `en.ts:en` groups - plain keys (`locale`, `product`, `console`, `loading`,
   `scope`, `navigation`, `tenant`), then comment-marked groups for who may be
@@ -70,8 +70,8 @@ read it from a `Messages` object.
 - `pt-BR.ts:ptBR` - the Brazilian Portuguese copy, `locale: "pt-BR"`, declared
   as `Messages`, spreading `pt-BR-clients.ts`, `pt-BR-oauth.ts`,
   `pt-BR-authorization.ts`, `pt-BR-policies.ts`, `pt-BR-posture.ts`,
-  `pt-BR-directory.ts`, `pt-BR-security.ts`, `pt-BR-tenant.ts` and
-  `pt-BR-providers.ts` as `en.ts` spreads its
+  `pt-BR-directory.ts`, `pt-BR-security.ts`, `pt-BR-tenant.ts`,
+  `pt-BR-providers.ts` and `pt-BR-alerts.ts` as `en.ts` spreads its
   area files; each is typed `typeof` its English one.
 - A new area of screens adds `en-<area>.ts` and `pt-BR-<area>.ts` and spreads
   them in `en.ts` and `pt-BR.ts`, keeping its keys apart from those of other

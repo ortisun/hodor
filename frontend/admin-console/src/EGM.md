@@ -39,7 +39,7 @@ component. `App.tsx` decides what a person sees from who they are
   client certificate authorities), Authorization (roles and permissions,
   policies, decisions), Security (signing keys, certificate authority, trust
   domains, break-glass accounts, support grants), Audit (audit records,
-  webhooks) and Settings (tenant settings), each entry shown only with its
+  webhooks, security alerts, audit streams) and Settings (tenant settings), each entry shown only with its
   permission (`users:read`, `groups:read`, `organizations:read`,
   `workloads:read`, `identity-providers:read`, `applications:read`,
   `roles:read`, `policies:read`, `decisions:read`, `keys:read`,
@@ -60,7 +60,8 @@ component. `App.tsx` decides what a person sees from who they are
   `authorization`, `resourceServer` (`resource-servers/{id}`), `policies`,
   `policyVersion` (`policies/{number}`), `decisions`, `groups`, `group`,
   `organizations`, `organization`, `serviceAccounts` (`service-accounts`),
-  `serviceAccount`, `agents`, `agent`, `webhooks`, `webhook`,
+  `serviceAccount`, `agents`, `agent`, `webhooks`, `webhook`, `alerts`,
+  `auditStreams` (`audit-streams`), `auditStream` (`audit-streams/{id}`),
   `trustDomains` (`trust-domains`), `trustDomain`, `customAttributes`
   (`custom-attributes`), `breakGlassAccounts` (`break-glass-accounts`),
   `clientCertificateAuthorities` (`client-certificate-authorities`), `keys`,
@@ -127,7 +128,9 @@ component. `App.tsx` decides what a person sees from who they are
   `applications:write`; `changeAssuranceLevels` (2,
   `assurance-levels:write`); `changeRetention` (2, `audit:write`); and
   `exportAuditLog` (2, `audit:read`), the one action that names a `GET`,
-  `GET /audit-records/export` (Decision 0120).
+  `GET /audit-records/export` (Decision 0120); `changeAlerts`,
+  `makeAuditStream`, `rotateAuditStreamSecret`, `removeAuditStream` (2) and
+  `retryAuditStream` (1), all `webhooks:write`.
 - `operations.ts:READS` - the reads the console makes, `GET /path` as the
   document writes them. `operations.ts:READ_OF` - for each change of a
   resource with a read of its own, that read, as the server's
@@ -250,6 +253,8 @@ component. `App.tsx` decides what a person sees from who they are
   | `listIntermediates(cursor)`, `getIntermediate(id)`, `signIntermediate(request, lifetimeDays)`, `withdrawIntermediate(id, reason)` | `GET /certificate-authority/intermediates?limit=50[&cursor=]`, `GET /certificate-authority/intermediates/{id}`, `POST /certificate-authority/intermediates`, `POST /certificate-authority/intermediates/{id}:withdraw` |
   | `listClientCertificateAuthorities()`, `getClientCertificateAuthority(id)`, `addClientCertificateAuthority(name, certificate)`, `removeClientCertificateAuthority(id)` | `GET` and `POST /client-certificate-authorities`, `GET` and `DELETE /client-certificate-authorities/{id}` |
   | `getPasswordPolicy()`, `getSessionPolicy()`, `getSecondFactorRequired()`, `getRegistrationOpen()`, `getEmailSignIn()`, `getAdministratorSessions()`, `getScimDeprovisioning()`, `getBreachedPasswords()`, `getAssuranceLevels()`, `getRequestLimits()`, `getRetention()`, and a `change…` of each | `GET` and `PUT` of `/password-policy`, `/session-policy`, `/second-factor-policy`, `/registration-policy`, `/email-sign-in`, `/administrator-sessions`, `/scim-deprovisioning`, `/breached-passwords`, `/assurance-levels`, `/request-limits` (the tenant's own bounds sent, `in_force` read) and `/retention`, each document sent whole |
+  | `getAlerts()`, `changeAlerts(securityContacts, turnedOff)` | `GET /alerts`; `PUT /alerts` with `{ security_contacts, turned_off }`, both whole |
+  | `listAuditStreams()`, `getAuditStream(id)`, `makeAuditStream(settings)`, `retryAuditStream(id)`, `rotateAuditStreamSecret(id, overlapHours)`, `removeAuditStream(id)` | `GET /audit-streams` (`items`, no pages), `GET /audit-streams/{id}`; `POST /audit-streams` with `format`, `address`, a description when given and, for syslog, a certificate authority when given, answering the stream and its secret, `null` for syslog; `POST /audit-streams/{id}:retry`; `POST /audit-streams/{id}:rotate-secret` with `{ overlap_hours }`; `DELETE /audit-streams/{id}`. A stream's place is kept as text |
   | `getAuditChain()` | `GET /audit-chain`, the sequences as text |
   | `exportAuditLog(from, to)` | `GET /audit-records/export[?from=&to=]`, answering the text the server wrote, the file name of its `Content-Disposition`, the count of records and the `next` of its last line as text |
 
@@ -327,7 +332,10 @@ component. `App.tsx` decides what a person sees from who they are
   `SessionPolicy`, `EmailSignIn`, `AdministratorSessions`,
   `BreachedPasswords`, `REQUIREMENTS`, `Requirement`, `AssuranceLevel`,
   `LIMITED_ENDPOINTS`, `BOUNDS`, `RequestLimit`, `RequestLimits`,
-  `Retention`, `AuditChain`, `AuditExport` and `Found`.
+  `Retention` (with `accountDeletionGraceDays`, sent back in every change),
+  `AuditChain`, `AuditExport`, `Found`, `Alert`, `Alerts`,
+  `AuditStreamFormat`, `AuditStream` (never its secret),
+  `AuditStreamSettings` and `SignedAuditStream`.
 - `client.ts:CLAIMS` - the standard claims in the order the console shows
   them: `given_name`, `middle_name`, `family_name`, `nickname`, `gender`,
   `birthdate`, `zoneinfo`, `profile`, `picture`, `website`, `phone_number`,

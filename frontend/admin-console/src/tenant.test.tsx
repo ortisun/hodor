@@ -56,7 +56,7 @@ const settings = (permissions: string[] = SECURITY) => ({
       "limits-1",
     ),
   ],
-  "GET /console/api/retention": [tagged(200, { audit_records_days: null, sessions_days: null }, "retention-1")],
+  "GET /console/api/retention": [tagged(200, { audit_records_days: null, sessions_days: null, account_deletion_grace_days: 14 }, "retention-1")],
 });
 
 /** Opens the form of a card by its title. */
@@ -290,10 +290,10 @@ describe("the tenant's settings", () => {
     expect(await screen.findByText("600")).toBeTruthy();
   });
 
-  it("keeps audit records for a time, at level 2, saying that the worker removes the oldest", async () => {
+  it("keeps audit records and an account asked to be deleted for a time, at level 2, saying that the worker removes the oldest", async () => {
     const { sent, user } = show("/t/acme/console/settings", {
       ...settings(),
-      "PUT /console/api/retention": [tagged(200, { audit_records_days: 365, sessions_days: null }, "retention-2")],
+      "PUT /console/api/retention": [tagged(200, { audit_records_days: 365, sessions_days: null, account_deletion_grace_days: 7 }, "retention-2")],
     });
     const dialog = await openCard(user, en.retentionTitle);
     await user.click(within(dialog).getByRole("switch", { name: en.retentionAuditForever }));
@@ -302,10 +302,14 @@ describe("the tenant's settings", () => {
     await user.type(within(dialog).getByLabelText(en.typeToConfirm("acme")), "acme");
     expect(within(dialog).getByRole("button", { name: en.saveRetention }).getAttribute("aria-disabled")).toBe("true");
     await replace(user, within(dialog).getByLabelText(en.retentionAuditLabel), "365");
+    await replace(user, within(dialog).getByLabelText(en.retentionGraceLabel), "31");
+    expect(within(dialog).getByRole("button", { name: en.saveRetention }).getAttribute("aria-disabled")).toBe("true");
+    await replace(user, within(dialog).getByLabelText(en.retentionGraceLabel), "7");
     await user.click(within(dialog).getByRole("button", { name: en.saveRetention }));
     expect(await screen.findByText(en.days(365))).toBeTruthy();
+    expect(await screen.findByText(en.days(7))).toBeTruthy();
     const put = sent.find((request) => request.method === "PUT");
-    expect(put?.body).toEqual({ audit_records_days: 365, sessions_days: null });
+    expect(put?.body).toEqual({ audit_records_days: 365, sessions_days: null, account_deletion_grace_days: 7 });
     expect(put?.ifMatch).toBe('"retention-1"');
   });
 

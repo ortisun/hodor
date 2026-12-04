@@ -131,6 +131,26 @@ change sends the tag of what the person saw (Decision 0118).
   new secret by `ShownOnce`), remove it (`removeEndpoint`, the address typed,
   then `go` to `webhooks`), deliver a set-aside delivery again (`Confirm`
   `redeliver`, `client.redeliver`). `DeliveryBadge` is a delivery's status.
+  `RotateSecretDialog` rotates an endpoint's secret, or with its `action`,
+  `title` and `confirmLabel` given, an audit stream's.
+- `AlertsScreen.tsx:AlertsScreen` - the security contacts and the five
+  alerts (`client.getAlerts`), each with its severity (`SeverityMark` of
+  `PostureScreen.tsx`) and whether it is on; one `SettingsForm` of
+  `changeAlerts`, level 2 with the slug typed, sends the contacts, one a line
+  and at most ten, and the alerts turned off (`client.changeAlerts`).
+- `AuditStreamsScreen.tsx:AuditStreamsScreen` - the streams
+  (`client.listAuditStreams`), and the `SettingsForm` of `makeAuditStream`,
+  level 2 with the slug typed: the format, the address, a description and,
+  for syslog, a certificate authority. A stream of JSON lines' secret is
+  shown by `ShownOnce`, then `go` to the stream. `AuditStreamBadge` is a
+  stream's status, a failing one with since when.
+- `AuditStreamScreen.tsx:AuditStreamScreen` - one stream
+  (`client.getAuditStream`): its settings, its delivery with the last error
+  of a failing one, and for JSON lines its secrets in force. Try now
+  (`Confirm` `retryAuditStream`), rotate the secret of JSON lines
+  (`RotateSecretDialog`, the address typed, the new one by `ShownOnce`),
+  remove it (`removeAuditStream`, the address typed, then `go` to
+  `auditStreams`).
 - `TrustDomainForm.tsx:TrustDomainForm` - adds a trust domain (`current`
   `null`: name, `addTrustDomain`, level 1) or replaces the source of one (no
   name, which never changes; `replaceTrustDomain`, level 1). The source is a

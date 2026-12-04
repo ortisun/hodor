@@ -1043,8 +1043,8 @@ describe("security, directory and the tenant (Issue-175)", () => {
         ),
       ],
       "PUT /console/api/request-limits": [json(200, { limits: [{ endpoint: "token", bound: "address", per_minute: 100 }], in_force: [] })],
-      "GET /console/api/retention": [tagged(200, { audit_records_days: null, sessions_days: null }, "t1")],
-      "PUT /console/api/retention": [json(200, { audit_records_days: 365, sessions_days: null })],
+      "GET /console/api/retention": [tagged(200, { audit_records_days: null, sessions_days: null, account_deletion_grace_days: 14 }, "t1")],
+      "PUT /console/api/retention": [json(200, { audit_records_days: 365, sessions_days: null, account_deletion_grace_days: 14 })],
     });
     expect(await client.getSessionPolicy()).toEqual({ idleSeconds: 1800, absoluteSeconds: 43200 });
     await client.changeSessionPolicy({ idleSeconds: 600, absoluteSeconds: 43200 });
@@ -1068,9 +1068,9 @@ describe("security, directory and the tenant (Issue-175)", () => {
     expect(sent[5]?.body).toEqual({ limits: [{ endpoint: "token", bound: "address", per_minute: 100 }] });
     expect(sent[5]?.ifMatch).toBe('"r1"');
 
-    expect(await client.getRetention()).toEqual({ auditRecordsDays: null, sessionsDays: null });
-    await client.changeRetention({ auditRecordsDays: 365, sessionsDays: null });
-    expect(sent[7]?.body).toEqual({ audit_records_days: 365, sessions_days: null });
+    expect(await client.getRetention()).toEqual({ auditRecordsDays: null, sessionsDays: null, accountDeletionGraceDays: 14 });
+    await client.changeRetention({ auditRecordsDays: 365, sessionsDays: null, accountDeletionGraceDays: 14 });
+    expect(sent[7]?.body).toEqual({ audit_records_days: 365, sessions_days: null, account_deletion_grace_days: 14 });
     expect(sent[7]?.ifMatch).toBe('"t1"');
   });
 

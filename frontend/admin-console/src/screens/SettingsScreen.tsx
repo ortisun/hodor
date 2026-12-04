@@ -318,6 +318,7 @@ export function SettingsScreen({ client, tenant, me, text, say }: ScreenProps) {
               <MetadataListItem label={text.retentionSessionsLabel}>
                 {value.sessionsDays === null ? text.keptAsInstallation : text.days(value.sessionsDays)}
               </MetadataListItem>
+              <MetadataListItem label={text.retentionGraceLabel}>{text.days(value.accountDeletionGraceDays)}</MetadataListItem>
             </MetadataList>
           )}
           Form={RetentionForm}
@@ -760,9 +761,14 @@ function RetentionForm({ current, tenant, submit, onLatest, onClose, text }: For
   const [auditDays, setAuditDays] = useState(current.auditRecordsDays === null ? "365" : String(current.auditRecordsDays));
   const [installation, setInstallation] = useState(current.sessionsDays === null);
   const [sessionDays, setSessionDays] = useState(current.sessionsDays === null ? "30" : String(current.sessionsDays));
+  const [graceDays, setGraceDays] = useState(String(current.accountDeletionGraceDays));
   const auditRecordsDays = forever ? null : wholeIn(auditDays);
   const sessionsDays = installation ? null : wholeIn(sessionDays);
-  const ready = (forever || within(auditDays, 30, 3650)) && (installation || within(sessionDays, 0, 3650));
+  const accountDeletionGraceDays = wholeIn(graceDays);
+  const ready =
+    (forever || within(auditDays, 30, 3650)) &&
+    (installation || within(sessionDays, 0, 3650)) &&
+    within(graceDays, 0, 30);
   const cuts =
     ready && (shorter(auditRecordsDays, current.auditRecordsDays) || shorter(sessionsDays, current.sessionsDays));
   return (
@@ -772,7 +778,7 @@ function RetentionForm({ current, tenant, submit, onLatest, onClose, text }: For
       submitLabel={text.saveRetention}
       typed={tenant}
       ready={ready}
-      onSubmit={() => submit({ auditRecordsDays, sessionsDays })}
+      onSubmit={() => submit({ auditRecordsDays, sessionsDays, accountDeletionGraceDays: accountDeletionGraceDays ?? 0 })}
       onLatest={onLatest}
       onClose={onClose}
       text={text}
@@ -795,6 +801,12 @@ function RetentionForm({ current, tenant, submit, onLatest, onClose, text }: For
           description={text.oauthBetween(0, 3650)}
         />
       )}
+      <WholeField
+        label={text.retentionGraceLabel}
+        value={graceDays}
+        onChange={setGraceDays}
+        description={text.oauthBetween(0, 30)}
+      />
       {cuts ? <Banner status="warning" title={text.retentionShorterWarning} /> : null}
     </SettingsForm>
   );

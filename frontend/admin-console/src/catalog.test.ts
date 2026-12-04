@@ -42,6 +42,8 @@ describe("the catalog of the console", () => {
   it("leaves out only the operations that are not a tenant console's, or that a later issue brings", () => {
     for (const reason of Object.values(NOT_IN_THE_CONSOLE)) {
       expect(reason.startsWith("Not a tenant console's") || /^Issue-[0-9]+: /.test(reason), reason).toBe(true);
+      // Issue-175 gives every operation of a tenant console a form or a read.
+      expect(reason.startsWith("Issue-175"), reason).toBe(false);
     }
   });
 

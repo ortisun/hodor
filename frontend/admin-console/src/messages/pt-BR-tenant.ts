@@ -123,6 +123,7 @@ export const ptBRTenant: typeof enTenant = {
   retentionAuditLabel: "Dias em que os registros de auditoria são guardados",
   retentionSessionsInstallation: "Guardar as sessões encerradas como a instalação guarda",
   retentionSessionsLabel: "Dias em que as sessões encerradas são guardadas",
+  retentionGraceLabel: "Dias em que uma conta é guardada depois que sua exclusão é pedida",
   keptForever: "Para sempre",
   keptAsInstallation: "Como a instalação guarda",
   saveRetention: "Salvar retenção",

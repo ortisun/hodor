@@ -121,6 +121,7 @@ export const enTenant = {
   retentionAuditLabel: "Days audit records are kept",
   retentionSessionsInstallation: "Keep ended sessions as the installation does",
   retentionSessionsLabel: "Days ended sessions are kept",
+  retentionGraceLabel: "Days an account is kept after its deletion is asked",
   keptForever: "Forever",
   keptAsInstallation: "As the installation keeps them",
   saveRetention: "Save retention",

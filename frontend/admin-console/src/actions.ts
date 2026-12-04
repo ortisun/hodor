@@ -600,6 +600,40 @@ export const ACTIONS = {
       "GET /audit-records/export",
     ],
   },
+  /** A contact removed receives no more alerts, and an alert turned off is no longer sent. */
+  changeAlerts: {
+    level: 2,
+    permission: "webhooks:write",
+    operations: [
+      "PUT /alerts",
+    ],
+  },
+  /** Every record written from now on leaves Hodor for the address; a secret of JSON lines is shown once. */
+  makeAuditStream: {
+    level: 2,
+    permission: "webhooks:write",
+    operations: [
+      "POST /audit-streams",
+    ],
+  },
+  /** The stream sends at once from its place, whatever its status. */
+  retryAuditStream: { level: 1, permission: "webhooks:write", operations: ["POST /audit-streams/{audit_stream_id}:retry"] },
+  /** A new secret, shown once; the previous one signs for the hours given, then a receiver checking with it refuses everything. */
+  rotateAuditStreamSecret: {
+    level: 2,
+    permission: "webhooks:write",
+    operations: [
+      "POST /audit-streams/{audit_stream_id}:rotate-secret",
+    ],
+  },
+  /** Records written after its place are no longer sent there; its secrets go with it. */
+  removeAuditStream: {
+    level: 2,
+    permission: "webhooks:write",
+    operations: [
+      "DELETE /audit-streams/{audit_stream_id}",
+    ],
+  },
 } as const satisfies Record<string, Action>;
 
 export type ActionName = keyof typeof ACTIONS;

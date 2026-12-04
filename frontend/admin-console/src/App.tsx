@@ -21,6 +21,7 @@ import {
   AppWindow,
   Award,
   BadgeCheck,
+  BellRing,
   BookCheck,
   Bot,
   Building2,
@@ -39,6 +40,7 @@ import {
   type LucideIcon,
   Moon,
   Network,
+  Radio,
   Search,
   ServerCog,
   ShieldCheck,
@@ -199,6 +201,8 @@ const SECTIONS: { title: (text: Messages) => string; entries: Entry[] }[] = [
     entries: [
       { screen: { name: "audit" }, label: (text) => text.auditRecords, icon: FileText, needs: "audit:read" },
       { screen: { name: "webhooks" }, label: (text) => text.webhooks, icon: Webhook, needs: "webhooks:read" },
+      { screen: { name: "alerts" }, label: (text) => text.securityAlerts, icon: BellRing, needs: "webhooks:read" },
+      { screen: { name: "auditStreams" }, label: (text) => text.auditStreams, icon: Radio, needs: "webhooks:read" },
     ],
   },
   {

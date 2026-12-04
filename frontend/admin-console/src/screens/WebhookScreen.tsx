@@ -12,7 +12,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { useCallback, useState } from "react";
-import { may } from "../actions";
+import { type ActionName, may } from "../actions";
 import type { DeliveryStatus, Failure, Page as Paged, WebhookDelivery, WebhookEndpoint } from "../client";
 import { moment, named, type Messages } from "../messages";
 import { Confirm, Consequence } from "../parts/Confirm";
@@ -345,28 +345,35 @@ export function WebhookScreen({ id, client, me, text, go, path, say }: ScreenPro
 const DEFAULT_OVERLAP_HOURS = 24;
 
 /**
- * Rotating an endpoint's secret: how many hours the previous secret keeps
- * signing, 0 to 168, so that the receiver can change to the new one in time.
+ * Rotating the secret of an endpoint, or of an audit stream: how many
+ * hours the previous secret keeps signing, 0 to 168, so that the receiver
+ * can change to the new one in time. The address is typed to confirm.
  */
-function RotateSecretDialog({
+export function RotateSecretDialog({
   url,
   rotate,
   onClose,
   text,
+  action = "rotateEndpointSecret",
+  title = text.rotateEndpointSecretTitle,
+  confirmLabel = text.rotateEndpointSecret,
 }: {
   url: string;
   rotate: (overlapHours: number) => Promise<void>;
   onClose: () => void;
   text: Messages;
+  action?: ActionName;
+  title?: string;
+  confirmLabel?: string;
 }) {
   const [overlap, setOverlap] = useState(String(DEFAULT_OVERLAP_HOURS));
   const hours = wholeIn(overlap);
   const fits = within(overlap, 0, 168);
   return (
     <Confirm
-      action="rotateEndpointSecret"
-      title={text.rotateEndpointSecretTitle}
-      confirmLabel={text.rotateEndpointSecret}
+      action={action}
+      title={title}
+      confirmLabel={confirmLabel}
       typed={url}
       ready={fits}
       text={text}

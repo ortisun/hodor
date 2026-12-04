@@ -1517,6 +1517,65 @@ export interface Retention {
   auditRecordsDays: number | null;
   /** `null`: as the installation keeps them. */
   sessionsDays: number | null;
+  /** Days an account is kept after its person asked for its deletion, 0 to 30. */
+  accountDeletionGraceDays: number;
+}
+
+/** One alert: what raises it, how severe it is, and whether the tenant keeps it on. */
+export interface Alert {
+  alert: string;
+  severity: "high" | "medium";
+  eventType: string;
+  on: boolean;
+}
+
+/** The tenant's security contacts and its alerts. */
+export interface Alerts {
+  securityContacts: string[];
+  alerts: Alert[];
+  /** `null` until the tenant first changes them. */
+  updatedAt: string | null;
+}
+
+export type AuditStreamFormat = "syslog" | "json_lines";
+
+/** A stream of the audit log to a security event management system. Never its secret. */
+export interface AuditStream {
+  id: string;
+  format: AuditStreamFormat;
+  address: string;
+  description: string | null;
+  /** A syslog stream's own roots, in PEM; `null` for the operating system's. */
+  certificateAuthority: string | null;
+  status: "delivering" | "failing";
+  /** The sequence of the last record delivered, as text: a sequence may be past what a number holds exactly. */
+  place: string;
+  /** Failed attempts in a row since the last delivery. */
+  attempts: number;
+  nextAttemptAt: string | null;
+  lastError: string | null;
+  failingSince: string | null;
+  lastDeliveredAt: string | null;
+  /** A stream of JSON lines' secrets in force, newest first; `expiresAt` is `null` for the current one. */
+  secrets: { createdAt: string; expiresAt: string | null }[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** What an administrator gives to make a stream. */
+export interface AuditStreamSettings {
+  format: AuditStreamFormat;
+  address: string;
+  /** Empty for none. */
+  description: string;
+  /** Empty for none; syslog only. */
+  certificateAuthority: string;
+}
+
+/** A stream with its new secret, shown once; `null` for syslog, which has none. */
+export interface SignedAuditStream {
+  auditStream: AuditStream;
+  secret: string | null;
 }
 
 /** The end of the audit chain and the anchor of its last cut. */
@@ -3385,7 +3444,6 @@ export class Client {
     );
   }
 
-  /** A new secret, shown once; the previous one keeps signing for the server's default overlap. */
   /** Gives an endpoint a new secret, shown once; the previous one keeps signing `overlapHours`, 24 unless given. */
   async rotateEndpointSecret(id: string, overlapHours?: number): Promise<SignedEndpoint> {
     return signedEndpoint(
@@ -3918,8 +3976,59 @@ export class Client {
       await this.#send("PUT", "/retention", {
         audit_records_days: policy.auditRecordsDays,
         sessions_days: policy.sessionsDays,
+        account_deletion_grace_days: policy.accountDeletionGraceDays,
       }),
     );
+  }
+
+  // ---- Issue-175: security alerts and audit streams ----
+
+  async getAlerts(): Promise<Alerts> {
+    return alerts(await this.#send("GET", "/alerts"));
+  }
+
+  /** Replaces the contacts and the alerts turned off, both whole, with the tag of the read. */
+  async changeAlerts(securityContacts: string[], turnedOff: string[]): Promise<Alerts> {
+    return alerts(await this.#send("PUT", "/alerts", { security_contacts: securityContacts, turned_off: turnedOff }));
+  }
+
+  /** Every stream of the tenant, oldest first: at most five, with no pages. */
+  async listAuditStreams(): Promise<AuditStream[]> {
+    return list((await this.#send("GET", "/audit-streams"))["items"]).map(auditStream);
+  }
+
+  async getAuditStream(id: string): Promise<AuditStream> {
+    return auditStream(await this.#send("GET", auditStreamPath(id)));
+  }
+
+  /** Makes a stream placed at the chain head; one of JSON lines comes with its secret, shown once. */
+  async makeAuditStream(settings: AuditStreamSettings): Promise<SignedAuditStream> {
+    const description = settings.description.trim();
+    const authority = settings.certificateAuthority.trim();
+    return signedAuditStream(
+      await this.#send("POST", "/audit-streams", {
+        format: settings.format,
+        address: settings.address.trim(),
+        ...(description === "" ? {} : { description }),
+        ...(settings.format === "syslog" && authority !== "" ? { certificate_authority: authority } : {}),
+      }),
+    );
+  }
+
+  /** Makes the stream due at once, whatever its status, and answers it. */
+  async retryAuditStream(id: string): Promise<AuditStream> {
+    return auditStream(await this.#send("POST", `${auditStreamPath(id)}:retry`));
+  }
+
+  /** Gives a stream of JSON lines a new secret, shown once; the previous one keeps signing `overlapHours`. */
+  async rotateAuditStreamSecret(id: string, overlapHours: number): Promise<SignedAuditStream> {
+    return signedAuditStream(
+      await this.#send("POST", `${auditStreamPath(id)}:rotate-secret`, { overlap_hours: overlapHours }),
+    );
+  }
+
+  async removeAuditStream(id: string): Promise<void> {
+    await this.#send("DELETE", auditStreamPath(id));
   }
 
   // ---- Issue-175: the audit log's chain and export ----
@@ -4469,5 +4578,50 @@ function retention(body: Fields): Retention {
   return {
     auditRecordsDays: numberOrNull(body["audit_records_days"]),
     sessionsDays: numberOrNull(body["sessions_days"]),
+    accountDeletionGraceDays: number(body["account_deletion_grace_days"]),
   };
+}
+
+function alerts(body: Fields): Alerts {
+  return {
+    securityContacts: strings(body["security_contacts"]),
+    alerts: list(body["alerts"]).map((alert) => ({
+      alert: required(alert["alert"]),
+      severity: alert["severity"] === "high" ? "high" : "medium",
+      eventType: required(alert["event_type"]),
+      on: alert["on"] === true,
+    })),
+    updatedAt: text(body["updated_at"]),
+  };
+}
+
+function auditStream(body: Fields): AuditStream {
+  return {
+    id: required(body["id"]),
+    format: body["format"] === "json_lines" ? "json_lines" : "syslog",
+    address: required(body["address"]),
+    description: text(body["description"]),
+    certificateAuthority: text(body["certificate_authority"]),
+    status: body["status"] === "failing" ? "failing" : "delivering",
+    place: sequenceText(body["place"]),
+    attempts: whole(body["attempts"]),
+    nextAttemptAt: text(body["next_attempt_at"]),
+    lastError: text(body["last_error"]),
+    failingSince: text(body["failing_since"]),
+    lastDeliveredAt: text(body["last_delivered_at"]),
+    secrets: list(body["secrets"]).map((secret) => ({
+      createdAt: required(secret["created_at"]),
+      expiresAt: text(secret["expires_at"]),
+    })),
+    createdAt: required(body["created_at"]),
+    updatedAt: required(body["updated_at"]),
+  };
+}
+
+function signedAuditStream(body: Fields): SignedAuditStream {
+  return { auditStream: auditStream(fields(body["audit_stream"])), secret: text(body["secret"]) };
+}
+
+function auditStreamPath(id: string): string {
+  return `/audit-streams/${encodeURIComponent(id)}`;
 }
