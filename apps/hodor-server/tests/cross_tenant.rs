@@ -12743,6 +12743,154 @@ async fn a_support_grant_reads_the_tenant_that_approved_it_and_no_other() {
     }
 }
 
+/// A request of the console interface of `tenant`.
+async fn console(
+    browser: &mut Browser,
+    tenant: &Tenant,
+    method: Method,
+    path: &str,
+) -> (StatusCode, serde_json::Value) {
+    browser
+        .send(
+            method,
+            &format!("/t/{}/console/api{path}", tenant.slug),
+            None,
+        )
+        .await
+}
+
+#[tokio::test]
+async fn an_administrator_session_of_one_tenant_is_no_administrator_session_in_another() {
+    let world = world().await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    // Ana, with the same address and password in both tenants, administers
+    // both.
+    let authorization = AuthorizationService::new(
+        Arc::new(world.database.app().clone()),
+        Arc::new(PgRoleAssignmentStore),
+        Arc::new(SystemClock),
+    );
+    for tenant in [acme, globex] {
+        authorization
+            .assign(
+                &tenant.context,
+                tenant.ana,
+                Role::TenantAdministrator,
+                Caller::system(),
+            )
+            .await
+            .expect("role");
+    }
+    let (mut at_acme, _, _) = signed_in(&world, acme).await;
+    let (mut at_globex, _, _) = signed_in(&world, globex).await;
+    for (browser, tenant) in [(&mut at_acme, acme), (&mut at_globex, globex)] {
+        let (status, me) = console(browser, tenant, Method::GET, "/me").await;
+        assert_eq!(status, StatusCode::OK, "{}: {me}", tenant.slug);
+        assert_eq!(me["console_session"]["state"], "active", "{me}");
+        assert_eq!(me["console_session"]["idle_timeout_seconds"], 900, "{me}");
+    }
+
+    // Acme's cookie and CSRF token, presented to Globex's console.
+    let cookie = at_acme.cookies[SESSION_COOKIE].clone();
+    let csrf = at_acme.csrf_token.clone().expect("a CSRF token");
+    for (method, path) in [
+        (Method::GET, "/me"),
+        (Method::GET, "/users"),
+        (Method::POST, "/users"),
+        (Method::POST, "/step-up"),
+    ] {
+        let response = Client::new()
+            .request(
+                method.clone(),
+                format!("{}/t/globex/console/api{path}", world.server.base),
+            )
+            .header(COOKIE, format!("{SESSION_COOKIE}={cookie}"))
+            .header("x-csrf-token", &csrf)
+            .json(&serde_json::json!({ "email": "mallory@example.com" }))
+            .send()
+            .await
+            .expect("response");
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "{method} {path}"
+        );
+        let body: serde_json::Value = response.json().await.expect("problem");
+        assert_eq!(body["code"], "console.not_authenticated", "{method} {path}");
+    }
+
+    // Acme shortens its idle limit and requires a passkey of its
+    // administrators.
+    let (status, policy) = world
+        .replace(
+            acme,
+            &acme.administrator_token,
+            "/administrator-sessions",
+            serde_json::json!({ "idle_minutes": 5, "phishing_resistant_required": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{policy}");
+    // Acme's Ana, who has no passkey, reaches only enrollment.
+    let (_, me) = console(&mut at_acme, acme, Method::GET, "/me").await;
+    assert_eq!(
+        me["console_session"]["state"], "enrollment_required",
+        "{me}"
+    );
+    let (status, refused) = console(&mut at_acme, acme, Method::GET, "/users").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["code"], "console.enrollment_required");
+    // Globex's Ana goes on under Globex's own policy.
+    let (_, me) = console(&mut at_globex, globex, Method::GET, "/me").await;
+    assert_eq!(me["console_session"]["state"], "active", "{me}");
+    assert_eq!(me["console_session"]["idle_timeout_seconds"], 900, "{me}");
+    let (status, people) = console(&mut at_globex, globex, Method::GET, "/users").await;
+    assert_eq!(status, StatusCode::OK, "{people}");
+    assert!(
+        !people.to_string().contains(&acme.ana.to_string()),
+        "{people}"
+    );
+    let (_, theirs) = call(
+        &world,
+        globex,
+        Method::GET,
+        "/administrator-sessions".to_owned(),
+        None,
+    )
+    .await;
+    assert_eq!(
+        theirs,
+        serde_json::json!({ "idle_minutes": 15, "phishing_resistant_required": false })
+    );
+
+    // Each tenant's administrator sessions are its own rows, and Globex's
+    // connection reads none of Acme's.
+    let owners: Vec<(sqlx::types::Uuid,)> = sqlx::query_as(
+        "SELECT DISTINCT tenant_id FROM session.administrator_session ORDER BY tenant_id",
+    )
+    .fetch_all(world.database.owner())
+    .await
+    .expect("owners");
+    let mut expected = vec![
+        (acme.context.tenant_id().as_uuid(),),
+        (globex.context.tenant_id().as_uuid(),),
+    ];
+    expected.sort();
+    assert_eq!(owners, expected);
+    let mut uow = hodor_kernel::UnitOfWorkFactory::begin(world.database.app(), &globex.context)
+        .await
+        .expect("begin");
+    let seen: Vec<(sqlx::types::Uuid,)> =
+        sqlx::query_as("SELECT id FROM session.administrator_session WHERE tenant_id = $1")
+            .bind(acme.context.tenant_id().as_uuid())
+            .fetch_all(hodor_adapters_postgres::connection(uow.as_mut()).expect("connection"))
+            .await
+            .expect("rows");
+    assert!(
+        seen.is_empty(),
+        "Globex reads Acme's administrator sessions"
+    );
+}
+
 #[tokio::test]
 async fn a_break_glass_sign_in_is_found_in_its_tenant_and_not_in_another() {
     let world = world().await;
