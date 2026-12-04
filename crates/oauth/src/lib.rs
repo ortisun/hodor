@@ -206,6 +206,10 @@ pub mod api {
         KEY_SET_ACCEPT, KEY_SET_KEPT_FOR, KEY_SET_REFETCH_AFTER, KEY_SET_TIME_LIMIT,
         MAX_JWKS_URI_LENGTH, MAX_KEY_SET_BYTES, MAX_PUBLISHED_KEYS, check_jwks_uri,
     };
+    pub use crate::domain::lists::{
+        APPLICATIONS, AUTHENTICATION_METHODS, CLIENT_TYPES, CLIENTS, STATUSES, application_matches,
+        application_named, application_value, client_matches, client_named, client_value,
+    };
     pub use crate::domain::logout::{
         CurrentSession, IdTokenHint, KnownSession, LogoutDecision, LogoutParameters, LogoutRequest,
         MAX_LOGOUT_LOCALES_LENGTH, MAX_LOGOUT_STATE_LENGTH, ReturnAddress, check_id_token_hint,

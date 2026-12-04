@@ -32,7 +32,7 @@ All paths are relative to the tenant base: `https://{host}/t/{tenant}` or the te
 | Timestamps | RFC 3339, UTC |
 | Errors | RFC 9457 `application/problem+json` with `type`, `title`, `status`, `detail`, `instance`, plus `code` (stable machine code), `request_id` and `errors[]` for field validation |
 | Pagination | Cursor based: `?limit=` (default 50, max 200) and `?cursor=`; response has `items` and `next_cursor`. No offset pagination |
-| Filtering and sorting | `?filter[field]=value`, `?sort=field,-other`; only documented fields. Not built yet in the administration interface: [lists](admin-conventions.md#lists) |
+| Filtering and sorting | `?filter[<field>]=<value>`, `?search=<text>` and `?sort=<field>` or `-<field>`, on the fields each list documents; the cursor is of the order asked. In the administration interface, [the lists](admin-conventions.md#lists) of users, groups, organizations, applications, clients, service accounts, agents and identity providers take them |
 | Concurrency | `ETag` on the read of every resource that changes, the SHA-256 of what the read answers; `If-Match` taken by every change of it, and required where the resource says so; `412` on a stale tag, `428` on a missing one. The administration interface's are in [its conventions](admin-conventions.md#versions-of-a-resource) |
 | Idempotency | `Idempotency-Key` taken by every `POST`; a repeat with the same key and request is answered the kept answer for 24 hours, per tenant and caller. The administration interface's are in [its conventions](admin-conventions.md#repeating-a-request-safely) |
 | Partial update | `PATCH` with JSON Merge Patch (RFC 7396) |

@@ -153,6 +153,26 @@ impl ApplicationStore for InMemoryApplications {
         found.sort_by_key(|a| (a.snapshot().created_at, a.id()));
         Ok(found)
     }
+
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &hodor_kernel::list::ListQuery,
+    ) -> Result<hodor_kernel::Page<Application>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let applications: Vec<Application> = lock(&self.rows)
+            .iter()
+            .filter(|((owner, _), _)| *owner == tenant)
+            .map(|(_, application)| application.clone())
+            .collect();
+        Ok(query.select(
+            applications,
+            crate::api::application_value,
+            crate::api::application_matches,
+            crate::api::application_named,
+            |application| application.id().to_string(),
+        ))
+    }
 }
 
 /// Clients kept in memory. They know the applications they are stored
@@ -358,6 +378,29 @@ impl ClientStore for InMemoryClients {
             .collect();
         found.sort_by_key(|c| (c.snapshot().created_at, c.id()));
         Ok(found)
+    }
+
+    async fn find_for_application(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application_id: ApplicationId,
+        query: &hodor_kernel::list::ListQuery,
+    ) -> Result<hodor_kernel::Page<Client>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let clients: Vec<Client> = lock(&self.rows)
+            .iter()
+            .filter(|((owner, _), client)| {
+                *owner == tenant && client.application_id() == application_id
+            })
+            .map(|(_, client)| client.clone())
+            .collect();
+        Ok(query.select(
+            clients,
+            crate::api::client_value,
+            crate::api::client_matches,
+            crate::api::client_named,
+            |client| client.id().to_string(),
+        ))
     }
 
     async fn count_for_application(

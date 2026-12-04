@@ -2,11 +2,14 @@
 //!
 //! See `docs/architecture/contexts/identity.md`, "Storage".
 
+use crate::listing::{self, Bound, Listed};
 use crate::uow::{connection, database_error};
 use hodor_identity::api::{
     IdentifierId, IdentifierKind, LoginIdentifier, NormalizedIdentifier, PostalAddress, Profile,
     StandardClaims, User, UserKind, UserRepository, UserSnapshot, UserStatus, WorkloadRepository,
 };
+use hodor_kernel::Page;
+use hodor_kernel::list::ListQuery;
 use hodor_kernel::{DomainError, TenantId, Timestamp, UnitOfWork, UserId};
 use sqlx::postgres::PgRow;
 use sqlx::types::Uuid;
@@ -314,6 +317,22 @@ impl UserRepository for PgUserRepository {
         Ok(users)
     }
 
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<User>, DomainError> {
+        let tenant = uow.tenant().tenant_id().as_uuid();
+        let ids = listing::find(connection(uow)?, tenant, &USERS, &[], query).await?;
+        let mut found = Vec::with_capacity(ids.len());
+        for (id, position) in ids {
+            if let Some(item) = self.get(uow, UserId::from_uuid(id)).await? {
+                found.push((item, position));
+            }
+        }
+        Ok(query.page(found))
+    }
+
     async fn update(&self, uow: &mut dyn UnitOfWork, user: &User) -> Result<(), DomainError> {
         let tenant = uow.tenant().tenant_id();
         let state = user.snapshot();
@@ -427,6 +446,28 @@ impl WorkloadRepository for PgWorkloadRepository {
         Ok(users)
     }
 
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        kind: UserKind,
+        query: &ListQuery,
+    ) -> Result<Page<User>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let connection = connection(uow)?;
+        let scope = [
+            ("row.kind = $value", Bound::Text(kind.as_str().to_owned())),
+            ("row.status <> $value", Bound::Text("deleted".to_owned())),
+        ];
+        let ids = listing::find(connection, tenant.as_uuid(), &WORKLOADS, &scope, query).await?;
+        let mut found = Vec::with_capacity(ids.len());
+        for (id, position) in ids {
+            if let Some(user) = load_user(connection, tenant, id).await? {
+                found.push((user, position));
+            }
+        }
+        Ok(query.page(found))
+    }
+
     async fn owners(
         &self,
         uow: &mut dyn UnitOfWork,
@@ -498,3 +539,54 @@ impl WorkloadRepository for PgWorkloadRepository {
         Ok(())
     }
 }
+
+/// The users, as [the lists](listing) read them.
+const USERS: Listed = Listed {
+    from: "identity.\"user\" AS row",
+    filters: &[
+        ("status", "row.status = $value"),
+        ("kind", "row.kind = $value"),
+        (
+            "email",
+            "row.id IN (SELECT identifier.user_id FROM identity.user_identifier AS identifier \
+             WHERE identifier.kind = 'email' AND identifier.value_normalized = $value)",
+        ),
+        (
+            "username",
+            "row.id IN (SELECT identifier.user_id FROM identity.user_identifier AS identifier \
+             WHERE identifier.kind = 'username' AND identifier.value_normalized = $value)",
+        ),
+    ],
+    sorts: &[
+        ("created_at", "row.created_at"),
+        ("updated_at", "row.updated_at"),
+        (
+            "display_name",
+            "lower(coalesce(row.display_name, '')) COLLATE \"C\"",
+        ),
+    ],
+    search: &[
+        "lower(coalesce(row.display_name, '')) COLLATE \"C\" LIKE $value",
+        "row.id IN (SELECT identifier.user_id FROM identity.user_identifier AS identifier \
+         WHERE identifier.value_normalized COLLATE \"C\" LIKE $value)",
+    ],
+};
+
+/// The service accounts or the agents, as [the lists](listing) read them;
+/// the kind and the leaving out of the deleted are the list's scope.
+const WORKLOADS: Listed = Listed {
+    from: "identity.\"user\" AS row",
+    filters: &[(
+        "status",
+        "(CASE WHEN row.status = 'active' THEN 'active' ELSE 'disabled' END) = $value",
+    )],
+    sorts: &[
+        ("created_at", "row.created_at"),
+        ("updated_at", "row.updated_at"),
+        (
+            "name",
+            "lower(coalesce(row.display_name, '')) COLLATE \"C\"",
+        ),
+    ],
+    search: &["lower(coalesce(row.display_name, '')) COLLATE \"C\" LIKE $value"],
+};

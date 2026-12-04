@@ -341,6 +341,7 @@ A group's name and description are not personal data, but they can say a great d
 |---|---|
 | Create user | Creates a user with at least one login identifier, Pending or already Active |
 | List users | Returns the tenant's users in the order they were created, a page at a time |
+| Find users, groups, organizations, workloads | A page of one of [the lists](../../api/admin-conventions.md#lists) `USERS`, `GROUPS`, `ORGANIZATIONS`, `SERVICE_ACCOUNTS` or `AGENTS`, read with a `ListQuery`: its filters, its search and its order. The deleted workloads are left out, as when they are listed |
 | Get user | Returns a user of the current tenant by identifier |
 | Find user by login | Returns the user that a typed login identifier belongs to, if any |
 | Activate, suspend, reactivate, deactivate, restore, mark deleted | Apply the transition |
@@ -376,12 +377,12 @@ Every use case that changes a user loads it, applies the change, stores it and r
 
 | Port | Purpose |
 |---|---|
-| `UserRepository` | Store and load users with their login identifiers, with optimistic locking on the user's version; find a user by a normalized login identifier |
-| `GroupRepository` | Store, load, change and delete groups with optimistic locking on the group's version; add and remove members; list members; take the tenant's lock on nesting; read every link from a group to a group inside it, and the groups a user is directly in |
+| `UserRepository` | Store and load users with their login identifiers, with optimistic locking on the user's version; find a user by a normalized login identifier; find a page of a list's query |
+| `GroupRepository` | Store, load, change and delete groups with optimistic locking on the group's version; add and remove members; list members; take the tenant's lock on nesting; read every link from a group to a group inside it, and the groups a user is directly in; find a page of a list's query |
 | `GroupPolicy` | The tenant's bound on the depth of groups, read in the unit of work of the change |
 | `InvitationRepository` | Store invitations, withdraw the pending one of an organization and address, find one by the hash of its token, use one up at most once, list an organization's pending invitations |
-| `OrganizationRepository` | Store, load, change and delete organizations with optimistic locking; store, change and delete units; take an organization's lock on its tree; add, change and remove memberships; list units, members and a user's organizations |
-| `WorkloadRepository` | List the workloads of one kind that are not Deleted, a page at a time; read, replace and forget a workload's owners |
+| `OrganizationRepository` | Store, load, change and delete organizations with optimistic locking; store, change and delete units; take an organization's lock on its tree; add, change and remove memberships; list units, members and a user's organizations; find a page of a list's query |
+| `WorkloadRepository` | List the workloads of one kind that are not Deleted, a page at a time, or a page of a list's query; read, replace and forget a workload's owners |
 | `WorkloadAccess` | Ends whatever a workload holds, its access tokens first, in the caller's unit of work, and revokes its API keys when it is deleted. Implemented in the composition root with the OAuth and session contexts, which this context does not depend on, by the same object that ends a deprovisioned person's access ([provisioning](provisioning.md#deprovisioning)) |
 
 Every method works inside the tenant of the unit of work it is given.
@@ -394,17 +395,18 @@ What an administrator does through [the administration interface](../../api/admi
 |---|---|
 | `hodor-cli user claims --tenant <slug> --user <id or login identifier> [--given-name <text>] [--family-name <text>] [--middle-name <text>] [--nickname <text>] [--profile <address>] [--picture <address>] [--website <address>] [--gender <text>] [--birthdate <date>] [--zoneinfo <name>] [--phone-number <number>] [--phone-number-verified true\|false] [--formatted-address <text>] [--street-address <text>] [--locality <text>] [--region <text>] [--postal-code <text>] [--country <text>]` | Changes the [standard claims](#standard-claims) given, keeps the others, and prints `<claim> <value>` for every claim the person has, `address.locality` and the other parts of the address by their names. An empty value removes a claim. Without any of them, only prints. The user is named by its identifier, or by a username or email address it has |
 | `hodor-cli group create --tenant <slug> --name <name> [--description <text>]` | Creates a group, and prints `created <id> <name>` |
-| `hodor-cli group list --tenant <slug>` | Prints `<id> <name>` for every group |
+| `hodor-cli user list --tenant <slug> [--filter <field>=<value> ...] [--search <text>] [--sort <field>\|-<field>]` | Prints `<id> <kind> <status> <email or -> <display name>` for every user of [the list](../../api/admin-conventions.md#the-fields-of-each-list) the options read |
+| `hodor-cli group list --tenant <slug> [--filter …] [--search …] [--sort …]` | Prints `<id> <name>` for every group the options read |
 | `hodor-cli group add --tenant <slug> --group <id> (--user <id> \| --member-group <id>)` | Adds a member |
 | `hodor-cli group remove --tenant <slug> --group <id> (--user <id> \| --member-group <id>)` | Takes a member out |
 | `hodor-cli group delete --tenant <slug> --group <id>` | Deletes a group |
 | `hodor-cli organization create --tenant <slug> --name <name> [--description <text>]` | Creates an organization, and prints `created <id> <name>` |
-| `hodor-cli organization list --tenant <slug>` | Prints `<id> <name>` for every organization |
+| `hodor-cli organization list --tenant <slug> [--filter …] [--search …] [--sort …]` | Prints `<id> <name>` for every organization the options read |
 | `hodor-cli organization unit --tenant <slug> --organization <id> --name <name> [--kind unit\|department] [--parent <id>]` | Creates a unit, and prints `created <id> <name>` |
 | `hodor-cli organization member --tenant <slug> --organization <id> --user <id> [--unit <id> ...]` | Makes a user a member with those units, or replaces a member's units |
 | `hodor-cli organization invite --tenant <slug> --organization <id> --email <address> [--unit <id> ...] [--locale <tag>]` | Invites an address. The message goes out when a worker delivers it; the link starts with `HODOR_PUBLIC_URL` |
 | `hodor-cli service-account create --tenant <slug> --name <name> --owner <id> [--owner <id> ...]` | Creates a service account, and prints `created <id> <name>` |
-| `hodor-cli service-account list --tenant <slug>` | Prints `<id> <status> <name>` for every service account that is not deleted |
+| `hodor-cli service-account list --tenant <slug> [--filter …] [--search …] [--sort …]` | Prints `<id> <status> <name>` for every service account that is not deleted and the options read |
 | `hodor-cli service-account disable\|enable\|delete --tenant <slug> --id <id>` | Applies [its lifecycle](#its-lifecycle), and prints `<status> <id>` |
 | `hodor-cli agent create\|list\|disable\|enable\|delete …` | The same, for agents |
 | `hodor-cli service-account key create --tenant <slug> --id <id> --name <name> --scope <scope> [--scope <scope> ...] [--application <id>] [--lifetime-days <days>]` | Makes an [API key](credential.md#api-keys) for the workload, and prints `key <id>`, `api-key <value>`, once, and `expires <time>` |
@@ -412,6 +414,8 @@ What an administrator does through [the administration interface](../../api/admi
 | `hodor-cli service-account key rotate --tenant <slug> --id <id> --key <key id> [--lifetime-days <days>] [--keep-previous-days <days>]` | Replaces a key, and prints the new one as `key create` does |
 | `hodor-cli service-account key revoke --tenant <slug> --id <id> --key <key id>` | Revokes a key, and prints `revoked <key id>` |
 | `hodor-cli agent key …` | The same, for agents |
+
+The options of a list command are the parameters of [its list](../../api/admin-conventions.md#lists): `--filter` repeated for several filters, `--search` the start of a name, `--sort` a field, or `--sort=-<field>` descending. The command reads every page.
 
 A refusal is the same as through the administration interface, with the same code, and the command exits with a status that is not zero.
 
@@ -450,6 +454,8 @@ The standard claims are added by migration 0098, which also moves the given and 
 | `created_at` | `timestamptz` | |
 
 Both tables are tenant tables under row-level security. Uniqueness of login identifiers is enforced by the database, so two concurrent registrations of the same address cannot both succeed.
+
+Migration 0152 adds the indexes [the lists](../../api/admin-conventions.md#lists) read by, each starting with the tenant: users by `created_at` and by their display name in lowercase, in the `C` collation, each then by identifier; login identifiers by `value_normalized` in the `C` collation, which serves a search of the start of an address or a username; groups and organizations by `name_normalized` in the `C` collation, then by identifier.
 
 ### `identity.group`
 

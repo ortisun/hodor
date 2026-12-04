@@ -1,4 +1,5 @@
-//! The commands for a person's standard claims, run as the real binary
+//! The commands for the tenant's users and a person's standard claims,
+//! run as the real binary
 //! against a real database.
 
 use hodor_adapters_postgres::testing::TestDatabase;
@@ -130,4 +131,77 @@ async fn an_operator_gives_and_removes_a_persons_standard_claims() {
         ],
     ));
     assert!(nobody.contains("identity.user_not_found"), "{nobody}");
+}
+
+#[tokio::test]
+async fn an_operator_lists_the_users_with_a_filter_a_search_and_an_order() {
+    let database = TestDatabase::start().await;
+    said(&run(
+        &database,
+        &["tenant", "create", "--slug", "acme", "--name", "Acme"],
+    ));
+    said(&run(
+        &database,
+        &[
+            "admin",
+            "bootstrap",
+            "--tenant",
+            "acme",
+            "--email",
+            "ana@example.com",
+        ],
+    ));
+    let list = |options: &[&str]| {
+        let mut arguments = vec!["user", "list", "--tenant", "acme"];
+        arguments.extend_from_slice(options);
+        said(&run(&database, &arguments))
+    };
+    let everyone = list(&[]);
+    let ana = everyone
+        .lines()
+        .find(|line| line.contains("ana@example.com"))
+        .expect("Ana is listed");
+    let id = ana.split_whitespace().next().expect("an identifier");
+    assert!(
+        ana.starts_with(&format!("{id} human active ana@example.com")),
+        "{ana}"
+    );
+    said(&run(
+        &database,
+        &[
+            "service-account",
+            "create",
+            "--tenant",
+            "acme",
+            "--name",
+            "Nightly export",
+            "--owner",
+            id,
+        ],
+    ));
+
+    assert_eq!(list(&["--search", "ANA@"]), ana);
+    assert_eq!(list(&["--filter", "email=Ana@Example.com"]), ana);
+    assert_eq!(
+        list(&["--filter", "kind=human", "--filter", "status=active"]),
+        ana
+    );
+    let export = list(&["--filter", "kind=service_account"]);
+    assert!(
+        export.ends_with("service_account active - Nightly export"),
+        "{export}"
+    );
+    let newest_first = list(&["--sort=-created_at"]);
+    assert_eq!(newest_first.lines().next(), Some(export.as_str()));
+    assert_eq!(list(&["--search", "nobody"]), "");
+    for wrong in [
+        &["--filter", "nickname=x"][..],
+        &["--filter", "status"],
+        &["--sort", "email"],
+    ] {
+        let mut arguments = vec!["user", "list", "--tenant", "acme"];
+        arguments.extend_from_slice(wrong);
+        let said = refused(&run(&database, &arguments));
+        assert!(said.contains("request.query_invalid"), "{wrong:?}: {said}");
+    }
 }

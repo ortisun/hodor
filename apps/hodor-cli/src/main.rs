@@ -6,6 +6,7 @@ mod applications;
 mod authority;
 mod client_certificate_authorities;
 mod decisions;
+mod lists;
 mod memberships;
 mod mesh;
 mod policies;
@@ -747,11 +748,13 @@ enum ProviderCommand {
         #[arg(long = "claim-attribute")]
         claim_attributes: Vec<String>,
     },
-    /// List a tenant's providers.
+    /// List a tenant's providers that the options read.
     List {
         /// The tenant's slug.
         #[arg(long)]
         tenant: String,
+        #[command(flatten)]
+        list: lists::ListOptions,
     },
     /// Stop a provider from signing people in.
     Disable {
@@ -1851,7 +1854,7 @@ async fn run_provider(
     .allowing_directory_hosts(directory_hosts);
     let slug = match &command {
         ProviderCommand::Add { tenant, .. }
-        | ProviderCommand::List { tenant }
+        | ProviderCommand::List { tenant, .. }
         | ProviderCommand::Disable { tenant, .. }
         | ProviderCommand::Enable { tenant, .. } => tenant.clone(),
     };
@@ -1987,13 +1990,18 @@ async fn run_provider(
                 ),
             })
         }
-        ProviderCommand::List { .. } => Ok(federation
-            .providers(&tenant)
-            .await?
-            .iter()
-            .map(|provider| provider_line(provider, public_url, &slug))
-            .collect::<Vec<_>>()
-            .join("\n")),
+        ProviderCommand::List { list, .. } => Ok(lists::every(
+            list.query(&hodor_federation::api::PROVIDERS)?,
+            |query| {
+                let (federation, tenant) = (&federation, &tenant);
+                async move { federation.find_providers(tenant, &query).await }
+            },
+        )
+        .await?
+        .iter()
+        .map(|provider| provider_line(provider, public_url, &slug))
+        .collect::<Vec<_>>()
+        .join("\n")),
         ProviderCommand::Disable { alias, .. } => {
             let provider = federation.provider_by_alias(&tenant, &alias).await?;
             let provider = federation

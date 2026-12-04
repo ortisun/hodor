@@ -159,6 +159,7 @@ A SCIM client writes a tenant's people and groups: the [provisioning context](..
 | Threat-Tenancy-08 | Background job runs with the wrong tenant | Jobs carry `tenant_id`; handlers receive a rebuilt `TenantContext`; no ambient tenant |
 | Threat-Tenancy-09 | Shared-origin attacks between path-based tenants | No tenant-supplied HTML or scripts; dedicated hosts recommended |
 | Threat-Tenancy-10 | Data remains after tenant deletion | Purge job with verification query; crypto-shredding of the tenant key |
+| Threat-Tenancy-11 | A search, a filter or a cursor of a list reaches another tenant's users or clients, or a costly search slows every tenant | Every [list](../api/admin-conventions.md#lists) is one query in the tenant's unit of work, under row-level security, with the tenant first in its conditions; a cursor holds only an order, a value and an identifier, never a tenant, and is read again in the tenant asking. A filter or an order takes only the fields a list names, each bound as a value, never written into the query; a search is at most 100 characters, matches only the start of a name with `%` and `_` taken as themselves, and is served by indexes that start with the tenant (migration 0152); a page holds at most 200 items. Tests search, filter and page two tenants' lists with the same names, over PostgreSQL |
 
 ## Plugin system
 

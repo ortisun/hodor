@@ -64,6 +64,19 @@ pub trait ProviderStore: Send + Sync {
     ///
     /// Returns an error if storage fails.
     async fn list(&self, uow: &mut dyn UnitOfWork) -> Result<Vec<IdentityProvider>, DomainError>;
+
+    /// The page of the tenant's providers `query` asks for: those that
+    /// match its filters and its search, in its order, after its cursor,
+    /// as `ListQuery::select` reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &hodor_kernel::list::ListQuery,
+    ) -> Result<hodor_kernel::Page<IdentityProvider>, DomainError>;
 }
 
 /// Stores links between external identities and users. Every method

@@ -158,11 +158,55 @@ A request is checked in this order, so that a request that is refused learns not
 
 ## Lists
 
-Not built yet. Filtering, sorting and searching the lists of users, groups, organizations, clients, applications, workloads and providers with one grammar, `filter[<field>]`, `search` and `sort`, are the second part of Issue-163. Until then, every list is read a page at a time in its own order, as [the API specification](api-spec.md#conventions-for-the-json-apis) says.
+Eight lists are read with one grammar: users, groups, organizations, applications, the clients of an application, service accounts, agents and identity providers. A caller narrows a list with filters and a search, orders it, and reads it a page at a time.
+
+```
+GET /t/acme/api/v1/admin/users?filter[status]=active&search=ana&sort=-created_at&limit=20
+```
+
+| Parameter | What it does |
+|---|---|
+| `filter[<field>]=<value>` | Keeps the items whose field has the value. With several filters, an item must match each. Text is compared without regard to case, a word of a few, such as a status, exactly, and `true` or `false` as they are. A field filtered twice is refused |
+| `search=<text>` | Keeps the items one of whose names starts with the text, without regard to case. At most 100 characters; `%` and `_` are taken as themselves. An empty search is no search |
+| `sort=<field>` or `sort=-<field>` | Orders the list by the field, ascending, or descending with `-`. Items with the same value are ordered by their identifiers, in the same direction. Without `sort`, a list is ordered by `created_at`, ascending |
+| `limit` | How many items a page holds: 1 to 200, 50 by default |
+| `cursor` | The `next_cursor` of the previous page |
+
+The answer holds `items` and, when more items follow, `next_cursor`. A list ordered by a text field is ordered by its lowercase letters byte after byte, as the `C` collation orders them, so letters with accents come after `z`. A display name that is not set orders as empty text, first in ascending order.
+
+A cursor holds the order it was made in. With another `sort` it is refused. The filters and the search are not in the cursor: send the same ones with each page, or the next page is a page of another list.
+
+| Status | Code | When |
+|---|---|---|
+| `422` | `request.query_invalid` | A filter or an order of a field the list does not have, a value the field cannot hold, a field filtered twice, a search longer than 100 characters, or a limit outside 1 to 200. The detail names the fields the list takes |
+| `422` | `request.cursor_invalid` | A cursor made in another order, or that is not a cursor |
+
+A list is read in the tenant's unit of work, under row-level security. A filter, a search or a cursor never reaches an item of another tenant: a cursor of one tenant sent to another only says where to start in the other's list.
+
+### The fields of each list
+
+| List | Read | Filters | Orders | A search matches the start of |
+|---|---|---|---|---|
+| Users | `GET /users` | `status` (`pending`, `active`, `suspended`, `deactivated`, `deleted`), `kind` (`human`, `service_account`, `agent`), `email`, `username` | `created_at`, `updated_at`, `display_name` | The display name, an email address or a username |
+| Groups | `GET /groups` | `name` | `created_at`, `updated_at`, `name` | The name |
+| Organizations | `GET /organizations` | `name` | `created_at`, `updated_at`, `name` | The name |
+| Applications | `GET /applications` | `status` (`enabled`, `disabled`), `first_party` | `created_at`, `updated_at`, `name` | The name |
+| Clients | `GET /applications/{application_id}/clients` | `status` (`enabled`, `disabled`), `type` (`confidential`, `public`), `authentication_method` (the methods a client may use) | `created_at`, `updated_at`, `name` | The name |
+| Service accounts | `GET /service-accounts` | `status` (`active`, `disabled`) | `created_at`, `updated_at`, `name` | The name |
+| Agents | `GET /agents` | `status` (`active`, `disabled`) | `created_at`, `updated_at`, `name` | The name |
+| Identity providers | `GET /identity-providers` | `kind` (`openid_connect`, `github`, `ldap`, `saml`), `status` (`enabled`, `disabled`) | `created_at`, `updated_at`, `display_name`, `alias` | The display name or the alias |
+
+`email`, `username` and `name` filter on the whole value, without regard to case: `filter[email]=Ana@Example.com` finds the person whose address is `ana@example.com`. The other lists of the interface, such as sessions, roles or webhook deliveries, are read a page at a time in their own order and take none of these parameters.
 
 ## The command-line tool
 
 `hodor-cli` changes the database through the contexts directly, not through this interface. It sends no tags and no keys, and its changes do not take the lock of a resource: a change it makes between an administrator's read and change is seen by that administrator as a `412`.
+
+Its list commands read the same lists with the same fields, and read every page: `--filter <field>=<value>`, repeated for several, `--search <text>` and `--sort <field>` or `--sort=-<field>`. They are `hodor-cli user list`, `group list`, `organization list`, `application list`, `client list`, `service-account list`, `agent list` and `provider list`.
+
+```
+hodor-cli user list --tenant acme --filter status=suspended --search ana --sort=-created_at
+```
 
 ## How the conventions are built
 
@@ -190,3 +234,24 @@ To add an operation:
 4. In the OpenAPI document, give it the parameters and answers its line says: `#/components/parameters/IfMatch` or `IfMatchRequired`, with the answers `412` and, when required, `428`; `IdempotencyKey` on a `POST`, with `409` and `422`; and on the read, `IfNoneMatch` with `304`, and `ETag` on its `200`.
 
 The tests of `crates/protocol-http/tests/admin.rs` fail when a change is in neither table, when a read in the table has no route, or when the document and the tables differ.
+
+### How a list is built
+
+The grammar is `ListQuery`, in `crates/kernel/src/list.rs`. A context says what each of its lists is read by with a `ListShape`: its fields, whether each is a filter, an order or both, what each holds (text, one of a few words, `true` or `false`, or a moment), and what its search matches. The shapes are in the contexts' domains: `USERS`, `GROUPS`, `ORGANIZATIONS`, `SERVICE_ACCOUNTS` and `AGENTS` of the identity context, `APPLICATIONS` and `CLIENTS` of the OAuth context, `PROVIDERS` of the federation context.
+
+| Piece | Where | Does |
+|---|---|---|
+| `ListQuery::read` | Kernel | Reads `filter[…]`, `search`, `sort`, `limit` and `cursor` against a shape, and refuses what the shape does not take |
+| `ListQuery::continued` | Kernel | Reads a cursor, and refuses one of another order |
+| `find` | `crates/adapters-postgres/src/listing.rs` | Builds the one query of every list on PostgreSQL from a `Listed`, the column or condition of each field, and answers the identifiers of a page, each with its position |
+| `ListQuery::select` | Kernel | The same on items held in memory, ordered and compared the same way, for the repositories of the tests |
+| `ADMIN_LISTS` | `crates/protocol-http/src/admin.rs` | Each list's read with its shape, for the handlers and for the test that holds the document to the shapes |
+
+To add a list, or a field to one:
+
+1. Write it in the table above and in the OpenAPI document: a `filter[<field>]` parameter per filter, `search`, `sort` with the orders the list takes, `limit` and `cursor`.
+2. Give the list a `ListShape` in its context's domain, and its repository a `find` that answers a `Page`: on PostgreSQL through `listing::find`, with the list's `Listed`; in memory through `ListQuery::select`.
+3. Add the read and its shape to `ADMIN_LISTS`, and read the query with `list_query` in its handler.
+4. If a filter or an order reads a column of many rows, add an index of the tenant and that column, as migration 0152 does for users, groups and organizations.
+
+The tests of `crates/protocol-http/tests/admin.rs` fail when a list's parameters in the document differ from its shape.

@@ -4,6 +4,7 @@
 //! tool". The rules are the identity context's, so a value the
 //! administration interface refuses is refused here with the same code.
 
+use crate::lists::{ListOptions, every};
 use crate::{caller, existing};
 use clap::Subcommand;
 use hodor_adapters_crypto::{OsRandom, Sha256Digest};
@@ -18,11 +19,11 @@ use hodor_credential::api::{
     REVOKED_BY_ADMINISTRATOR,
 };
 use hodor_identity::api::{
-    CreateWorkload, IdentityService, UserKind, UserStatus, WORKLOAD_DELETED, Workload,
-    WorkloadAccess, WorkloadService,
+    AGENTS, CreateWorkload, IdentityService, SERVICE_ACCOUNTS, UserKind, UserStatus,
+    WORKLOAD_DELETED, Workload, WorkloadAccess, WorkloadService,
 };
 use hodor_kernel::{
-    Caller, DomainError, ErrorKind, PageRequest, SystemClock, TenantContext, UnitOfWork, UserId,
+    Caller, DomainError, ErrorKind, SystemClock, TenantContext, UnitOfWork, UserId,
 };
 use hodor_oauth::api::{ApplicationId, ApplicationPorts, ApplicationService, WorkloadTokens};
 use hodor_tenant::api::TenantService;
@@ -43,11 +44,13 @@ pub(crate) enum WorkloadCommand {
         #[arg(long = "owner", required = true)]
         owners: Vec<UserId>,
     },
-    /// List the tenant's, except the deleted ones.
+    /// List the tenant's, except the deleted ones, that the options read.
     List {
         /// Slug of the tenant.
         #[arg(long)]
         tenant: String,
+        #[command(flatten)]
+        list: ListOptions,
     },
     /// Disable one: its clients get no tokens, and its tokens stop at once.
     Disable(TargetArgs),
@@ -257,19 +260,19 @@ pub(crate) async fn run(
                 .await?;
             Ok(format!("created {} {}", workload.id(), workload.name()))
         }
-        WorkloadCommand::List { tenant } => {
+        WorkloadCommand::List { tenant, list } => {
             let tenant = tenant_of(database, &tenant).await?;
-            let mut lines = Vec::new();
-            let mut page = PageRequest::new(Some(200), None);
-            loop {
-                let found = service.list(&tenant, kind, &page).await?;
-                lines.extend(found.items.iter().map(line));
-                match found.next_cursor {
-                    Some(cursor) => page = PageRequest::new(Some(200), Some(cursor)),
-                    None => break,
-                }
-            }
-            Ok(lines.join("\n"))
+            let shape = if kind == UserKind::Agent {
+                &AGENTS
+            } else {
+                &SERVICE_ACCOUNTS
+            };
+            let workloads = every(list.query(shape)?, |query| {
+                let (service, tenant) = (&service, &tenant);
+                async move { service.find(tenant, kind, &query).await }
+            })
+            .await?;
+            Ok(workloads.iter().map(line).collect::<Vec<_>>().join("\n"))
         }
         WorkloadCommand::Disable(target) => {
             let tenant = tenant_of(database, &target.tenant).await?;

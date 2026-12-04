@@ -2,6 +2,7 @@
 //!
 //! See `docs/architecture/contexts/federation.md`, "Storage".
 
+use crate::listing::{self, Listed};
 use crate::uow::{connection, database_error};
 use hodor_authentication::api::TransactionId;
 use hodor_federation::api::{
@@ -9,6 +10,8 @@ use hodor_federation::api::{
     PendingAuthorization, PendingAuthorizationStore, ProviderId, ProviderKind, ProviderSettings,
     ProviderSnapshot, ProviderStatus, ProviderStore, SamlAnswer, SamlSettings, Subject,
 };
+use hodor_kernel::Page;
+use hodor_kernel::list::ListQuery;
 use hodor_kernel::{DomainError, SealedSecret, Timestamp, UnitOfWork, UserId};
 use sqlx::Row as _;
 use sqlx::postgres::PgRow;
@@ -388,6 +391,22 @@ impl ProviderStore for PgProviderStore {
         .map(provider_from)
         .collect()
     }
+
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<IdentityProvider>, DomainError> {
+        let tenant = uow.tenant().tenant_id().as_uuid();
+        let ids = listing::find(connection(uow)?, tenant, &PROVIDERS, &[], query).await?;
+        let mut found = Vec::with_capacity(ids.len());
+        for (id, position) in ids {
+            if let Some(item) = self.get(uow, ProviderId::from_uuid(id)).await? {
+                found.push((item, position));
+            }
+        }
+        Ok(query.page(found))
+    }
 }
 
 /// [`LinkStore`] on `federation.external_identity`.
@@ -703,3 +722,22 @@ impl PendingAuthorizationStore for PgPendingAuthorizationStore {
         Ok(removed.rows_affected())
     }
 }
+
+/// The identity providers, as [the lists](listing) read them.
+const PROVIDERS: Listed = Listed {
+    from: "federation.identity_provider AS row",
+    filters: &[
+        ("kind", "row.kind = $value"),
+        ("status", "row.status = $value"),
+    ],
+    sorts: &[
+        ("created_at", "row.created_at"),
+        ("updated_at", "row.updated_at"),
+        ("display_name", "lower(row.display_name) COLLATE \"C\""),
+        ("alias", "lower(row.alias) COLLATE \"C\""),
+    ],
+    search: &[
+        "lower(row.display_name) COLLATE \"C\" LIKE $value",
+        "lower(row.alias) COLLATE \"C\" LIKE $value",
+    ],
+};

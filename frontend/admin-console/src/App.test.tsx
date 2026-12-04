@@ -478,7 +478,7 @@ describe("the applications", () => {
   it("are listed, each a link to its page, and an auditor may not register one", async () => {
     show("/t/acme/console/applications", {
       "GET /console/api/me": [json(200, meBody(["applications:read"], ["tenant_auditor"]))],
-      "GET /console/api/applications": [json(200, { items: [applicationBody()] })],
+      "GET /console/api/applications?limit=100": [json(200, { items: [applicationBody()] })],
     });
     const billing = await screen.findByRole("link", { name: "Billing" });
     expect(billing.getAttribute("href")).toBe(`/t/acme/console/applications/${BILLING}`);
@@ -489,7 +489,7 @@ describe("the applications", () => {
   it("are registered with a form that says whether people are asked for consent", async () => {
     const { sent, go, user } = show("/t/acme/console/applications", {
       "GET /console/api/me": [json(200, meBody())],
-      "GET /console/api/applications": [json(200, { items: [] })],
+      "GET /console/api/applications?limit=100": [json(200, { items: [] })],
       "POST /console/api/applications": [json(201, applicationBody({ first_party: false }))],
     });
     expect(await screen.findByText(en.noApplications)).toBeTruthy();

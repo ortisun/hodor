@@ -2,7 +2,10 @@
 //!
 //! See `docs/architecture/contexts/oauth.md`, "Storage".
 
+use crate::listing::{self, Bound, Listed};
 use crate::uow::{connection, database_error};
+use hodor_kernel::Page;
+use hodor_kernel::list::ListQuery;
 use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
 use hodor_oauth::api::{
     Application, ApplicationId, ApplicationSettings, ApplicationSnapshot, ApplicationStore,
@@ -232,6 +235,22 @@ impl ApplicationStore for PgApplicationStore {
         .iter()
         .map(application_from)
         .collect()
+    }
+
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<Application>, DomainError> {
+        let tenant = uow.tenant().tenant_id().as_uuid();
+        let ids = listing::find(connection(uow)?, tenant, &APPLICATIONS, &[], query).await?;
+        let mut found = Vec::with_capacity(ids.len());
+        for (id, position) in ids {
+            if let Some(item) = self.get(uow, ApplicationId::from_uuid(id)).await? {
+                found.push((item, position));
+            }
+        }
+        Ok(query.page(found))
     }
 }
 
@@ -1129,6 +1148,27 @@ impl ClientStore for PgClientStore {
         Ok(clients)
     }
 
+    async fn find_for_application(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application_id: ApplicationId,
+        query: &ListQuery,
+    ) -> Result<Page<Client>, DomainError> {
+        let tenant = uow.tenant().tenant_id().as_uuid();
+        let scope = [(
+            "row.application_id = $value",
+            Bound::Uuid(application_id.as_uuid()),
+        )];
+        let ids = listing::find(connection(uow)?, tenant, &CLIENTS, &scope, query).await?;
+        let mut found = Vec::with_capacity(ids.len());
+        for (id, position) in ids {
+            if let Some(item) = self.get(uow, ClientId::from_uuid(id)).await? {
+                found.push((item, position));
+            }
+        }
+        Ok(query.page(found))
+    }
+
     async fn count_for_application(
         &self,
         uow: &mut dyn UnitOfWork,
@@ -1442,3 +1482,38 @@ impl ResourceServerStore for PgResourceServerStore {
         Ok(servers)
     }
 }
+
+/// The applications, as [the lists](listing) read them.
+const APPLICATIONS: Listed = Listed {
+    from: "oauth.application AS row",
+    filters: &[
+        ("status", "row.status = $value"),
+        ("first_party", "row.first_party = $value"),
+    ],
+    sorts: &[
+        ("created_at", "row.created_at"),
+        ("updated_at", "row.updated_at"),
+        ("name", "lower(row.name) COLLATE \"C\""),
+    ],
+    search: &["lower(row.name) COLLATE \"C\" LIKE $value"],
+};
+
+/// The clients of an application, as [the lists](listing) read them; the
+/// application is the list's scope.
+const CLIENTS: Listed = Listed {
+    from: "oauth.client AS row",
+    filters: &[
+        ("status", "row.status = $value"),
+        ("type", "row.client_type = $value"),
+        (
+            "authentication_method",
+            "row.authentication_method = $value",
+        ),
+    ],
+    sorts: &[
+        ("created_at", "row.created_at"),
+        ("updated_at", "row.updated_at"),
+        ("name", "lower(row.name) COLLATE \"C\""),
+    ],
+    search: &["lower(row.name) COLLATE \"C\" LIKE $value"],
+};

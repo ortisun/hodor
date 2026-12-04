@@ -2,10 +2,13 @@
 //!
 //! See `docs/architecture/contexts/identity.md`, "Groups" and "Storage".
 
+use crate::listing::{self, Listed};
 use crate::uow::{connection, database_error};
 use hodor_identity::api::{
     Group, GroupMember, GroupName, GroupPolicy, GroupRepository, GroupSnapshot,
 };
+use hodor_kernel::Page;
+use hodor_kernel::list::ListQuery;
 use hodor_kernel::{DomainError, GroupId, Timestamp, UnitOfWork, UserId};
 use sqlx::types::Uuid;
 
@@ -134,6 +137,22 @@ impl GroupRepository for PgGroupRepository {
         .await
         .map_err(|error| database_error(&error))?;
         rows.into_iter().map(group_from).collect()
+    }
+
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<Group>, DomainError> {
+        let tenant = uow.tenant().tenant_id().as_uuid();
+        let ids = listing::find(connection(uow)?, tenant, &GROUPS, &[], query).await?;
+        let mut found = Vec::with_capacity(ids.len());
+        for (id, position) in ids {
+            if let Some(item) = self.get(uow, GroupId::from_uuid(id)).await? {
+                found.push((item, position));
+            }
+        }
+        Ok(query.page(found))
     }
 
     async fn update(&self, uow: &mut dyn UnitOfWork, group: &Group) -> Result<(), DomainError> {
@@ -366,3 +385,15 @@ impl GroupPolicy for PgGroupPolicy {
             .unwrap_or(default))
     }
 }
+
+/// The groups, as [the lists](listing) read them.
+const GROUPS: Listed = Listed {
+    from: "identity.\"group\" AS row",
+    filters: &[("name", "row.name_normalized = $value")],
+    sorts: &[
+        ("created_at", "row.created_at"),
+        ("updated_at", "row.updated_at"),
+        ("name", "row.name_normalized COLLATE \"C\""),
+    ],
+    search: &["row.name_normalized COLLATE \"C\" LIKE $value"],
+};

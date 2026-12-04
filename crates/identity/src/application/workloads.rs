@@ -9,6 +9,7 @@ use crate::application::ports::{WorkloadAccess, WorkloadRepository};
 use crate::application::service::{CreateUser, IdentityService};
 use crate::domain::user::{User, UserKind, UserStatus};
 use crate::domain::workload::{Workload, WorkloadEvent, checked_owners, workload_profile};
+use hodor_kernel::list::ListQuery;
 use hodor_kernel::{
     Caller, Clock, Cursor, DomainError, ErrorKind, Page, PageRequest, TenantContext, UnitOfWork,
     UnitOfWorkFactory, UserId,
@@ -151,6 +152,35 @@ impl WorkloadService {
     ) -> Result<Workload, DomainError> {
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.load(uow.as_mut(), kind, id).await
+    }
+
+    /// The page of the tenant's workloads of `kind` that are not deleted a
+    /// list's query asks for: its filters, its search and its order
+    /// ([`SERVICE_ACCOUNTS`](crate::api::SERVICE_ACCOUNTS) or
+    /// [`AGENTS`](crate::api::AGENTS)).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn find(
+        &self,
+        tenant: &TenantContext,
+        kind: UserKind,
+        query: &ListQuery,
+    ) -> Result<Page<Workload>, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        let users = self.workloads.find(uow.as_mut(), kind, query).await?;
+        let mut items = Vec::with_capacity(users.items.len());
+        for user in users.items {
+            let owners = self.workloads.owners(uow.as_mut(), user.id()).await?;
+            if let Some(workload) = Workload::of(user, kind, owners) {
+                items.push(workload);
+            }
+        }
+        Ok(Page {
+            items,
+            next_cursor: users.next_cursor,
+        })
     }
 
     /// The workloads of `kind` that are not deleted, in the order they

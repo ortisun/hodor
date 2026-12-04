@@ -2,5 +2,6 @@
 
 pub(crate) mod event;
 pub(crate) mod link;
+pub(crate) mod lists;
 pub(crate) mod pending_authorization;
 pub(crate) mod provider;

@@ -113,22 +113,90 @@
         "x-hodor-permission": "users:read",
         "parameters": [
           {
-            "name": "limit",
+            "name": "filter[status]",
             "in": "query",
+            "required": false,
+            "description": "Only the items whose `status` is this. With other filters, an item matches each.",
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 200,
-              "default": 50
+              "type": "string",
+              "enum": [
+                "pending",
+                "active",
+                "suspended",
+                "deactivated",
+                "deleted"
+              ]
             }
           },
           {
-            "name": "cursor",
+            "name": "filter[kind]",
             "in": "query",
+            "required": false,
+            "description": "Only the items whose `kind` is this. With other filters, an item matches each.",
             "schema": {
-              "type": "string"
-            },
-            "description": "The `next_cursor` of the page before."
+              "type": "string",
+              "enum": [
+                "human",
+                "service_account",
+                "agent"
+              ]
+            }
+          },
+          {
+            "name": "filter[email]",
+            "in": "query",
+            "required": false,
+            "description": "Only the items whose `email` is this, without regard to case. With other filters, an item matches each.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 320
+            }
+          },
+          {
+            "name": "filter[username]",
+            "in": "query",
+            "required": false,
+            "description": "Only the items whose `username` is this, without regard to case. With other filters, an item matches each.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 320
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Only the items for which the display name, an email address or a username starts with this text, without regard to case. `%` and `_` are taken as themselves.",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "The order: a field, ascending, or with `-` before it, descending. Items of one value are in the order of their identifiers. `created_at` unless given.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at",
+                "display_name",
+                "-display_name"
+              ],
+              "default": "created_at"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ListLimit"
+          },
+          {
+            "$ref": "#/components/parameters/ListCursor"
           }
         ],
         "responses": {
@@ -160,7 +228,7 @@
             }
           },
           "200": {
-            "description": "A page of users.",
+            "description": "A page of the list.",
             "content": {
               "application/json": {
                 "schema": {
@@ -177,7 +245,7 @@
                     },
                     "next_cursor": {
                       "type": "string",
-                      "description": "Absent on the last page."
+                      "description": "Present when more items follow: the `cursor` of the next page."
                     }
                   }
                 }
@@ -185,7 +253,7 @@
             }
           },
           "422": {
-            "description": "A problem document",
+            "description": "A problem document `request.query_invalid`: a filter or an order the list does not take, or a value its field cannot hold; `request.cursor_invalid`: a cursor of another order.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -194,7 +262,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Read with the grammar of the lists of the conventions of the administration interface: filters, a search and an order, a page at a time."
       }
     },
     "/users/{user_id}": {
@@ -1224,7 +1293,7 @@
             }
           },
           "200": {
-            "description": "The providers, ordered by alias. Never their secrets.",
+            "description": "A page of the list.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1238,6 +1307,10 @@
                       "items": {
                         "$ref": "#/components/schemas/IdentityProvider"
                       }
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "description": "Present when more items follow: the `cursor` of the next page."
                     }
                   }
                 }
@@ -1253,8 +1326,78 @@
                 }
               }
             }
+          },
+          "422": {
+            "$ref": "#/components/responses/ListQueryInvalid"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "filter[kind]",
+            "in": "query",
+            "required": false,
+            "description": "Only the items whose `kind` is this. With other filters, an item matches each.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "openid_connect",
+                "github",
+                "ldap",
+                "saml"
+              ]
+            }
+          },
+          {
+            "name": "filter[status]",
+            "in": "query",
+            "required": false,
+            "description": "Only the items whose `status` is this. With other filters, an item matches each.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "enabled",
+                "disabled"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Only the items for which the display name or the alias starts with this text, without regard to case. `%` and `_` are taken as themselves.",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "The order: a field, ascending, or with `-` before it, descending. Items of one value are in the order of their identifiers. `created_at` unless given.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at",
+                "display_name",
+                "-display_name",
+                "alias",
+                "-alias"
+              ],
+              "default": "created_at"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ListLimit"
+          },
+          {
+            "$ref": "#/components/parameters/ListCursor"
+          }
+        ],
+        "description": "Read with the grammar of the lists of the conventions of the administration interface: filters, a search and an order, a page at a time."
       },
       "post": {
         "operationId": "createIdentityProvider",
@@ -2682,7 +2825,7 @@
             }
           },
           "200": {
-            "description": "The applications.",
+            "description": "A page of the list.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2696,13 +2839,79 @@
                       "items": {
                         "$ref": "#/components/schemas/Application"
                       }
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "description": "Present when more items follow: the `cursor` of the next page."
                     }
                   }
                 }
               }
             }
+          },
+          "422": {
+            "$ref": "#/components/responses/ListQueryInvalid"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "filter[status]",
+            "in": "query",
+            "required": false,
+            "description": "Only the items whose `status` is this. With other filters, an item matches each.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "enabled",
+                "disabled"
+              ]
+            }
+          },
+          {
+            "name": "filter[first_party]",
+            "in": "query",
+            "required": false,
+            "description": "Only the items whose `first_party` is this. With other filters, an item matches each.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Only the items for which the name starts with this text, without regard to case. `%` and `_` are taken as themselves.",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "The order: a field, ascending, or with `-` before it, descending. Items of one value are in the order of their identifiers. `created_at` unless given.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at",
+                "name",
+                "-name"
+              ],
+              "default": "created_at"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ListLimit"
+          },
+          {
+            "$ref": "#/components/parameters/ListCursor"
+          }
+        ],
+        "description": "Read with the grammar of the lists of the conventions of the administration interface: filters, a search and an order, a page at a time."
       },
       "post": {
         "operationId": "createApplication",
@@ -3181,6 +3390,86 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "filter[status]",
+            "in": "query",
+            "required": false,
+            "description": "Only the items whose `status` is this. With other filters, an item matches each.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "enabled",
+                "disabled"
+              ]
+            }
+          },
+          {
+            "name": "filter[type]",
+            "in": "query",
+            "required": false,
+            "description": "Only the items whose `type` is this. With other filters, an item matches each.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "confidential",
+                "public"
+              ]
+            }
+          },
+          {
+            "name": "filter[authentication_method]",
+            "in": "query",
+            "required": false,
+            "description": "Only the items whose `authentication_method` is this. With other filters, an item matches each.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "client_secret_basic",
+                "client_secret_post",
+                "private_key_jwt",
+                "spiffe_jwt",
+                "tls_client_auth",
+                "self_signed_tls_client_auth",
+                "spiffe_x509",
+                "linkerd_identity",
+                "none"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Only the items for which the name starts with this text, without regard to case. `%` and `_` are taken as themselves.",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "The order: a field, ascending, or with `-` before it, descending. Items of one value are in the order of their identifiers. `created_at` unless given.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at",
+                "name",
+                "-name"
+              ],
+              "default": "created_at"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ListLimit"
+          },
+          {
+            "$ref": "#/components/parameters/ListCursor"
           }
         ],
         "responses": {
@@ -3212,7 +3501,7 @@
             }
           },
           "200": {
-            "description": "The clients.",
+            "description": "A page of the list.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3226,6 +3515,10 @@
                       "items": {
                         "$ref": "#/components/schemas/Client"
                       }
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "description": "Present when more items follow: the `cursor` of the next page."
                     }
                   }
                 }
@@ -3241,8 +3534,12 @@
                 }
               }
             }
+          },
+          "422": {
+            "$ref": "#/components/responses/ListQueryInvalid"
           }
-        }
+        },
+        "description": "Read with the grammar of the lists of the conventions of the administration interface: filters, a search and an order, a page at a time."
       },
       "post": {
         "operationId": "createClient",
@@ -8594,22 +8891,49 @@
         "x-hodor-permission": "groups:read",
         "parameters": [
           {
-            "name": "limit",
+            "name": "filter[name]",
             "in": "query",
+            "required": false,
+            "description": "Only the items whose `name` is this, without regard to case. With other filters, an item matches each.",
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 200,
-              "default": 50
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 320
             }
           },
           {
-            "name": "cursor",
+            "name": "search",
             "in": "query",
+            "required": false,
+            "description": "Only the items for which the name starts with this text, without regard to case. `%` and `_` are taken as themselves.",
             "schema": {
-              "type": "string"
-            },
-            "description": "The `next_cursor` of the page before."
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "The order: a field, ascending, or with `-` before it, descending. Items of one value are in the order of their identifiers. `created_at` unless given.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at",
+                "name",
+                "-name"
+              ],
+              "default": "created_at"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ListLimit"
+          },
+          {
+            "$ref": "#/components/parameters/ListCursor"
           }
         ],
         "responses": {
@@ -8641,7 +8965,7 @@
             }
           },
           "200": {
-            "description": "A page of groups.",
+            "description": "A page of the list.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8658,7 +8982,7 @@
                     },
                     "next_cursor": {
                       "type": "string",
-                      "description": "Present when more results exist."
+                      "description": "Present when more items follow: the `cursor` of the next page."
                     }
                   }
                 }
@@ -8666,7 +8990,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. `request.query_invalid`: a filter or an order the list does not take, or a value its field cannot hold; `request.cursor_invalid`: a cursor of another order.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8675,7 +8999,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Read with the grammar of the lists of the conventions of the administration interface: filters, a search and an order, a page at a time."
       },
       "post": {
         "operationId": "createGroup",
@@ -9395,22 +9720,49 @@
         "x-hodor-permission": "organizations:read",
         "parameters": [
           {
-            "name": "limit",
+            "name": "filter[name]",
             "in": "query",
+            "required": false,
+            "description": "Only the items whose `name` is this, without regard to case. With other filters, an item matches each.",
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 200,
-              "default": 50
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 320
             }
           },
           {
-            "name": "cursor",
+            "name": "search",
             "in": "query",
+            "required": false,
+            "description": "Only the items for which the name starts with this text, without regard to case. `%` and `_` are taken as themselves.",
             "schema": {
-              "type": "string"
-            },
-            "description": "The `next_cursor` of the page before."
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "The order: a field, ascending, or with `-` before it, descending. Items of one value are in the order of their identifiers. `created_at` unless given.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at",
+                "name",
+                "-name"
+              ],
+              "default": "created_at"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ListLimit"
+          },
+          {
+            "$ref": "#/components/parameters/ListCursor"
           }
         ],
         "responses": {
@@ -9442,7 +9794,7 @@
             }
           },
           "200": {
-            "description": "A page of organizations.",
+            "description": "A page of the list.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9459,7 +9811,7 @@
                     },
                     "next_cursor": {
                       "type": "string",
-                      "description": "Present when more results exist."
+                      "description": "Present when more items follow: the `cursor` of the next page."
                     }
                   }
                 }
@@ -9467,7 +9819,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. `request.query_invalid`: a filter or an order the list does not take, or a value its field cannot hold; `request.cursor_invalid`: a cursor of another order.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9476,7 +9828,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Read with the grammar of the lists of the conventions of the administration interface: filters, a search and an order, a page at a time."
       },
       "post": {
         "operationId": "createOrganization",
@@ -10850,22 +11203,51 @@
         "x-hodor-permission": "workloads:read",
         "parameters": [
           {
-            "name": "limit",
+            "name": "filter[status]",
             "in": "query",
+            "required": false,
+            "description": "Only the items whose `status` is this. With other filters, an item matches each.",
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 200,
-              "default": 50
+              "type": "string",
+              "enum": [
+                "active",
+                "disabled"
+              ]
             }
           },
           {
-            "name": "cursor",
+            "name": "search",
             "in": "query",
+            "required": false,
+            "description": "Only the items for which the name starts with this text, without regard to case. `%` and `_` are taken as themselves.",
             "schema": {
-              "type": "string"
-            },
-            "description": "The `next_cursor` of the page before."
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "The order: a field, ascending, or with `-` before it, descending. Items of one value are in the order of their identifiers. `created_at` unless given.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at",
+                "name",
+                "-name"
+              ],
+              "default": "created_at"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ListLimit"
+          },
+          {
+            "$ref": "#/components/parameters/ListCursor"
           }
         ],
         "responses": {
@@ -10897,7 +11279,7 @@
             }
           },
           "200": {
-            "description": "A page of service accounts.",
+            "description": "A page of the list.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10914,7 +11296,7 @@
                     },
                     "next_cursor": {
                       "type": "string",
-                      "description": "Present when more results exist."
+                      "description": "Present when more items follow: the `cursor` of the next page."
                     }
                   }
                 }
@@ -10922,7 +11304,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. `request.query_invalid`: a filter or an order the list does not take, or a value its field cannot hold; `request.cursor_invalid`: a cursor of another order.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10931,7 +11313,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Read with the grammar of the lists of the conventions of the administration interface: filters, a search and an order, a page at a time."
       },
       "post": {
         "operationId": "createServiceAccount",
@@ -11473,22 +11856,51 @@
         "x-hodor-permission": "workloads:read",
         "parameters": [
           {
-            "name": "limit",
+            "name": "filter[status]",
             "in": "query",
+            "required": false,
+            "description": "Only the items whose `status` is this. With other filters, an item matches each.",
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 200,
-              "default": 50
+              "type": "string",
+              "enum": [
+                "active",
+                "disabled"
+              ]
             }
           },
           {
-            "name": "cursor",
+            "name": "search",
             "in": "query",
+            "required": false,
+            "description": "Only the items for which the name starts with this text, without regard to case. `%` and `_` are taken as themselves.",
             "schema": {
-              "type": "string"
-            },
-            "description": "The `next_cursor` of the page before."
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "The order: a field, ascending, or with `-` before it, descending. Items of one value are in the order of their identifiers. `created_at` unless given.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at",
+                "name",
+                "-name"
+              ],
+              "default": "created_at"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ListLimit"
+          },
+          {
+            "$ref": "#/components/parameters/ListCursor"
           }
         ],
         "responses": {
@@ -11520,7 +11932,7 @@
             }
           },
           "200": {
-            "description": "A page of agents.",
+            "description": "A page of the list.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11537,7 +11949,7 @@
                     },
                     "next_cursor": {
                       "type": "string",
-                      "description": "Present when more results exist."
+                      "description": "Present when more items follow: the `cursor` of the next page."
                     }
                   }
                 }
@@ -11545,7 +11957,7 @@
             }
           },
           "422": {
-            "description": "A value breaks its rule, or the body is not of the expected shape.",
+            "description": "A value breaks its rule, or the body is not of the expected shape. `request.query_invalid`: a filter or an order the list does not take, or a value its field cannot hold; `request.cursor_invalid`: a cursor of another order.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11554,7 +11966,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Read with the grammar of the lists of the conventions of the administration interface: filters, a search and an order, a page at a time."
       },
       "post": {
         "operationId": "createAgent",
@@ -22490,6 +22903,27 @@
           "minLength": 1,
           "maxLength": 255
         }
+      },
+      "ListLimit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "description": "How many items a page holds.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        }
+      },
+      "ListCursor": {
+        "name": "cursor",
+        "in": "query",
+        "required": false,
+        "description": "The `next_cursor` of the previous page, read in the same order. A cursor of another order is refused with `request.cursor_invalid`.",
+        "schema": {
+          "type": "string"
+        }
       }
     },
     "headers": {
@@ -22555,6 +22989,16 @@
       },
       "Unprocessable": {
         "description": "`request.idempotency_key_invalid`: the `Idempotency-Key` is not 1 to 255 visible ASCII characters; `request.idempotency_key_reused`: it was used for another request.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "ListQueryInvalid": {
+        "description": "`request.query_invalid`: a filter or an order the list does not take, a value its field cannot hold, a field filtered twice, a search longer than 100 characters or a limit outside 1 to 200; `request.cursor_invalid`: a cursor of another order.",
         "content": {
           "application/problem+json": {
             "schema": {

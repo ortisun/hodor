@@ -1369,8 +1369,9 @@ export class Client {
     });
   }
 
+  /** Every application: a tenant has at most 100, which one page holds. */
   async listApplications(): Promise<Application[]> {
-    return list((await this.#send("GET", "/applications"))["items"]).map(application);
+    return list((await this.#send("GET", "/applications?limit=100"))["items"]).map(application);
   }
 
   async getApplication(id: string): Promise<Application> {

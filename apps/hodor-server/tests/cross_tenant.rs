@@ -11176,3 +11176,221 @@ async fn one_tenants_choice_for_an_unreachable_breach_list_holds_for_its_people_
         );
     }
 }
+
+/// The names a list answers, by one field of its items, following every
+/// cursor, in one tenant.
+async fn every_name(world: &World, tenant: &Tenant, path: &str, field: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut address = path.to_owned();
+    loop {
+        let (status, page) = call(world, tenant, Method::GET, address.clone(), None).await;
+        assert_eq!(status, StatusCode::OK, "{address}: {page}");
+        found.extend(
+            page["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .map(|item| item[field].as_str().unwrap_or_default().to_owned()),
+        );
+        let Some(cursor) = page["next_cursor"].as_str() else {
+            return found;
+        };
+        address = format!("{path}&cursor={cursor}");
+    }
+}
+
+#[tokio::test]
+async fn a_search_a_filter_or_a_cursor_never_reaches_another_tenants_list() {
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    // The same names in both tenants, and one more in Globex.
+    for tenant in [acme, globex] {
+        for (email, name) in [("ivo@example.com", "Ivo"), ("ines@example.com", "Ines")] {
+            created(
+                &world,
+                tenant,
+                "/users",
+                serde_json::json!({ "email": email, "display_name": name }),
+            )
+            .await;
+        }
+        for path in ["/groups", "/organizations"] {
+            created(
+                &world,
+                tenant,
+                path,
+                serde_json::json!({ "name": "Imports" }),
+            )
+            .await;
+        }
+        created(
+            &world,
+            tenant,
+            "/service-accounts",
+            serde_json::json!({ "name": "Indexer", "owners": [tenant.ana.to_string()] }),
+        )
+        .await;
+        let application = created(
+            &world,
+            tenant,
+            "/applications",
+            serde_json::json!({ "name": "Inventory", "first_party": false }),
+        )
+        .await;
+        created(
+            &world,
+            tenant,
+            &format!("/applications/{application}/clients"),
+            serde_json::json!({
+                "name": "Importer", "type": "confidential",
+                "grant_types": ["client_credentials"]
+            }),
+        )
+        .await;
+        created(
+            &world,
+            tenant,
+            "/identity-providers",
+            serde_json::json!({
+                "alias": "intranet", "display_name": "Intranet",
+                "issuer": "https://accounts.example.com",
+                "client_id": "hodor", "client_secret": "a secret of the provider"
+            }),
+        )
+        .await;
+    }
+    created(
+        &world,
+        globex,
+        "/users",
+        serde_json::json!({ "email": "iris@example.com", "display_name": "Iris" }),
+    )
+    .await;
+
+    for (path, field, acme_finds) in [
+        (
+            "/users?search=i&sort=display_name",
+            "display_name",
+            vec!["Indexer", "Ines", "Ivo"],
+        ),
+        (
+            "/users?search=ivo%40&filter[kind]=human",
+            "display_name",
+            vec!["Ivo"],
+        ),
+        (
+            "/users?filter[email]=IVO@example.com",
+            "display_name",
+            vec!["Ivo"],
+        ),
+        (
+            "/groups?search=imp&filter[name]=imports",
+            "name",
+            vec!["Imports"],
+        ),
+        (
+            "/organizations?search=i&sort=-name",
+            "name",
+            vec!["Imports"],
+        ),
+        (
+            "/service-accounts?search=ind&filter[status]=active",
+            "name",
+            vec!["Indexer"],
+        ),
+        (
+            "/applications?search=inv&filter[first_party]=false",
+            "name",
+            vec!["Inventory"],
+        ),
+        (
+            "/identity-providers?search=int&filter[status]=enabled",
+            "alias",
+            vec!["intranet"],
+        ),
+    ] {
+        let found = every_name(&world, acme, &format!("{path}&limit=1"), field).await;
+        assert_eq!(found, acme_finds, "{path} in Acme");
+    }
+    let applications = every_name(&world, acme, "/applications?search=inv", "id").await;
+    let clients = every_name(
+        &world,
+        acme,
+        &format!(
+            "/applications/{}/clients?search=imp&limit=1",
+            applications[0]
+        ),
+        "name",
+    )
+    .await;
+    assert_eq!(clients, ["Importer"]);
+    let (status, _) = call(
+        &world,
+        globex,
+        Method::GET,
+        format!("/applications/{}/clients?search=imp", applications[0]),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "Acme's application, from Globex"
+    );
+
+    // A cursor read in Acme, given in Globex, pages Globex's own users from
+    // that position on: its own Ines, made after Acme's, then Iris and Ivo,
+    // never one of Acme's.
+    let (_, first) = call(
+        &world,
+        acme,
+        Method::GET,
+        "/users?search=i&filter[kind]=human&sort=display_name&limit=1".to_owned(),
+        None,
+    )
+    .await;
+    assert_eq!(first["items"][0]["display_name"], "Ines");
+    let cursor = first["next_cursor"].as_str().expect("more").to_owned();
+    let (status, page) = call(
+        &world,
+        globex,
+        Method::GET,
+        format!("/users?search=i&filter[kind]=human&sort=display_name&cursor={cursor}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let acme_ids = every_name(&world, acme, "/users?search=i", "id").await;
+    let names: Vec<&str> = page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|user| {
+            assert!(!acme_ids.contains(&user["id"].as_str().unwrap_or_default().to_owned()));
+            user["display_name"].as_str().unwrap_or_default()
+        })
+        .collect();
+    assert_eq!(names, ["Ines", "Iris", "Ivo"]);
+
+    // By the moment of making, a page at a time, both ways agree: the
+    // cursor holds the moment to the microsecond PostgreSQL keeps.
+    for order in ["created_at", "updated_at"] {
+        let ascending = every_name(
+            &world,
+            globex,
+            &format!("/users?sort={order}&limit=2"),
+            "id",
+        )
+        .await;
+        let mut descending = every_name(
+            &world,
+            globex,
+            &format!("/users?sort=-{order}&limit=3"),
+            "id",
+        )
+        .await;
+        descending.reverse();
+        assert_eq!(ascending, descending, "{order}");
+        assert!(ascending.len() >= 5, "{ascending:?}");
+    }
+}

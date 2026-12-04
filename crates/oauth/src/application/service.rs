@@ -638,6 +638,22 @@ impl ApplicationService {
         self.applications.list(uow.as_mut()).await
     }
 
+    /// The page of the tenant's applications a list's query asks for: its
+    /// filters, its search and its order
+    /// ([`APPLICATIONS`](crate::api::APPLICATIONS)).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn find_applications(
+        &self,
+        tenant: &TenantContext,
+        query: &hodor_kernel::list::ListQuery,
+    ) -> Result<hodor_kernel::Page<Application>, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.applications.find(uow.as_mut(), query).await
+    }
+
     // Clients.
 
     /// The service account a workload's identity names in the tenant: the
@@ -1071,6 +1087,33 @@ impl ApplicationService {
         }
         self.clients
             .list_for_application(uow.as_mut(), application_id)
+            .await
+    }
+
+    /// The page of an application's clients a list's query asks for: its
+    /// filters, its search and its order ([`CLIENTS`](crate::api::CLIENTS)).
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` with code `oauth.application_not_found` when the
+    /// application is not one of the tenant's.
+    pub async fn find_clients(
+        &self,
+        tenant: &TenantContext,
+        application_id: ApplicationId,
+        query: &hodor_kernel::list::ListQuery,
+    ) -> Result<hodor_kernel::Page<Client>, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        if self
+            .applications
+            .get(uow.as_mut(), application_id)
+            .await?
+            .is_none()
+        {
+            return Err(application_not_found());
+        }
+        self.clients
+            .find_for_application(uow.as_mut(), application_id, query)
             .await
     }
 

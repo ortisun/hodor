@@ -7,10 +7,12 @@
 //! answers, the one that creates the client and the one that makes a new
 //! secret, and no type here that holds one is `Debug`.
 
-use super::{Shared, authorize, body, failed, parameter, problem, respond, written};
+use super::{
+    PageBody, Shared, authorize, body, failed, list_query, parameter, problem, respond, written,
+};
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{RawPathParams, State};
+use axum::extract::{RawPathParams, RawQuery, State};
 use axum::http::StatusCode;
 use axum::http::header::HeaderMap;
 use axum::response::{IntoResponse, Response};
@@ -171,17 +173,22 @@ async fn list_applications(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
     headers: HeaderMap,
+    RawQuery(query): RawQuery,
 ) -> Response {
     respond(
         async {
             authorize(&state, &tenant, &headers, "GET", "/applications").await?;
-            let applications = state
+            let query = list_query(&hodor_oauth::api::APPLICATIONS, query.as_deref())?;
+            let found = state
                 .applications
-                .applications(&tenant)
+                .find_applications(&tenant, &query)
                 .await
                 .map_err(failed)?;
-            let items = applications.iter().map(ApplicationBody::from).collect();
-            Ok(Json(Items { items }).into_response())
+            let page = hodor_kernel::Page {
+                items: found.items.iter().map(ApplicationBody::from).collect(),
+                next_cursor: found.next_cursor,
+            };
+            Ok(Json(PageBody::from(page)).into_response())
         }
         .await,
     )
@@ -1074,6 +1081,7 @@ async fn list_clients(
     Extension(tenant): Extension<TenantContext>,
     headers: HeaderMap,
     parameters: RawPathParams,
+    RawQuery(query): RawQuery,
 ) -> Response {
     respond(
         async {
@@ -1081,13 +1089,17 @@ async fn list_clients(
             authorize(&state, &tenant, &headers, "GET", operation).await?;
             let id: ApplicationId =
                 parameter(&parameters, "application").ok_or_else(application_not_found)?;
-            let clients = state
+            let query = list_query(&hodor_oauth::api::CLIENTS, query.as_deref())?;
+            let found = state
                 .applications
-                .clients(&tenant, id)
+                .find_clients(&tenant, id, &query)
                 .await
                 .map_err(failed)?;
-            let items = clients.iter().map(ClientBody::from).collect();
-            Ok(Json(Items { items }).into_response())
+            let page = hodor_kernel::Page {
+                items: found.items.iter().map(ClientBody::from).collect(),
+                next_cursor: found.next_cursor,
+            };
+            Ok(Json(PageBody::from(page)).into_response())
         }
         .await,
     )

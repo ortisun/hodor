@@ -6,7 +6,7 @@
 //! apart is the kind the path names.
 
 use super::{
-    PageBody, Shared, authorize, body, failed, page_request, parameter, problem, respond, written,
+    PageBody, Shared, authorize, body, failed, list_query, parameter, problem, respond, written,
 };
 use axum::Router;
 use axum::body::Bytes;
@@ -33,6 +33,7 @@ use time::Duration;
 struct Collection {
     kind: UserKind,
     list: &'static str,
+    shape: &'static hodor_kernel::list::ListShape,
     item: &'static str,
     disable: &'static str,
     enable: &'static str,
@@ -44,6 +45,7 @@ struct Collection {
 const SERVICE_ACCOUNTS: Collection = Collection {
     kind: UserKind::ServiceAccount,
     list: "/service-accounts",
+    shape: &hodor_identity::api::SERVICE_ACCOUNTS,
     item: "/service-accounts/{service_account_id}",
     disable: "/service-accounts/{service_account_id}:disable",
     enable: "/service-accounts/{service_account_id}:enable",
@@ -55,6 +57,7 @@ const SERVICE_ACCOUNTS: Collection = Collection {
 const AGENTS: Collection = Collection {
     kind: UserKind::Agent,
     list: "/agents",
+    shape: &hodor_identity::api::AGENTS,
     item: "/agents/{agent_id}",
     disable: "/agents/{agent_id}:disable",
     enable: "/agents/{agent_id}:enable",
@@ -244,10 +247,10 @@ async fn list(
     of: &Collection,
 ) -> Result<Response, Box<Response>> {
     authorize(state, tenant, headers, "GET", of.list).await?;
-    let page = page_request(query)?;
+    let query = list_query(of.shape, query)?;
     let found = state
         .workloads
-        .list(tenant, of.kind, &page)
+        .find(tenant, of.kind, &query)
         .await
         .map_err(failed)?;
     let page = hodor_kernel::Page {

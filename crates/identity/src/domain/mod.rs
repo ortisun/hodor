@@ -4,6 +4,7 @@ pub(crate) mod claims;
 pub(crate) mod event;
 pub(crate) mod group;
 pub(crate) mod identifier;
+pub(crate) mod lists;
 pub(crate) mod organization;
 pub(crate) mod user;
 pub(crate) mod workload;

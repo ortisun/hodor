@@ -32,6 +32,8 @@ Each type below is re-exported in `hodor_federation::api` unless marked crate-pr
     - `set_status(status, now) -> bool` returns `false` when the status is already the one asked for.
   - `directory_host(address) -> Option<String>` returns the lowercased `host:port` of an `ldap://` or `ldaps://` address. The default ports are 389 and 636.
   - Crate-private: `MAX_PROVIDERS` = 20, `IDENTIFIER_PLACE` = `{identifier}` and `is_development_address(address, development_hosts)`.
+- `lists.rs`
+  - `PROVIDERS`, the shape of the list of providers the administration interface reads: filters `kind` and `status`, orders `alias`, `display_name`, `created_at` and `updated_at`, a search of the alias or the display name; the words of `PROVIDER_KINDS` and `PROVIDER_STATUSES`; `provider_value`, `provider_matches` and `provider_named` for a store in memory.
 - `link.rs`
   - `Subject` is a provider's identifier for a person. `parse(value)` checks it and `expose()` returns it. Its `Debug` output is `Subject([REDACTED])`.
   - `ExternalIdentity` has the public fields `provider_id`, `subject`, `user_id`, `linked_at` and `last_used_at`.
