@@ -209,6 +209,10 @@ struct State {
 pub struct TestProvider {
     /// The provider's issuer.
     pub issuer: String,
+    /// For a provider whose endpoints are not below its issuer, as
+    /// Microsoft's and Apple's are not: the origin they are at. Its paths
+    /// are then known by how they end.
+    origin: Option<String>,
     state: Arc<Mutex<State>>,
 }
 
@@ -218,6 +222,7 @@ impl TestProvider {
     pub fn new(issuer: &str, keys: &[(&str, &SigningKey)]) -> Self {
         let provider = Self {
             issuer: issuer.to_owned(),
+            origin: None,
             state: Arc::default(),
         };
         provider.describe(json!({
@@ -226,6 +231,27 @@ impl TestProvider {
             "token_endpoint": format!("{issuer}/token"),
             "jwks_uri": format!("{issuer}/keys"),
         }));
+        provider.publish(keys);
+        provider
+    }
+
+    /// A provider whose issuer is `issuer` and whose endpoints are anywhere
+    /// at `origin`, such as `https://login.microsoftonline.com`: a path
+    /// that ends in `/.well-known/openid-configuration`, `/keys` or
+    /// `/token` is that endpoint. It describes itself with `description`.
+    #[must_use]
+    pub fn at(
+        origin: &str,
+        issuer: &str,
+        description: Value,
+        keys: &[(&str, &SigningKey)],
+    ) -> Self {
+        let provider = Self {
+            issuer: issuer.to_owned(),
+            origin: Some(origin.to_owned()),
+            state: Arc::default(),
+        };
+        provider.describe(description);
         provider.publish(keys);
         provider
     }
@@ -306,10 +332,22 @@ impl HttpClient for TestProvider {
                 "the address did not answer",
             ));
         }
-        let path = request
-            .url
-            .strip_prefix(&self.issuer)
-            .unwrap_or(&request.url);
+        let anywhere = self
+            .origin
+            .as_deref()
+            .and_then(|origin| request.url.strip_prefix(origin))
+            .map(|path| path.split('?').next().unwrap_or_default());
+        let path = match anywhere {
+            Some(path) if path.ends_with("/.well-known/openid-configuration") => {
+                "/.well-known/openid-configuration"
+            }
+            Some(path) if path.ends_with("/keys") => "/keys",
+            Some(path) if path.ends_with("/token") => "/token",
+            _ => request
+                .url
+                .strip_prefix(&self.issuer)
+                .unwrap_or(&request.url),
+        };
         Ok(match path {
             "/.well-known/openid-configuration" => answer(200, &state.description),
             "/keys" => answer(200, &state.keys),

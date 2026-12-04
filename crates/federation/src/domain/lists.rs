@@ -10,7 +10,14 @@ use crate::domain::provider::IdentityProvider;
 use hodor_kernel::list::{FieldKind, FieldValue, Filter, ListField, ListShape};
 
 /// The kinds of a provider, as a filter takes them.
-pub const PROVIDER_KINDS: &[&str] = &["openid_connect", "github", "ldap", "saml"];
+pub const PROVIDER_KINDS: &[&str] = &[
+    "openid_connect",
+    "github",
+    "apple",
+    "microsoft",
+    "ldap",
+    "saml",
+];
 
 /// The statuses of a provider, as a filter takes them.
 pub const PROVIDER_STATUSES: &[&str] = &["enabled", "disabled"];

@@ -7,8 +7,9 @@
 
 use crate::domain::link::Subject;
 use crate::domain::provider::{
-    CustomAttributes, IdentityProvider, LONGEST_CLAIM_VALUE, custom_values_from,
-    is_development_address,
+    CustomAttributes, IdentityProvider, LONGEST_CLAIM_VALUE, MicrosoftSettings, ProviderKind,
+    TENANT_PLACE, custom_values_from, is_development_address, is_tenant_identifier,
+    microsoft_template,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -110,6 +111,52 @@ pub struct VerifiedIdentity {
     pub custom: BTreeMap<String, serde_json::Value>,
 }
 
+/// What a provider's description and tokens are checked against.
+struct Expected<'a> {
+    /// The configured issuer, where the description is read.
+    issuer: &'a str,
+    /// The issuer the description must name: the configured one, or, for
+    /// Microsoft, its template with `{tenantid}`.
+    described: String,
+    /// For Microsoft, which organizations are let in.
+    microsoft: Option<&'a MicrosoftSettings>,
+    /// Whether the provider is Apple, which writes `email_verified` as
+    /// text as well.
+    apple: bool,
+}
+
+impl<'a> Expected<'a> {
+    fn of(provider: &'a IdentityProvider) -> Result<Self, DomainError> {
+        let snapshot = provider.snapshot();
+        let issuer = snapshot.settings.issuer.as_str();
+        match snapshot.kind {
+            ProviderKind::Microsoft => {
+                let (Some(settings), Some(described)) = (
+                    snapshot.settings.microsoft.as_ref(),
+                    microsoft_template(issuer),
+                ) else {
+                    return Err(DomainError::internal(
+                        "federation.stored_data_invalid",
+                        "a Microsoft provider has no Microsoft settings",
+                    ));
+                };
+                Ok(Self {
+                    issuer,
+                    described,
+                    microsoft: Some(settings),
+                    apple: false,
+                })
+            }
+            kind => Ok(Self {
+                issuer,
+                described: issuer.to_owned(),
+                microsoft: None,
+                apple: kind == ProviderKind::Apple,
+            }),
+        }
+    }
+}
+
 /// Talks to OpenID Connect providers.
 #[derive(Clone)]
 pub struct OpenIdClient {
@@ -150,6 +197,11 @@ fn usable_address(
         })
         .map(str::to_owned)
         .ok_or_else(|| unavailable(format!("the provider's description has no usable `{name}`")))
+}
+
+/// What a provider's description and keys are kept under.
+fn kept_key(issuer: &str, described: &str) -> String {
+    format!("{issuer} {described}")
 }
 
 fn decode(part: &str) -> Option<Vec<u8>> {
@@ -277,13 +329,13 @@ impl OpenIdClient {
             .ok_or_else(|| unavailable(format!("{what} is not a JSON object")))
     }
 
-    async fn describe(&self, issuer: &str) -> Result<Description, DomainError> {
+    async fn describe(&self, issuer: &str, described: &str) -> Result<Description, DomainError> {
         let url = format!(
             "{}/.well-known/openid-configuration",
             issuer.trim_end_matches('/')
         );
         let document = self.fetch_json(&url, "the provider's description").await?;
-        if text(&document, "issuer") != Some(issuer) {
+        if text(&document, "issuer") != Some(described) {
             return Err(unavailable(
                 "the provider's description names another issuer than the configured one",
             ));
@@ -324,10 +376,13 @@ impl OpenIdClient {
     }
 
     /// What is known about a provider, fetched if it is not kept or was
-    /// kept for too long.
-    async fn known(&self, issuer: &str) -> Result<Kept, DomainError> {
+    /// kept for too long. Kept by the configured issuer and the issuer the
+    /// description must name together, so that a description checked
+    /// against one is never used for the other.
+    async fn known(&self, issuer: &str, described: &str) -> Result<Kept, DomainError> {
         let now = self.now();
-        let kept = self.kept().get(issuer).cloned();
+        let key = kept_key(issuer, described);
+        let kept = self.kept().get(&key).cloned();
         if let Some(kept) = kept
             && now - kept.described_at < KEPT_FOR_SECONDS
             && now - kept.keys_at < KEPT_FOR_SECONDS
@@ -335,7 +390,7 @@ impl OpenIdClient {
         {
             return Ok(kept);
         }
-        let description = self.describe(issuer).await?;
+        let description = self.describe(issuer, described).await?;
         let keys = self.fetch_keys(&description.jwks_uri).await?;
         let fresh = Kept {
             description,
@@ -343,7 +398,7 @@ impl OpenIdClient {
             keys,
             keys_at: now,
         };
-        self.kept().insert(issuer.to_owned(), fresh.clone());
+        self.kept().insert(key, fresh.clone());
         Ok(fresh)
     }
 
@@ -351,9 +406,11 @@ impl OpenIdClient {
     /// does not have, unless that was done for this provider a moment ago.
     async fn keys_again(
         &self,
-        issuer: &str,
+        expected: &Expected<'_>,
         known: &Kept,
     ) -> Result<Option<Vec<PublishedKey>>, DomainError> {
+        let issuer = kept_key(expected.issuer, &expected.described);
+        let issuer = issuer.as_str();
         let now = self.now();
         if (0..REFETCH_AFTER_SECONDS).contains(&(now - known.keys_at)) {
             return Ok(None);
@@ -399,25 +456,36 @@ impl OpenIdClient {
         mark: &str,
     ) -> Result<AuthorizationRequest, DomainError> {
         let settings = &provider.snapshot().settings;
-        let known = self.known(&settings.issuer).await?;
+        let expected = Expected::of(provider)?;
+        let known = self.known(expected.issuer, &expected.described).await?;
 
         let state = format!("{mark}{}", self.random_hex());
         let nonce = self.random_hex();
-        let mut verifier_bytes = [0_u8; 32];
-        self.random.fill(&mut verifier_bytes);
-        let code_verifier = URL_SAFE_NO_PAD.encode(verifier_bytes);
-        let challenge = URL_SAFE_NO_PAD.encode(self.digest.sha256(code_verifier.as_bytes()));
-
-        let query = form_urlencoded::Serializer::new(String::new())
+        let mut query = form_urlencoded::Serializer::new(String::new());
+        query
             .append_pair("response_type", "code")
             .append_pair("client_id", &settings.client_id)
             .append_pair("redirect_uri", redirect_uri)
             .append_pair("scope", &settings.scopes.join(" "))
             .append_pair("state", &state)
-            .append_pair("nonce", &nonce)
-            .append_pair("code_challenge", &challenge)
-            .append_pair("code_challenge_method", "S256")
-            .finish();
+            .append_pair("nonce", &nonce);
+        // Apple answers by a form, the only way it sends the name, and
+        // names no PKCE: its code is redeemed only with a client secret the
+        // key provider signs.
+        let code_verifier = if expected.apple {
+            query.append_pair("response_mode", "form_post");
+            String::new()
+        } else {
+            let mut verifier_bytes = [0_u8; 32];
+            self.random.fill(&mut verifier_bytes);
+            let code_verifier = URL_SAFE_NO_PAD.encode(verifier_bytes);
+            let challenge = URL_SAFE_NO_PAD.encode(self.digest.sha256(code_verifier.as_bytes()));
+            query
+                .append_pair("code_challenge", &challenge)
+                .append_pair("code_challenge_method", "S256");
+            code_verifier
+        };
+        let query = query.finish();
         let endpoint = &known.description.authorization_endpoint;
         let joint = if endpoint.contains('?') { '&' } else { '?' };
         Ok(AuthorizationRequest {
@@ -447,7 +515,8 @@ impl OpenIdClient {
         nonce: &str,
     ) -> Result<VerifiedIdentity, DomainError> {
         let settings = &provider.snapshot().settings;
-        let known = self.known(&settings.issuer).await?;
+        let expected = Expected::of(provider)?;
+        let known = self.known(expected.issuer, &expected.described).await?;
 
         // Built in a scope of its own: the form encoder must not live
         // across the request.
@@ -455,10 +524,14 @@ impl OpenIdClient {
             let mut form = form_urlencoded::Serializer::new(String::new());
             form.append_pair("grant_type", "authorization_code")
                 .append_pair("code", code)
-                .append_pair("redirect_uri", redirect_uri)
-                .append_pair("code_verifier", code_verifier.expose());
+                .append_pair("redirect_uri", redirect_uri);
+            // Apple was sent no challenge, and takes its secret in the
+            // body.
+            if !expected.apple {
+                form.append_pair("code_verifier", code_verifier.expose());
+            }
             let mut request_headers = Vec::new();
-            if known.description.secret_in_body {
+            if known.description.secret_in_body || expected.apple {
                 form.append_pair("client_id", &settings.client_id)
                     .append_pair("client_secret", client_secret.expose());
             } else {
@@ -506,7 +579,7 @@ impl OpenIdClient {
             .ok_or_else(|| not_verified("the provider's answer carries no ID token"))?;
 
         self.check(
-            &settings.issuer,
+            &expected,
             &settings.client_id,
             &settings.custom_attributes,
             &known,
@@ -520,7 +593,7 @@ impl OpenIdClient {
     /// table. Nothing of the token is used before the last one passed.
     async fn check(
         &self,
-        issuer: &str,
+        expected: &Expected<'_>,
         client_id: &str,
         custom: &CustomAttributes,
         known: &Kept,
@@ -552,7 +625,7 @@ impl OpenIdClient {
         let refetched;
         let mut candidates = fitting(&known.keys, key_id, algorithm_name, algorithm);
         if candidates.is_empty()
-            && let Some(keys) = self.keys_again(issuer, known).await?
+            && let Some(keys) = self.keys_again(expected, known).await?
         {
             refetched = keys;
             candidates = fitting(&refetched, key_id, algorithm_name, algorithm);
@@ -588,10 +661,33 @@ impl OpenIdClient {
             .filter(Value::is_object)
             .ok_or_else(malformed)?;
 
-        // Issuer.
-        if text(&claims, "iss") != Some(issuer) {
-            return Err(not_verified("the ID token is from another issuer"));
-        }
+        // Issuer: the configured one, or, for Microsoft, the issuer of the
+        // token's own organization, which must be let in.
+        let organization = match expected.microsoft {
+            None => {
+                if text(&claims, "iss") != Some(expected.described.as_str()) {
+                    return Err(not_verified("the ID token is from another issuer"));
+                }
+                None
+            }
+            Some(settings) => {
+                let tenant = text(&claims, "tid")
+                    .filter(|tenant| is_tenant_identifier(tenant))
+                    .ok_or_else(|| not_verified("the ID token names no Microsoft tenant"))?;
+                if !settings.lets_in(expected.issuer, tenant) {
+                    return Err(not_verified(
+                        "the ID token is of a Microsoft tenant this provider does not let in",
+                    ));
+                }
+                let own = expected.described.replace(TENANT_PLACE, tenant);
+                if text(&claims, "iss") != Some(own.as_str()) {
+                    return Err(not_verified(
+                        "the ID token is not from the issuer of its own Microsoft tenant",
+                    ));
+                }
+                Some(tenant.to_owned())
+            }
+        };
 
         // Audience.
         let audiences: Vec<&str> = match claims.get("aud") {
@@ -637,10 +733,26 @@ impl OpenIdClient {
             return Err(not_verified("the ID token was not issued for this request"));
         }
 
-        // Subject.
+        // Subject: for Microsoft, of the organization, each an issuer of
+        // its own.
         let subject = text(&claims, "sub")
-            .and_then(|subject| Subject::parse(subject).ok())
+            .filter(|subject| !subject.is_empty())
+            .map(|subject| match &organization {
+                Some(tenant) => format!("{tenant}/{subject}"),
+                None => subject.to_owned(),
+            })
+            .and_then(|subject| Subject::parse(&subject).ok())
             .ok_or_else(|| not_verified("the ID token names no usable subject"))?;
+        // Exactly the JSON value `true`; Apple writes the text "true" as
+        // well, and Microsoft says with `xms_edov` that the organization
+        // owns the address's domain.
+        let says = |name: &str| match claims.get(name) {
+            Some(Value::Bool(true)) => true,
+            Some(Value::String(text)) => expected.apple && text == "true",
+            _ => false,
+        };
+        let email_verified = says("email_verified")
+            || (expected.microsoft.is_some() && claims.get("xms_edov") == Some(&Value::Bool(true)));
 
         let short = |name: &str, limit: usize| {
             text(&claims, name)
@@ -651,8 +763,7 @@ impl OpenIdClient {
         Ok(VerifiedIdentity {
             subject,
             email: short("email", 254),
-            // Exactly the JSON value `true`; the text "true" is not it.
-            email_verified: claims.get("email_verified") == Some(&Value::Bool(true)),
+            email_verified,
             name: short("name", 200),
             locale: short("locale", 35),
             claims: claims
