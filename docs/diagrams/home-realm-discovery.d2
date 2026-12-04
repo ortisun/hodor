@@ -1,0 +1,23 @@
+# How the sign-in page sends a person to their organization's provider by
+# the domain of their address: the page asks for the route, Hodor reads the
+# rules of the sign-in's application and then the tenant's, with the
+# domains the tenant holds verified, and the page follows the route. The
+# numbers are the steps of the numbered list under the diagram. Shown in
+# docs/architecture/contexts/federation.md, section "Routing and home realm
+# discovery", and docs/guide/tenants/route-people-to-their-provider.md.
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+browser: Sign-in page {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+hodor: Hodor {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+provider: Organization's provider {class: [actor; participant]; icon: ../../site/diagrams/icons/identity-provider.svg}
+
+browser -> hodor: "① GET /interaction/sign-in/route" {class: flow}
+hodor -> browser: "② the route before an address" {class: reply}
+browser -> hodor: "③ POST /interaction/sign-in/route\nana@example.com" {class: flow}
+hodor."④ the application's rules, then the tenant's;\nexample.com verified by this tenant" {class: note}
+hodor -> browser: "⑤ one provider, no password" {class: reply}
+browser -> hodor: "⑥ choose the provider" {class: flow}
+hodor -> browser: "the address at the provider" {class: reply}
+browser -> provider: "⑦ sign in there" {class: flow}

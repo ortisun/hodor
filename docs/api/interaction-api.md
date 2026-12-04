@@ -19,6 +19,8 @@ All paths are relative to the tenant: `https://{host}/t/{slug}`. Requests and re
 | `POST /interaction/sign-in/steps/passkey/options` | Ask for the challenge of signing in with a passkey |
 | `POST /interaction/sign-in/steps/passkey` | Submit what the passkey answered, in place of the identifier and the password |
 | `GET /interaction/sign-in/alternatives` | The ways to sign in, other than the identifier and the password, that the tenant offers |
+| `GET /interaction/sign-in/route` | The [route](#the-route-of-a-sign-in) of this sign-in before an address is given |
+| `POST /interaction/sign-in/route` | The route of an address, or of a domain, in this sign-in |
 | `POST /interaction/sign-in/steps/email_code/send` | Ask for a code by email, in place of the identifier and the password |
 | `POST /interaction/sign-in/steps/email_code` | Submit the code |
 | `POST /interaction/sign-in/steps/email_link/send` | Ask for a link by email, in place of the identifier and the password |
@@ -160,7 +162,7 @@ A tenant may let people sign in with [a code or a link sent to their address](..
 
 | Situation | Status | Code |
 |---|---|---|
-| The tenant has not turned the method on | `403` | `authentication.method_not_offered` |
+| The tenant has not turned the method on, or its [routing rules](#the-route-of-a-sign-in) do not allow Hodor's own ways for the address. Nothing is sent | `403` | `authentication.method_not_offered` |
 | The sign-in has gone past the `identifier` step | `422` | `authentication.unexpected_step` |
 | Too much was asked about this address or from this address, or attempts on it are being limited | `429`, with `Retry-After` | `authentication.too_many_attempts` |
 | The same code or link was accepted for this sign-in by another request at the same moment | `409` | `authentication.transaction_modified_concurrently` |
@@ -251,7 +253,7 @@ There is no request that passes over the step: the person can only abandon the s
 | Another request advanced the sign-in at the same moment | `409` | `authentication.transaction_modified_concurrently` |
 | The wrong step was submitted | `422` | `authentication.unexpected_step` |
 | Attempts are being limited, on the password or a code | `429`, with `Retry-After` | `authentication.too_many_attempts` |
-| The tenant has not turned this way of signing in on | `403` | `authentication.method_not_offered` |
+| The tenant has not turned this way of signing in on; or, at the `identifier` step, the tenant's [routing rules](#the-route-of-a-sign-in) do not allow Hodor's own ways for what was typed. Nothing changes | `403` | `authentication.method_not_offered` |
 | The person, at the enrollment step, has a second factor by now | `409` | `authentication.enrollment_not_needed` |
 | The server is too busy to check a password | `503`, with `Retry-After` when known | `credential.hashing_overloaded` |
 | The CSRF token is missing or wrong | `403` | `request.csrf_token_invalid` |
@@ -334,6 +336,45 @@ The page then finishes with `POST /interaction/sign-in/providers/{alias}/callbac
 | Finishing, when the sign-in has already had a step satisfied: a sign-in is completed by its steps or through a provider, never by part of each | `422` | `authentication.unexpected_step` |
 | The provider cannot be reached or describes itself wrongly | `503` | `federation.provider_unavailable` |
 | The server has no keys to keep secrets with (`HODOR_SECRET_KEYS`) | No provider is offered, and each of these routes answers `404` with `federation.provider_not_found` | |
+
+### The route of a sign-in
+
+A tenant's [routing rules](../architecture/contexts/federation.md#routing-and-home-realm-discovery) choose which providers the sign-in page offers and whether Hodor's own ways, a password, a passkey, a code or a link by email, are allowed. The page asks for the route of its sign-in; asking changes nothing.
+
+`GET /interaction/sign-in/route` needs no sign-in and answers the route before an address is given, for the sign-in's application, read from the pending authorization request the browser holds, and the address the request comes from:
+
+```json
+{
+  "routed": true,
+  "providers": [ { "alias": "corporate", "display_name": "Example Corp", "kind": "openid_connect" } ],
+  "own_ways": false,
+  "by_address": true
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `routed` | Whether a rule decided. When it is `false`, `providers` is every enabled provider and `own_ways` is `true`, as without rules |
+| `providers` | The providers to offer, in order, each as [the list of providers](#signing-in-through-an-identity-provider) writes one. May be empty |
+| `own_ways` | Whether Hodor's own ways are allowed: the identifier and the password, a passkey, a code or a link by email |
+| `by_address` | Whether a rule of the tenant, or of the sign-in's application, names a domain: the page then asks for the route of the address before it submits the identifier |
+
+`POST /interaction/sign-in/route` needs the sign-in cookie and the CSRF token, and takes one of:
+
+```json
+{ "address": "ana@example.com" }
+{ "domain": "example.com" }
+```
+
+`address` is what the person typed, at most 255 characters; its domain is what follows its last `@`. Something that is not an address has no domain, and is answered the route before an address. `domain` is a domain alone, as `domain_hint` gives it. The answer is `200` with the same fields. It is the same for every address of one domain whether or not anyone has it, and an address of a domain the tenant does not hold verified, another tenant's included, is answered as an address no rule routes.
+
+| Situation | Status | Code |
+|---|---|---|
+| No sign-in in progress for this browser, for the `POST` | `404` | `authentication.transaction_not_found` |
+| The CSRF token is missing or wrong | `403` | `request.csrf_token_invalid` |
+| Both `address` and `domain`, neither, or a value longer than 255 characters | `422` | `request.body_invalid` |
+
+The server holds the route itself at every way in, whatever the page shows: the `identifier` step, asking for a code or a link, registration and recovery are refused with `403` and `authentication.method_not_offered` for an address whose route does not allow Hodor's own ways, and a password or a passkey of a person whose own address has such a route is rejected as a wrong one ([how the server holds the route](../architecture/contexts/federation.md#how-the-server-holds-the-route)).
 
 ### A step-up
 
@@ -703,7 +744,7 @@ answers `204`. Every other session of the person ends; this one stays. A message
 | The new password is not acceptable | `422` | the credential context's code, such as `credential.password_too_short`, `credential.password_reused` or `credential.password_breached` |
 | The list of breached passwords could not be read and the tenant refuses then | `503` | `credential.breach_check_unavailable` |
 | The server is too busy to hash a password | `503` | `credential.hashing_overloaded` |
-| A body of another shape | `422` | `request.invalid_body` |
+| A body of another shape | `422` | `request.body_invalid` |
 
 The audit log records `credential.password_changed` and `authentication.password_changed`, with the person as the actor.
 
@@ -723,7 +764,7 @@ answers `202` with `{ "status": "accepted" }`, the same whether the address is f
 | Not an email address | `422` | `identity.email_invalid` |
 | It is the person's own address already | `409` | `identity.identifier_duplicate` |
 | Too many requests about this address or from this address | `429`, with `Retry-After` | `authentication.too_many_attempts` |
-| A body of another shape | `422` | `request.invalid_body` |
+| A body of another shape | `422` | `request.body_invalid` |
 
 **Following the link.** The link opens `/account/confirm-email#token=…`, which sends, signed in or not, `POST /interaction/email/confirm` with `{ "token": "…" }`. The answer is `200` with the new address, `{ "email": "ana.souza@example.com" }`: it is now the person's primary address, verified, and the previous one is removed and told. This request carries no session cookie and no CSRF token, like those of [recovery](#registering-and-recovering-a-password), and the origin check applies.
 
@@ -758,7 +799,7 @@ The audit log records `authentication.email_change_requested` when a link is sen
 | A name the schema does not have | `422` | `identity.attribute_unknown` |
 | A required attribute the person may edit is left without a value | `422` | `identity.attribute_required` |
 | A change made at the same moment elsewhere | `409` | `identity.user_modified_concurrently` |
-| A body of another shape | `422` | `request.invalid_body` |
+| A body of another shape | `422` | `request.body_invalid` |
 
 The detail of each refusal of an attribute begins with its name, so that the page marks the field. The audit log records `identity.attributes_changed`, with the person's identifier only.
 
@@ -833,7 +874,7 @@ The members are those [the export](../architecture/contexts/identity.md#the-expo
 | No sign-in of the last five minutes | `403` | `authentication.recent_sign_in_required` |
 | The confirmation is not `delete` | `422` | `identity.deletion_not_confirmed` |
 | A deletion is due already, or the person is not Active | `409` | `identity.invalid_transition` |
-| A body of another shape | `422` | `request.invalid_body` |
+| A body of another shape | `422` | `request.body_invalid` |
 
 The person keeps the account by completing any sign-in before `due_at`. The audit log records `identity.deletion_requested`, then `identity.deletion_cancelled` or, when the moment passes, `identity.user_deactivated` and `identity.user_deleted` with `system` as the actor.
 
@@ -1091,6 +1132,7 @@ A `202` means "if there is something to send, it was sent". Its body is `{ "stat
 | Situation | Status | Code |
 |---|---|---|
 | The tenant does not accept registrations | `403` | `authentication.registration_closed` |
+| The tenant's [routing rules](#the-route-of-a-sign-in) send the address's domain to its organization's provider and do not allow Hodor's own ways. Nothing is sent. The answer depends on the domain alone | `403` | `authentication.method_not_offered` |
 | Too many requests about this address or from this address | `429`, with `Retry-After` | `authentication.too_many_attempts` |
 | The token is unknown, used, replaced or expired | `404` | `authentication.verification_token_invalid` |
 | The password is not acceptable. The token stays good | `422` | the credential context's code, for example `credential.password_too_short` |
@@ -1104,7 +1146,7 @@ These requests carry no cookie and no CSRF token: there is nothing of the person
 |---|---|---|
 | `{ "status": "completed" }`, with `continue` when an authorization request of this browser waits | Nothing more is asked | The session cookie is set |
 | `{ "status": "pending", "step": "totp", "csrf_token": "…" }` | The person's second factor, or under a policy that requires one the `enrollment` step, is asked next. The pages go to the sign-in page, which finds it | The sign-in cookie is set |
-| `{ "status": "failed" }` | No sign-in could be started: the person cannot reach what the tenant requires, or may no longer sign in. The pages send them to sign in | None |
+| `{ "status": "failed" }` | No sign-in could be started: the person cannot reach what the tenant requires, may no longer sign in, or is routed to their organization's provider without Hodor's own ways. The pages send them to sign in | None |
 
 Recovery ends the person's other sessions before the new one starts.
 
@@ -1130,7 +1172,7 @@ Accepting has two forms. Without a session cookie, it creates an account for an 
 | The token is unknown, accepted, withdrawn or expired | `404` | `identity.invitation_invalid` |
 | No session, and the address has an account | `409` | `authentication.invitation_needs_sign_in` |
 | A session, but its user does not have the invited address | `403` | `authentication.invitation_for_someone_else` |
-| No session, and no password given | `422` | `request.invalid_body` |
+| No session, and no password given | `422` | `request.body_invalid` |
 | The password is not acceptable. The invitation stays good | `422` | the credential context's code |
 | The server is too busy to hash a password | `503` | `credential.hashing_overloaded` |
 

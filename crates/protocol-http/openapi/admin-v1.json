@@ -3667,6 +3667,402 @@
         }
       }
     },
+    "/routing-rules": {
+      "get": {
+        "operationId": "listRoutingRules",
+        "summary": "List the tenant's routing rules, ordered by priority, then oldest first",
+        "x-hodor-permission": "identity-providers:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The rules.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RoutingRule"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "At most 50, so the list has no pages."
+      },
+      "post": {
+        "operationId": "addRoutingRule",
+        "summary": "Add a routing rule",
+        "x-hodor-permission": "identity-providers:write",
+        "description": "What is left out is `100`, `null`, `[]` and `false`. Recorded as `federation.routing_rule_created`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoutingRuleBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Added.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingRule"
+                }
+              }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant has 50 routing rules already, `federation.too_many_routing_rules`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value breaks its rule, the rule offers no provider and not Hodor's own ways, or it names a provider the tenant does not have: `federation.routing_rule_invalid`, whose `detail` names the field or the alias. Nothing is stored. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/routing-rules/{rule_id}": {
+      "get": {
+        "operationId": "getRoutingRule",
+        "summary": "Read one routing rule",
+        "x-hodor-permission": "identity-providers:read",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingRule"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No routing rule of that identifier: `federation.routing_rule_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceRoutingRule",
+        "summary": "Replace a routing rule",
+        "x-hodor-permission": "identity-providers:write",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "description": "Replaces the whole rule, what is left out included. Recorded as `federation.routing_rule_changed`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoutingRuleBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingRule"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No routing rule of that identifier: `federation.routing_rule_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Someone else changed the rule at the same moment: `federation.routing_rule_modified_concurrently`. Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value breaks its rule, the rule offers no provider and not Hodor's own ways, or it names a provider the tenant does not have: `federation.routing_rule_invalid`, whose `detail` names the field or the alias. Nothing is stored.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeRoutingRule",
+        "summary": "Remove a routing rule",
+        "x-hodor-permission": "identity-providers:write",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Removed."
+          },
+          "404": {
+            "description": "No routing rule of that identifier: `federation.routing_rule_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "description": "Recorded as `federation.routing_rule_removed`. Through the console, it needs a sign-in of the last five minutes."
+      }
+    },
     "/keys/{key_set}": {
       "get": {
         "operationId": "listKeyVersions",
@@ -29392,6 +29788,153 @@
           "name": {
             "type": "string",
             "description": "The domain, such as `example.com`; an internationalized name in its `xn--` form."
+          }
+        }
+      },
+      "RoutingRule": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "priority",
+          "application_id",
+          "domains",
+          "networks",
+          "providers",
+          "own_ways",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Lower is tried first; then the oldest. The rules of the sign-in's application are tried before the tenant's."
+          },
+          "application_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The application whose sign-ins the rule applies to; `null` for every sign-in of the tenant."
+          },
+          "domains": {
+            "type": "array",
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "A domain name, lowercased, without a final dot, an internationalized name in its `xn--` form."
+            },
+            "description": "The domains of the addresses the rule routes. A domain routes only while the tenant holds it verified."
+          },
+          "networks": {
+            "type": "array",
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "A range of IP addresses as CIDR, such as `203.0.113.0/24` or `2001:db8::/32`; an address alone is a range of one. The bits after the prefix are zero."
+            },
+            "description": "The ranges the sign-ins it applies to come from."
+          },
+          "providers": {
+            "type": "array",
+            "maxItems": 10,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "The alias of one of the tenant's identity providers."
+            },
+            "description": "What the sign-in page offers, in order. A disabled provider is left out of the route."
+          },
+          "own_ways": {
+            "type": "boolean",
+            "description": "Whether a person the rule routes may sign in with a password, a passkey, or a code or a link by email. When `false`, the server refuses them all."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RoutingRuleBody": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "description": "A routing rule offers at least one provider, or Hodor's own ways.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Lower is tried first; then the oldest. The rules of the sign-in's application are tried before the tenant's.",
+            "default": 100
+          },
+          "application_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The application whose sign-ins the rule applies to; `null` for every sign-in of the tenant."
+          },
+          "domains": {
+            "type": "array",
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "A domain name, lowercased, without a final dot, an internationalized name in its `xn--` form."
+            },
+            "description": "The domains of the addresses the rule routes. A domain routes only while the tenant holds it verified."
+          },
+          "networks": {
+            "type": "array",
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "A range of IP addresses as CIDR, such as `203.0.113.0/24` or `2001:db8::/32`; an address alone is a range of one. The bits after the prefix are zero."
+            },
+            "description": "The ranges the sign-ins it applies to come from."
+          },
+          "providers": {
+            "type": "array",
+            "maxItems": 10,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "The alias of one of the tenant's identity providers."
+            },
+            "description": "What the sign-in page offers, in order. A disabled provider is left out of the route."
+          },
+          "own_ways": {
+            "type": "boolean",
+            "description": "Whether a person the rule routes may sign in with a password, a passkey, or a code or a link by email. When `false`, the server refuses them all.",
+            "default": false
           }
         }
       },

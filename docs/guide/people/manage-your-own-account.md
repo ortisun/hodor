@@ -1,11 +1,21 @@
 # Manage your own account: sessions, applications, agreements, linked identities and your data
 
-This page is for a person of a tenant. On the account pages you see where you are signed in and which applications use each of those sessions, sign one application out or end a session, read what you agreed to and withdraw it, link the identity you have at another provider, download everything the tenant keeps about you, ask for your account to be deleted, and choose the language and appearance of the pages.
+This page is for a person of a tenant. You sign in with your organization's account when it routes you to its provider. On the account pages you see where you are signed in and which applications use each of those sessions, sign one application out or end a session, read what you agreed to and withdraw it, link the identity you have at another provider, download everything the tenant keeps about you, ask for your account to be deleted, and choose the language and appearance of the pages.
 
 ## Before you begin
 
 - Be signed in to the tenant: open `/t/<tenant>/account`.
 - Linking or unlinking an identity, downloading your data and asking for your account's deletion need a sign-in of the last five minutes. The page asks you to sign in again otherwise, and brings you back.
+
+## To sign in with your organization's account
+
+Your organization may sign you in with its own provider, such as its Microsoft Entra ID or its Okta. On the sign-in page:
+
+1. Type your email address and choose **Continue**.
+2. If your organization sends addresses like yours to its provider, the page says **Taking you to** and its name, and you sign in there. If it offers several, choose one; if it also lets you use a password, **Continue with a password** goes on as before.
+3. If the page says **Your organization's sign-in is not available right now**, ask whoever runs it: its provider is turned off.
+
+When your organization signs you in with its provider, your password, your passkey and the codes or links by email no longer let you in here, and you cannot register or recover a password with your work address: you sign in at your organization's provider instead.
 
 ## To see your sessions and their applications
 
@@ -80,6 +90,7 @@ At the bottom of every page, choose **Language** and **Appearance**. The pages c
 - [The hosted pages](../../architecture/hosted-pages.md#a-persons-sessions)
 - [Signing an application out of a session](../../architecture/contexts/oauth.md#signing-an-application-out-of-a-session)
 - [Linking from the account page](../../architecture/contexts/federation.md#linking-from-the-account-page)
+- [Being sent to one's organization's provider](../../architecture/hosted-pages.md#being-sent-to-ones-organizations-provider)
 - [Decision 0119](../../decisions/0119-the-account-pages-completed.md)
 - [A person's data](../../architecture/contexts/identity.md#a-persons-data) and [Decision 0122](../../decisions/0122-a-persons-data-exported-and-erased.md)
 - [Troubleshooting](troubleshooting.md)

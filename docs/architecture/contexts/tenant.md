@@ -437,7 +437,7 @@ An ended, denied or expired grant is never good again. Admitting a read records 
 
 ## Verified domains
 
-A **verified domain** is a domain name a tenant has proved it controls, by publishing a DNS `TXT` record Hodor gave it ([Decision 0123](../../decisions/0123-verified-domains.md)). Routing a person to their organization's identity provider by the domain of their address (Issue-182) and a tenant's own host (Issue-186) act only on a domain that is verified. How an administrator proves one is in [verify a domain](../../guide/tenants/verify-a-domain.md); the operations are in [the administration interface](../../api/admin-api.md#domains).
+A **verified domain** is a domain name a tenant has proved it controls, by publishing a DNS `TXT` record Hodor gave it ([Decision 0123](../../decisions/0123-verified-domains.md)). [Routing](federation.md#routing-and-home-realm-discovery) a person to their organization's identity provider by the domain of their address and, later, a tenant's own host (Issue-186) act only on a domain that is verified. How an administrator proves one is in [verify a domain](../../guide/tenants/verify-a-domain.md); the operations are in [the administration interface](../../api/admin-api.md#domains), and the console shows them on its [routing screen](../admin-console.md#screens).
 
 ![How a tenant proves a domain: the administrator claims it at the administration interface, publishes the TXT record at the DNS provider, asks Hodor to verify it, Hodor looks the record up through the operator's resolver, and the worker looks it up again every day](../../images/diagrams/domain-verification.svg)
 
@@ -813,7 +813,7 @@ Resolving a request starts from a slug, before any tenant is known, so it cannot
 
 ### `platform.verified_domain`
 
-Which tenant holds each name that is verified, read before any tenant is known: to refuse a claim of a name another tenant holds, and, with Issue-182 and Issue-186, to find the tenant of an address's domain or of a host (migration 0178). Like the directory, it is deliberately **not** under row-level security and holds only what routing needs.
+Which tenant holds each name that is verified, read before any tenant is known: to refuse a claim of a name another tenant holds; to say whether a tenant holds the domain of an address, for [routing](federation.md#which-rule-decides), read under that tenant's own identifier only; and, with Issue-186, to find the tenant of a host (migration 0178). Like the directory, it is deliberately **not** under row-level security and holds only what routing needs.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -873,8 +873,6 @@ For every request under `/t/{slug}`, `hodor-server` looks the slug up in the dir
 | Item | Planned in |
 |---|---|
 | A tenant's own host on a verified domain, and its issuer there | Issue-186 |
-| Routing by the domain of a person's address | Issue-182 |
-| The console's screen of domains | Issue-182 |
 | Checking unverified claims without being asked | Not scheduled: an administrator asks once the record is published ([Decision 0123](../../decisions/0123-verified-domains.md)) |
 | Validating DNSSEC in Hodor | Not planned: the operator names a validating resolver |
 | Branding and quotas | Phases 4 and 7 |

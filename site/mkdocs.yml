@@ -154,6 +154,7 @@ nav:
       - Tenants:
           - guide/tenants/README.md
           - guide/tenants/verify-a-domain.md
+          - guide/tenants/route-people-to-their-provider.md
           - guide/tenants/delete-a-tenant.md
       - People:
           - guide/people/README.md
@@ -380,6 +381,7 @@ nav:
       - decisions/0122-a-persons-data-exported-and-erased.md
       - decisions/0123-verified-domains.md
       - decisions/0124-apple-and-microsoft-accounts-of-any-organization.md
+      - decisions/0125-routing-and-home-realm-discovery.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md
