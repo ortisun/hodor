@@ -29,7 +29,8 @@ pub mod api {
     };
     pub use crate::application::ports::{
         AccessListStore, CompiledCondition, ConditionLanguage, DecisionLogStore,
-        EngineBindingStore, NativeRoleStore, RoleAssignmentStore, SubjectAttributeSource,
+        EngineBindingStore, NativeRoleStore, RoleAssignmentStore, RoleHolder,
+        SubjectAttributeSource,
     };
     pub use crate::application::roles::{RoleService, Validity};
     pub use crate::application::service::AuthorizationService;

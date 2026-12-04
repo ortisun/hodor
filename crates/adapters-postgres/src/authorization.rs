@@ -7,8 +7,9 @@ use hodor_authorization::api::{
     Action, ApplicationReference, AssignmentScope, BindingSettings, Condition, EngineBinding,
     EngineBindingStore, EngineId, Namespace, NativeRoleStore, OrganizationReference,
     PermissionDefinition, PermissionName, Role, RoleAssignment, RoleAssignmentStore, RoleContents,
-    RoleDefinition, RoleKey, RoleName, Subject, SubjectKind,
+    RoleDefinition, RoleHolder, RoleKey, RoleName, Subject, SubjectKind,
 };
+use sqlx::types::Uuid;
 use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -114,6 +115,53 @@ impl RoleAssignmentStore for PgRoleAssignmentStore {
         // Always in the same order, whatever order the rows come in.
         roles.sort();
         Ok(roles)
+    }
+
+    async fn holders(&self, uow: &mut dyn UnitOfWork) -> Result<Vec<RoleHolder>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let rows: Vec<(String, Vec<String>, Timestamp)> = sqlx::query_as(
+            "SELECT principal_id, array_agg(role), min(assigned_at)
+             FROM \"authorization\".role_assignment
+             WHERE tenant_id = $1 AND principal_kind = 'user' AND namespace = $2
+             GROUP BY principal_id
+             ORDER BY min(assigned_at), principal_id",
+        )
+        .bind(tenant.as_uuid())
+        .bind(ADMINISTRATION)
+        .fetch_all(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        let invalid = |what: String| {
+            DomainError::internal(
+                "authorization.stored_data_invalid",
+                "the operation could not be completed",
+            )
+            .with_detail(what)
+        };
+        let mut holders = rows
+            .into_iter()
+            .map(|(principal, names, since)| {
+                let user_id = principal
+                    .parse::<Uuid>()
+                    .map(UserId::from_uuid)
+                    .map_err(|_| invalid(format!("principal `{principal}` is not a user")))?;
+                let mut roles = names
+                    .iter()
+                    .map(|name| {
+                        Role::from_name(name).map_err(|_| invalid(format!("unknown role `{name}`")))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                roles.sort();
+                Ok(RoleHolder {
+                    user_id,
+                    roles,
+                    since,
+                })
+            })
+            .collect::<Result<Vec<_>, DomainError>>()?;
+        // The same order as the in-memory store: by time, then by user.
+        holders.sort_by_key(|holder| (holder.since, holder.user_id));
+        Ok(holders)
     }
 }
 

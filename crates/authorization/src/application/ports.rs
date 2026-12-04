@@ -55,6 +55,25 @@ pub trait RoleAssignmentStore: Send + Sync {
         uow: &mut dyn UnitOfWork,
         user_id: UserId,
     ) -> Result<Vec<Role>, DomainError>;
+
+    /// Every user who holds a role in the tenant, with their roles in a
+    /// fixed order and when they were first given one; the earliest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn holders(&self, uow: &mut dyn UnitOfWork) -> Result<Vec<RoleHolder>, DomainError>;
+}
+
+/// A user who holds at least one role in a tenant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleHolder {
+    /// The user.
+    pub user_id: UserId,
+    /// The roles they hold, in a fixed order.
+    pub roles: Vec<Role>,
+    /// When the earliest of the roles they hold was given.
+    pub since: Timestamp,
 }
 
 /// Stores a tenant's bindings. Every method works inside the tenant the

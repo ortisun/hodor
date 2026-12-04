@@ -121,7 +121,7 @@ pub use provisioning::{
 };
 pub use request_limit::PgRequestLimiter;
 pub use resealing::{ResealReport, SEALED_COLUMNS, SealedColumn, reseal_tenant};
-pub use session::PgSessionStore;
+pub use session::{PgAdministratorSessionStore, PgSessionStore};
 pub use sqlx::migrate::MigrateError;
 pub use sqlx::{Error, PgPool};
 pub use tenant::{PgTenantDirectory, PgTenantRepository};
