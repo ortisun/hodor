@@ -1,6 +1,6 @@
 # Decision 0123: A tenant proves a domain with a DNS TXT record holding a random token it is given; the worker checks it again every day and takes it away after 72 hours of answers that the record is missing, never for a lookup that failed; a verified domain is held by one tenant at a time in a table of the platform, and claiming blocks nobody
 
-Status: Proposed. It builds Issue-179 of [Milestone 24](../product/epics.md#milestone-24-every-provider-and-the-way-to-the-right-one), the first part of 0.8.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)).
+Status: Accepted (requested by the project owner's coordinator on 2026-12-04, with the trade-off that a domain whose record was removed while the resolver fails is taken away only 72 hours after the lookups answer again). It builds Issue-179 of [Milestone 24](../product/epics.md#milestone-24-every-provider-and-the-way-to-the-right-one), the first part of 0.8.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)).
 
 ## Context
 
