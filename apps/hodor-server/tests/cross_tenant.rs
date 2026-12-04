@@ -527,7 +527,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 209, "every documented operation was tried");
+    assert_eq!(tried, 211, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -9574,9 +9574,32 @@ async fn the_mark_of_one_tenants_client_means_nothing_at_another() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{findings}");
-    let items = findings["items"].as_array().expect("items");
+    let of_check = |findings: &serde_json::Value, check: &str| -> Vec<serde_json::Value> {
+        findings["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter(|item| item["check"] == check)
+            .cloned()
+            .collect()
+    };
+    let items = of_check(&findings, "client_marked_for_browser_access_tokens");
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["object"]["id"], acme_client.as_str());
+    // Its administrators without a security key are its own too.
+    let administrators = of_check(&findings, "administrator_without_phishing_resistant_factor");
+    assert!(
+        administrators
+            .iter()
+            .all(|item| item["object"]["id"] != globex.administrator.to_string().as_str()),
+        "{findings}"
+    );
+    assert!(
+        administrators
+            .iter()
+            .any(|item| item["object"]["id"] == acme.administrator.to_string().as_str()),
+        "{findings}"
+    );
     let (status, findings) = world
         .admin(
             globex,
@@ -9587,7 +9610,13 @@ async fn the_mark_of_one_tenants_client_means_nothing_at_another() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{findings}");
-    assert_eq!(findings["items"], serde_json::json!([]));
+    assert!(of_check(&findings, "client_marked_for_browser_access_tokens").is_empty());
+    assert!(
+        of_check(&findings, "administrator_without_phishing_resistant_factor")
+            .iter()
+            .all(|item| item["object"]["id"] != acme.administrator.to_string().as_str()),
+        "{findings}"
+    );
 
     // The token reads Acme's UserInfo, and is nothing at Globex's.
     for (slug, expected) in [
