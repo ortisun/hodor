@@ -690,6 +690,37 @@ The stack's worker gives up on a stream after three failed attempts, one and the
 
 It ends with `The demonstration of Milestone 22 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 21. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, `HODOR_WEBHOOK_RECEIVER_URL` where the receiver of webhooks is, and `HODOR_SYSLOG_RECEIVER_URL` where the syslog receiver shows what it got.
 
+## The demonstration of Milestone 23
+
+[Milestone 23](../product/epics.md#milestone-23-the-consoles-completed) completes the consoles: everything the administration interface does, the admin console does, and a person manages their own sessions, consents, linked identities and data on the account pages. Its demonstration plays an operator, Ana, an administrator in the console, and Bia, a person of the tenant:
+
+```bash
+python3 deploy/demo/the_consoles_completed.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants, their operators, and the development provider | Two tenants, each with a signing key and a first administrator made with the command-line tool; the first offers [the development identity provider](../development/local-setup.md#the-development-identity-provider) |
+| Ana, an administrator in the console | Ana chooses a password through a recovery link, is made an administrator with `hodor-cli admin bootstrap`, signs in, and the console's `GET /me` answers an administrator session `active`. Bia, a person of the tenant, chooses hers; the other tenant has a person with Bia's address and password |
+| From the console: clients of every kind, with their settings | Through the console interface alone, as the console's forms send them: an application that is not the tenant's own, and its clients: a web client with two response types, back-channel logout, ID tokens signed with `ES256`, a lifetime of its access tokens and an origin; a public client in the browser with PKCE; a client that acts as itself; a client held to the FAPI 2.0 Security Profile with `private_key_jwt`, a key of its own, pushed requests and DPoP; and a claim mapper. A secret is in the answer that made it and in no read after. A change sent with the tag of the read is made; the same tag again, now stale, is refused with `412` |
+| From the console: a role given, a resource server bound, a policy drafted and simulated | A resource server of the application with a permission and a role, the role given to Ana, the resource server bound to an Open Policy Agent instance the script starts; a policy version drafted, checked, simulated against two inputs and tested from the console. Publishing is not an operation of the console interface: asked for, it is not found |
+| Published with `hodor-cli`, and seen live in the console | The operator publishes the tested version with `hodor-cli policy publish` and the key that signs bundles ([Decision 0118](../decisions/0118-the-console-catalog-of-operations.md)); the console's `GET /policy-status` reads revision 1, of that version, run by every instance |
+| The record of decisions, in the console | The client that acts as itself asks the Authorization API whether Ana may read a trip; the instance allows it, and the console reads the decision in the record |
+| From the console: a signing key rotated, a person's claims and attributes, a member chosen by name | The signing key rotated, with its versions listed newest first; Ana's standard claims and a custom attribute of the tenant saved with the tag of her page; a group whose member is found by searching the people for Bia's name; an identity provider's page that shows no secret |
+| Bia's account pages: two sessions and the applications of each | Bia signs in twice. In the first session she signs in to the application, giving her consent, and to the tenant's own application; her sessions page lists both sessions, the two applications in the first and none in the second |
+| One application signed out, the other session ended | She signs the application out of her first session: it is told with a logout token through the back channel, its refresh token stops working, and the other application's access token stays active. She ends her second session from the first, which signs that browser out |
+| A consent withdrawn | She withdraws her consent to the application, and its history says so |
+| A second way in, linked after proving both | Someone at the development provider with Bia's address, vouched for, is not let in: an address alone links nothing. Bia, signed in a moment ago, links the provider after proving who she is there, and then signs in through it as herself |
+| Her data | She downloads her data, `hodor.personal_data.v1`: her sessions, her link, her consents' history and the audit records about her, without a secret and without her subject at the provider |
+| Her data, by an administrator, on her request, after a recent sign-in | With Ana's sign-in moved six minutes into the past, the console's export, an action of level 2, is refused with `401` `console.step_up_required` and `max_age` 300; after a step-up with her password it downloads the same document. Neither export holds the other tenant's person |
+| Her account's deletion, cancelled by signing in | Bia asks for her account's deletion: it is due after the tenant's 14 days, and every session of hers ends. The console shows it due; she signs in, and it is cancelled |
+| Her account's deletion, carried out after the tenant's grace | Ana sets the tenant's grace to one day in the console. Bia asks again; the script moves the deletion date into the past in the stack's database, standing in for the day, and the worker deletes her at its next pass: no identifier, name or claim is left, her password signs nobody in, and the audit log keeps the records about her, by her identifier and never her address |
+| Tenants apart | The person with Bia's address in the other tenant still signs in; the other tenant's administrator cannot export Bia; the other tenant has no policy published; Ana's console cookie is not authenticated at the other tenant's console |
+
+The worker of the stack looks for deletions that are due every minute, `HODOR_CLEANUP_INTERVAL_MS`, so the last step waits up to a minute. The console's own screens, and the keyboard alone, are shown by [its browser tests](../architecture/admin-console.md#the-browser-tests).
+
+It ends with `The demonstration of Milestone 23 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 22. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_WEBHOOK_RECEIVER_URL` where the receiver of webhooks is.
+
 ## Stop
 
 Stop the stack and delete its data:

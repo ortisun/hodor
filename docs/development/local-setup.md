@@ -9,7 +9,7 @@ How to build Hodor, run its checks and start it on your machine. To only run Hod
 | Rust, the version pinned in `rust-toolchain.toml` | `rustup` installs it automatically on the first `cargo` command |
 | Docker | Integration tests start PostgreSQL and VictoriaMetrics in containers; the development stack runs on Compose |
 | `cargo-deny`, `cargo-machete` | License, advisory and unused-dependency checks |
-| Node.js 24 or newer, with `npm` | Only to work on [the hosted pages](../architecture/hosted-pages.md) or to run the browser tests. Building and testing the Rust workspace does not need it, and neither does the development stack, which builds the pages inside the image |
+| Node.js 24 or newer, with `npm` | Only to work on [the hosted pages](../architecture/hosted-pages.md) or [the admin console](../architecture/admin-console.md), or to run the browser tests. Building and testing the Rust workspace does not need it, and neither does the development stack, which builds the pages inside the image |
 
 ```bash
 cargo install cargo-deny cargo-machete
@@ -62,6 +62,24 @@ npm run browser-tests
 `HODOR_URL`, `HODOR_MAIL_URL`, `HODOR_TENANT` and `HODOR_PROVIDER` point the tests at a stack on other ports, at another tenant or at a provider under another alias; they default to `http://localhost:8080`, `http://localhost:8025`, `acme` and `development`. The tests create new people on every run and remove nothing. The tests of signing in by email and of setting up a second factor during a sign-in each make a tenant of their own with `hodor-cli`, `browser-` and eight characters, so that the policy they turn on touches no other test, and the test of the profile page does too, so that its sign-in is not counted against the requests the shared tenant takes from one address, which the other tests use up to near their limit; those tenants are not removed either.
 
 Every run asks for about ten links, and a tenant limits how many may be asked for from one address: fifty in fifteen minutes by default, with waits that grow. After several runs in a row the tests stop before they start and say so. Wait, or create another tenant with open registration and name it in `HODOR_TENANT`.
+
+### The console's browser tests
+
+The admin console has browser tests of its own, which drive Chromium against the console the stack's image serves ([the browser tests](../architecture/admin-console.md#the-browser-tests)). They need the development stack and nothing else: each test makes a tenant of its own, `console-` and eight characters, and its first administrator with `hodor-cli`, and those tenants are not removed. From `frontend/admin-console`:
+
+```bash
+npm ci
+```
+
+```bash
+npx playwright install chromium
+```
+
+```bash
+npm run browser-tests
+```
+
+`HODOR_URL` and `HODOR_MAIL_URL` point the tests at a stack on other ports, and `COMPOSE_FILE` and `COMPOSE_PROJECT_NAME` at a stack started under another Compose project, since the tests run `hodor-cli` in the server's container with `docker compose exec server` and, to stand in for minutes passing, change a sign-in's time in its database with `docker compose exec postgres`. A test that fails keeps its trace; `npx playwright show-report` opens the report.
 
 ## Running the development stack
 
