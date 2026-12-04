@@ -4,8 +4,8 @@ import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type FormEvent, useEffect, useState } from "react";
 import { type Enrollment, type Factors, Failure, type Key } from "../client";
-import { describe } from "../messages";
-import { Field } from "../parts/Field";
+import { describe, fieldProblem, type FieldProblem } from "../messages";
+import { Field, PasswordField } from "../parts/Field";
 import { Form } from "../parts/Form";
 import { Frame } from "../parts/Frame";
 import { Notice } from "../parts/Notice";
@@ -35,10 +35,11 @@ function recent(factors: Factors): boolean {
 }
 
 /**
- * The person's second factors: their authenticator application, security
- * keys and passkeys, and recovery codes. The server decides every rule; a
- * change it refuses for want of a recent sign-in sends the person to sign
- * in again.
+ * The person's password and second factors: their authenticator
+ * application, security keys and passkeys, and recovery codes. The server
+ * decides every rule; a change of factors it refuses for want of a recent
+ * sign-in sends the person to sign in again. A change of password asks for
+ * the current one instead.
  */
 export function SecurityPage({ tenant, client, text, go, path, reauthenticate }: SecurityPageProps) {
   const [factors, setFactors] = useState<Factors | null>(null);
@@ -49,6 +50,10 @@ export function SecurityPage({ tenant, client, text, go, path, reauthenticate }:
   const [code, setCode] = useState("");
   const [keyName, setKeyName] = useState("");
   const [newName, setNewName] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [passwordProblem, setPasswordProblem] = useState<FieldProblem | null>(null);
+  const [passwordChanged, setPasswordChanged] = useState(false);
 
   useEffect(() => {
     let current = true;
@@ -100,6 +105,36 @@ export function SecurityPage({ tenant, client, text, go, path, reauthenticate }:
         setFactors(await client.factors().catch(() => factors));
       }
       setFailure(failed);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function changePassword(event: FormEvent) {
+    event.preventDefault();
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    setFailure(null);
+    setDone(false);
+    setPasswordProblem(null);
+    setPasswordChanged(false);
+    try {
+      await client.changePassword(currentPassword, newPassword);
+      setCurrentPassword("");
+      setNewPassword("");
+      setPasswordChanged(true);
+    } catch (thrown) {
+      const failed = asFailure(thrown);
+      const about = fieldProblem(failed, text);
+      if (about?.field === "currentPassword" || about?.field === "password") {
+        setPasswordProblem(about);
+      } else if (failed.status === 401) {
+        go("sign-in");
+      } else {
+        setFailure(failed);
+      }
     } finally {
       setBusy(false);
     }
@@ -360,6 +395,34 @@ export function SecurityPage({ tenant, client, text, go, path, reauthenticate }:
             {allowed && (factors.authenticatorApplication?.inUse === true || factors.keys.length > 0) ? (
               <Action label={text.generateCodes} onClick={() => setView({ kind: "generating" })} />
             ) : null}
+          </VStack>
+
+          <VStack as="section" gap={3}>
+            <Heading level={2}>{text.passwordHeading}</Heading>
+            {passwordChanged ? <Notice kind="success">{text.passwordChangedHere}</Notice> : null}
+            <Words quiet>{text.passwordLead}</Words>
+            <Form onSubmit={(event) => void changePassword(event)}>
+              <PasswordField
+                text={text}
+                label={text.currentPasswordLabel}
+                name="current-password"
+                autoComplete="current-password"
+                value={currentPassword}
+                error={passwordProblem?.field === "currentPassword" ? passwordProblem.message : null}
+                onChange={setCurrentPassword}
+              />
+              <PasswordField
+                text={text}
+                label={text.newPasswordLabel}
+                hint={text.newPasswordHint}
+                name="new-password"
+                autoComplete="new-password"
+                value={newPassword}
+                error={passwordProblem?.field === "password" ? passwordProblem.message : null}
+                onChange={setNewPassword}
+              />
+              <Submit label={text.changePassword} busy={busy} text={text} />
+            </Form>
           </VStack>
 
           <Ways>

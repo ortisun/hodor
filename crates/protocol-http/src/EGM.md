@@ -97,6 +97,8 @@ findings of the security posture computed from
 tokens through the browser, `audit:read`),
 `factors: FactorService` (`hodor_authentication`; what an administrator sees
 and removes of a user's factors, `admin/factors.rs`),
+`accounts: AccountService` (`hodor_authentication`; a link to a person's new
+address and a temporary password, `admin/people.rs`),
 `decisions: DecisionLog` (`hodor_authorization`; the record of decisions and
 its settings, `admin/decisions.rs`),
 `roles: RoleService` and `evaluation: EvaluationService` (`hodor_authorization`;
@@ -192,7 +194,11 @@ routes and the whole router.
 | GET | `/sign-in/steps/enrollment/kinds` | `enrollment_kinds` (`FactorService::enrollable`, `{ "kinds": [...] }`; no sign-in needed) |
 | POST | `/sign-in/steps/enrollment/options` | `begin_enrollment` (body `{ "kind" }`, `422` `request.invalid_body` for anything but `authenticator_application`, `security_key` or `passkey`; the challenge of the enrollment step, `200` with its options) |
 | POST | `/sign-in/steps/enrollment` | `finish_enrollment` (body `{ "code" }`, or `{ "client_data", "attestation_object", "transports"?, "discoverable"?, "name"? }`; the answer of a sign-in, with `recovery_codes` once when a set was made) |
-| GET, PUT | `/profile` | `profile::read_profile`, `profile::replace_profile` (`interaction/profile.rs`; body and answer `{ "display_name", "claims" }`, the PUT with the session's CSRF token; `AccountService::own_profile` and `change_own_profile`) |
+| GET, PUT | `/profile` | `profile::read_profile`, `profile::replace_profile` (`interaction/profile.rs`; body and answer `{ "display_name", "claims" }`, and the read-only `email` in the answer, the PUT with the session's CSRF token; `AccountService::own_profile` and `change_own_profile`) |
+| PUT | `/password` | `account::change_password` (`interaction/account.rs`; body `{ "current_password", "new_password" }`, a session and its CSRF token; `AccountService::change_own_password`, `204`) |
+| POST | `/email` | `account::request_email_change` (body `{ "email", "locale"? }`, a recent sign-in as the factor routes need; `AccountService::request_own_email_change`, `202` `{ "status": "accepted" }` whatever the address) |
+| POST | `/email/confirm` | `account::confirm_email_change` (body `{ "token" }`, no session needed; `AccountService::confirm_email_change`, `200` `{ "email" }`) |
+| POST | `/sign-in/steps/new_password` | `account::submit_new_password` (body `{ "password" }`, the sign-in's CSRF token; `AuthenticationService::awaiting_new_password`, `AccountService::replace_temporary_password`, then `complete_with_new_password`; the answer of a sign-in) |
 | GET | `/sign-in/providers` | `offered_providers` |
 | POST | `/sign-in/providers/{alias}` | `choose_provider` |
 | POST | `/sign-in/providers/{alias}/callback` | `finish_with_provider` |
@@ -288,7 +294,9 @@ Administration and console handlers, shared by both routers
 | Method | Path | Handler |
 | --- | --- | --- |
 | GET, POST | `/users` | `list_users`, `create_user` |
-| GET, POST | `/users/{user}` | `get_user`, `user_action` (`POST /users/{user_id}:suspend` arrives here) |
+| GET, POST, PATCH, DELETE | `/users/{user}` | `get_user`, `user_action` (`POST /users/{user_id}:suspend`, `:reactivate` and `:change-email` arrive here; the last answers `202` `{ "email", "expires_at" }` through `AccountService::request_email_change`), `people::change_user` (`IdentityService::change_person`), `people::remove_user` (`IdentityService::remove_person`, `204`) (`admin/people.rs`) |
+| PUT | `/users/{user}/password` | `people::give_temporary_password` (body `{ "password" }`; `AccountService::give_temporary_password`, `204`) |
+| GET, PUT | `/password-policy`, `/session-policy`, `/second-factor-policy`, `/registration-policy` | `people::read_policy`, `people::set_policy`: the tenant's `password` length and history, `session` timeouts, `authentication.second_factor` and `registration`, `If-Match` required on `PUT`, `users:read` and `users:write` |
 | PUT | `/users/{user}/claims` | `replace_user_claims` (a `ClaimsBody`; `IdentityService::change_claims`, answering the user) |
 | GET | `/users/{user}/sessions` | `list_user_sessions` |
 | DELETE | `/sessions/{session}` | `revoke_session` |

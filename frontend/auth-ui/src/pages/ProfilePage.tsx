@@ -1,12 +1,13 @@
+import { Heading } from "@astryxdesign/core/Heading";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type FormEvent, useEffect, useState } from "react";
 import { CLAIM_FIELDS, type ClaimField, type Failure, type Profile } from "../client";
-import { describe, type Messages } from "../messages";
+import { describe, fieldProblem, type Messages } from "../messages";
 import { Field } from "../parts/Field";
 import { Form } from "../parts/Form";
 import { Frame } from "../parts/Frame";
 import { Notice } from "../parts/Notice";
-import { Submit } from "../parts/Submit";
+import { Action, Submit } from "../parts/Submit";
 import { PageLink, Ways, Words } from "../parts/Words";
 import { asFailure, type PageProps } from "./shared";
 
@@ -68,11 +69,26 @@ function refusedField(failure: Failure): ClaimField | null {
   return (CLAIM_FIELDS as readonly string[]).includes(named) ? (named as ClaimField) : null;
 }
 
+interface ProfilePageProps extends PageProps {
+  /** Sends the person to sign in again and come back here. */
+  reauthenticate: () => void;
+}
+
+/** Where a change of address stands. */
+type EmailChange =
+  | { kind: "closed" }
+  | { kind: "asking" }
+  /** A link was asked for: the page says so in the same words whatever the address. */
+  | { kind: "sent" }
+  /** The change needs a recent sign-in. */
+  | { kind: "sign-in-again" };
+
 /**
  * The person's own details: their name and the standard claims applications
- * may read with their consent. Nothing here is required.
+ * may read with their consent, and their email address, which changes only
+ * through a link sent to the new one. Nothing here is required.
  */
-export function ProfilePage({ tenant, client, text, go, path }: PageProps) {
+export function ProfilePage({ tenant, client, text, go, path, reauthenticate }: ProfilePageProps) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [displayName, setDisplayName] = useState("");
   const [claims, setClaims] = useState<Record<ClaimField, string> | null>(null);
@@ -80,6 +96,9 @@ export function ProfilePage({ tenant, client, text, go, path }: PageProps) {
   const [saved, setSaved] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [wrong, setWrong] = useState<ClaimField | "display_name" | null>(null);
+  const [emailChange, setEmailChange] = useState<EmailChange>({ kind: "closed" });
+  const [newEmail, setNewEmail] = useState("");
+  const [emailProblem, setEmailProblem] = useState<string | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -143,6 +162,36 @@ export function ProfilePage({ tenant, client, text, go, path }: PageProps) {
     }
   }
 
+  async function askForLink(event: FormEvent) {
+    event.preventDefault();
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    setSaved(false);
+    setFailure(null);
+    setEmailProblem(null);
+    try {
+      await client.askToChangeEmail(newEmail.trim(), text.locale);
+      setNewEmail("");
+      setEmailChange({ kind: "sent" });
+    } catch (thrown) {
+      const failed = asFailure(thrown);
+      const about = fieldProblem(failed, text);
+      if (failed.status === 401) {
+        go("sign-in");
+      } else if (failed.code === "authentication.recent_sign_in_required") {
+        setEmailChange({ kind: "sign-in-again" });
+      } else if (about?.field === "email") {
+        setEmailProblem(about.message);
+      } else {
+        setFailure(failed);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const loaded = profile !== null && claims !== null;
   return (
     <Frame tenant={tenant} title={loaded ? text.profileTitle : text.loading} text={text}>
@@ -150,6 +199,44 @@ export function ProfilePage({ tenant, client, text, go, path }: PageProps) {
       {saved ? <Notice kind="success">{text.profileSaved}</Notice> : null}
       {loaded ? (
         <>
+          <VStack as="section" gap={3}>
+            <Heading level={2}>{text.emailHeading}</Heading>
+            <Words>{profile.email === null ? text.emailNone : text.emailNow(profile.email)}</Words>
+            {emailChange.kind === "sent" ? <Notice kind="success">{text.emailChangeSent}</Notice> : null}
+            {emailChange.kind === "sign-in-again" ? (
+              <VStack gap={3}>
+                <Notice kind="info">{text.emailSignInAgainLead}</Notice>
+                <Action variant="primary" label={text.signInAgain} onClick={reauthenticate} />
+              </VStack>
+            ) : null}
+            {emailChange.kind === "asking" ? (
+              <Form onSubmit={(event) => void askForLink(event)}>
+                <Field
+                  label={text.newEmailLabel}
+                  name="new-email"
+                  type="email"
+                  autoComplete="email"
+                  autoFocus
+                  verbatim
+                  value={newEmail}
+                  error={emailProblem}
+                  onChange={setNewEmail}
+                />
+                <Submit label={text.sendEmailLink} busy={busy} text={text} />
+                <Action
+                  variant="ghost"
+                  label={text.cancel}
+                  onClick={() => {
+                    setNewEmail("");
+                    setEmailProblem(null);
+                    setEmailChange({ kind: "closed" });
+                  }}
+                />
+              </Form>
+            ) : (
+              <Action label={text.changeEmail} onClick={() => setEmailChange({ kind: "asking" })} />
+            )}
+          </VStack>
           <Words quiet>{text.profileLead}</Words>
           <Form onSubmit={(event) => void save(event)}>
             <Field

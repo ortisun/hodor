@@ -28,7 +28,7 @@ export function chooseMessages(preferred: readonly string[]): Messages {
 
 /** What is wrong with a field, when a failure is about one. */
 export interface FieldProblem {
-  field: "password" | "displayName";
+  field: "password" | "displayName" | "currentPassword" | "email";
   message: string;
 }
 
@@ -46,6 +46,12 @@ export function fieldProblem(failure: Failure, text: Messages): FieldProblem | n
       return { field: "password", message: text.passwordBreached };
     case "identity.display_name_invalid":
       return { field: "displayName", message: text.displayNameInvalid };
+    case "credential.current_password_wrong":
+      return { field: "currentPassword", message: text.currentPasswordWrong };
+    case "identity.email_invalid":
+      return { field: "email", message: text.emailInvalid };
+    case "identity.identifier_duplicate":
+      return { field: "email", message: text.emailSame };
     default:
       return null;
   }

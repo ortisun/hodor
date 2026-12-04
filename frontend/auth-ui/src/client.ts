@@ -234,6 +234,8 @@ export type ClaimField = (typeof CLAIM_FIELDS)[number];
 /** What the account page shows and changes of the person. */
 export interface Profile {
   displayName: string;
+  /** The account's address, which changes only through a link sent to the new one; `null` when it has none. */
+  email: string | null;
   claims: Record<ClaimField, string>;
   /** Whether someone vouched for the telephone number. The person cannot. */
   phoneNumberVerified: boolean;
@@ -254,6 +256,7 @@ function profileOf(body: Record<string, unknown>): Profile {
   ) as Record<ClaimField, string>;
   return {
     displayName: text(body["display_name"]) ?? "",
+    email: text(body["email"]),
     claims,
     phoneNumberVerified: given["phone_number_verified"] === true,
   };
@@ -499,6 +502,11 @@ export class Client {
 
   async submitPassword(password: string): Promise<SignInAnswer> {
     return this.#signIn(await this.#send("POST", "/sign-in/steps/password", { password }));
+  }
+
+  /** Sends the password the person chose in place of the temporary one an administrator gave. */
+  async submitNewPassword(password: string): Promise<SignInAnswer> {
+    return this.#signIn(await this.#send("POST", "/sign-in/steps/new_password", { password }));
   }
 
   /** Sends a code of the person's authenticator application. */
@@ -817,6 +825,29 @@ export class Client {
       ...(password === undefined ? {} : { password }),
       ...(name === "" ? {} : { display_name: name }),
     });
+  }
+
+  /** Changes the signed-in person's password; their other sessions end. */
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    await this.#send("PUT", "/password", { current_password: currentPassword, new_password: newPassword });
+  }
+
+  /**
+   * Asks for a link to a new address. The answer is the same whatever the
+   * address: the account keeps its address until the link is followed.
+   */
+  async askToChangeEmail(email: string, locale: string): Promise<void> {
+    await this.#send("POST", "/email", { email, locale });
+  }
+
+  /** Follows the link sent to a new address, and answers the account's address now. */
+  async confirmEmail(token: string): Promise<string> {
+    const reply = await this.#send("POST", "/email/confirm", { token });
+    const email = text(reply.body["email"]);
+    if (email === null) {
+      throw new Failure(null, reply.status);
+    }
+    return email;
   }
 
   async askToRecover(email: string, locale: string): Promise<void> {

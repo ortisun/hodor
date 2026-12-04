@@ -36,19 +36,21 @@ its header); the pages see plain values.
   as `SignOutPage`, `signed-out` as `SignedOutPage`, `security` as
   `SecurityPage`, `profile` as
   `ProfilePage`, `sign-in-link` as
-  `SignInLinkPage` (`main.tsx` reads the token and takes the fragment out of
-  the address for it),
+  `SignInLinkPage` and `confirm-email` as `ConfirmEmailPage` (`main.tsx`
+  reads the token and takes the fragment out of the address for both),
   `provider-callback` as `ComingBackPage`, and anything else as a "page not
   found" frame with a link to sign-in.
 - `address.ts`:
   - `PAGES` / `PageName` - `sign-in`, `register`, `complete-registration`,
     `recover`, `reset-password`, `consent`, `account`, `sign-out`,
     `security`, `profile`, `accept-invitation`, `sign-in-link`,
-    `signed-out`.
-  - `continuationOf(search)` - `"authorization"`, `"security"`, `"account"`
-    (a step-up started by approving a backchannel request on the account
-    page) or `null`, from `?continue=`; `signInAgainPath(tenant)` is
-    `/t/{tenant}/account/sign-in?continue=security`.
+    `signed-out`, `confirm-email`.
+  - `continuationOf(search)` - `"authorization"`, `"security"`,
+    `"profile"`, `"account"` (a step-up started by approving a backchannel
+    request on the account page) or `null`, from `?continue=`;
+    `signInAgainPath(tenant, back = "security")` is
+    `/t/{tenant}/account/sign-in?continue={back}`, `back` being `security`
+    or `profile`; `main.tsx` gives the profile page `profile`.
   - `NOTICES` / `NoticeName` - `registered`, `password-changed`, `signed-out`,
     `provider-refused`, `provider-cancelled`.
   - `Place` - `{ tenant, page: PageName | "provider-callback" | null,
@@ -108,6 +110,7 @@ its header); the pages see plain values.
     | `finishWithProvider(alias, state, { code } or { receipt })` | `POST /sign-in/providers/{alias}/callback` |
     | `submitIdentifier(identifier)` | `POST /sign-in/steps/identifier` |
     | `submitPassword(password)` | `POST /sign-in/steps/password` |
+    | `submitNewPassword(password)` | `POST /sign-in/steps/new_password` |
     | `submitTotp(code)` | `POST /sign-in/steps/totp` |
     | `webAuthnOptions()` | `POST /sign-in/steps/webauthn/options` (answers `public_key`) |
     | `submitWebAuthn(answer)` | `POST /sign-in/steps/webauthn` |
@@ -118,7 +121,7 @@ its header); the pages see plain values.
     | `withdrawConsent(clientId)` | `DELETE /consents/{clientId}` (404 is not an error) |
     | `backchannelRequests()` | `GET /backchannel-requests` (answers `BackchannelRequest`s: `id`, `application`, `scopes` as `AskedScope`s, `offlineAccess`, `bindingMessage`, `expiresAt`) |
     | `answerBackchannelRequest(id, "allow" or "deny")` | `POST /backchannel-requests/{id}` (answers `BackchannelAnswer`: `approved`, `denied`, or `step_up` with `continueTo`, refused unless it is `/t/{tenant}/account/sign-in?continue=account`) |
-    | `profile()` | `GET /profile` (answers a `Profile`) |
+    | `profile()` | `GET /profile` (answers a `Profile`, with the read-only `email`, `null` when there is none) |
     | `saveProfile(displayName, claims)` | `PUT /profile` `{ display_name?, claims }` (answers the `Profile` kept) |
     | `passkeyOptions()` | `POST /sign-in/steps/passkey/options` (answers `public_key`) |
     | `submitPasskey(answer)` | `POST /sign-in/steps/passkey` |
@@ -135,6 +138,9 @@ its header); the pages see plain values.
     | `completeRegistration(token, password, displayName)` | `POST /registration/complete` |
     | `askToRecover(email, locale)` | `POST /recovery` |
     | `resetPassword(token, password)` | `POST /recovery/complete` |
+    | `changePassword(currentPassword, newPassword)` | `PUT /password` `{ current_password, new_password }` |
+    | `askToChangeEmail(email, locale)` | `POST /email` |
+    | `confirmEmail(token)` | `POST /email/confirm` (answers the account's address now) |
 
 - `webauthn.ts` - `toBase64url`, `fromBase64url`, `requestOptions(options)`
   (the interface's options as `navigator.credentials.get` takes them),

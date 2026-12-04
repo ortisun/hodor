@@ -42,7 +42,9 @@ bound to. Implemented outside this crate by `PgUserRepository` in
 - `find(tenant, query: &ListQuery) -> Page<User>`: the list read with filters, a search and an order (`docs/api/admin-conventions.md`, "Lists"); `GroupService::find`, `OrganizationService::find` and `WorkloadService::find(tenant, kind, query) -> Page<Workload>` for theirs.
 - `list(tenant, page: &PageRequest) -> Page<User>`: creation order, one page at a time. The cursor is a user identifier; a cursor that does not parse as `UserId` gives `Invalid` with code `request.cursor_invalid`. Asks the repository for `limit + 1` users to decide whether `next_cursor` is set.
 - `find_by_login(tenant, typed: &str) -> Option<User>`: interprets the typed text with `NormalizedIdentifier::from_login`; a malformed value returns `Ok(None)` without touching storage.
-- Lifecycle: `activate`, `suspend(…, reason, …)`, `reactivate`, `deactivate`, `restore`, `mark_deleted`. Each takes `(tenant, id, caller)` and returns the changed `User`. `mark_deleted_in(uow, id, caller)` does what `mark_deleted` does in the caller's unit of work.
+- Lifecycle: `activate`, `suspend(…, reason, …)`, `reactivate`, `deactivate`, `restore`, `mark_deleted`. Each takes `(tenant, id, caller)` and returns the changed `User`. `mark_deleted_in(uow, id, caller)` does what `mark_deleted` does in the caller's unit of work. `suspend` also ends the person's access with `USER_SUSPENDED`, in its unit of work.
+- An administrator's management of a person (Decision 0111), each in one unit of work: `reactivate_person(tenant, id, caller)` reactivates a Suspended person or restores a Deactivated one; `remove_person(tenant, id, caller)` deactivates, marks Deleted and ends access with `USER_REMOVED`, answers a Deleted person as is and refuses a workload with `Invalid` `identity.workload_removal_refused`; `change_person(tenant, id, PersonChanges { display_name, locale, username }, caller)` changes what is given, `username: Some(None)` removing it; `replace_email_in(uow, id, email, caller)` makes a verified address the primary one and removes the earlier primary address, for the authentication context's confirmation of a link.
+- `with_person_access(access: Arc<dyn PersonAccess>)`: what ends a suspended or removed person's sessions and grants. Without it the transitions are made and nothing else ends.
 - Login identifiers: `add_identifier(tenant, id, kind, value, caller)`, `verify_identifier(tenant, id, identifier: IdentifierId, caller)`, `choose_primary(…)`, `remove_identifier(…)`.
 - `change_profile(tenant, id, profile, caller)`.
 - `change_claims(tenant, id, claims: StandardClaims, caller)`: replaces a person's standard claims, as an administrator or an operator does. Claims that are what the person already has change nothing and record nothing.
@@ -55,6 +57,10 @@ bound to. Implemented outside this crate by `PgUserRepository` in
 - `get(tenant, kind, id)` and `list(tenant, kind, page)`: a workload of that kind that is not Deleted, with its owners; anything else is `identity.workload_not_found`.
 - `change(tenant, kind, id, ChangeWorkload { name, owners }, caller)`: renames through `change_profile` and replaces the owners, each only if it differs.
 - `disable`: Active or Suspended to Deactivated, then `access.revoke_access(uow, id, WORKLOAD_DISABLED, caller)`; a Deactivated workload is answered unchanged. `enable`: Deactivated is restored; Suspended has its access revoked first and is then reactivated. `delete`: deactivates if needed, marks Deleted, forgets the owners and revokes with `WORKLOAD_DELETED`. All in one unit of work each.
+
+### Ports of people (`ports.rs`)
+
+- `PersonAccess`: `revoke_access(uow, person, reason, caller)`, in the caller's unit of work. Implemented by `ServerAccessRevoker` in `apps/hodor-server`; `testing::RecordingPersonAccess` remembers each call.
 
 ### Ports of workloads (`ports.rs`)
 
