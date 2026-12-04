@@ -92,7 +92,7 @@ The owner checks, for every form:
 
 ## The drafts for FAPI-CIBA, 0.6.0
 
-**DRAFTS, NOT SIGNED.** Four more forms, with the shared fields above, the deployment `Hodor 0.6.0, at https://<name>` once 0.6.0 is released, and the profiles below. FAPI is certified apart from OpenID Connect, under [the FAPI submission rules](https://openid.net/certification/fapi_op_submission/), and its fee is its own ([what it costs](certification.md#what-it-costs)). The profile names are those of the Foundation's table of FAPI-CIBA certifications; the owner checks them against the submission page before copying them.
+**DRAFTS, NOT SIGNED.** Four more forms, with the shared fields above, the deployment `Hodor 0.6.0, at https://<name>`, and the profiles below. FAPI is certified apart from OpenID Connect, under [the FAPI submission rules](https://openid.net/certification/fapi_op_submission/), and its fee is its own ([what it costs](certification.md#what-it-costs)). The profile names are those of the Foundation's table of FAPI-CIBA certifications; the owner checks them against the submission page before copying them.
 
 | Profile on the form | Plan run whose package goes with it | Short name in `plans.json` |
 |---|---|---|

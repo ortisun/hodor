@@ -64,7 +64,7 @@ The user guide explains Hodor to the people who use it, one capability at a time
 | — | OpenID conformance: the OpenID Foundation's suite run against Hodor on every pull request, and the results it is expected to give | [operations/conformance.md](operations/conformance.md) |
 | — | How certification is obtained: what the OpenID Foundation asks, what it costs, and what only the owner can do | [operations/certification.md](operations/certification.md) |
 | — | The certification deployment: the runbook of `deploy/certification/`, from the deployment to retiring what was made | [operations/certification-deployment.md](operations/certification-deployment.md) |
-| — | The Certification of Conformance, drafted for 0.5.0: the fields of each profile, for the owner to complete and sign | [operations/certification-of-conformance.md](operations/certification-of-conformance.md) |
+| — | The Certification of Conformance, drafted for 0.5.0 and 0.6.0: the fields of each profile, for the owner to complete and sign | [operations/certification-of-conformance.md](operations/certification-of-conformance.md) |
 | — | Examples: a tenant and its first administrator, signing in through identity providers, calling the administration interface | [examples/](examples/README.md) |
 | 27 | Decision records | [decisions/](decisions/README.md) |
 | 28 | Product Roadmap | [product/roadmap.md](product/roadmap.md) |
