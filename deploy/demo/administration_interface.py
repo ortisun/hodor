@@ -255,9 +255,14 @@ def the_audit_log(admin, admin_id, ivo, ana):
     check(exported.status == 200 and exported.headers.get("Content-Type") == "application/x-ndjson" and len(lines) > 10,
           f"the export is NDJSON, {len(lines)} lines")
     folder = tempfile.mkdtemp(prefix="hodor-milestone-21-")
+    # The command line tool runs as a user of its own, which must read the
+    # exports mounted from here. A folder from mkdtemp is the runner's alone,
+    # which Linux enforces and Docker Desktop on macOS does not.
+    os.chmod(folder, 0o755)
     try:
         with open(os.path.join(folder, "audit.ndjson"), "w", encoding="utf-8") as file:
             file.write(exported.text)
+        os.chmod(os.path.join(folder, "audit.ndjson"), 0o644)
         said = cli("audit", "verify", "--file", "/export/audit.ndjson", volumes=[f"{folder}:/export:ro"])
         check(said.startswith("intact: "), f"hodor-cli audit verify, with no database: {said}")
         tampered = [json.loads(line) for line in lines]
@@ -265,6 +270,7 @@ def the_audit_log(admin, admin_id, ivo, ana):
         victim["details"]["reason"] = "nothing happened"
         with open(os.path.join(folder, "tampered.ndjson"), "w", encoding="utf-8") as file:
             file.write("\n".join(json.dumps(record, separators=(",", ":")) for record in tampered) + "\n")
+        os.chmod(os.path.join(folder, "tampered.ndjson"), 0o644)
         try:
             cli("audit", "verify", "--file", "/export/tampered.ndjson", volumes=[f"{folder}:/export:ro"])
             found = None
