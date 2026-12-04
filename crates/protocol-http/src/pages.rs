@@ -51,19 +51,29 @@ pub const PROVIDER_CALLBACK_PAGE: &str = "/account/providers/{alias}/callback";
 /// Where the files of the hosted pages are served, outside any tenant.
 pub const PAGE_ASSETS_PATH: &str = "/auth-ui/assets";
 
-/// The paths, under `/t/{slug}`, that are answered with the admin console.
-/// Each is a screen the console has.
+/// The paths, under `/t/{slug}`, that are answered with the admin console:
+/// every screen of `frontend/admin-console/src/address.ts`, so that a
+/// screen reloaded or opened from a link is the console. A test holds the
+/// two lists together.
 pub const CONSOLE_PATHS: &[&str] = &[
     "/console",
+    "/console/posture",
     "/console/users",
     "/console/users/{user}",
     "/console/audit",
+    "/console/audit/{sequence}",
     "/console/identity-providers",
     "/console/identity-providers/{provider}",
     "/console/applications",
     "/console/applications/{application}",
     "/console/clients/{client}",
+    "/console/oauth-settings",
+    "/console/client-registration",
     "/console/authorization",
+    "/console/resource-servers/{resource_server}",
+    "/console/policies",
+    "/console/policies/{version}",
+    "/console/decisions",
     "/console/groups",
     "/console/groups/{group}",
     "/console/organizations",
@@ -74,8 +84,18 @@ pub const CONSOLE_PATHS: &[&str] = &[
     "/console/agents/{agent}",
     "/console/webhooks",
     "/console/webhooks/{endpoint}",
+    "/console/alerts",
+    "/console/audit-streams",
+    "/console/audit-streams/{stream}",
     "/console/trust-domains",
     "/console/trust-domains/{trust_domain}",
+    "/console/custom-attributes",
+    "/console/break-glass-accounts",
+    "/console/client-certificate-authorities",
+    "/console/keys",
+    "/console/certificate-authority",
+    "/console/support-grants",
+    "/console/settings",
 ];
 
 /// Where the files of the admin console are served, outside any tenant.
