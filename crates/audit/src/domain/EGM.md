@@ -89,10 +89,15 @@ here.
   or last line is missing or does not read, and its message says why after
   `the export cannot be read: `: the file is empty, or line N is not JSON,
   is not a JSON object, does not name the format, lacks a field, has a field
-  of the wrong kind, or follows the last line (`export.rs:unreadable`). The
-  reason names lines and fields, never a value; `export_unreadable(why)`
-  builds the same error for the caller that reads the file.
-  `KeptHash::read_all` refuses with `audit.kept_hashes_unreadable`.
+  of the wrong kind, or follows the last line. `KeptHash::read_all` refuses
+  with `audit.kept_hashes_unreadable` the first line that does not read,
+  saying why after `the file of hashes kept outside cannot be read: `, from
+  the same reasons but for the empty file, which holds no hashes, the
+  format and the last line. Both readers share the line helpers, which give
+  the reason as text (`Why`), and wrap it in their own code. A reason names
+  lines and fields, never a value. `export_unreadable(why)` and
+  `kept_hashes_unreadable(why)` build the same errors for the caller that
+  reads the files.
 
 ## Side Effects
 

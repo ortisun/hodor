@@ -15,7 +15,7 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 ### Changed
 
-- `hodor-cli audit verify --file` says why it cannot read an export: `audit.export_unreadable: the export cannot be read: ` followed by the file was not found, permission to read the file was denied, or line N is not JSON, lacks a field or has a field of the wrong kind. It names lines and fields, never a record's content. The code is unchanged. See [the audit log's exports](docs/architecture/contexts/audit.md#exporting).
+- `hodor-cli audit verify` says why it cannot read an export given to `--file` or the hashes kept outside given to `--anchors`: `audit.export_unreadable: the export cannot be read: ` or `audit.kept_hashes_unreadable: the file of hashes kept outside cannot be read: `, followed by the file was not found, permission to read the file was denied, or line N is not JSON, lacks a field or has a field of the wrong kind. It names lines and fields, never a record's content or a hash. The codes are unchanged. See [the audit log's exports](docs/architecture/contexts/audit.md#exporting).
 
 ### Fixed
 
