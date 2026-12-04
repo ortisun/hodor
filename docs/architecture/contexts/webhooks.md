@@ -286,13 +286,13 @@ The email names the alert and nothing of its data: no person, no session, no rea
 
 An **audit stream** sends a tenant's [audit log](audit.md) to one receiver of the tenant's, a security event management system, in the order of its chain ([Decision 0121](../../decisions/0121-alerts-and-audit-streams.md)).
 
-![The delivery of an audit stream, between hodor-worker, the table webhooks.audit_stream, the audit log and the receiver: the worker leases a stream with records after its place; reads up to 100 records after it from the audit log; sends them to the receiver as syslog over TLS or JSON lines over HTTPS; when the receiver takes them, the stream's place moves to the last record sent; otherwise the stream waits longer before the same records are sent again, and is failing after the eighth failed attempt in a row](../../images/diagrams/audit-stream-delivery.svg)
+![The delivery of an audit stream, between hodor-worker, the table webhooks.audit_stream, the audit log and the receiver: the worker leases a stream with records after its place; reads up to 100 records after it from the audit log; sends them to the receiver as syslog over TLS or JSON lines over HTTPS; when the receiver takes them, the stream's place moves to the last record sent; otherwise the stream waits longer before it sends again from the same record, and is failing after the eighth failed attempt in a row](../../images/diagrams/audit-stream-delivery.svg)
 
 1. The worker leases a stream that is due and whose tenant has records after the stream's place.
 2. It reads up to 100 records after the place, in the stream's tenant, from the audit log.
 3. It sends them to the receiver, in order, as the stream's format says.
 4. When the receiver took them, the stream's place moves to the last record sent, and the stream is due again at once.
-5. Otherwise the same records are sent again after a longer wait; after the eighth failed attempt in a row, the stream is `failing`.
+5. Otherwise the batch is sent again from its first record, perhaps with more records after it, after a longer wait; after the eighth failed attempt in a row, the stream is `failing`.
 
 ### Formats
 

@@ -50,7 +50,7 @@ The columns are the stream, its format, its status, its place and its failed att
 
 ## When the receiver fails
 
-1. The stream sends the same records again after 30 seconds, then after a minute, two, and so on up to an hour.
+1. The stream sends its records again from the first one the receiver refused, after 30 seconds, then after a minute, two, and so on up to an hour.
 2. After eight failures in a row it is `failing`, and the security posture reports `audit_stream_failing`, of severity high. The alert `posture_worsened` tells your security contacts within the hour.
 3. Fix the receiver. Read why it failed in the stream's `last_error`.
 4. Ask for an attempt at once, or wait for the next hourly one:

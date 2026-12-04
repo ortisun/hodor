@@ -7,6 +7,8 @@ side: the outbox dispatch loop, which turns every outbox event into an audit
 record, the published ones into webhook deliveries and `session.revoked`
 into logout deliveries, the mail delivery loop, which sends queued messages
 over SMTP, the webhook loop, which sends webhook deliveries many at once,
+the audit stream loop, which sends the tenants' audit logs to their
+security event management systems, one batch per stream at a time,
 the logout loop, which signs and sends logout tokens many at once, the
 backchannel notification loop, which tells ping clients and pushes tokens
 to push clients many at once, the
@@ -61,7 +63,11 @@ Configuration (`Config`, clap, command name `hodor-worker`):
 | `--webhook-time-limit-seconds` | `HODOR_WEBHOOK_TIME_LIMIT_SECONDS` | 10, from 1 to 30 |
 | `--webhook-in-flight-per-endpoint` | `HODOR_WEBHOOK_IN_FLIGHT_PER_ENDPOINT` | 4, from 1 to 32 |
 | `--webhook-concurrency` | `HODOR_WEBHOOK_CONCURRENCY` | 32, from 1 to 256 |
-| `--webhook-poll-interval-ms` | `HODOR_WEBHOOK_POLL_INTERVAL_MS` | 1000 |
+| `--webhook-poll-interval-ms` | `HODOR_WEBHOOK_POLL_INTERVAL_MS` | 1000, also the pause of the audit stream loop |
+| `--audit-stream-max-attempts` | `HODOR_AUDIT_STREAM_MAX_ATTEMPTS` | 8, from 1 to 20 |
+| `--audit-stream-first-retry-ms` | `HODOR_AUDIT_STREAM_FIRST_RETRY_MS` | 30000 |
+| `--audit-stream-time-limit-seconds` | `HODOR_AUDIT_STREAM_TIME_LIMIT_SECONDS` | 10, from 1 to 30 |
+| `--audit-stream-batch-size` | `HODOR_AUDIT_STREAM_BATCH_SIZE` | 100, from 1 to 1000 |
 | `--trust-bundle-poll-interval-ms` | `HODOR_TRUST_BUNDLE_POLL_INTERVAL_MS` | 5000 |
 | `--public-url` | `HODOR_PUBLIC_URL` | unset: no logout token is sent |
 | `--backchannel-logout-max-attempts` | `HODOR_BACKCHANNEL_LOGOUT_MAX_ATTEMPTS` | 8, from 1 to 20 |
@@ -89,15 +95,21 @@ Symbols:
   `ExpiredRowCleanup::new(kind, retention_days, platform, database)` for
   each of `ExpiredKind::ALL`, and
   `OutboxDispatcher::new(platform, database, [AuditHandler, WebhookFanOut,
-  BackChannelLogoutFanOut, BackchannelNotificationFanOut])`, the third over
+  BackChannelLogoutFanOut, BackchannelNotificationFanOut, AlertRaiser])`,
+  the last over `PgAlertSettingsStore` and `PgAlertMailbox`, the third over
   `PgSessionClients`, `PgClientStore`, `PgApplicationStore` and
-  `PgLogoutDeliveryStore`, the last over `PgBackchannelRequestStore` and
+  `PgLogoutDeliveryStore`, the fourth over `PgBackchannelRequestStore` and
   `PgBackchannelNotificationStore`,
   and, with `HODOR_SECRET_KEYS`, `KeyRotationJob::new(platform, KeyService,
   policy)` over `PgKeyStore` and `LocalKeyProvider` and `webhook_sender`
   (a `WebhookSender` over the PostgreSQL stores, `TenantSecretBox`,
   `AwsLcHmacSha256` and a `GuardedHttpClient` limited to the attempt's time
-  limit and 64 kibibytes of answer), and, with `HODOR_PUBLIC_URL` as well,
+  limit and 64 kibibytes of answer) and `audit_stream_sender` (an
+  `AuditStreamSender` over `PgAuditStreamStore`,
+  `PgDueAuditStreams::new(platform)`, `PgStreamRecords`,
+  `TenantSecretBox`, `AwsLcHmacSha256`, a `GuardedHttpClient` and a
+  `TlsSyslogSender` with the same limits; 8 streams at once,
+  `AUDIT_STREAM_CONCURRENCY`), and, with `HODOR_PUBLIC_URL` as well,
   `logout_sender` (a `BackChannelLogoutSender` over `PgClientStore`,
   `PgLogoutDeliveryStore`, `PgDueLogoutDeliveries::new(platform)`,
   `TenantIssuers`, a `KeyService` over `PgKeyStore` and `LocalKeyProvider`,
@@ -189,8 +201,9 @@ Symbols:
 - The rotation loop runs at start, then after every pause; a pass skipped
   because another worker held the lock pauses like any other, and a full
   pass without failures is followed by another at once (`rotation_loop`).
-- The outbox handlers are `AuditHandler`, `WebhookFanOut` and
-  `BackChannelLogoutFanOut`. Comment in
+- The outbox handlers are `AuditHandler`, `WebhookFanOut`,
+  `BackChannelLogoutFanOut`, `BackchannelNotificationFanOut` and
+  `AlertRaiser`, which needs no keys either. Comment in
   `run`: "Every event becomes an audit record, in the transaction that marks
   the event delivered." The fan-out runs without keys: deliveries are made
   whether or not this worker can send them.
@@ -264,6 +277,11 @@ Symbols:
   (`sending_loop`); counts them in `hodor.webhooks.attempts` (attribute
   `outcome`: `delivered`, `retrying`, `set_aside`, `skipped`) and
   `hodor.webhooks.passes` (attribute `outcome`: `ok`, `error`).
+- Sends audit streams, syslog over TLS through `TlsSyslogSender` and JSON
+  lines through `GuardedHttpClient`, and records each attempt
+  (`sending_loop`); counts them in `hodor.audit_streams.attempts`
+  (attribute `outcome`: `delivered`, `retrying`, `failing`, `skipped`) and
+  `hodor.audit_streams.passes` (attribute `outcome`: `ok`, `error`).
 - Signs logout tokens with the tenants' keys (`KeyService`, which makes the
   first key of an algorithm when there is none) and posts them, through
   `GuardedHttpClient`, to the back-channel logout addresses of clients

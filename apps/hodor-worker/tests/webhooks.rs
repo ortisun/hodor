@@ -552,3 +552,183 @@ async fn an_endpoint_at_a_private_address_is_refused_when_registered_and_when_de
     stop(worker).await;
     assert!(endpoint.received().is_empty(), "nothing was connected to");
 }
+
+/// The tenant's audit streams, made as the administration interface makes
+/// them, with the guarded client's rules for these development hosts.
+fn audit_streams(
+    database: &TestDatabase,
+    root: &str,
+    hosts: &[String],
+) -> hodor_webhooks::api::AuditStreamService {
+    let root = Arc::new(SecretKeys::parse(&Secret::new(root.to_owned())).expect("root keys"));
+    let secrets = TenantSecretBox::new(
+        Arc::new(database.app().clone()),
+        Arc::new(PgKeyStore),
+        Arc::new(LocalKeyProvider::new(root.clone())),
+        Arc::new(PgSealingStateStore),
+        Some(root),
+        Arc::new(SystemClock),
+    );
+    let policy = OutboundPolicy {
+        development_hosts: hosts.to_vec(),
+        ..OutboundPolicy::default()
+    };
+    hodor_webhooks::api::AuditStreamService::new(hodor_webhooks::api::AuditStreamPorts {
+        units_of_work: Arc::new(database.app().clone()),
+        streams: Arc::new(hodor_adapters_postgres::PgAuditStreamStore),
+        records: Arc::new(hodor_adapters_postgres::PgStreamRecords),
+        secrets: Some(Arc::new(secrets)),
+        destinations: Arc::new(GuardedHttpClient::new(policy.clone()).expect("client")),
+        syslog: Arc::new(hodor_adapters_http::TlsSyslogSender::new(policy)),
+        random: Arc::new(OsRandom),
+        clock: Arc::new(SystemClock),
+    })
+}
+
+#[tokio::test]
+async fn a_running_worker_raises_an_alert_and_streams_the_audit_log_again_once_its_receiver_recovers()
+ {
+    let database = TestDatabase::start().await;
+    let root = root_setting();
+    let tenant = TenantContext::assume(TenantId::generate());
+    let other = TenantContext::assume(TenantId::generate());
+    let receiver = Endpoint::start(503).await;
+    let hosts = vec![receiver.host()];
+    let (made, secret) = audit_streams(&database, &root, &hosts)
+        .create(
+            &tenant,
+            hodor_webhooks::api::CreateAuditStream {
+                format: "json_lines".to_owned(),
+                address: receiver.url(),
+                description: None,
+                certificate_authority: None,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("made");
+    let secret = secret.expect("shown once").expose().clone();
+    assert_eq!(made.stream.place(), 0);
+    session_started(&database, &tenant).await;
+    session_started(&database, &other).await;
+    let mut uow = UnitOfWorkFactory::begin(database.app(), &tenant)
+        .await
+        .expect("begin");
+    uow.record_event(EventEnvelope {
+        metadata: EventMetadata::new(
+            tenant.tenant_id(),
+            Actor::System,
+            CorrelationId::generate(),
+            &SystemClock,
+        ),
+        event_type: "keys.version_revoked".to_owned(),
+        payload: serde_json::json!({ "key_id": "k", "version": 2 }),
+    });
+    uow.commit().await.expect("commit");
+
+    let worker = start_worker(
+        &database,
+        &root,
+        &[
+            ("HODOR_OUTBOUND_DEVELOPMENT_HOSTS", hosts.join(",")),
+            ("HODOR_AUDIT_STREAM_FIRST_RETRY_MS", "200".to_owned()),
+        ],
+    );
+    // The receiver refuses: the same records are sent again, in order.
+    assert!(
+        eventually(20, || async { receiver.received().len() >= 2 }).await,
+        "the receiver should be asked again"
+    );
+    receiver.answer(202);
+    assert!(
+        eventually(20, || async {
+            let place: Option<i64> = sqlx::query_scalar("SELECT place FROM webhooks.audit_stream")
+                .fetch_optional(database.owner())
+                .await
+                .expect("place");
+            let head: Option<i64> =
+                sqlx::query_scalar("SELECT sequence FROM audit.chain_head WHERE tenant_id = $1")
+                    .bind(tenant.tenant_id().as_uuid())
+                    .fetch_optional(database.owner())
+                    .await
+                    .expect("head");
+            place.is_some() && place == head && head >= Some(4)
+        })
+        .await,
+        "the stream should reach the chain head"
+    );
+    stop(worker).await;
+
+    let received = receiver.received();
+    let first = &received[0];
+    assert_eq!(first.header("content-type"), "application/x-ndjson");
+    let stream_id = made.stream.id().to_string();
+    // The first two were refused: the second starts again from the first
+    // record held.
+    for request in &received[..2] {
+        assert!(
+            request
+                .header("webhook-id")
+                .starts_with(&format!("{stream_id}.1.")),
+            "{}",
+            request.header("webhook-id")
+        );
+    }
+    // Every request is signed, and carries the tenant's records in order;
+    // together they hold every record, the alert among them.
+    let mut actions = std::collections::BTreeMap::new();
+    for request in &received {
+        standardwebhooks::Webhook::new(&secret)
+            .expect("secret")
+            .verify(&request.body, &header_map(request))
+            .expect("signed");
+        let mut last_sequence: Option<u64> = None;
+        for line in String::from_utf8(request.body.clone())
+            .expect("UTF-8")
+            .lines()
+        {
+            let record: serde_json::Value = serde_json::from_str(line).expect("JSON");
+            assert_eq!(record["tenant_id"], tenant.tenant_id().to_string());
+            let sequence = record["sequence"].as_u64().expect("a sequence");
+            if let Some(last) = last_sequence {
+                assert_eq!(sequence, last + 1, "in order, nothing skipped");
+            }
+            last_sequence = Some(sequence);
+            actions.insert(
+                sequence,
+                record["action"].as_str().expect("an action").to_owned(),
+            );
+        }
+    }
+    let sequences: Vec<u64> = actions.keys().copied().collect();
+    assert_eq!(
+        sequences,
+        (1..=sequences.len() as u64).collect::<Vec<_>>(),
+        "every record from the first"
+    );
+    let lines: Vec<String> = actions.into_values().collect();
+    for action in [
+        "webhooks.audit_stream_created",
+        "session.started",
+        "keys.version_revoked",
+        "webhooks.alert_raised",
+    ] {
+        assert!(
+            lines.iter().any(|line| line == action),
+            "{action}: {lines:?}"
+        );
+    }
+    let everything: String = received
+        .iter()
+        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+        .collect();
+    assert!(!everything.contains(&other.tenant_id().to_string()));
+    assert!(!everything.contains(&secret));
+    let raised: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM platform.outbox WHERE event_type = 'webhooks.alert_raised'",
+    )
+    .fetch_one(database.owner())
+    .await
+    .expect("raised");
+    assert_eq!(raised, 1, "one event, one alert");
+}
