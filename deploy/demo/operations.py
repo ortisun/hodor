@@ -23,6 +23,8 @@ from demo import (
     METRICS,
     SERVER,
     Browser,
+    ended_signed_in,
+    from_the_link,
     Failed,
     check,
     cli,
@@ -112,9 +114,11 @@ def a_person_signs_out(slug):
     asked = request("POST", f"{SERVER}/t/{slug}/interaction/registration", {"email": address})
     check(asked.status == 202, f"{slug} accepted the request to register {address}")
     _, token = link_from_message(address, slug)
-    done = request("POST", f"{SERVER}/t/{slug}/interaction/registration/complete",
-                   {"token": token, "password": PASSWORD})
-    check(done.status == 204, "the link finished the registration")
+    browser, done = from_the_link(slug, "registration", token, PASSWORD)
+    check(ended_signed_in(browser, done), "the link finished the registration, signed in")
+    browser.call("GET", f"/t/{slug}/interaction/session")
+    out = browser.call("DELETE", f"/t/{slug}/interaction/session")
+    check(out.status == 204, "that browser signs out, and the session the registration began ended")
     browser = Browser()
     signed_in = browser.sign_in(slug, address, PASSWORD)
     check(signed_in.json().get("status") == "completed", f"{address} signed in")
@@ -131,8 +135,9 @@ def the_cleanup(slug, tenant_id):
           lambda: count(f"SELECT count(*) FROM notification.message WHERE {in_tenant} AND status = 'pending'") == 0)
     sessions = count(f"SELECT count(*) FROM session.session WHERE {in_tenant} AND revoked_at IS NOT NULL")
     messages = count(f"SELECT count(*) FROM notification.message WHERE {in_tenant}")
-    check(sessions == 1 and messages > 0,
-          f"{slug} holds {sessions} ended session and {messages} delivered messages")
+    check(sessions == 2 and messages > 0,
+          f"{slug} holds {sessions} ended sessions, the registration's and the sign-in's, and {messages} "
+          f"delivered messages")
 
     subprocess.run(["docker", "rm", "-f", CLEANUP_WORKER], capture_output=True, check=False)
     started = subprocess.run(
@@ -146,9 +151,9 @@ def the_cleanup(slug, tenant_id):
         raise Failed(f"the second worker did not start:\n{started.stderr}")
     shown("a second worker keeps ended sessions and delivered messages for 0 days")
     try:
-        until("the ended session to be removed",
+        until("the ended sessions to be removed",
               lambda: count(f"SELECT count(*) FROM session.session WHERE {in_tenant}") == 0)
-        check(True, "the ended session is gone")
+        check(True, "the ended sessions are gone")
         until("the delivered messages to be removed",
               lambda: count(f"SELECT count(*) FROM notification.message WHERE {in_tenant}") == 0)
         check(True, "the delivered messages are gone")

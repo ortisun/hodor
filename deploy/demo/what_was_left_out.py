@@ -36,7 +36,10 @@ import time
 import urllib.parse
 
 from authorization import API, Administrator, application, decided, evaluate
-from demo import MAIL, SERVER, Browser, Failed, check, cli, link_from_message, request, shown, step, until
+from demo import (
+    MAIL, SERVER, Browser, Failed, check, cli, ended_signed_in, from_the_link, link_from_message, request, shown,
+    step, until
+)
 from external_identities import completed, post_form, query_of, rejected
 from strong_authentication import Application, AuthenticatorApplication, decode, encode, sha256
 
@@ -102,15 +105,23 @@ def refused(answer, status, code, what):
           f"{what}: {status} {code}" + ("" if answer.status == status else f" (answered {answer.status} {answer.text})"))
 
 
-def a_person(admin, address, name):
-    """A person of the tenant, with a password chosen from a recovery link."""
+def a_person(admin, address, name, waits_for=None):
+    """A person of the tenant, with a password chosen from a recovery link.
+
+    The recovery ends signed in, or, when the sign-in it begins still asks
+    for a step, `waits_for`, at that step, with nobody signed in."""
     person = admin.call("POST", "/users", {"email": address, "display_name": name})["id"]
     asked = request("POST", f"{SERVER}/t/{admin.tenant}/interaction/recovery", {"email": address})
     check(asked.status == 202, f"{address} asks for a link to choose a password")
     _, token = link_from_message(address, admin.tenant)
-    done = request("POST", f"{SERVER}/t/{admin.tenant}/interaction/recovery/complete",
-                   {"token": token, "password": PASSWORD})
-    check(done.status == 204, f"{address} chose a password")
+    browser, done = from_the_link(admin.tenant, "recovery", token, PASSWORD)
+    if waits_for is None:
+        check(ended_signed_in(browser, done), f"{address} chose a password, and is signed in")
+    else:
+        check(done.status == 200 and done.json().get("status") == "pending"
+              and done.json().get("step") == waits_for and "__Secure-hodor_session" not in browser.cookies,
+              f"{address} chose a password, and the sign-in it began waits at the step {waits_for}, "
+              f"signing nobody in")
     return person
 
 
@@ -321,7 +332,7 @@ def enrolled_during_the_sign_in(admin, address, travel):
     tenant = admin.tenant
     said = cli("tenant", "second-factor", "--slug", tenant, "--policy", "required")
     check(said.endswith("second-factor required"), f"{tenant} now requires a second factor")
-    bob = a_person(admin, address, "Bob")
+    bob = a_person(admin, address, "Bob", waits_for="enrollment")
     base = f"/t/{tenant}/interaction/sign-in"
 
     abandoned = Browser()

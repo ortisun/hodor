@@ -28,7 +28,10 @@ import time
 import urllib.parse
 
 from authorization import API, Administrator, application, decided, evaluate, service_client, token_for
-from demo import SERVER, Browser, Failed, check, cli, link_from_message, request, shown, step, until
+from demo import (
+    SERVER, Browser, Failed, check, cli, ended_signed_in, from_the_link, link_from_message, request, shown, step,
+    until
+)
 from external_identities import completed, post_form, query_of
 from strong_authentication import REDIRECT_URI, Application
 
@@ -278,8 +281,9 @@ def deactivated(directory, portal, person, address):
     asked = request("POST", f"{SERVER}/t/{tenant}/interaction/recovery", {"email": address})
     check(asked.status == 202, "the provisioned person asks for a link to choose a password")
     _, token = link_from_message(address, tenant)
-    done = request("POST", f"{SERVER}/t/{tenant}/interaction/recovery/complete", {"token": token, "password": PASSWORD})
-    check(done.status == 204, "the address SCIM set is verified, so the link arrives and the password is set")
+    browser, done = from_the_link(tenant, "recovery", token, PASSWORD)
+    check(ended_signed_in(browser, done),
+          "the address SCIM set is verified, so the link arrives and the password is set, signed in")
     browser = Browser()
     check(completed(browser.sign_in(tenant, address, PASSWORD)), f"{address} signed in")
     tokens, _, _ = portal.signed_in(browser, scope="openid offline_access")
