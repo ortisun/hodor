@@ -2,6 +2,7 @@
 //!
 //! Events carry identifiers and never a token or its hash.
 
+use crate::domain::administrator::AdministratorSessionId;
 use crate::domain::session::SessionId;
 use hodor_kernel::{DomainEvent, UserId};
 use serde::Serialize;
@@ -32,6 +33,18 @@ pub enum SessionEvent {
         /// The methods the step-up proved.
         methods: Vec<String>,
     },
+    /// The admin console started an administrator session beside a
+    /// session. Its end is not an event.
+    AdministratorSessionStarted {
+        /// The administrator session.
+        administrator_session_id: AdministratorSessionId,
+        /// The person's session it belongs to.
+        session_id: SessionId,
+        /// Whose it is.
+        user_id: UserId,
+        /// The session's assurance when it started.
+        assurance: &'static str,
+    },
     /// A session was ended on purpose.
     Revoked {
         /// The session.
@@ -49,6 +62,7 @@ impl DomainEvent for SessionEvent {
             Self::Started { .. } => "session.started",
             Self::Revoked { .. } => "session.revoked",
             Self::Raised { .. } => "session.raised",
+            Self::AdministratorSessionStarted { .. } => "session.administrator_session_started",
         }
     }
 }

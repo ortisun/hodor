@@ -1,5 +1,6 @@
 //! What the session context needs from storage.
 
+use crate::domain::administrator::AdministratorSession;
 use crate::domain::session::{Session, SessionId, TokenHash};
 use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
 
@@ -57,4 +58,34 @@ pub trait SessionStore: Send + Sync {
         user_id: UserId,
         now: Timestamp,
     ) -> Result<Vec<Session>, DomainError>;
+}
+
+/// Stores and loads administrator sessions, at most one per session.
+/// Every method works inside the tenant the unit of work is bound to.
+#[async_trait::async_trait]
+pub trait AdministratorSessionStore: Send + Sync {
+    /// Loads the administrator session stored for a session of the
+    /// tenant, in force or not.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn find_for_session(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        session_id: SessionId,
+    ) -> Result<Option<AdministratorSession>, DomainError>;
+
+    /// Stores an administrator session, replacing the one stored before
+    /// for the same session, if any.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` if the tenant has no such session, or an error if
+    /// storage fails.
+    async fn put(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        administrator: &AdministratorSession,
+    ) -> Result<(), DomainError>;
 }

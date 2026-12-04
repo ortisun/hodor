@@ -14,8 +14,13 @@ pub mod testing;
 
 /// What other crates may use from this context.
 pub mod api {
-    pub use crate::application::ports::SessionStore;
+    pub use crate::application::administrator::AdministratorSessionService;
+    pub use crate::application::ports::{AdministratorSessionStore, SessionStore};
     pub use crate::application::service::{SessionService, StartSession};
+    pub use crate::domain::administrator::{
+        Admission, AdministratorRequirement, AdministratorSession, AdministratorSessionId,
+        AdministratorSessionSnapshot,
+    };
     pub use crate::domain::event::SessionEvent;
     pub use crate::domain::session::{
         Assurance, ClientInfo, Session, SessionId, SessionSnapshot, SessionState, SessionTimeouts,

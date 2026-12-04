@@ -25,6 +25,24 @@ and by `InMemorySessions` in [the test-support module](../EGM.md).
 | `update` | `(&self, uow, session: &Session) -> Result<(), DomainError>` | Stores the changeable parts: token hash, last activity, revocation. Documented to return `NotFound` if the tenant has no such session. |
 | `list_for_user` | `(&self, uow, user_id: UserId, now: Timestamp) -> Result<Vec<Session>, DomainError>` | A user's sessions that are not revoked and whose absolute expiry is after `now`, newest first. The caller filters out idle sessions. |
 
+`AdministratorSessionStore` (`#[async_trait]`, `Send + Sync`), implemented
+by `PgAdministratorSessionStore` and by `InMemoryAdministratorSessions` in
+`testing.rs`:
+
+| Method | Signature | Meaning |
+| --- | --- | --- |
+| `find_for_session` | `(&self, uow, session_id: SessionId) -> Result<Option<AdministratorSession>, DomainError>` | The administrator session of a person's session in the tenant, in force or not. |
+| `put` | `(&self, uow, administrator: &AdministratorSession) -> Result<(), DomainError>` | Stores it in place of the one of the same session; `NotFound` `session.not_found` when the tenant has no such session. |
+
+### Administrator sessions (`administrator.rs`)
+
+- `AdministratorSessionService::new(units_of_work, administrators: Arc<dyn AdministratorSessionStore>, clock)`.
+- `admit(&self, tenant, session: &Session, requirement: AdministratorRequirement, caller)`
+  answers `Option<AdministratorSession>`: the one in force, its activity
+  stored when it moved, or a new one stored with
+  `session.administrator_session_started` recorded in the same unit of
+  work; `None` when the person must prove who they are again.
+
 ### Service (`service.rs`)
 
 - `StartSession { user_id: UserId, assurance: Assurance, methods: Vec<String>, timeouts: SessionTimeouts, client: ClientInfo }`
