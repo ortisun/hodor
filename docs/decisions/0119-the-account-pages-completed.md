@@ -1,6 +1,6 @@
 # Decision 0119: A person sees each of their sessions with its device, its last activity and the applications signed in with it, and signs one application out of one session, its grants revoked and the application told through the back channel and, in this browser, the front channel; they read the history of their consents, link an identity of a provider after a recent sign-in and the provider's own proof, and unlink one that is not their last way in; the pages remember a language and an appearance in the browser; a second factor added is told by email; registration and recovery end signed in, through the steps the sign-in still asks
 
-Status: Proposed. It builds Issue-176 of [Milestone 23](../product/epics.md#milestone-23-the-consoles-completed), the last part of 0.7.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)).
+Status: Accepted (requested by the project owner's coordinator on 2026-12-04). It builds Issue-176 of [Milestone 23](../product/epics.md#milestone-23-the-consoles-completed), the last part of 0.7.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)).
 
 ## Context
 
