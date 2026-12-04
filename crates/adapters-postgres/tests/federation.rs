@@ -568,7 +568,11 @@ async fn apples_key_is_held_by_the_key_provider_and_nowhere_in_the_database() {
         .provider(&tenant, provider.id())
         .await
         .expect("read");
-    assert_eq!(read, provider);
+    // Compared field by field: the database keeps times to the
+    // microsecond, and some clocks give nanoseconds.
+    assert_eq!(read.snapshot().kind, ProviderKind::Apple);
+    assert_eq!(read.snapshot().settings, provider.snapshot().settings);
+    assert_eq!(read.snapshot().held_key, provider.snapshot().held_key);
     let key = read.snapshot().held_key.clone().expect("a held key");
     assert_eq!(key.public_key, apple_key.public_key());
 
