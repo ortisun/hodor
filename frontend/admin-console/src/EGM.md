@@ -7,8 +7,12 @@ The source of the administration console, a React application served under
 changes tenant on its own. `client.ts` is the only place that knows the paths,
 headers and answer shapes of the console interface; `address.ts` maps browser
 addresses to screens; `actions.ts` is the catalog of actions that change
-something, with their ladder level and permission. `App.tsx` decides what a
-person sees from who they are (`Client.me`).
+something, with their ladder level, permission and the operations they send;
+`operations.ts` names the reads, the read whose tag each change sends, and
+every other operation of the interface with why the console does not send it
+(Decision 0118). `screens/registry.tsx` gives each screen its permission and
+component. `App.tsx` decides what a person sees from who they are
+(`Client.me`).
 
 ## Interface
 
@@ -27,50 +31,78 @@ person sees from who they are (`Client.me`).
   the warning two minutes before the idle limit with "Stay signed in", and
   the current screen). It hears every new answer of `/me` through
   `client.watchMe`.
-- `App.tsx:needsOf` - the permission a screen needs: `audit` needs
-  `audit:read`; `providers` and `provider` need `identity-providers:read`;
-  `applications`, `application` and `client` need `applications:read`;
-  `groups` and `group` need `groups:read`; `organizations` and `organization`
-  need `organizations:read`; `serviceAccounts`, `serviceAccount`, `agents`
-  and `agent` need `workloads:read`; `webhooks` and `webhook` need
-  `webhooks:read`; `trustDomains` and `trustDomain` need `keys:read`; the
-  others need `users:read`. Service accounts and agents are under Directory,
-  trust domains under Security, webhooks under Audit.
-- `address.ts` - `Screen` (`home`, `users`, `user`, `audit`, `providers`,
-  `provider`, `applications`, `application`, `client`, `authorization`,
-  `groups`, `group`, `organizations`, `organization`, `serviceAccounts`,
-  `serviceAccount`, `agents`, `agent`, `webhooks`, `webhook`, `trustDomains`,
-  `trustDomain`), `Place`, `placeOf(pathname)`, `pathOf(tenant, screen)`,
-  `isIdentifier(text)`, `signInPath(tenant)` (`/t/{tenant}/account/sign-in`)
-  and `accountPath(tenant)` (`/t/{tenant}/account`). Console addresses are
-  `/t/{tenant}/console`, `.../users`, `.../users/{id}`, `.../audit`,
-  `.../identity-providers`, `.../identity-providers/{id}`, `.../applications`,
-  `.../applications/{id}`, `.../clients/{id}`, `.../authorization`,
-  `.../groups`, `.../groups/{id}`, `.../organizations`,
-  `.../organizations/{id}`, `.../service-accounts`, `.../service-accounts/{id}`,
-  `.../agents`, `.../agents/{id}`, `.../webhooks`, `.../webhooks/{id}`,
-  `.../trust-domains` and `.../trust-domains/{id}`.
+- `App.tsx:SECTIONS` - the navigation: Directory (users, groups,
+  organizations, service accounts, agents), Access (identity providers,
+  applications, OAuth settings, client registration), Authorization (roles
+  and permissions, policies, decisions), Security (trust domains) and Audit
+  (audit records, webhooks), each entry shown only with its permission
+  (`users:read`, `groups:read`, `organizations:read`, `workloads:read`,
+  `identity-providers:read`, `applications:read`, `roles:read`,
+  `policies:read`, `decisions:read`, `keys:read`, `audit:read`,
+  `webhooks:read`). An entry is selected when the shown screen's
+  `screens/registry.tsx:underOf` is its screen. The frame gives every screen
+  `ScreenProps` with the tenant's slug.
+- `address.ts` - `ADDRESSES`, a table of each screen's name and the parts of
+  its address under `/t/{tenant}/console`, `{id}` for an identifier and
+  `{number}` for a whole number: `home` (``), `users`, `user`
+  (`users/{id}`), `audit`, `providers` (`identity-providers`), `provider`,
+  `applications`, `application`, `client` (`clients/{id}`), `oauthSettings`
+  (`oauth-settings`), `clientRegistration` (`client-registration`),
+  `authorization`, `resourceServer` (`resource-servers/{id}`), `policies`,
+  `policyVersion` (`policies/{number}`), `decisions`, `groups`, `group`,
+  `organizations`, `organization`, `serviceAccounts` (`service-accounts`),
+  `serviceAccount`, `agents`, `agent`, `webhooks`, `webhook`,
+  `trustDomains` (`trust-domains`) and `trustDomain`. `Screen` is derived
+  from it: `{ name, id }` for an address with `{id}`, `{ name, number }`
+  for one with `{number}`, `{ name }` otherwise. `Place`, `placeOf(pathname)`
+  and `pathOf(tenant, screen)` read and write the table; `isIdentifier(text)`,
+  `signInPath(tenant)` (`/t/{tenant}/account/sign-in`), `accountPath(tenant)`
+  (`/t/{tenant}/account`) and `securityPath(tenant)`.
 - `actions.ts:ACTIONS`, `ActionName`, `Level`, `Action`, `may(permissions,
-  action)` - `createUser` (level 0, `users:write`); `endSession` (1,
-  `sessions:revoke`); `suspendUser` (2, `users:write`); `addProvider`,
-  `changeProvider`, `replaceClientSecret`, `enableProvider` (1,
-  `identity-providers:write`); `disableProvider` (2,
+  action)` - every action names its `operations`, as `METHOD /path` written
+  as the OpenAPI document writes them. `createUser` (level 0,
+  `users:write`); `endSession` (1, `sessions:revoke`); `suspendUser` (2,
+  `users:write`); `addProvider`, `changeProvider`, `replaceClientSecret`,
+  `enableProvider` (1, `identity-providers:write`); `disableProvider` (2,
   `identity-providers:write`); `addApplication`, `changeApplication`,
   `enableApplication`, `addClient`, `changeClient`, `changeResourceServer`,
-  `addKey`, `removeKey`, `enableClient` (1, `applications:write`);
-  `disableApplication`, `rotateSecret`, `revokeSecret`, `disableClient` (2,
-  `applications:write`); `createGroup` (0), `changeGroup`, `addGroupMember`,
-  `removeGroupMember` (1), `deleteGroup` (2), all `groups:write`;
-  `createOrganization`, `createUnit` (0), `changeOrganization`, `changeUnit`,
-  `putOrganizationMember`, `removeOrganizationMember`, `invite`,
-  `withdrawInvitation` (1), `deleteOrganization`, `deleteUnit` (2), all
-  `organizations:write`; `createWorkload` (0), `changeWorkload`,
-  `enableWorkload`, `createApiKey`, `rotateApiKey` (1), `disableWorkload`,
-  `deleteWorkload`, `revokeApiKey` (2), all `workloads:write`;
-  `registerEndpoint`, `changeSubscriptions`, `redeliver` (1),
-  `rotateEndpointSecret`, `removeEndpoint` (2), all `webhooks:write`;
-  `addTrustDomain`, `replaceTrustDomain` (1), `removeTrustDomain` (2), all
-  `keys:write`.
+  `addKey`, `removeKey`, `enableClient`, `addClaimMapper`,
+  `changeClaimMapper`, `removeClaimMapper`, `changeSessionManagement`,
+  `makeInitialAccessToken`, `revokeInitialAccessToken`,
+  `addSoftwareStatementIssuer`, `removeSoftwareStatementIssuer` (1,
+  `applications:write`); `disableApplication`, `rotateSecret`,
+  `revokeSecret`, `disableClient`, `changePushedRequests`, `changeDpop`,
+  `changeBackchannelAuthentication`, `changeClientRegistration` (2,
+  `applications:write`); `defineRole`, `declarePermission` (1),
+  `removePermission`, `removeRole`, `revokeRole` (2), `giveRole` (3), all
+  `roles:write`; `bind` (1), `unbind` (2), `bindings:write`; `grantAccess`,
+  `removeAccessEntry` (1, `access-entries:write`); `draftPolicyVersion`,
+  `checkPolicyVersion`, `simulatePolicyVersion` (0, `policies:write`);
+  `changeDecisionLog` (2, `decision-log:write`); `createGroup` (0),
+  `changeGroup`, `addGroupMember`, `removeGroupMember` (1), `deleteGroup`
+  (2), all `groups:write`; `createOrganization`, `createUnit` (0),
+  `changeOrganization`, `changeUnit`, `putOrganizationMember`,
+  `removeOrganizationMember`, `invite`, `withdrawInvitation` (1),
+  `deleteOrganization`, `deleteUnit` (2), all `organizations:write`;
+  `createWorkload` (0), `changeWorkload`, `enableWorkload`, `createApiKey`,
+  `rotateApiKey` (1), `disableWorkload`, `deleteWorkload`, `revokeApiKey`
+  (2), all `workloads:write`; `registerEndpoint`, `changeSubscriptions`,
+  `redeliver` (1), `rotateEndpointSecret`, `removeEndpoint` (2), all
+  `webhooks:write`; `addTrustDomain`, `replaceTrustDomain` (1),
+  `removeTrustDomain` (2), all `keys:write`; `removeFactor` (2,
+  `credentials:write`), which names the three removals of a person's
+  factors.
+- `operations.ts:READS` - the reads the console makes, `GET /path` as the
+  document writes them. `operations.ts:READ_OF` - for each change of a
+  resource with a read of its own, that read, as the server's
+  `ADMIN_CONDITIONAL_CHANGES` writes it. `operations.ts:NOT_IN_THE_CONSOLE` -
+  every other operation of the document with its reason: Issue-175, Issue-171
+  for the posture, the answers of an authentication device service, or a
+  platform administrator's operations on another tenant.
+  `operations.ts:operationOf(method, path)` - the operation of the catalog a
+  request is, the most specific template first, with the values of its
+  parameters, or `null`; `fill(template, values)` writes a template with
+  them.
 - `client.ts:Client` - every request goes to `/t/{tenant}/console/api{path}`,
   except sign-out, which uses `/t/{tenant}/interaction{path}`:
 
@@ -101,18 +133,43 @@ person sees from who they are (`Client.me`).
   | `changeApplication(id, settings)` | `PATCH /applications/{id}` |
   | `disableApplication(id)`, `enableApplication(id)` | `POST /applications/{id}:disable`, `:enable` |
   | `listClients(applicationId)` | `GET /applications/{id}/clients` |
-  | `addClient(applicationId, type, settings)` | `POST /applications/{id}/clients`; returns the client and `client_secret` when given |
+  | `addClient(applicationId, type, settings)` | `POST /applications/{id}/clients`, with `secret_lifetime_days` when given; returns the client and `client_secret` when given |
   | `getClient(id)` | `GET /clients/{id}` |
-  | `changeClient(id, settings)` | `PATCH /clients/{id}`; with `addClient`, sends `principal`, `spiffe_id` and `linkerd_identity` only when the settings give them (not `null`), and `tls_client_certificate_bound_access_tokens` always |
+  | `changeClient(id, settings)` | `PATCH /clients/{id}`; with `addClient`, sends `principal`, `spiffe_id` and `linkerd_identity` only when the settings give them (not `null`; an empty principal is sent `null`, which removes it), the five `tls_client_auth_*` members when `tlsSubject` is given (the chosen one with its value, the others `null`), and `tls_client_certificate_bound_access_tokens` always |
   | `disableClient(id)`, `enableClient(id)` | `POST /clients/{id}:disable`, `:enable` |
-  | `rotateSecret(id)` | `POST /clients/{id}/secrets` with `{}` |
+  | `changeClientSection(id, change)` | `PATCH /clients/{id}` with only the members of a `ClientChange`: response types, the mark for access tokens through the browser, PKCE, subject type and sector address, the defaults of a sign-in, the signing algorithms, request object addresses, `jwks_uri`, back-channel logout, `token_policy`, backchannel authentication and `exchange_rules` |
+  | `rotateSecret(id, lifetimeDays = 365, keepPreviousDays = 7)` | `POST /clients/{id}/secrets` with `{ lifetime_days, keep_previous_days }` |
+  | `listClaimMappers(clientId)`, `getClaimMapper(clientId, id)` | `GET /clients/{id}/claim-mappers`, `GET /clients/{id}/claim-mappers/{mapperId}` |
+  | `addClaimMapper(clientId, settings)`, `changeClaimMapper(clientId, id, settings)`, `removeClaimMapper(clientId, id)` | `POST /clients/{id}/claim-mappers`, `PUT` and `DELETE /clients/{id}/claim-mappers/{mapperId}`, with `{ claim, targets, scope, source }` |
+  | `getPushedRequests()`, `changePushedRequests(settings)` | `GET` and `PUT /pushed-authorization-requests` |
+  | `getDpop()`, `changeDpop(settings)` | `GET` and `PUT /dpop` |
+  | `getSessionManagement()`, `changeSessionManagement(settings)` | `GET` and `PUT /session-management` |
+  | `getBackchannelAuthentication()`, `changeBackchannelAuthentication(settings)` | `GET` and `PUT /backchannel-authentication` |
+  | `getClientRegistration()`, `changeClientRegistration(settings)` | `GET` and `PUT /client-registration`; the change always sends the whole document, its application, ways, number and policy |
+  | `listInitialAccessTokens()`, `getInitialAccessToken(id)`, `makeInitialAccessToken(name, lifetimeHours, maxRegistrations)`, `revokeInitialAccessToken(id)` | `GET` and `POST /client-registration/initial-access-tokens`, `GET` and `DELETE /client-registration/initial-access-tokens/{id}`; making one answers the token, once |
+  | `listStatementIssuers()`, `getStatementIssuer(id)`, `addStatementIssuer(added)`, `removeStatementIssuer(id)` | `GET` and `POST /client-registration/software-statement-issuers`, `GET` and `DELETE /client-registration/software-statement-issuers/{id}`; an issuer is added with `keys` or `jwks_uri`, never both |
   | `revokeSecret(id, secretId)` | `DELETE /clients/{id}/secrets/{secretId}` |
   | `addKey(id, jwk)` | `POST /clients/{id}/keys` |
   | `removeKey(id, kid)` | `DELETE /clients/{id}/keys/{kid}`, the `kid` percent-encoded |
-  | `listResourceServers()` | `GET /resource-servers` |
+  | `listResourceServers()`, `getResourceServer(id)` | `GET /resource-servers`, `GET /resource-servers/{id}` |
   | `addResourceServer(applicationId, audience, name, scopes)` | `POST /resource-servers` |
   | `changeResourceServer(id, name, scopes)` | `PATCH /resource-servers/{id}` |
-  | `listAuditRecords(cursor)` | `GET /audit-records?limit=50[&cursor=]` |
+  | `listAuditRecords(filter = NO_AUDIT_FILTER, cursor)` | `GET /audit-records?limit=50[&cursor=]` with `filter[actor]`, `filter[action]`, `filter[target]`, `filter[client]`, `filter[address]`, `filter[since]` and `filter[until]` for each part of the filter typed, and `sort=-sequence` for newest first |
+  | `listRoles()`, `getRole(resourceServerId, name)` | `GET /roles`, `GET /resource-servers/{id}/roles/{name}` |
+  | `defineRole(resourceServerId, role)`, `removeRole(resourceServerId, name)` | `PUT` and `DELETE /resource-servers/{id}/roles/{name}` |
+  | `listPermissions(resourceServerId)`, `declarePermission(resourceServerId, name, description)`, `removePermission(resourceServerId, name)` | `GET /resource-servers/{id}/permissions`, `PUT` and `DELETE /resource-servers/{id}/permissions/{name}` |
+  | `listAssignments(kind, id)` | `GET /users/{id}/role-assignments`, `/clients/{id}/role-assignments` or `/groups/{id}/role-assignments` |
+  | `giveRole(assignment)`, `revokeAssignment(assignment)` | `POST /role-assignments`, `POST /role-assignments:revoke`, with the application or the organization when the assignment is limited to one |
+  | `listAccessEntries(resourceServerId, filter, cursor)`, `getAccessEntry(id)` | `GET /resource-servers/{id}/access-entries?limit=50[&cursor=]` with `resource_kind`, `resource_id`, `principal_kind` and `principal_id` when given, `GET /access-entries/{id}` |
+  | `grantAccess(resourceServerId, entry)`, `removeAccessEntry(id)` | `POST /resource-servers/{id}/access-entries`, `DELETE /access-entries/{id}` |
+  | `listBindings()`, `getBinding(resourceServerId)` | `GET /bindings`, `GET /resource-servers/{id}/binding`; a `404` is `null`, no binding |
+  | `bind(resourceServerId, settings)`, `unbind(resourceServerId)` | `PUT` and `DELETE /resource-servers/{id}/binding` |
+  | `listPolicyVersions()`, `getPolicyVersion(number)` | `GET /policy-versions`, newest first, `GET /policy-versions/{number}` |
+  | `draftPolicyVersion(files)`, `checkPolicyVersion(number, "validate" or "test")` | `POST /policy-versions`, `POST /policy-versions/{number}:validate` or `:test` |
+  | `simulate(number, resourceServerId, inputs)`, `getSimulation(id)` | `POST /policy-versions/{number}/simulations`, `GET /policy-simulations/{id}` |
+  | `policyStatus()` | `GET /policy-status` |
+  | `listDecisions(filter, cursor)` | `GET /decisions?limit=50[&cursor=]` with `from`, `to`, `effect`, `namespace`, `subject_kind` and `subject_id` when given |
+  | `getDecisionLog()`, `changeDecisionLog(settings)` | `GET` and `PUT /decision-log`; `allow_sample_percent` is sent only with `sampled` |
   | `listGroups(cursor)` | `GET /groups?limit=50[&cursor=]` |
   | `getGroup(id)`, `createGroup(settings)`, `changeGroup(id, settings)`, `deleteGroup(id)` | `GET /groups/{id}`, `POST /groups`, `PATCH /groups/{id}`, `DELETE /groups/{id}`; an empty description is not sent |
   | `listGroupMembers(id, cursor)` | `GET /groups/{id}/members?limit=50[&cursor=]` |
@@ -140,7 +197,7 @@ person sees from who they are (`Client.me`).
 
 - `client.ts` types - `Failure` (`code`, `status`, `requestId`, `signedOut`,
   `needsStepUp` for `401` with `console.step_up_required` or
-  `console.reauthentication_required`), `Permission`, `Identifier`, `User`,
+  `console.reauthentication_required`, `stale` for `412`), `Permission`, `Identifier`, `User`,
   `Me` (with `consoleSession`), `ConsoleSession` (`active` with `startedAt`,
   `until` and `idleSeconds`; `reauthenticationRequired` with
   `phishingResistant`; `enrollmentRequired`), `StepUpAnswer`,
@@ -155,7 +212,29 @@ person sees from who they are (`Client.me`).
   `WorkloadSettings`, `ApiKey` (never the key), `ApiKeySettings`, `MadeApiKey`,
   `WebhookEndpoint` (never a secret), `EndpointSettings`, `SignedEndpoint`,
   `DeliveryStatus`, `WebhookDelivery` (never its body), `TrustDomainSource`,
-  `TrustDomain`, `TrustBundleSummary` (the sequence number, the refresh hint
+  `TrustDomain`, `ClientChange`, `TlsSubject` and `TLS_SUBJECT_MEMBERS`,
+  `ExchangeRule`, `BrowserAccessTokens`, `ClaimMapper`, `ClaimSource`,
+  `ClaimMapperSettings`, `PushedRequestsSettings`, `DpopSettings`,
+  `SessionManagementSettings`, `BackchannelSettings`, `ClientRegistration`,
+  `ClientRegistrationSettings`, `RegistrationPolicy`, `InitialAccessToken`,
+  `MadeInitialAccessToken` (the token, once), `StatementIssuer`,
+  `NewStatementIssuer`, `PrincipalKind` (`user`, `client` or `group`),
+  `RoleDefinition`, `RoleAssignment` (with `organizationId` and
+  `validFrom`), `DeclaredPermission`, `AccessEntry`, `AccessEntryFilter`,
+  `Binding` (with `trustAsserted`), `BindingSettings`, `PolicyFile`,
+  `PolicyReport`, `PolicyVersion`, `PolicySimulation`, `PolicyStatus`,
+  `DecisionRecord` (with its resource, policy version, duration, input and
+  masks), `DecisionFilter` and `NO_DECISION_FILTER`,
+  `DecisionLogSettings`, `AuditFilter` and `NO_AUDIT_FILTER`; `AuditRecord`
+  has `client` and `address`. `ApplicationClient` holds every setting of a
+  client: beside those below, its response types, the mark for access
+  tokens through the browser, subject type, sector address, `jwksUri`, the
+  defaults of a sign-in, the four signing algorithms, request object
+  addresses, back-channel logout, exchange rules, backchannel authentication,
+  `tlsSubject`, and what a registration named (`registered`,
+  `registration`); `TokenPolicy` has `consentSeconds`. `ClientSettings` has
+  `tlsSubject` and `secretLifetimeDays`, `null` to send none.
+  `TrustBundleSummary` (the sequence number, the refresh hint
   and how many elements of each `use` the bundle holds; the keys themselves
   are not kept), `BundleRefresh`, `TrustDomainSettings` (one of the three
   sources, with what it needs). `ApplicationClient` has `principal`, the
@@ -189,13 +268,21 @@ person sees from who they are (`Client.me`).
 - `console.css` styles what the console draws beyond Astryx using theme tokens
   only; `layer-rules.css` receives Astryx's layer placement rules from the
   `hodor-layer-rules` plugin of `../vite.config.ts`.
+- `showing.tsx:show(path, script)`, `showing.tsx:UNPROTECTED` - test support
+  only: the console rendered at an address with a scripted client, and the
+  members a client form sends for a client bound to no key, held to no
+  profile and encrypted nothing.
 - Subdirectories: [messages](./messages/EGM.md) (copy in English and Brazilian
-  Portuguese, failure text), [parts](./parts/EGM.md) (confirmation dialog,
-  identifier, loading state, a secret shown once, the step-up dialog), [screens](./screens/EGM.md)
-  (users, one user, groups, one group, organizations, one organization,
-  service accounts and agents, identity providers, one provider,
-  applications, one application, one client, authorization, trust domains,
-  one trust domain, webhooks, one endpoint, audit).
+  Portuguese, a file of each for an area of screens, failure text),
+  [parts](./parts/EGM.md) (confirmation dialog, the form of a set of
+  settings, why a change was refused, identifier, loading state, a secret
+  shown once, the step-up dialog), [screens](./screens/EGM.md) (the
+  registry of screens; users, one user, groups, one group, organizations,
+  one organization, service accounts and agents, identity providers, one
+  provider, applications, one application, one client with its sections and
+  claim mappers, the tenant's OAuth settings, client registration, roles and
+  permissions, one resource server, policies, one policy version, decisions,
+  trust domains, one trust domain, webhooks, one endpoint, audit).
 
 ## Invariants
 
@@ -203,6 +290,17 @@ person sees from who they are (`Client.me`).
   `cache: "no-store"` and `redirect: "error"`, and adds the cross-site request
   forgery token as `X-CSRF-Token` on every non-`GET` request once `me()` has
   stored `csrf_token`; `signOut()` clears it.
+- `client.ts:Client.#send` sends a request of the console interface only when
+  `operations.ts:operationOf` finds it in the catalog, and throws otherwise
+  before anything is sent (`/me` and `/step-up` are sent by their own
+  methods). It keeps the `ETag` of every answer by the path of the read it
+  belongs to: a read's own path, or for a change the read `READ_OF` names,
+  filled with the change's values; an answer without a tag forgets it. A
+  change sends `If-Match` with the tag held for its read, when one is held;
+  a read and a creation send none. Every `POST` sends a new
+  `Idempotency-Key` (a UUID); the request sent again after a step-up sends
+  the same key and tag. A change refused with `412` is not sent again: the
+  screen offers to show the latest.
 - `client.ts:Client.#send` turns a network error into `Failure(null, 0)` and a
   non-success answer into `Failure(code, status, request_id or X-Request-Id)`;
   an answer missing a required field becomes `Failure(null, 502)`.
@@ -220,16 +318,19 @@ person sees from who they are (`Client.me`).
   console interface (`client.watchActivity`, kept in a ref so that a request
   does not render the frame again), checked every 15 seconds; nothing is
   sent while nobody uses the console.
-- `App.tsx:Frame` renders a screen only when `me.permissions` holds
-  `needsOf(screen)`; a forbidden screen shows the same not-found page as an
+- `App.tsx:Frame` renders a screen through `screens/registry.tsx:show` only
+  when `me.permissions` holds `screens/registry.tsx:needsOf(screen)` (`home`
+  needs nothing); a forbidden screen shows the same not-found page as an
   unknown address. `home` goes to the first allowed entry in the order users,
   groups, organizations, service accounts, agents, identity providers,
-  applications, authorization, trust domains, audit records, webhooks. A
-  person with no allowed entry sees only the no-access notice.
+  applications, OAuth settings, client registration, roles and permissions,
+  policies, decisions, trust domains, audit records, webhooks. A person with
+  no allowed entry sees only the no-access notice.
 - `App.tsx:Frame` signs out by calling `client.signOut()` and always leaves for
   the sign-in page afterwards, even when sign-out fails.
-- `address.ts:placeOf` accepts tenants matching `^[a-z0-9][a-z0-9-]*$` and
-  identifiers of the eight-four-four-four-twelve hexadecimal shape, lowercased.
+- `address.ts:placeOf` accepts tenants matching `^[a-z0-9][a-z0-9-]*$`,
+  identifiers of the eight-four-four-four-twelve hexadecimal shape,
+  lowercased, and numbers of 1 to 9 digits without a leading zero.
 - `main.tsx:Console` reloads the page when back or forward lands on another
   tenant or outside the console.
 
@@ -248,6 +349,10 @@ person sees from who they are (`Client.me`).
 ## Verification
 
 - Run from `frontend/admin-console`: `npm test` (Vitest: `App.test.tsx`,
-  `address.test.ts`, `client.test.ts`, `webauthn.test.ts`,
-  `messages/messages.test.ts`),
+  `address.test.ts`, `client.test.ts`, `catalog.test.ts` (every operation of
+  `../../crates/protocol-http/openapi/admin-v1.json` is in exactly one of the
+  catalog's changes, `READS` and `NOT_IN_THE_CONSOLE`; `READ_OF` matches the
+  document's `If-Match` parameters; every `POST` takes an `Idempotency-Key`),
+  `clients.test.tsx`, `oauth.test.tsx`, `authorization.test.tsx`,
+  `policies.test.tsx`, `webauthn.test.ts`, `messages/messages.test.ts`),
   `npm run typecheck`, `npm run lint`.
