@@ -403,6 +403,29 @@ Every workload has at least one owner: a person who answers for what it does, wh
 
 The refusals: an owner that is not a user of the tenant, or a Deleted one, is `identity.user_not_found`; a user that is not a person is `identity.workload_owner_invalid`; more than 10 is `identity.too_many_workload_owners`.
 
+## Break-glass accounts
+
+A person of the tenant may be marked as one of its **break-glass accounts**, the accounts kept for the day every other way in has failed, so that every use of one is recorded and reported ([Decision 0117](../../decisions/0117-break-glass-accounts-and-support-grants.md)). What a break-glass account is for, and what the console and the posture do with it, is in [the admin console](../admin-console.md#break-glass-accounts); this context keeps the mark.
+
+| Field | Meaning |
+|---|---|
+| User | The person marked. One mark per person |
+| Reason | Why the tenant keeps the account, 1 to 500 characters once trimmed |
+| Marked at, marked by | When it was last marked, and who marked it, written as the actor of an audit record |
+| Uses | How many times it was used since it was last marked |
+| First used at, last used at | The first and the last use since it was last marked; none while it has not been used |
+
+| Rule | Code when broken |
+|---|---|
+| Only a person is marked: a service account or an agent is refused | `identity.break_glass_account_not_a_person` |
+| The person exists in the tenant and is not Deleted | `identity.user_not_found` |
+| A tenant marks at most ten persons | `identity.break_glass_accounts_too_many` |
+| Marking a person already marked marks them again: the reason is replaced, and the count and the times of use start again from nothing | — |
+| A use is counted only for a person who is marked; for anyone else, recording a use does nothing and records nothing | — |
+| A person marked Deleted loses the mark with their row | — |
+
+A use is one of three, each recorded as `identity.break_glass_account_used` with how: `sign_in`, a sign-in the account completed; `step_up`, a step-up of its session; `access_token`, an access token `hodor-cli admin bootstrap` issued for it. The [authentication context](authentication.md#completing-a-sign-in) records the first two when it completes a sign-in or a step-up, before it answers, and fails the sign-in if the use cannot be recorded; the command records the third before it prints the token.
+
 ## Events
 
 Events carry identifiers of users and of login identifiers, and the kind of a login identifier, but never its value. An email address is personal data and stays in the identity tables; the audit trail refers to it by identifier.
@@ -444,6 +467,9 @@ Events carry identifiers of users and of login identifiers, and the kind of a lo
 | `identity.invitation_withdrawn` | An invitation is withdrawn, by hand or by a newer one to the same address |
 | `identity.invitation_accepted` | An invitation is accepted; carries the organization and the user |
 | `identity.workload_owner_added` | A person became an owner of a workload; carries the workload, its kind and the owner |
+| `identity.break_glass_account_marked` | A person was marked as a [break-glass account](#break-glass-accounts), or marked again; carries the reason |
+| `identity.break_glass_account_unmarked` | The mark was taken away |
+| `identity.break_glass_account_used` | A break-glass account was used; carries how, `sign_in`, `step_up` or `access_token`, and the session for the first two. Issue-172 alerts on it |
 | `identity.workload_owner_removed` | A person stopped being an owner of a workload; carries the workload, its kind and the owner. Deleting a workload records `identity.user_deleted` only |
 
 Creating a workload records `identity.user_created`, which carries the kind, and one `identity.workload_owner_added` per owner. Disabling records `identity.user_deactivated`, enabling `identity.user_restored` or `identity.user_reactivated`, and deleting `identity.user_deleted`, with the OAuth context's `oauth.access_token_revoked` for each token revoked.
@@ -493,6 +519,8 @@ A group's name and description are not personal data, but they can say a great d
 | Create workload | Creates a service account or an agent, Active, with its name and owners |
 | Get workload, list workloads | A workload of one kind that is not Deleted, with its owners; or a page of them, in the order they were created |
 | Change workload | Replaces its name, its owners, or both |
+| Mark a break-glass account, take the mark away, get one, list them | Apply [the rules](#break-glass-accounts); listing gives every mark of the tenant, oldest first |
+| Record a use of a break-glass account | Counts a use of a marked person and records `identity.break_glass_account_used`; does nothing for a person who is not marked |
 | Disable, enable, delete workload | Apply [its lifecycle](#its-lifecycle); disabling and deleting revoke its tokens in the same unit of work |
 
 Every use case that changes a user loads it, applies the change, stores it and records its events in one unit of work. A change that produces no event, such as verifying an identifier that is already verified, changed nothing and stores nothing.
@@ -509,6 +537,7 @@ Every use case that changes a user loads it, applies the change, stores it and r
 | `WorkloadRepository` | List the workloads of one kind that are not Deleted, a page at a time, or a page of a list's query; read, replace and forget a workload's owners |
 | `PersonAccess` | Ends whatever a person holds, their sessions and grants with what was issued from them, in the caller's unit of work, when they are suspended or removed. Implemented in the composition root by the same object as `WorkloadAccess` |
 | `AttributeSchemaRepository` | Store, change and remove the tenant's definitions; read them, or those a change of values checks under a shared lock; take the tenant's lock on its schema; count and remove the values of one attribute held by the tenant's people |
+| `BreakGlassAccountStore` | Store, read, list and remove the marks of the tenant's break-glass accounts |
 | `WorkloadAccess` | Ends whatever a workload holds, its access tokens first, in the caller's unit of work, and revokes its API keys when it is deleted. Implemented in the composition root with the OAuth and session contexts, which this context does not depend on, by the same object that ends a deprovisioned person's access ([provisioning](provisioning.md#deprovisioning)) |
 
 Every method works inside the tenant of the unit of work it is given.
@@ -525,6 +554,8 @@ What an administrator does through [the administration interface](../../api/admi
 | `hodor-cli attribute list --tenant <slug> [--filter …] [--search …] [--sort …]` | Prints `<name> <type> <required or optional> <editable by> <display name>` for every attribute the options read |
 | `hodor-cli attribute remove --tenant <slug> --name <name>` | Removes it with every value of it, and prints `removed <name> <how many people held a value>` |
 | `hodor-cli group create --tenant <slug> --name <name> [--description <text>]` | Creates a group, and prints `created <id> <name>` |
+| `hodor-cli user break-glass --tenant <slug> --user <id or login identifier> (--reason <text> \| --remove)` | Marks the person as a [break-glass account](#break-glass-accounts), or marks them again, as Hodor itself, and prints `break-glass <id> marked <time>`; with `--remove`, takes the mark away and prints `break-glass <id> removed` |
+| `hodor-cli user break-glass-accounts --tenant <slug>` | Prints `<id> <address or -> uses <count> marked <time>` for every break-glass account, oldest mark first, with `last-used <time>` after a use |
 | `hodor-cli user list --tenant <slug> [--filter <field>=<value> ...] [--search <text>] [--sort <field>\|-<field>]` | Prints `<id> <kind> <status> <email or -> <display name>` for every user of [the list](../../api/admin-conventions.md#the-fields-of-each-list) the options read |
 | `hodor-cli group list --tenant <slug> [--filter …] [--search …] [--sort …]` | Prints `<id> <name>` for every group the options read |
 | `hodor-cli group add --tenant <slug> --group <id> (--user <id> \| --member-group <id>)` | Adds a member |
@@ -661,6 +692,21 @@ As `identity.group`: `tenant_id`, `id`, `name`, `name_normalized` unique per ten
 | `created_at`, `expires_at` | `timestamptz` | |
 | `accepted_by`, `accepted_at`, `withdrawn_at` | | Set when it happens |
 
+### `identity.break_glass_account`
+
+The marks of the tenant's [break-glass accounts](#break-glass-accounts) (migration 0163).
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `user_id` | `uuid` | Primary key. References `identity.user` with the tenant, and goes with it |
+| `reason` | `text` | 1 to 500 characters |
+| `marked_at` | `timestamptz` | |
+| `marked_by` | `jsonb` | The actor, as an audit record writes it |
+| `uses` | `integer` | Zero or more, since `marked_at` |
+| `first_used_at`, `last_used_at` | `timestamptz` | Both set exactly when `uses` is above zero, in that order, and not before `marked_at` |
+
+A tenant table under row-level security.
+
 ### `identity.workload_owner`
 
 | Column | Type | Notes |
@@ -675,6 +721,9 @@ A tenant table under row-level security. That the workload is a service account 
 | Item | Planned in |
 |---|---|
 | Editing a person's custom attributes in the admin console, and the schema | Issue-175 |
+| Marking break-glass accounts in the admin console | Issue-175 |
+| The posture's check of a tenant with fewer than two break-glass accounts | Issue-171 |
+| The alert on the use of a break-glass account | Issue-172 |
 | The export of a person's data, which holds their custom attributes | Issue-177 |
 | Bringing a provider's custom attributes up to date on later sign-ins | Milestone 24 |
 | Custom attributes of several values, of an object, or set through another extension of SCIM than the enterprise one | Not scheduled |

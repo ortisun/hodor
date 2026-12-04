@@ -53,13 +53,62 @@ An **administrator session** is the console's own record of an administrator's u
 | It is never revived: after it ends, the person proves who they are again, and the next request starts a new one | The proof is fresh, so the new one may start |
 | Starting one records `session.administrator_session_started`, with the person, the session and the assurance. Its end records nothing | As a session's expiry records nothing |
 
-The record is kept in the session context ([storage](contexts/session.md#sessionadministrator_session)). Issues 170 to 172 extend it: a break-glass account's use and a support grant are administrator sessions with more facts, which the posture and the alerts read ([the epics](../product/epics.md#milestone-22-the-console-protects-itself)).
+The record is kept in the session context ([storage](contexts/session.md#sessionadministrator_session)). An administrator session of a [break-glass account](#break-glass-accounts) is a use of the account, as every sign-in of it is; a platform administrator never holds one in another tenant, and reads it through a [support grant](#support-grants) instead.
 
 ### What the console shows
 
 - **The end of the administrator session** in the scope bar: "Console until 02:03", 12 hours after it started or the end of the person's session, whichever comes first.
 - **A warning before the idle limit**: two minutes before it, measured from the console's last request, a banner says that the console session ends soon without activity, with "Stay signed in", which asks `GET /me` and so counts as activity. The console sends no request of its own while nobody uses it, so leaving it open does not keep it alive.
 - **After the idle limit or the 12 hours**: the next request is answered `401` with `console.reauthentication_required`, and the console opens [a step-up](#a-step-up-inside-the-console) in a dialog over the screen the person was on. Completed, the request is sent again; cancelled, the screen says the action was not done.
+
+## Break-glass accounts
+
+A **break-glass account** is a person of the tenant kept for the day every other way in has failed: its password and second factor are sealed away, and nobody uses it on an ordinary day ([Decision 0117](../decisions/0117-break-glass-accounts-and-support-grants.md), Requirement-Console-06). A tenant marks it as one, with the reason it keeps it, and every use of it is then recorded and reported.
+
+| Rule | Why |
+|---|---|
+| A person of the tenant may be marked, with a reason of 1 to 500 characters; a service account or an agent may not. A tenant marks at most ten | A break-glass account is a person's way in, and two are usually enough |
+| Every sign-in the account completes, wherever it starts, every step-up of it, and every access token `hodor-cli admin bootstrap` issues for it, is a use. Each is recorded as `identity.break_glass_account_used`, with how and the session, before the sign-in answers; a use that cannot be recorded fails the sign-in | The use of a break-glass account is never silent, whether it reaches the console, the account pages or an application |
+| The mark counts the uses since it was set, with the first and the last | The posture and the tenant see at once that it was used, how often, and when |
+| [The posture](../api/admin-api.md#the-security-posture) reports each break-glass account used since it was marked, the check `break_glass_account_used`, of severity `high`, until an administrator marks the account again, which puts its count back to zero, or takes the mark away | After a use the tenant changes the account's credentials, seals them again and marks it again: that is when the finding ends |
+| Marking, marking again and taking a mark away need [a recent sign-in](#recent-authentication), as actions of level 2, and each is recorded | Taking the mark away silences the next use |
+
+The alert that a break-glass account was used is [Issue-172](../product/epics.md#slice-alerts-epic-23)'s, which sends one for each `identity.break_glass_account_used` by webhook and by email to the tenant's security contacts. Until it is built, the use is in the audit log and on the posture. The posture's other half of the design's check, a tenant with fewer than two break-glass accounts, comes with Issue-171.
+
+Break-glass accounts are marked, listed and unmarked through [the administration interface](../api/admin-api.md#break-glass-accounts) and `hodor-cli user break-glass`; the console's screen for them comes with Issue-175.
+
+## Support grants
+
+A **support grant** is how a platform administrator, an administrator of the system tenant, reads a tenant's data: for a reason, for a time, for the permissions the tenant approves, and only then ([Decision 0117](../decisions/0117-break-glass-accounts-and-support-grants.md), Requirement-Console-08). Without one a platform administrator reads nothing of a tenant.
+
+![How a platform administrator reads tenant acme through a support grant, between the platform administrator, the system tenant's administration interface, acme's administration interface, acme's audit log and acme's administrator: the platform administrator asks for the grant from the system tenant, which writes it in acme and records it in acme's audit log; acme's administrator approves it; the platform administrator reads a user at acme's interface with the header Hodor-Support-Grant; acme's interface records tenant.support_grant_used in acme's audit log, then answers; acme's administrator ends the grant](../images/diagrams/support-grant.svg)
+
+1. A platform administrator asks for a grant from the system tenant, `POST /tenants/acme/support-grants`, with a reason, the permissions and the minutes.
+2. The grant is written in tenant acme, and the asking is recorded in acme's audit log.
+3. Acme's administrator sees the grant waiting and approves it, after a recent sign-in.
+4. The platform administrator reads at acme's own administration interface, `GET /t/acme/api/v1/admin/users/…`, with their access token of the system tenant and `Hodor-Support-Grant` naming the grant.
+5. The server checks the token in the system tenant, then the grant in acme: in force, asked by this person, and holding the permission of the read. It records the read in acme's audit log, and answers.
+6. Acme's administrator ends the grant whenever they choose; the next read is refused.
+
+| State | What it means |
+|---|---|
+| `requested` | Asked, waiting for the tenant's answer. It expires 24 hours after it was asked |
+| `active` | Approved, in force until the minutes asked have passed since the approval |
+| `denied` | The tenant refused it |
+| `ended` | The tenant ended it, or the platform administrator withdrew or ended it |
+| `expired` | Its time passed, before an answer or after the approval |
+
+| Rule | Why |
+|---|---|
+| A grant is a row of the tenant it reaches, under that tenant's row-level security. The platform administrator reads the grants of one tenant at a time, by its slug, from the system tenant | The tenant reads it like any of its rows; nothing outside the tenant holds a copy |
+| The reason is 1 to 1000 characters; the scope, 1 to 20 permissions that only read, those of the tenant auditor role but `tenants:read` and `support-grants:read`; the time, 15 to 480 minutes from the approval | A grant never changes anything, never exports the audit log, and never lasts more than a working day |
+| The tenant approves it as asked or denies it, and ends it at any moment, through its administration interface; approving needs [a recent sign-in](#recent-authentication), as an action of level 2 | The tenant decides who reads its data, and can always take it back |
+| Only the platform administrator who asked may use it, while they may sign in and hold `support-grants:write` in the system tenant | A grant is not passed from hand to hand |
+| Every read through it is recorded as `tenant.support_grant_used` in the tenant's audit log, with the operation and the path, before it is answered; a read whose record cannot be written is not answered | Every read audited in the tenant's log, as the requirement asks |
+| Asking, approving, denying and ending it are recorded in the tenant's audit log too | The tenant's log tells the whole story of each grant |
+| Nothing makes an ended, denied or expired grant good again | Support asks anew, and the tenant answers anew |
+
+How the request is checked, and what it is answered, is in [the administration interface](../api/admin-api.md#reading-through-a-support-grant). A platform administrator reads through the administration interface: the console of a tenant recognizes only that tenant's sessions, so a session of the system tenant never opens it. The console's screen of a tenant's grants comes with Issue-175; until then the tenant's administrators answer grants through the administration interface, and an operator lists and ends them with `hodor-cli tenant support-grants` and `end-support-grant`.
 
 ## Recent authentication
 
@@ -287,7 +336,8 @@ The console is used in production with these known gaps. Each is a requirement o
 | Sign-in by OpenID Connect, with the tokens kept by the server | Hodor issues no tokens yet ([Decision 0020](../decisions/0020-console-on-the-hodor-session.md)) | Phase 2 |
 | A step-up inside the console for a person who signs in only through an identity provider or with a passkey alone | A step-up never accepts an alternative; such a person signs out and signs in again | Linking with proof of control, Milestone 24 |
 | A step-up that prefers a passkey for the actions of level 3 | Levels 2 and 3 both ask for a sign-in of the last five minutes, by the steps of the tenant's flow ([Decision 0115](../decisions/0115-administrators-sessions.md)) | Later |
-| Break-glass accounts and support grants | They are administrator sessions with more facts | Issue-170 |
+| The screens of break-glass accounts and of a tenant's support grants | The administration interface and `hodor-cli` mark break-glass accounts and answer and end grants | Issue-175 |
+| Reading a tenant through a support grant from the console, with the warning scope bar of [the control plane](../design/control-plane.md#5-how-the-console-protects-itself) | The console of a tenant recognizes only its own sessions; a platform administrator reads through the administration interface | Later |
 | Adding GitHub providers and directories, and changing their settings or secret, from the console | The form is the one of OpenID Connect providers | Next |
 | Security posture, live activity, signing keys | The server has no such resources yet, but `GET /posture/findings` with two checks, the clients marked for access tokens through the browser and the administrators without a security key or a passkey ([the security posture](../api/admin-api.md#the-security-posture)); the score and acceptances are not built | Issue-171, and the phase of each |
 | The mark for access tokens through the browser and the response types in the client screens | The administration interface and `hodor-cli` set them | Next |

@@ -375,7 +375,8 @@ When the last step is satisfied:
 2. The satisfied methods must reach [what the sign-in must reach](#what-a-sign-in-must-reach), with the tenant's policy as it is now. If they do not, the sign-in fails as in step 1: `authentication.failed` is recorded and no session starts.
 3. The transaction is marked completed. Only one request can do this.
 4. A session is started for the user, with the methods that were satisfied, the assurance they amount to, the tenant's session timeouts and the client details. A [step-up](#step-up) raises its session instead.
-5. `authentication.succeeded` is recorded.
+5. When the user is a [break-glass account](identity.md#break-glass-accounts), the use is recorded, `sign_in` for a new session and `step_up` for a raised one ([Decision 0117](../../decisions/0117-break-glass-accounts-and-support-grants.md)). If it cannot be recorded, the sign-in fails with the error and the token is never returned: the use of a break-glass account is never silent.
+6. `authentication.succeeded` is recorded.
 
 The session token is returned to the caller, which hands it to the browser. Nothing else about the session leaves the server.
 

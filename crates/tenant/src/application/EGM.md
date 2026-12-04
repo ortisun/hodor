@@ -73,6 +73,26 @@ what routing needs to know about a tenant.
 | `is_system(&self, from)` | `bool` | Whether `from` is the system tenant. |
 | `schedule_deletion(&self, from, slug, grace, caller)` | `Tenant` | From the system tenant only (`tenant.not_found` otherwise), the deletion of the tenant with that slug. |
 
+### Support grants (`support.rs`)
+
+- Port (`ports.rs`): `SupportGrantStore` with `insert`, `update` (checked
+  by version: `Conflict` `tenant.support_grant_modified_concurrently`, or
+  `tenant.support_grant_not_found`), `get` and `list(uow, limit)`, newest
+  first, each in the unit of work of the tenant reached. Implemented by
+  `PgSupportGrantStore` and `testing::InMemorySupportGrants`.
+- `SupportGrantService::new(units_of_work, grants, directory, clock)`:
+
+| Entry point | Meaning |
+| --- | --- |
+| `system()` | The system tenant's context. |
+| `ask(from, slug, request, caller)` | From the system tenant only (`tenant.not_found` otherwise, and for an unknown slug); `tenant.system_tenant_protected` for the system tenant itself, `tenant.not_active` for a tenant that is not active. Writes the grant and `tenant.support_grant_requested` in the tenant asked. |
+| `asked(from, slug)`, `asked_one(from, slug, id)`, `withdraw(from, slug, id, caller)` | The same reach; `withdraw` ends the grant as the platform. |
+| `list(tenant)`, `get(tenant, id)` | The tenant's grants: the `LISTED_SUPPORT_GRANTS` = 100 newest, or one (`tenant.support_grant_not_found`). |
+| `approve`, `deny`, `end(tenant, id, caller)` | The tenant's answers, each recording its event. |
+| `state_of(grant)` | Its state now. |
+| `in_force(tenant, id, person)` | The grant, if it is active now and `person` asked for it; otherwise `Forbidden` `tenant.support_grant_not_in_force`. |
+| `admit(tenant, id, SupportRead { person, permission, operation, path }, caller)` | Checks the grant again in its own unit of work, records `tenant.support_grant_used` with the person as actor and commits, before anything is read. A refusal is `Forbidden` `tenant.support_grant_not_in_force` or `admin.forbidden`; a store that fails fails the read. |
+
 ### Guards of the administration interface (`guards.rs`)
 
 `IdempotencyStore` (`claim(uow, &NewClaim) -> StoredClaim`, `answer(uow,

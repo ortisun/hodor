@@ -5,6 +5,8 @@ A tenant is administered in three ways: the admin console in a browser, for the 
 **Topics**
 
 - [Protect the console: administrators' sessions, recent sign-ins and security keys](protect-the-console.md)
+- [Keep break-glass accounts](keep-break-glass-accounts.md)
+- [Grant support access to the platform's administrators](grant-support-access.md)
 - [Troubleshooting the console](troubleshooting.md)
 
 The pages on how administration works, its concepts, a first administrator and its limits are not written yet; until they are, [the admin console](../../architecture/admin-console.md), [the administration interface](../../api/admin-api.md) and [the tenant context's command-line tool](../../architecture/contexts/tenant.md#command-line-tool) specify them, and [the first administrator](../../api/admin-api.md#the-first-administrator) says how a tenant gets one.
@@ -20,6 +22,12 @@ The pages on how administration works, its concepts, a first administrator and i
 **Security keys and passkeys for administrators**
 :   A tenant may require that its administrators sign in with a security key or a passkey, which a phishing page cannot relay, and the security posture names every administrator who has none. [The rule](../../architecture/admin-console.md#the-rule-of-a-security-key-or-a-passkey)
 
+**Break-glass accounts that are never used silently**
+:   Mark the accounts you keep sealed for an emergency: every sign-in of one is recorded, and the security posture reports it until you seal it again. [Break-glass accounts](../../architecture/admin-console.md#break-glass-accounts)
+
+**No standing access for the platform**
+:   The people who run the installation read your tenant only through a support grant you approve, for a reason, a time and permissions that only read, and every read they make is in your audit log. [Support grants](../../architecture/admin-console.md#support-grants)
+
 **Every action in the audit log**
 :   What an administrator does through the console is recorded with their user as the actor, as through the administration interface, and the start of each administrator session too. [The audit log](../audit/README.md)
 
@@ -28,10 +36,12 @@ The pages on how administration works, its concepts, a first administrator and i
 - Your security team asks that an unattended console lock within ten minutes: set the idle limit to 10.
 - A tenant holds payment data: require security keys or passkeys of its administrators, and check the posture until no administrator lacks one.
 - An administrator leaves their desk with the console open: after the idle limit, whoever sits down must know the password and the second factor.
+- Your identity provider is down and nobody can sign in: open the safe, sign in with a break-glass account, and seal it again afterwards.
+- A person cannot sign in and the installation's support must look at their account: approve a grant of `users:read` and `audit:read` for an hour.
 
 ## What is not built yet
 
-Break-glass accounts and support grants for the platform's administrators come with Issue-170, the posture's score with Issue-171, and alerts on administrative activity with Issue-172 ([the epics](../../product/epics.md#milestone-22-the-console-protects-itself)). An administrator who signs in only through an identity provider, or with a passkey alone, cannot prove who they are again inside the console: they sign out and sign in again.
+The posture's score and its check of a tenant with fewer than two break-glass accounts come with Issue-171, and alerts on administrative activity, a break-glass account used among them, with Issue-172 ([the epics](../../product/epics.md#milestone-22-the-console-protects-itself)). Break-glass accounts and support grants have no screen in the console yet: the administration interface and `hodor-cli` manage them, and the screens come with Issue-175. A platform administrator reads through a grant with the administration interface, not the console. An administrator who signs in only through an identity provider, or with a passkey alone, cannot prove who they are again inside the console: they sign out and sign in again.
 
 ## How to start
 

@@ -66,6 +66,7 @@ mod applications;
 mod attributes;
 mod audit;
 mod authorization;
+mod break_glass;
 mod certificate_authority;
 mod claim_mappers;
 mod client_certificate_authorities;
@@ -79,6 +80,7 @@ mod people;
 mod posture;
 mod request_limits;
 mod retention;
+mod support_grants;
 mod tenants;
 mod trust_domains;
 mod webhooks;
@@ -799,12 +801,65 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/agents/{agent_id}/api-keys/{api_key_id}",
         Permission::WorkloadsWrite,
     ),
+    ("GET", "/users/{user_id}/break-glass", Permission::UsersRead),
+    (
+        "PUT",
+        "/users/{user_id}/break-glass",
+        Permission::UsersWrite,
+    ),
+    (
+        "DELETE",
+        "/users/{user_id}/break-glass",
+        Permission::UsersWrite,
+    ),
+    ("GET", "/break-glass-accounts", Permission::UsersRead),
+    ("GET", "/support-grants", Permission::SupportGrantsRead),
+    (
+        "GET",
+        "/support-grants/{grant_id}",
+        Permission::SupportGrantsRead,
+    ),
+    (
+        "POST",
+        "/support-grants/{grant_id}:approve",
+        Permission::SupportGrantsWrite,
+    ),
+    (
+        "POST",
+        "/support-grants/{grant_id}:deny",
+        Permission::SupportGrantsWrite,
+    ),
+    (
+        "POST",
+        "/support-grants/{grant_id}:end",
+        Permission::SupportGrantsWrite,
+    ),
     // Served only in the system tenant.
     ("DELETE", "/tenants/{slug}", Permission::TenantsWrite),
     (
         "GET",
         "/tenants/{slug}/purge-report",
         Permission::TenantsRead,
+    ),
+    (
+        "POST",
+        "/tenants/{slug}/support-grants",
+        Permission::SupportGrantsWrite,
+    ),
+    (
+        "GET",
+        "/tenants/{slug}/support-grants",
+        Permission::SupportGrantsRead,
+    ),
+    (
+        "GET",
+        "/tenants/{slug}/support-grants/{grant_id}",
+        Permission::SupportGrantsRead,
+    ),
+    (
+        "POST",
+        "/tenants/{slug}/support-grants/{grant_id}:withdraw",
+        Permission::SupportGrantsWrite,
     ),
 ];
 
@@ -1244,6 +1299,42 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         "/webhook-endpoints/{endpoint_id}",
         IfMatch::Taken,
     ),
+    (
+        "PUT",
+        "/users/{user_id}/break-glass",
+        "/users/{user_id}/break-glass",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/users/{user_id}/break-glass",
+        "/users/{user_id}/break-glass",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/support-grants/{grant_id}:approve",
+        "/support-grants/{grant_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/support-grants/{grant_id}:deny",
+        "/support-grants/{grant_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/support-grants/{grant_id}:end",
+        "/support-grants/{grant_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/tenants/{slug}/support-grants/{grant_id}:withdraw",
+        "/tenants/{slug}/support-grants/{grant_id}",
+        IfMatch::Taken,
+    ),
 ];
 
 /// Every other change, with the reason it takes no `If-Match`: a creation,
@@ -1425,6 +1516,7 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
         "/agents/{agent_id}/api-keys/{api_key_id}:rotate",
         "an entry of a list",
     ),
+    ("POST", "/tenants/{slug}/support-grants", "a creation"),
 ];
 
 /// The operations that need a sign-in of the last five minutes through
@@ -1446,6 +1538,9 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
     ("DELETE", "/users/{user_id}/factors/keys/{key_id}"),
     ("DELETE", "/users/{user_id}/factors/recovery-codes"),
     ("DELETE", "/custom-attributes/{name}"),
+    ("PUT", "/users/{user_id}/break-glass"),
+    ("DELETE", "/users/{user_id}/break-glass"),
+    ("POST", "/support-grants/{grant_id}:approve"),
     ("POST", "/identity-providers/{provider_id}:disable"),
     ("POST", "/applications/{application_id}:disable"),
     ("POST", "/clients/{client_id}:disable"),
@@ -1580,6 +1675,11 @@ pub struct AdminState {
     /// Changing a person's address through a link sent to it, and giving
     /// a temporary password.
     pub accounts: hodor_authentication::api::AccountService,
+    /// The tenant's break-glass accounts.
+    pub break_glass: hodor_identity::api::BreakGlassService,
+    /// The support grants asked of the tenant, those the system tenant
+    /// asks of others, and the reads through them.
+    pub support_grants: hodor_tenant::api::SupportGrantService,
 }
 
 /// What the console interface needs on top of the administration
@@ -1739,6 +1839,8 @@ fn shared_routes() -> Router<Shared> {
         .merge(tenants::routes())
         .merge(audit::routes())
         .merge(retention::routes())
+        .merge(break_glass::routes())
+        .merge(support_grants::routes())
 }
 
 /// One assurance level, as the interface writes it.
@@ -2377,6 +2479,14 @@ fn document_without_authority() -> &'static str {
                 "IntermediateWithdrawal",
             ] {
                 schemas.remove(schema);
+            }
+            // The permissions a support grant may hold name the authority's
+            // too.
+            if let Some(permissions) = schemas
+                .get_mut("SupportGrantRequest")
+                .and_then(|schema| schema["properties"]["scope"]["items"]["enum"].as_array_mut())
+            {
+                permissions.retain(|name| !name.as_str().is_some_and(of_the_authority));
             }
         }
         serde_json::to_string_pretty(&document).unwrap_or_else(|_| ADMIN_OPENAPI.to_owned())

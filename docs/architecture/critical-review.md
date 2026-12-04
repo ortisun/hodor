@@ -115,14 +115,14 @@ Ten kinds of plugin, manifests, lifecycle and WebAssembly before any feature exi
 | Registration, email verification as explicit features | Added (Requirement-Authentication-04) |
 | Notification templates and deliverability | Minimal in Phase 1; bounce handling not designed |
 | Limits on requests | Specified and built in Issue-159: fixed windows of one minute counted in PostgreSQL per address, client and tenant ([limits on requests](contexts/tenant.md#limits-on-requests), [Decision 0105](../decisions/0105-limits-on-requests.md)) |
-| Platform administrator model and support access | Sketched in multi-tenancy; needs its own design |
+| Platform administrator model and support access | Specified and built in Issue-170: support grants a tenant approves, time-boxed and read-only, every read in the tenant's audit log ([support grants](admin-console.md#support-grants), [Decision 0117](../decisions/0117-break-glass-accounts-and-support-grants.md)) |
 | Outbox and job infrastructure | Added to Phase 0 |
 | Data residency, regional deployments | Not addressed; dedicated deployments are the only answer today |
 | Compliance mapping (General Data Protection Regulation, Lei Geral de Proteção de Dados, SOC 2) | Only export and deletion covered |
 | Password migration from other systems | Import of foreign hash formats is optional; lazy migration not designed |
 | Bot detection and CAPTCHA | Not designed; a risk signal extension point exists |
 | Billing and plan enforcement | Quotas only |
-| Break-glass and tenant recovery procedures | Not designed |
+| Break-glass and tenant recovery procedures | Break-glass accounts built in Issue-170: marked by the tenant, every use recorded and on the posture ([break-glass accounts](admin-console.md#break-glass-accounts)); `hodor-cli admin bootstrap` is the operator's way back in. A written procedure for recovering a tenant is not |
 | Internationalization of emails and user interface | Required by Requirement-Usability-02; translation workflow not defined |
 | FAPI 2.0 profile | Not requested; pushed authorization requests, DPoP and `private_key_jwt` put it within reach |
 | Token and key behavior during tenant suspension or deletion | Defined at high level only |

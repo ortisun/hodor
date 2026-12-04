@@ -395,6 +395,45 @@ Claiming a key answers one of:
 
 A lock names one resource of the interface by the path of its read, such as `/clients/0193f1c2-…`, inside the tenant. It is held by one request, named by a random identifier, for at most 30 seconds, and given back when the change is done. Taking a lock that another request holds and has not given back, before its 30 seconds pass, fails; the interface tries again every 50 milliseconds for 5 seconds. A lock whose 30 seconds passed is taken over, so a server that stopped while holding one blocks nobody for long.
 
+## Support grants
+
+A **support grant** lets one platform administrator, a person of the system tenant, read one tenant for a reason, a time and permissions that only read, once the tenant approved it ([Decision 0117](../../decisions/0117-break-glass-accounts-and-support-grants.md)). What it is for, and how a read through it is checked, is in [the admin console](../admin-console.md#support-grants) and [the administration interface](../../api/admin-api.md#support-grants); this context keeps the grants and decides each read.
+
+![How a platform administrator reads a tenant through a support grant, between the platform administrator, the system tenant's administration interface, acme's administration interface, acme's audit log and acme's administrator](../../images/diagrams/support-grant.svg)
+
+1. A platform administrator asks for a grant from the system tenant.
+2. The grant is written in the tenant it reaches, and its asking recorded in that tenant's audit log.
+3. The tenant's administrator approves it.
+4. The platform administrator reads at the tenant's own administration interface, naming the grant.
+5. This context admits the read and records it in the tenant's audit log, then the interface answers.
+6. The tenant's administrator ends the grant.
+
+A grant is a row of the tenant it reaches, never of the system tenant. Asking, and reading the grants asked of a tenant from the system tenant, is a [crossing](../multi-tenancy.md#cross-tenant-operations) like the deletion of a tenant: the use case checks that it is asked from inside the system tenant, finds the other tenant by its slug in the directory, and works in that tenant's unit of work.
+
+| Field | Meaning |
+|---|---|
+| Identifier | Names the grant, in the header of each read and in the audit log |
+| Requested by | The platform administrator, by their identifier in the system tenant, and their primary address there when they asked |
+| Reason | 1 to 1000 characters once trimmed |
+| Scope | 1 to 20 permission names, each a permission that only reads, kept sorted and once each. Which permissions those are is the authorization context's, and the interface checks them before asking this context |
+| Minutes | 15 to 480: how long it lasts once approved |
+| Requested at | When it was asked |
+| Status | `requested`, `approved`, `denied` or `ended`, as stored |
+| Answered by, answered at | Who approved or denied it, and when |
+| Expires at | For a request, 24 hours after it was asked; once approved, the minutes after the approval |
+| Ended by, ended at | Who ended it, the tenant or the platform administrator, and when |
+
+Its state is computed from its status and the time: a request past its 24 hours, or an approved grant past its minutes, is `expired`, and an approved grant before then is `active`.
+
+| Transition | From | By | Code when refused |
+|---|---|---|---|
+| Ask | — | A platform administrator, from the system tenant, for a tenant that is active and not the system tenant | `tenant.not_found`, `tenant.system_tenant_protected`, `tenant.not_active`, `tenant.support_grant_reason_invalid`, `tenant.support_grant_scope_invalid`, `tenant.support_grant_minutes_invalid` |
+| Approve, deny | `requested` | The tenant | `tenant.support_grant_invalid_transition` |
+| End | `requested` or `active` | The tenant, or the platform administrator as a withdrawal | `tenant.support_grant_invalid_transition` |
+| Admit a read | `active` | The platform administrator who asked, for a permission of its scope | `tenant.support_grant_not_in_force`, `tenant.support_grant_outside_scope` |
+
+An ended, denied or expired grant is never good again. Admitting a read records `tenant.support_grant_used` in the tenant's unit of work and commits it before the read is answered.
+
 ## Events
 
 | Event type | When |
@@ -408,6 +447,11 @@ A lock names one resource of the interface by the path of its read, such as `/cl
 | `tenant.deleted` | Marked Deleted by the purge. Recorded in the **system tenant's** audit log, not the tenant's own: carries the tenant's identifier and slug, and who asked for the deletion |
 | `tenant.purged` | The purge finished. Recorded in the system tenant's audit log, with the tenant's identifier and slug, the rows removed, and the SHA-256 of the signed report |
 | `tenant.settings_changed` | Settings replaced |
+| `tenant.support_grant_requested` | A platform administrator asked for a [support grant](#support-grants); carries the grant, who asked with their address, the reason, the scope and the minutes. Its actor is the platform administrator, by their identifier in the system tenant |
+| `tenant.support_grant_approved` | The tenant approved it; carries the grant and when it expires |
+| `tenant.support_grant_denied` | The tenant denied it; carries the grant |
+| `tenant.support_grant_ended` | It was ended; carries the grant and by whom, `tenant` or `platform` |
+| `tenant.support_grant_used` | A read through it was admitted; carries the grant, the operation as the interface writes it and the path read. Its actor is the platform administrator |
 | `tenant.request_limit_reached` | A bound of a [limited endpoint](#limits-on-requests) refused a request for the first time in its window. Carries the endpoint, the bound, its count a minute, when the window started, and, for a bound per client, the client's identifier as the request named it; never the address. Recorded once a window at most for each counter, by the request that takes the count one past the bound, with the actor anonymous |
 
 ## Operations
@@ -420,6 +464,9 @@ A lock names one resource of the interface by the path of its read, such as `/cl
 | Schedule and cancel deletion | Apply the transition, keep who asked, and store the event. Refused for the system tenant |
 | Purge a tenant (`TenantPurgeService`) | Run by the worker for every tenant past its deletion date, and for every deleted tenant whose purge is not finished: [deletion and the purge](#deletion-and-the-purge) |
 | Read a purge's report | Returns the record of a tenant's purge, with its signed report, to the system tenant |
+| Ask for a support grant, list and read the grants asked of a tenant, withdraw one (`SupportGrantService`) | From the system tenant only, for a tenant found by its slug: [support grants](#support-grants) |
+| List, read, approve, deny and end the tenant's support grants | In the tenant's own unit of work; listing gives the 100 asked most recently, newest first |
+| Admit a read through a support grant | Checks that the grant is in force, asked by the person reading, and holds the permission, and records the read; also finds the system tenant in the directory, where the interface checks the person's token |
 | Change settings | Validates and replaces the settings |
 | Find by slug | Returns the identifier and status for a slug; used to resolve requests |
 | List tenants | Returns slug, identifier and status of every tenant; used by the command-line tool |
@@ -436,6 +483,7 @@ A lock names one resource of the interface by the path of its read, such as `/cl
 | `IdempotencyStore` | Claim a key for a fingerprint, keep its sealed answer, give it back | One tenant: takes a unit of work |
 | `ResourceLocks` | Take a lock of a resource for a holder until a moment, and give it back | One tenant: takes a unit of work |
 | `TenantPurgeStore` | Find the tenants due for a purge, list the tenant tables in purge order, read the end of a tenant's audit chain and its keys held elsewhere, remove a tenant's rows from one table, and store the purge's record | The record and the removal: the system tenant's unit of work. Finding and reading: across tenants, through the platform connection |
+| `SupportGrantStore` | Store, read and list a tenant's support grants, with optimistic locking on a grant's version | One tenant: takes a unit of work |
 | `ReportSigner` | Sign a report with the system tenant's ES256 key, made on demand, and give the public key of a version to check one. Filled by the keys context | The system tenant |
 
 ## Storage
@@ -525,6 +573,27 @@ The record of each purge, one row per purged tenant, kept by the system tenant: 
 
 A tenant table under row-level security. The application role may insert, read and update its rows, never delete them.
 
+### `tenant.support_grant`
+
+The [support grants](#support-grants) asked of the tenant, one row each, kept by the tenant they reach (migration 0164).
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `id` | `uuid` | Primary key. The tenant the grant reaches |
+| `requested_by` | `uuid` | The platform administrator's identifier in the system tenant; not a reference, since that user is another tenant's |
+| `requester` | `text` | Their primary address when they asked, at most 320 characters, or empty |
+| `reason` | `text` | 1 to 1000 characters |
+| `scope` | `text[]` | 1 to 20 permission names |
+| `minutes` | `integer` | 15 to 480 |
+| `requested_at` | `timestamptz` | |
+| `status` | `text` | `requested`, `approved`, `denied` or `ended` |
+| `answered_by`, `answered_at` | `jsonb`, `timestamptz` | Set together, once answered |
+| `expires_at` | `timestamptz` | When a request expires, then when the approved grant ends |
+| `ended_by`, `ended_at` | `jsonb`, `timestamptz` | Set together exactly when `status` is `ended` |
+| `version` | `integer` | |
+
+A tenant table under row-level security; its newest grants are found by an index on `tenant_id` and `requested_at`.
+
 ### `platform.tenant_directory`
 
 Resolving a request starts from a slug, before any tenant is known, so it cannot go through a table that row-level security hides. The directory is the answer: a small table that is deliberately **not** under row-level security and holds only what routing needs.
@@ -553,6 +622,8 @@ Resolving a request starts from a slug, before any tenant is known, so it cannot
 | `hodor-cli tenant delete --slug <slug> [--grace-days <1 to 3650>]` | Schedules the tenant's deletion, 30 days from now unless `--grace-days` says otherwise. Refuses the system tenant | `<slug> pending_deletion <deletion date>` |
 | `hodor-cli tenant cancel-deletion --slug <slug>` | Cancels a scheduled deletion; the tenant becomes Suspended | `<slug> suspended` |
 | `hodor-cli tenant purge-report --slug <slug>` | Reads the report of a deleted tenant's purge from the system tenant, and checks its signature with the key version it names | The report as JSON, then `signature verified with key <kid>`; exits with a non-zero status if the purge has not finished or the signature does not hold |
+| `hodor-cli tenant support-grants --slug <slug>` | Lists the tenant's [support grants](#support-grants), newest first | One line per grant: `<id> <state> <address of who asked> <scope, separated by commas> expires <time or ->` |
+| `hodor-cli tenant end-support-grant --slug <slug> --grant <id>` | Ends a grant that is waiting or in force, as Hodor itself, for the operator who must cut the platform's access at once | `<id> ended` |
 | `hodor-cli tenant second-factor --slug <slug> --policy <required\|not-required>` | Sets the [authentication policy](#authentication-policy) | The policy now in force |
 | `hodor-cli tenant breached-passwords --slug <slug> [--reject <on\|off>] [--when-unreachable <allow\|refuse>]` | Sets the [password policy](#password-policy) on breached passwords; what is not given stays as it was | The policy now in force: `<slug> breached-passwords reject <on\|off> when-unreachable <allow\|refuse>` |
 | `hodor-cli tenant password-policy --slug <slug> [--min-length <8 to 128>] [--max-length <length>] [--history-depth <0 to 24>]` | Sets the length and history of the [password policy](#password-policy); what is not given stays as it was | The policy now in force: `<slug> password-policy min-length <n> max-length <n> history-depth <n>` |
@@ -587,3 +658,5 @@ For every request under `/t/{slug}`, `hodor-server` looks the slug up in the dir
 | Cancelling a deletion and listing tenants through the administration interface, and the console's screens for them | Not scheduled: `hodor-cli` does both |
 | Deleting a tenant's keys in OpenBao | Not planned: Hodor's policy refuses it on purpose; the report names them |
 | Caching of the slug lookup in the server | When measurements call for it |
+| The console's screens of a tenant's support grants | Issue-175 |
+| Reading a tenant through a support grant from the console | Later: a platform administrator reads through the administration interface |

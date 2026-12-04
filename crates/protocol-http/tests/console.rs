@@ -291,7 +291,7 @@ async fn world() -> World {
     let tenants = TenantService::new(
         Arc::new(units_of_work.clone()),
         Arc::new(tenant_rows.clone()),
-        Arc::new(tenant_rows),
+        Arc::new(tenant_rows.clone()),
         clock.clone(),
     );
     let mut contexts = Vec::new();
@@ -442,6 +442,20 @@ async fn world() -> World {
             InMemoryTenants::default(),
             clock.clone(),
         ),
+        break_glass: hodor_identity::api::BreakGlassService::new(
+            units(),
+            Arc::new(hodor_identity::testing::InMemoryBreakGlassAccounts::over(
+                (*users).clone(),
+            )),
+            users.clone(),
+            clock.clone(),
+        ),
+        support_grants: hodor_tenant::testing::in_memory_support_grants(
+            units(),
+            hodor_tenant::testing::InMemorySupportGrants::default(),
+            tenant_rows,
+            clock.clone(),
+        ),
         accounts: hodor_authentication::api::AccountService::new(
             units(),
             Arc::new(hodor_authentication::testing::InMemoryVerificationTokens::default()),
@@ -585,6 +599,7 @@ struct With<'a> {
     origin: Option<&'a str>,
     authorization: Option<&'a str>,
     if_match: Option<&'a str>,
+    support_grant: Option<&'a str>,
     body: Option<serde_json::Value>,
 }
 
@@ -704,6 +719,9 @@ impl World {
         }
         if let Some(value) = with.if_match {
             request = request.header(header::IF_MATCH, value);
+        }
+        if let Some(value) = with.support_grant {
+            request = request.header("hodor-support-grant", value);
         }
         let request = match with.body {
             Some(body) => request
@@ -1804,4 +1822,42 @@ async fn the_console_follows_the_conventions_of_the_interface() {
         )
         .await;
     assert_eq!(missing.status, StatusCode::PRECONDITION_REQUIRED);
+}
+
+#[tokio::test]
+async fn the_console_ignores_a_support_grant_header() {
+    // A support grant is read through with an access token of the system
+    // tenant only; a console session answers as its own person, whatever
+    // the header says.
+    let world = world().await;
+    let grant = UserId::generate().to_string();
+    let nobody = world.signed_in("nobody@example.com", &[]).await;
+    let refused = world
+        .send(
+            Method::GET,
+            &console("/users"),
+            With {
+                cookie: Some(&nobody.cookie),
+                support_grant: Some(&grant),
+                ..With::default()
+            },
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(refused.code(), "admin.forbidden");
+    let root = world
+        .signed_in("root@example.com", &[Role::TenantAdministrator])
+        .await;
+    let read = world
+        .send(
+            Method::GET,
+            &console("/users"),
+            With {
+                cookie: Some(&root.cookie),
+                support_grant: Some(&grant),
+                ..With::default()
+            },
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
 }

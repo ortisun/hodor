@@ -29,7 +29,7 @@ use hodor_adapters_postgres::{
     Database, KeyReportSigner, PgAccessTokenStore, PgAuditLog, PgBundleStore, PgGroupRepository,
     PgInstanceStatusStore, PgInstanceStore, PgKeyStore, PgLinkStore, PgOrganizationRepository,
     PgPool, PgProviderStore, PgRecoveryCodeStore, PgRoleAssignmentStore, PgSealingStateStore,
-    PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore,
+    PgSupportGrantStore, PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore,
     PgUploadedDecisionStore, PgUserRepository, reseal_tenant,
 };
 use hodor_audit::api::{
@@ -43,10 +43,12 @@ use hodor_federation::api::{
     ProviderSettings, ProviderStatus, SamlSettings, callback_address, saml_metadata_address,
 };
 use hodor_identity::api::{
-    CreateUser, IdentifierKind, IdentityService, NormalizedIdentifier, Profile, UserKind,
+    BreakGlassUse, CreateUser, IdentifierKind, IdentityService, NormalizedIdentifier, Profile,
+    UserKind,
 };
 use hodor_kernel::{
-    Actor, CorrelationId, DomainError, HttpClient, Secret, SecretBox, SystemClock, TenantContext,
+    Actor, Clock as _, CorrelationId, DomainError, HttpClient, Secret, SecretBox, SystemClock,
+    TenantContext,
 };
 use hodor_keys::api::{
     KeyAlgorithm, KeyProvider, KeyProviders, KeyService, KeyState, KeyUse, KeyVersion,
@@ -55,7 +57,8 @@ use hodor_keys::api::{
 use hodor_tenant::api::{
     AssuranceLevel, AssuranceLevels, AssuranceRequirement, Bound, BreachedUnreachable, Caller,
     CreateTenant, Deprovisioning, DirectoryEntry, LimitedEndpoint, PurgePorts, RegistrationPolicy,
-    RequestLimit, RequestLimitPolicy, RetentionPolicy, SecondFactorPolicy, TenantDirectory as _,
+    RequestLimit, RequestLimitPolicy, RetentionPolicy, SecondFactorPolicy, SupportGrant,
+    SupportGrantId, SupportGrantService, SupportGrantState, TenantDirectory as _,
     TenantPurgeService, TenantService,
 };
 use std::error::Error;
@@ -1173,6 +1176,22 @@ enum TenantCommand {
         #[arg(long)]
         slug: String,
     },
+    /// List the support grants asked of a tenant, newest first.
+    SupportGrants {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+    },
+    /// End a support grant of a tenant at once, waiting or in force, as
+    /// Hodor itself.
+    EndSupportGrant {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The grant's identifier.
+        #[arg(long)]
+        grant: String,
+    },
     /// Print the report of a deleted tenant's purge and check its
     /// signature.
     PurgeReport {
@@ -1434,12 +1453,57 @@ async fn existing(service: &TenantService, slug: &str) -> Result<DirectoryEntry,
     })
 }
 
+/// `<id> <state> <address of who asked or -> <scope> expires <time or ->`.
+fn support_grant_line(grant: &SupportGrant, now: hodor_kernel::Timestamp) -> String {
+    let state = grant.state_at(now);
+    let snapshot = grant.snapshot();
+    let requester = if snapshot.requester.is_empty() {
+        "-"
+    } else {
+        snapshot.requester.as_str()
+    };
+    let expires = match state {
+        SupportGrantState::Denied | SupportGrantState::Ended => "-".to_owned(),
+        _ => written(snapshot.expires_at),
+    };
+    format!(
+        "{} {} {requester} {} expires {expires}",
+        grant.id(),
+        state.as_str(),
+        snapshot.scope.join(",")
+    )
+}
+
 async fn run_tenant(
     service: &TenantService,
     purge: &TenantPurgeService,
+    grants: &SupportGrantService,
     command: TenantCommand,
 ) -> Result<String, DomainError> {
     match command {
+        TenantCommand::SupportGrants { slug } => {
+            let entry = existing(service, &slug).await?;
+            let now = SystemClock.now();
+            let listed = grants.list(&TenantContext::assume(entry.tenant_id)).await?;
+            Ok(listed
+                .iter()
+                .map(|grant| support_grant_line(grant, now))
+                .collect::<Vec<_>>()
+                .join("\n"))
+        }
+        TenantCommand::EndSupportGrant { slug, grant } => {
+            let entry = existing(service, &slug).await?;
+            let id = grant.parse::<SupportGrantId>().map_err(|_| {
+                DomainError::not_found(
+                    "tenant.support_grant_not_found",
+                    "the support grant does not exist",
+                )
+            })?;
+            let ended = grants
+                .end(&TenantContext::assume(entry.tenant_id), id, caller())
+                .await?;
+            Ok(format!("{} ended", ended.id()))
+        }
         TenantCommand::Delete { slug, grace_days } => {
             let entry = existing(service, &slug).await?;
             let tenant = service
@@ -2855,6 +2919,17 @@ async fn bootstrap_administrator(
     AuthorizationService::new(units(), Arc::new(PgRoleAssignmentStore), clock.clone())
         .assign(&tenant, user.id(), role, caller())
         .await?;
+    // A token for a break-glass account is a use of it, recorded before
+    // the token exists: if it cannot be, no token is issued.
+    users::break_glass(database)
+        .record_use(
+            &tenant,
+            user.id(),
+            BreakGlassUse::AccessToken,
+            None,
+            caller(),
+        )
+        .await?;
     let (token, secret) = AccessTokenService::new(
         units(),
         Arc::new(PgAccessTokenStore),
@@ -3084,6 +3159,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 Arc::new(PgTenantDirectory::new(database.clone())),
                 Arc::new(SystemClock),
             );
+            let grants = SupportGrantService::new(
+                Arc::new(database.clone()),
+                Arc::new(PgSupportGrantStore),
+                Arc::new(PgTenantDirectory::new(database.clone())),
+                Arc::new(SystemClock),
+            );
             // Reads reports and checks them; the worker alone purges and
             // signs.
             let purge = TenantPurgeService::new(PurgePorts {
@@ -3096,7 +3177,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 digest: Arc::new(Sha256Digest),
                 clock: Arc::new(SystemClock),
             });
-            match run_tenant(&service, &purge, command).await {
+            match run_tenant(&service, &purge, &grants, command).await {
                 Ok(output) if output.is_empty() => {}
                 Ok(output) => writeln!(std::io::stdout(), "{output}")?,
                 Err(error) => {

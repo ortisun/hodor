@@ -11,6 +11,7 @@ mod attribute;
 mod audit;
 mod authentication;
 mod authorization;
+mod break_glass;
 mod certificate_authority;
 mod cleanup;
 mod credential;
@@ -51,6 +52,7 @@ mod provisioning;
 mod request_limit;
 mod resealing;
 mod session;
+mod support_grant;
 mod tenant;
 mod tenant_purge;
 #[cfg(feature = "testing")]
@@ -67,6 +69,7 @@ pub use authentication::{
     PgAttemptStore, PgEmailSignInStore, PgTransactionStore, PgVerificationTokenStore,
 };
 pub use authorization::{PgEngineBindingStore, PgNativeRoleStore, PgRoleAssignmentStore};
+pub use break_glass::PgBreakGlassAccountStore;
 pub use certificate_authority::PgAuthorityStore;
 pub use cleanup::{
     AccessTokenCleanup, CleanupReport, ExpiredKind, ExpiredRowCleanup, PendingAuthorizationCleanup,
@@ -124,6 +127,7 @@ pub use resealing::{ResealReport, SEALED_COLUMNS, SealedColumn, reseal_tenant};
 pub use session::{PgAdministratorSessionStore, PgSessionStore};
 pub use sqlx::migrate::MigrateError;
 pub use sqlx::{Error, PgPool};
+pub use support_grant::PgSupportGrantStore;
 pub use tenant::{PgTenantDirectory, PgTenantRepository};
 pub use tenant_purge::{
     KeyReportSigner, PgTenantPurgeStore, PurgePass, TENANTS_PER_PASS, TenantPurgeJob,

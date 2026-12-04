@@ -14,9 +14,11 @@ pub mod testing;
 /// What other crates may use from this context.
 pub mod api {
     pub use crate::application::attributes::{AttributeChange, AttributeService, Defined};
+    pub use crate::application::break_glass::BreakGlassService;
     pub use crate::application::groups::GroupService;
     pub use crate::application::organizations::{InvitationFound, OrganizationService};
     pub use crate::application::ports::AttributeSchemaRepository;
+    pub use crate::application::ports::BreakGlassAccountStore;
     pub use crate::application::ports::{GroupPolicy, GroupRepository, UserRepository};
     pub use crate::application::ports::{InvitationRepository, OrganizationRepository};
     pub use crate::application::ports::{PersonAccess, WorkloadAccess, WorkloadRepository};
@@ -33,6 +35,10 @@ pub mod api {
         LONGEST_ATTRIBUTE_NAME, LONGEST_TEXT_ATTRIBUTE, MAX_ALLOWED_VALUES, MAX_ATTRIBUTES,
         RESERVED_ATTRIBUTE_NAMES, SCIM_ATTRIBUTES, attribute_matches, attribute_named,
         attribute_value, is_attribute_name,
+    };
+    pub use crate::domain::break_glass::{
+        BreakGlassAccount, BreakGlassAccountSnapshot, BreakGlassEvent, BreakGlassUse,
+        LONGEST_BREAK_GLASS_REASON, MAX_BREAK_GLASS_ACCOUNTS,
     };
     pub use crate::domain::claims::{
         ClaimField, LONGEST_ADDRESS_PART, LONGEST_BIRTHDATE, LONGEST_FORMATTED_ADDRESS,

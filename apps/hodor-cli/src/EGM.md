@@ -44,6 +44,8 @@ Commands, as typed, from the clap enums in `main.rs`:
 | `hodor-cli tenant delete` | `--slug`, `--grace-days` | `TenantService::schedule_deletion` (`TenantCommand::Delete`) |
 | `hodor-cli tenant cancel-deletion` | `--slug` | `TenantService::cancel_deletion` (`TenantCommand::CancelDeletion`) |
 | `hodor-cli tenant purge-report` | `--slug` | `TenantPurgeService::report` and `PurgeReport::verify` (`TenantCommand::PurgeReport`) |
+| `hodor-cli tenant support-grants` | `--slug` | `SupportGrantService::list`; one line `<id> <state> <requester or -> <scope, comma-separated> expires <time or ->` per grant, newest first (`TenantCommand::SupportGrants`, `support_grant_line`) |
+| `hodor-cli tenant end-support-grant` | `--slug`, `--grant` | `SupportGrantService::end` as the system; prints `<id> ended` (`TenantCommand::EndSupportGrant`) |
 | `hodor-cli tenant second-factor` | `--slug`, `--policy` (`required`, `not-required`) | `TenantService::change_settings` with `authentication.second_factor` (`TenantCommand::SecondFactor`) |
 | `hodor-cli tenant password-policy` | `--slug`, `--min-length`, `--max-length`, `--history-depth`, each optional | `TenantService::change_settings` with `password.min_length`, `password.max_length` and `password.history_depth`, only what was given; prints `<slug> password-policy min-length <n> max-length <n> history-depth <n>` (`TenantCommand::PasswordPolicy`) |
 | `hodor-cli tenant session-policy` | `--slug`, `--idle-seconds`, `--absolute-seconds`, each optional | `TenantService::change_settings` with `session.idle_timeout_seconds` and `session.absolute_timeout_seconds`, only what was given; prints `<slug> session-policy idle-seconds <n> absolute-seconds <n>` (`TenantCommand::SessionPolicy`) |
@@ -70,6 +72,8 @@ Commands, as typed, from the clap enums in `main.rs`:
 | `hodor-cli attribute define` | `--tenant`, `--name`, `--type text\|integer\|boolean\|date`, `--display-name`, `--max-length`, `--allowed-value` (repeatable), `--minimum`, `--maximum`, `--required`, `--editable-by person\|administrators`, `--scim-attribute` | `DefineArgs::settings` refuses a bound the type does not take with `identity.attribute_definition_invalid`, then `AttributeService::define`; prints `defined <name> <type>` (`attributes.rs:run`) |
 | `hodor-cli attribute list` | `--tenant` and the list options | `AttributeService::find` with the shape `CUSTOM_ATTRIBUTES`; one line `<name> <type> <required or optional> <editable by> <display name>` each |
 | `hodor-cli attribute remove` | `--tenant`, `--name` | `AttributeService::remove`; prints `removed <name> <how many people held a value>` |
+| `hodor-cli user break-glass` | `--tenant`, `--user` (as for `user claims`), `--reason`, or `--remove` | `BreakGlassService::mark`, printing `break-glass <id> marked <time>`, or `unmark`, printing `break-glass <id> removed` (`users.rs:run`, `UserCommand::BreakGlass`) |
+| `hodor-cli user break-glass-accounts` | `--tenant` | `BreakGlassService::list`; one line `<id> <email or -> uses <n> marked <time>` per mark, with `last-used <time>` after a use (`UserCommand::BreakGlassAccounts`) |
 | `hodor-cli user claims` | `--tenant`, `--user` (its identifier, or a username or email address it has; `identity.user_not_found` otherwise), and each optional: `--given-name`, `--family-name`, `--middle-name`, `--nickname`, `--profile`, `--picture`, `--website`, `--gender`, `--birthdate`, `--zoneinfo`, `--phone-number`, `--phone-number-verified true\|false`, `--formatted-address`, `--street-address`, `--locality`, `--region`, `--postal-code`, `--country` | Without any of them, only prints. Otherwise the person's claims with each given one set through `StandardClaims::set` (an empty value removes it, the others kept), `phone_number_verified` false for a new number unless given, then `IdentityService::change_claims`. Prints `<claim> <value>` per claim the person has, in the order of `ClaimField::ALL`, the parts of the address as `address.<part>` and a line break as `\n`, then `phone_number_verified <true\|false>` when there is a number (`users.rs:run`, `UserCommand::Claims`) |
 | `hodor-cli application add` | `--tenant`, `--name`, `--first-party` (third party unless given) | `ApplicationService::create_application`; prints `application <id> <name>` (`applications.rs:run_application`) |
 | `hodor-cli application list` | `--tenant`, the list options of `lists.rs` | `ApplicationService::find_applications`, every page; one line `<id> <status> first-party|third-party <name>` each |
@@ -184,8 +188,9 @@ the application commands), `run_tenant`, `run_provider`,
   find the user with `IdentityService::find_by_login` or create a confirmed
   human user; refuse with `identity.user_may_not_sign_in` when
   `user.may_sign_in()` is false; assign `Role::TenantAdministrator` through
-  `AuthorizationService::assign`; issue a token through
-  `AccessTokenService::issue`. The doc comment on `AdminCommand::Bootstrap`
+  `AuthorizationService::assign`; for a break-glass account, record the use
+  `access_token` through `BreakGlassService::record_use`, so a failure
+  leaves no token; issue a token through `AccessTokenService::issue`. The doc comment on `AdminCommand::Bootstrap`
   says the token "is printed once" and running the command again issues a new
   one and leaves earlier ones as they are. The 1 to 43200 minute range is
   stated in the doc comment only; `main.rs` does not check it.

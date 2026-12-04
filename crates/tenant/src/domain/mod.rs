@@ -6,4 +6,5 @@ pub(crate) mod limits;
 pub(crate) mod purge;
 pub(crate) mod settings;
 pub(crate) mod slug;
+pub(crate) mod support;
 pub(crate) mod tenant;

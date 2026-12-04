@@ -83,6 +83,8 @@ These operations are refused with `console.step_up_required` unless the person p
 | `POST /users/{user_id}:suspend`, `DELETE /users/{user_id}`, `PUT /users/{user_id}/password`, `POST /users/{user_id}:change-email` | Lock a person out, remove them, or change how they sign in |
 | `DELETE /users/{user_id}/factors/authenticator-application`, `DELETE /users/{user_id}/factors/keys/{key_id}`, `DELETE /users/{user_id}/factors/recovery-codes` | Remove a person's factor |
 | `DELETE /custom-attributes/{name}` | Remove an attribute and every value of it |
+| `PUT /users/{user_id}/break-glass`, `DELETE /users/{user_id}/break-glass` | Mark a [break-glass account](../architecture/admin-console.md#break-glass-accounts), mark it again after a use, or take the mark away, which silences its next use |
+| `POST /support-grants/{grant_id}:approve` | Let a platform administrator read the tenant through a [support grant](../architecture/admin-console.md#support-grants) |
 | `POST /identity-providers/{provider_id}:disable` | Stop sign-ins through a provider |
 | `POST /applications/{application_id}:disable`, `POST /clients/{client_id}:disable`, `POST /clients/{client_id}/secrets`, `DELETE /clients/{client_id}/secrets/{secret_id}`, `DELETE /client-certificate-authorities/{authority_id}` | Cut an application or a client off |
 | `POST /role-assignments`, `POST /role-assignments:revoke`, `DELETE /resource-servers/{resource_server_id}/binding` | Give or take a role, or deny every decision about a resource server |
@@ -217,7 +219,20 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `PUT /assurance-levels` | `assurance-levels:write` |
 | `GET /administrator-sessions` | `users:read` |
 | `PUT /administrator-sessions` | `users:write` |
+| `GET /users/{user_id}/break-glass` | `users:read` |
+| `PUT /users/{user_id}/break-glass` | `users:write` |
+| `DELETE /users/{user_id}/break-glass` | `users:write` |
+| `GET /break-glass-accounts` | `users:read` |
+| `GET /support-grants` | `support-grants:read` |
+| `GET /support-grants/{grant_id}` | `support-grants:read` |
+| `POST /support-grants/{grant_id}:approve` | `support-grants:write` |
+| `POST /support-grants/{grant_id}:deny` | `support-grants:write` |
+| `POST /support-grants/{grant_id}:end` | `support-grants:write` |
+| `POST /tenants/{slug}/support-grants` | `support-grants:write` |
+| `GET /tenants/{slug}/support-grants` | `support-grants:read` |
+| `GET /tenants/{slug}/support-grants/{grant_id}` | `support-grants:read` |
+| `POST /tenants/{slug}/support-grants/{grant_id}:withdraw` | `support-grants:write` |
 
-The two interfaces are answered by the same handlers and the same table of permissions; a route added to one is added to the other. The OpenAPI document is not served here: this interface has one client, which ships with the server.
+The two interfaces are answered by the same handlers and the same table of permissions; a route added to one is added to the other. The one difference is [reading through a support grant](admin-api.md#reading-through-a-support-grant): the console interface recognizes only the sessions of its own tenant, and ignores `Hodor-Support-Grant`. The OpenAPI document is not served here: this interface has one client, which ships with the server.
 
 What an administrator does through the console is recorded in the audit log with their user as the actor, exactly as through the administration interface.

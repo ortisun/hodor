@@ -10,9 +10,13 @@ use crate::api::{
     ResourceLocks, Slug, StoredClaim, StoredKey, Tenant, TenantDirectory, TenantPurge,
     TenantPurgeStore, TenantRepository, TenantStatus, Window, compact_report, report_signing_input,
 };
+use crate::api::{
+    EndedBy, SupportGrant, SupportGrantId, SupportGrantStore, SupportRequest,
+    support_grant_not_found,
+};
 use hodor_kernel::{
-    DomainError, PublicKey, SealedSecret, SignatureAlgorithm, SignatureVerifier, TenantContext,
-    TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
+    Actor, DomainError, PublicKey, SealedSecret, SignatureAlgorithm, SignatureVerifier,
+    TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -1262,4 +1266,306 @@ pub fn in_memory_purge(
         digest: Arc::new(hodor_kernel::random::testing::FakeDigest),
         clock,
     })
+}
+
+/// Support grants kept in memory, each under the tenant it reaches.
+#[derive(Debug, Clone)]
+pub struct InMemorySupportGrants {
+    rows: Arc<Mutex<BTreeMap<(TenantId, SupportGrantId), SupportGrant>>>,
+    /// How many more calls succeed; `usize::MAX` for all of them.
+    calls_left: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Default for InMemorySupportGrants {
+    fn default() -> Self {
+        Self {
+            rows: Arc::default(),
+            calls_left: Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX)),
+        }
+    }
+}
+
+impl InMemorySupportGrants {
+    fn rows(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<(TenantId, SupportGrantId), SupportGrant>> {
+        self.rows.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Makes every later call fail, as storage that is down does, until
+    /// [`InMemorySupportGrants::recover`].
+    pub fn fail(&self) {
+        self.fail_after(0);
+    }
+
+    /// Lets `calls` more calls succeed, then fails every later one.
+    pub fn fail_after(&self, calls: usize) {
+        self.calls_left
+            .store(calls, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Ends what [`InMemorySupportGrants::fail`] started.
+    pub fn recover(&self) {
+        self.calls_left
+            .store(usize::MAX, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn check(&self) -> Result<(), DomainError> {
+        use std::sync::atomic::Ordering;
+        let taken = self
+            .calls_left
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| match left {
+                usize::MAX => Some(left),
+                0 => None,
+                _ => Some(left - 1),
+            });
+        if taken.is_err() {
+            return Err(DomainError::new(
+                hodor_kernel::ErrorKind::Unavailable,
+                "storage.unavailable",
+                "storage is unavailable",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn grant_with_version(grant: &SupportGrant, version: u32) -> SupportGrant {
+    let mut snapshot = grant.snapshot().clone();
+    snapshot.version = version;
+    SupportGrant::from_snapshot(snapshot)
+}
+
+#[async_trait::async_trait]
+impl SupportGrantStore for InMemorySupportGrants {
+    async fn insert(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        grant: &SupportGrant,
+    ) -> Result<(), DomainError> {
+        self.check()?;
+        self.rows()
+            .insert((uow.tenant().tenant_id(), grant.id()), grant.clone());
+        Ok(())
+    }
+
+    async fn update(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        grant: &SupportGrant,
+    ) -> Result<(), DomainError> {
+        self.check()?;
+        let key = (uow.tenant().tenant_id(), grant.id());
+        let mut rows = self.rows();
+        let stored = rows.get(&key).ok_or_else(support_grant_not_found)?;
+        if stored.snapshot().version != grant.snapshot().version {
+            return Err(DomainError::conflict(
+                "tenant.support_grant_modified_concurrently",
+                "the support grant was changed by someone else; reload and try again",
+            ));
+        }
+        rows.insert(key, grant_with_version(grant, grant.snapshot().version + 1));
+        Ok(())
+    }
+
+    async fn get(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: SupportGrantId,
+    ) -> Result<Option<SupportGrant>, DomainError> {
+        self.check()?;
+        Ok(self.rows().get(&(uow.tenant().tenant_id(), id)).cloned())
+    }
+
+    async fn list(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        limit: usize,
+    ) -> Result<Vec<SupportGrant>, DomainError> {
+        self.check()?;
+        let tenant = uow.tenant().tenant_id();
+        let mut grants: Vec<SupportGrant> = self
+            .rows()
+            .iter()
+            .filter(|((owner, _), _)| *owner == tenant)
+            .map(|(_, grant)| grant.clone())
+            .collect();
+        grants.sort_by_key(|grant| std::cmp::Reverse((grant.snapshot().requested_at, grant.id())));
+        grants.truncate(limit);
+        Ok(grants)
+    }
+}
+
+/// The ports under test for support grants.
+#[derive(Clone)]
+pub struct SupportGrantPorts<'a> {
+    /// Starts units of work.
+    pub units_of_work: &'a dyn UnitOfWorkFactory,
+    /// The store under test.
+    pub grants: &'a dyn SupportGrantStore,
+}
+
+impl std::fmt::Debug for SupportGrantPorts<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SupportGrantPorts").finish_non_exhaustive()
+    }
+}
+
+impl SupportGrantPorts<'_> {
+    async fn insert(&self, tenant: &TenantContext, grant: &SupportGrant) {
+        let mut uow = self.units_of_work.begin(tenant).await.expect("begin");
+        self.grants
+            .insert(uow.as_mut(), grant)
+            .await
+            .expect("insert");
+        uow.commit().await.expect("commit");
+    }
+
+    async fn update(
+        &self,
+        tenant: &TenantContext,
+        grant: &SupportGrant,
+    ) -> Result<(), DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.grants.update(uow.as_mut(), grant).await?;
+        uow.commit().await
+    }
+
+    async fn get(&self, tenant: &TenantContext, id: SupportGrantId) -> Option<SupportGrant> {
+        let mut uow = self.units_of_work.begin(tenant).await.expect("begin");
+        self.grants.get(uow.as_mut(), id).await.expect("get")
+    }
+
+    async fn list(&self, tenant: &TenantContext, limit: usize) -> Vec<SupportGrant> {
+        let mut uow = self.units_of_work.begin(tenant).await.expect("begin");
+        self.grants.list(uow.as_mut(), limit).await.expect("list")
+    }
+}
+
+/// A grant asked at `at`, as a platform administrator asks it.
+#[must_use]
+pub fn support_grant(at: Timestamp) -> SupportGrant {
+    SupportGrant::request(
+        SupportRequest {
+            requested_by: UserId::generate(),
+            requester: "support@hodor.example".to_owned(),
+            reason: "Ticket 4512: ana cannot sign in; é".to_owned(),
+            scope: vec!["users:read".to_owned(), "audit:read".to_owned()],
+            minutes: 60,
+        },
+        at,
+    )
+    .expect("a valid request")
+    .0
+}
+
+/// Runs the contract of the stores of support grants. Each case uses
+/// tenants of its own, so runs can share one database.
+///
+/// # Panics
+///
+/// Panics when the implementation breaks the contract.
+pub async fn run_support_grant_contract(ports: SupportGrantPorts<'_>) {
+    a_grant_is_stored_and_loaded_unchanged(&ports).await;
+    an_answered_and_ended_grant_is_stored_with_a_higher_version(&ports).await;
+    a_stale_change_of_a_grant_is_refused(&ports).await;
+    grants_are_listed_newest_first_up_to_the_limit(&ports).await;
+    a_grant_stays_in_the_tenant_it_reaches(&ports).await;
+}
+
+async fn a_grant_is_stored_and_loaded_unchanged(ports: &SupportGrantPorts<'_>) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let grant = support_grant(MOMENT);
+    ports.insert(&tenant, &grant).await;
+    assert_eq!(ports.get(&tenant, grant.id()).await, Some(grant));
+    assert_eq!(ports.get(&tenant, SupportGrantId::generate()).await, None);
+}
+
+async fn an_answered_and_ended_grant_is_stored_with_a_higher_version(
+    ports: &SupportGrantPorts<'_>,
+) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let mut grant = support_grant(MOMENT);
+    ports.insert(&tenant, &grant).await;
+    let answered_at = MOMENT + time::Duration::minutes(5);
+    grant
+        .approve(Actor::User(UserId::generate()), answered_at)
+        .expect("approved");
+    ports.update(&tenant, &grant).await.expect("update");
+    let stored = ports.get(&tenant, grant.id()).await.expect("stored");
+    assert_eq!(stored, grant_with_version(&grant, 1));
+
+    let mut ended = stored;
+    ended
+        .end(Actor::System, EndedBy::Tenant, answered_at)
+        .expect("ended");
+    ports.update(&tenant, &ended).await.expect("update");
+    assert_eq!(
+        ports.get(&tenant, grant.id()).await,
+        Some(grant_with_version(&ended, 2))
+    );
+}
+
+async fn a_stale_change_of_a_grant_is_refused(ports: &SupportGrantPorts<'_>) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let grant = support_grant(MOMENT);
+    ports.insert(&tenant, &grant).await;
+    let mut first = grant.clone();
+    first.deny(Actor::System, MOMENT).expect("denied");
+    ports.update(&tenant, &first).await.expect("first");
+    let mut second = grant;
+    second.approve(Actor::System, MOMENT).expect("approved");
+    let error = ports.update(&tenant, &second).await.expect_err("stale");
+    assert_eq!(error.code(), "tenant.support_grant_modified_concurrently");
+    let missing = ports
+        .update(&tenant, &support_grant(MOMENT))
+        .await
+        .expect_err("no such grant");
+    assert_eq!(missing.code(), "tenant.support_grant_not_found");
+}
+
+async fn grants_are_listed_newest_first_up_to_the_limit(ports: &SupportGrantPorts<'_>) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let grants: Vec<SupportGrant> = (0..3)
+        .map(|hours| support_grant(MOMENT + time::Duration::hours(hours)))
+        .collect();
+    for grant in &grants {
+        ports.insert(&tenant, grant).await;
+    }
+    assert_eq!(
+        ports.list(&tenant, 10).await,
+        vec![grants[2].clone(), grants[1].clone(), grants[0].clone()]
+    );
+    assert_eq!(
+        ports.list(&tenant, 2).await,
+        vec![grants[2].clone(), grants[1].clone()]
+    );
+}
+
+async fn a_grant_stays_in_the_tenant_it_reaches(ports: &SupportGrantPorts<'_>) {
+    let acme = TenantContext::assume(TenantId::generate());
+    let globex = TenantContext::assume(TenantId::generate());
+    let grant = support_grant(MOMENT);
+    ports.insert(&acme, &grant).await;
+    assert_eq!(ports.get(&globex, grant.id()).await, None);
+    assert!(ports.list(&globex, 10).await.is_empty());
+    let mut approved = grant.clone();
+    approved.approve(Actor::System, MOMENT).expect("approved");
+    let error = ports
+        .update(&globex, &approved)
+        .await
+        .expect_err("acme's grant");
+    assert_eq!(error.code(), "tenant.support_grant_not_found");
+    assert_eq!(ports.get(&acme, grant.id()).await, Some(grant));
+}
+
+/// The use cases of support grants over in-memory ports.
+#[must_use]
+pub fn in_memory_support_grants(
+    units_of_work: Arc<dyn UnitOfWorkFactory>,
+    grants: InMemorySupportGrants,
+    tenants: InMemoryTenants,
+    clock: Arc<dyn hodor_kernel::Clock>,
+) -> crate::api::SupportGrantService {
+    crate::api::SupportGrantService::new(units_of_work, Arc::new(grants), Arc::new(tenants), clock)
 }
