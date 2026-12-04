@@ -34,6 +34,13 @@ export function describe(failure: Failure, text: Messages): string {
   switch (failure.code) {
     case "admin.forbidden":
       return text.forbidden;
+    case "console.step_up_required":
+    case "console.reauthentication_required":
+      return text.stepUpNotDone;
+    case "console.step_up_unreachable":
+      return text.stepUpUnreachable;
+    case "console.enrollment_required":
+      return text.enrollmentTitle;
     case "identity.identifier_taken":
       return text.identifierTaken;
     case "identity.email_invalid":

@@ -113,7 +113,13 @@ export function meBody(permissions: string[] = EVERYTHING, roles: string[] = ["t
     roles,
     permissions,
     signed_in_at: "2026-11-21T14:03:11Z",
-    console_until: "2026-11-22T02:03:11Z",
+    console_session: {
+      state: "active",
+      started_at: "2026-11-21T14:03:11Z",
+      until: "2026-11-22T02:03:11Z",
+      idle_timeout_seconds: 900,
+      assurance: "multi_factor",
+    },
     csrf_token: "token-of-the-session",
   };
 }

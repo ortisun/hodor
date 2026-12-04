@@ -92,7 +92,8 @@ export const en = {
     authentication_device_service: "Authentication device service",
   } as Record<string, string>,
   sessionUntil: (time: string) => `Console session until ${time}`,
-  sessionUntilHint: "The console asks you to sign in again 12 hours after you signed in.",
+  sessionUntilHint: (minutes: number) =>
+    `The console session ends 12 hours after it started, or after ${minutes} minutes without use; then you prove who you are again.`,
   searchOrRun: "Search or run a command",
   paletteHint: "Go to a screen, or paste a user identifier",
   goTo: (screen: string) => `Go to ${screen}`,
@@ -101,6 +102,38 @@ export const en = {
   switchToDark: "Switch to dark mode",
   signOut: "Sign out",
   signedInAs: (name: string) => `Signed in as ${name}`,
+
+  // The console session and proving who you are again
+  // (docs/architecture/admin-console.md, "Administrator sessions")
+  idleWarning: "Your console session ends soon without activity.",
+  staySignedIn: "Stay signed in",
+  stepUpTitle: "Prove who you are",
+  stepUpIdle: "Your console session ended after a while without use. Prove who you are to go on; this screen stays as it was.",
+  stepUpRecent: "This action needs a sign-in of the last five minutes.",
+  stepUpKeyRequired: "This tenant requires administrators to use a security key or a passkey.",
+  stepUpPassword: "Password",
+  stepUpCode: "Code of your authenticator application",
+  stepUpRecoveryCode: "Recovery code",
+  useRecoveryCode: "Use a recovery code instead",
+  useKey: "Use my security key",
+  keyNoAnswer: "Your security key gave no answer. Try again.",
+  continueStepUp: "Continue",
+  stepUpRejected: (left: number) => (left === 1 ? "That did not work. 1 try left." : `That did not work. ${left} tries left.`),
+  stepUpFailed: "Proving who you are failed or took too long.",
+  startAgain: "Start again",
+  stepUpUnreachable:
+    "This account cannot prove who it is in the console: it signs in through an identity provider, with a passkey alone, or without the security key the tenant requires.",
+  stepUpUnknownStep: "This step cannot be completed in the console.",
+  signOutAndIn: "Sign out and sign in again",
+  stepUpNotDone: "The action was not done: you did not prove who you are.",
+  reauthenticationTitle: "Prove who you are to use the console",
+  reauthentication: "Your console session ended. Prove who you are again to go on.",
+  proveAgain: "Prove who you are",
+  enrollmentTitle: "Add a security key or a passkey",
+  enrollment: (tenant: string) =>
+    `The tenant ${tenant} requires its administrators to sign in with a security key or a passkey, and your account has none. Add one on your account's security page, then come back.`,
+  goToSecurity: "Add a security key or a passkey",
+  backToConsole: "Back to the console",
 
   // Navigation
   directory: "Directory",

@@ -15,9 +15,21 @@ export class Failure {
     readonly detail: string | null = null,
   ) {}
 
-  /** The session is gone, or too old for the console: the person signs in again. */
+  /** The session is gone: the person signs in again. */
   get signedOut(): boolean {
-    return this.status === 401;
+    return this.status === 401 && !this.needsStepUp;
+  }
+
+  /**
+   * The person must prove who they are again before the console goes on:
+   * their console session ended, or the action needs a sign-in of the
+   * last five minutes. See docs/api/console-interface.md, "Who may call it".
+   */
+  get needsStepUp(): boolean {
+    return (
+      this.status === 401 &&
+      (this.code === "console.reauthentication_required" || this.code === "console.step_up_required")
+    );
   }
 }
 
@@ -171,14 +183,76 @@ export const CLAIMS = [
   "address.country",
 ] as const;
 
+/**
+ * The console's own session beside the person's session: in force, ended
+ * until the person proves who they are again, or waiting for a security key
+ * the tenant requires. See docs/architecture/admin-console.md,
+ * "Administrator sessions".
+ */
+export type ConsoleSession =
+  | {
+      state: "active";
+      startedAt: string;
+      /** When it ends whatever happens. */
+      until: string;
+      /** How long it lasts without a request of the console. */
+      idleSeconds: number;
+    }
+  | {
+      state: "reauthenticationRequired";
+      /** Whether the tenant requires a security key or a passkey of administrators. */
+      phishingResistant: boolean;
+    }
+  | { state: "enrollmentRequired" };
+
 /** Who is using the console, and what they may do. */
 export interface Me {
   user: User;
   roles: string[];
   permissions: string[];
   signedInAt: string;
-  /** When the console stops answering for this sign-in. */
-  consoleUntil: string;
+  consoleSession: ConsoleSession;
+}
+
+/** Where a step-up the console runs in its dialog stands. */
+export interface StepUpAnswer {
+  status: "pending" | "rejected" | "failed" | "completed";
+  /** The step it waits for, when it waits. */
+  step: string | null;
+  /** How many more rejections it tolerates, after a rejection. */
+  attemptsLeft: number | null;
+}
+
+/**
+ * Called when a request needs the person to prove who they are again;
+ * answers whether they did. The console shows its step-up dialog.
+ */
+export type StepUpHandler = (failure: Failure) => Promise<boolean>;
+
+function consoleSession(body: Fields): ConsoleSession {
+  switch (body["state"]) {
+    case "active":
+      return {
+        state: "active",
+        startedAt: required(body["started_at"]),
+        until: required(body["until"]),
+        idleSeconds: typeof body["idle_timeout_seconds"] === "number" ? body["idle_timeout_seconds"] : 900,
+      };
+    case "enrollment_required":
+      return { state: "enrollmentRequired" };
+    default:
+      return { state: "reauthenticationRequired", phishingResistant: body["assurance"] === "phishing_resistant" };
+  }
+}
+
+function stepUpAnswer(body: Fields): StepUpAnswer {
+  const status = body["status"];
+  const left = body["attempts_left"];
+  return {
+    status: status === "rejected" || status === "failed" || status === "completed" ? status : "pending",
+    step: text(body["step"]),
+    attemptsLeft: typeof left === "number" ? left : null,
+  };
 }
 
 export interface Session {
@@ -1091,6 +1165,13 @@ function strings(value: unknown): string[] {
 export class Client {
   /** The token to send back with requests that change something; `/me` gives it. */
   #csrfToken: string | null = null;
+  /** The token of the step-up in progress, for its steps. */
+  #stepUpToken: string | null = null;
+  #stepUpHandler: StepUpHandler | null = null;
+  /** The step-up the requests that need one wait for, so that one dialog serves them all. */
+  #steppingUp: Promise<boolean> | null = null;
+  readonly #meListeners = new Set<(me: Me) => void>();
+  readonly #activityListeners = new Set<(at: number) => void>();
   readonly #tenant: string;
   readonly #fetch: Fetch;
 
@@ -1099,13 +1180,60 @@ export class Client {
     this.#fetch = fetch;
   }
 
+  /** Who proves the person is there when a request needs it; `null` lets the failure through. */
+  handleStepUps(handler: StepUpHandler | null): void {
+    this.#stepUpHandler = handler;
+  }
+
+  /** Hears every new answer of `/me`, such as the one after a step-up. Returns how to stop. */
+  watchMe(listener: (me: Me) => void): () => void {
+    this.#meListeners.add(listener);
+    return () => this.#meListeners.delete(listener);
+  }
+
+  /** Hears every request the console interface answered, which keeps the console session. Returns how to stop. */
+  watchActivity(listener: (at: number) => void): () => void {
+    this.#activityListeners.add(listener);
+    return () => this.#activityListeners.delete(listener);
+  }
+
+  /**
+   * Sends a request of the console interface. One refused until the person
+   * proves who they are again is sent once more after the step-up the
+   * handler runs, with the token of the raised session.
+   */
   async #send(method: string, path: string, body?: unknown, base = "console/api"): Promise<Fields> {
+    try {
+      return await this.#request(method, path, body, base);
+    } catch (failure) {
+      const handler = this.#stepUpHandler;
+      if (!(failure instanceof Failure) || !failure.needsStepUp || handler === null || base !== "console/api") {
+        throw failure;
+      }
+      this.#steppingUp ??= handler(failure).finally(() => {
+        this.#steppingUp = null;
+      });
+      if (!(await this.#steppingUp)) {
+        throw failure;
+      }
+      await this.me();
+      return this.#request(method, path, body, base);
+    }
+  }
+
+  async #request(
+    method: string,
+    path: string,
+    body: unknown,
+    base: string,
+    csrfToken: string | null = this.#csrfToken,
+  ): Promise<Fields> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (body !== undefined) {
       headers["Content-Type"] = "application/json";
     }
-    if (this.#csrfToken !== null && method !== "GET") {
-      headers["X-CSRF-Token"] = this.#csrfToken;
+    if (csrfToken !== null && method !== "GET") {
+      headers["X-CSRF-Token"] = csrfToken;
     }
     let response: Response;
     try {
@@ -1127,6 +1255,10 @@ export class Client {
       // No body, or not JSON: handled below by the status alone.
     }
     const answer = fields(parsed);
+    if (base === "console/api" && response.status !== 401) {
+      const at = Date.now();
+      this.#activityListeners.forEach((listener) => listener(at));
+    }
     if (!response.ok) {
       throw new Failure(
         text(answer["code"]),
@@ -1138,11 +1270,14 @@ export class Client {
     return answer;
   }
 
-  /** Who is using the console; `null` when nobody is signed in, or the sign-in is too old. */
+  /**
+   * Who is using the console, and the state of their console session,
+   * which asking keeps or starts; `null` when nobody is signed in.
+   */
   async me(): Promise<Me | null> {
     let body: Fields;
     try {
-      body = await this.#send("GET", "/me");
+      body = await this.#request("GET", "/me", undefined, "console/api");
     } catch (failure) {
       if (failure instanceof Failure && failure.signedOut) {
         return null;
@@ -1150,13 +1285,57 @@ export class Client {
       throw failure;
     }
     this.#csrfToken = required(body["csrf_token"]);
-    return {
+    const me: Me = {
       user: user(fields(body["user"])),
       roles: strings(body["roles"]),
       permissions: strings(body["permissions"]),
       signedInAt: required(body["signed_in_at"]),
-      consoleUntil: required(body["console_until"]),
+      consoleSession: consoleSession(fields(body["console_session"])),
     };
+    this.#meListeners.forEach((listener) => listener(me));
+    return me;
+  }
+
+  /**
+   * Starts a step-up of the person's session, for them to prove who they
+   * are again in the console's dialog. A failure with
+   * `console.step_up_unreachable` means they cannot here.
+   */
+  async startStepUp(): Promise<StepUpAnswer> {
+    const body = await this.#request("POST", "/step-up", {}, "console/api");
+    this.#stepUpToken = text(body["csrf_token"]);
+    return stepUpAnswer(body);
+  }
+
+  /** Submits a step of the step-up to the interaction interface, as the sign-in page would. */
+  async submitStepUp(step: "password" | "totp" | "recovery_code" | "webauthn", answer: unknown): Promise<StepUpAnswer> {
+    const body = await this.#request("POST", `/sign-in/steps/${step}`, answer, "interaction", this.#stepUpToken);
+    const reached = stepUpAnswer(body);
+    if (reached.status === "failed" || reached.status === "completed") {
+      this.#stepUpToken = null;
+    } else {
+      this.#stepUpToken = text(body["csrf_token"]) ?? this.#stepUpToken;
+    }
+    return reached;
+  }
+
+  /** The challenge of the step of a security key or a passkey, in the options the interface gives. */
+  async stepUpKeyOptions(): Promise<Record<string, unknown>> {
+    const body = await this.#request("POST", "/sign-in/steps/webauthn/options", undefined, "interaction", this.#stepUpToken);
+    const options = body["public_key"];
+    if (typeof options !== "object" || options === null) {
+      throw new Failure(null, 200);
+    }
+    return options as Record<string, unknown>;
+  }
+
+  /** Abandons the step-up in progress; the person's session stays as it was. */
+  async cancelStepUp(): Promise<void> {
+    const token = this.#stepUpToken;
+    this.#stepUpToken = null;
+    if (token !== null) {
+      await this.#request("DELETE", "/sign-in", undefined, "interaction", token);
+    }
   }
 
   /** Signs out of this browser: the session ends, for the console and for the account pages. */
