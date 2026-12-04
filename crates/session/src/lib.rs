@@ -18,8 +18,8 @@ pub mod api {
     pub use crate::application::ports::{AdministratorSessionStore, SessionStore};
     pub use crate::application::service::{SessionService, StartSession};
     pub use crate::domain::administrator::{
-        Admission, AdministratorRequirement, AdministratorSession, AdministratorSessionId,
-        AdministratorSessionSnapshot,
+        AdministratorRequirement, AdministratorSession, AdministratorSessionId,
+        AdministratorSessionSnapshot, Admission,
     };
     pub use crate::domain::event::SessionEvent;
     pub use crate::domain::session::{

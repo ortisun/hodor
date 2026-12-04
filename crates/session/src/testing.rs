@@ -483,7 +483,10 @@ async fn put(
     administrator: &AdministratorSession,
 ) -> Result<(), DomainError> {
     let mut uow = ports.units_of_work.begin(tenant).await?;
-    ports.administrators.put(uow.as_mut(), administrator).await?;
+    ports
+        .administrators
+        .put(uow.as_mut(), administrator)
+        .await?;
     uow.commit().await
 }
 

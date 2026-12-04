@@ -4,7 +4,7 @@
 //! sessions", and Decision 0115.
 
 use crate::application::ports::AdministratorSessionStore;
-use crate::domain::administrator::{Admission, AdministratorRequirement, AdministratorSession};
+use crate::domain::administrator::{AdministratorRequirement, AdministratorSession, Admission};
 use crate::domain::session::Session;
 use hodor_kernel::{
     Caller, Clock, DomainError, EventEnvelope, EventMetadata, TenantContext, UnitOfWorkFactory,

@@ -1,7 +1,7 @@
 //! The session store on PostgreSQL.
 
-use hodor_adapters_postgres::{PgAdministratorSessionStore, PgSessionStore};
 use hodor_adapters_postgres::testing::TestDatabase;
+use hodor_adapters_postgres::{PgAdministratorSessionStore, PgSessionStore};
 use hodor_kernel::clock::testing::FixedClock;
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{Caller, TenantContext, TenantId, Timestamp, UserId};

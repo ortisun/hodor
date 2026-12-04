@@ -82,7 +82,13 @@ async fn administrator_without_a_key(
     if !user.may_sign_in() {
         return Ok(None);
     }
-    if !state.factors.factors(tenant, user.id()).await?.keys.is_empty() {
+    if !state
+        .factors
+        .factors(tenant, user.id())
+        .await?
+        .keys
+        .is_empty()
+    {
         return Ok(None);
     }
     let name = user

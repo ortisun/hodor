@@ -7,8 +7,8 @@ use crate::api::{
     Condition, ConditionInput, ConditionLanguage, EngineAnswer, EngineBinding, EngineBindingStore,
     EngineCapabilities, EngineId, EvaluationInput, Namespace, NativeRoleStore,
     PermissionDefinition, PermissionName, PolicySelection, PolicySimulator, Role, RoleAssignment,
-    RoleAssignmentStore, RoleContents, RoleHolder, RoleDefinition, RoleKey, RoleName, SimulationAnswer,
-    Subject, SubjectAttributeSource, SubjectKind,
+    RoleAssignmentStore, RoleContents, RoleDefinition, RoleHolder, RoleKey, RoleName,
+    SimulationAnswer, Subject, SubjectAttributeSource, SubjectKind,
 };
 use hodor_kernel::clock::testing::FixedClock;
 use hodor_kernel::{

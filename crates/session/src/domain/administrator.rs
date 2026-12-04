@@ -341,7 +341,11 @@ mod tests {
             Admission::ReauthenticationRequired,
             "the sign-in is under five minutes old, and is before the end"
         );
-        let stepped_up = raised(session, idle + Duration::minutes(1), Assurance::SingleFactor);
+        let stepped_up = raised(
+            session,
+            idle + Duration::minutes(1),
+            Assurance::SingleFactor,
+        );
         let Admission::Started {
             administrator: renewed,
             ..

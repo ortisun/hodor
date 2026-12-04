@@ -308,7 +308,9 @@ impl From<&TenantSettings> for AdministratorSessionsBody {
     fn from(settings: &TenantSettings) -> Self {
         Self {
             idle_minutes: settings.administrator_sessions.idle_timeout_seconds / 60,
-            phishing_resistant_required: settings.administrator_sessions.phishing_resistant_required,
+            phishing_resistant_required: settings
+                .administrator_sessions
+                .phishing_resistant_required,
         }
     }
 }

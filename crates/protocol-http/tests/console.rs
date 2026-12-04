@@ -1099,15 +1099,25 @@ async fn an_idle_console_session_is_refused_while_the_persons_session_still_work
         .await;
     let token = root.cookie.trim_start_matches("__Secure-hodor_session=");
 
-    world.clock.advance(Duration::minutes(15) - Duration::seconds(1));
+    world
+        .clock
+        .advance(Duration::minutes(15) - Duration::seconds(1));
     let still = world
-        .send(Method::GET, &console("/users"), World::reading(&root.cookie))
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
         .await;
     assert_eq!(still.status, StatusCode::OK, "{}", still.body);
 
     world.clock.advance(Duration::minutes(15));
     let idle = world
-        .send(Method::GET, &console("/users"), World::reading(&root.cookie))
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
         .await;
     assert_eq!(idle.status, StatusCode::UNAUTHORIZED);
     assert_eq!(idle.code(), "console.reauthentication_required");
@@ -1138,13 +1148,21 @@ async fn console_requests_keep_it_and_12_hours_end_it_whatever_the_activity() {
         world.clock.advance(Duration::minutes(14));
         minutes += 14;
         let reply = world
-            .send(Method::GET, &console("/users"), World::reading(&root.cookie))
+            .send(
+                Method::GET,
+                &console("/users"),
+                World::reading(&root.cookie),
+            )
             .await;
         assert_eq!(reply.status, StatusCode::OK, "after {minutes} minutes");
     }
     world.clock.advance(Duration::minutes(12 * 60 - minutes));
     let late = world
-        .send(Method::GET, &console("/users"), World::reading(&root.cookie))
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
         .await;
     assert_eq!(late.code(), "console.reauthentication_required");
 }
@@ -1158,7 +1176,11 @@ async fn a_shorter_idle_limit_of_the_tenant_applies_at_once_and_to_it_only() {
     world.change_policy(&world.globex, 5, true).await;
     world.clock.advance(Duration::minutes(6));
     let reply = world
-        .send(Method::GET, &console("/users"), World::reading(&root.cookie))
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
         .await;
     assert_eq!(
         reply.status,
@@ -1170,7 +1192,11 @@ async fn a_shorter_idle_limit_of_the_tenant_applies_at_once_and_to_it_only() {
     world.change_policy(&world.acme, 5, false).await;
     world.clock.advance(Duration::minutes(5));
     let reply = world
-        .send(Method::GET, &console("/users"), World::reading(&root.cookie))
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
         .await;
     assert_eq!(reply.code(), "console.reauthentication_required");
 }
@@ -1183,13 +1209,21 @@ async fn a_step_up_inside_the_console_starts_a_new_console_session() {
         .await;
     world.clock.advance(Duration::minutes(20));
     let idle = world
-        .send(Method::GET, &console("/users"), World::reading(&root.cookie))
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
         .await;
     assert_eq!(idle.code(), "console.reauthentication_required");
 
     let raised = world.step_up(&root).await;
     let old = world
-        .send(Method::GET, &console("/users"), World::reading(&root.cookie))
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
         .await;
     assert_eq!(
         old.code(),
@@ -1198,7 +1232,10 @@ async fn a_step_up_inside_the_console_starts_a_new_console_session() {
     );
     let me = world.me(&raised).await;
     assert_eq!(me.body["console_session"]["state"], "active", "{}", me.body);
-    assert_eq!(me.body["console_session"]["started_at"], "1970-01-01T00:20:00Z");
+    assert_eq!(
+        me.body["console_session"]["started_at"],
+        "1970-01-01T00:20:00Z"
+    );
     let users = world
         .send(Method::GET, &console("/users"), World::reading(&raised))
         .await;
@@ -1240,7 +1277,9 @@ async fn a_sensitive_action_without_a_recent_sign_in_is_refused_by_the_server() 
     let suspend = console(&format!("/users/{ana}:suspend"));
     let reason = || serde_json::json!({ "reason": "left" });
 
-    world.clock.advance(Duration::minutes(5) + Duration::seconds(1));
+    world
+        .clock
+        .advance(Duration::minutes(5) + Duration::seconds(1));
     let refused = world
         .send(Method::POST, &suspend, World::changing(&root, reason()))
         .await;
@@ -1331,11 +1370,23 @@ async fn a_person_without_the_permission_learns_nothing_of_a_recent_sign_in() {
 #[tokio::test]
 async fn the_administration_interface_does_not_ask_for_a_recent_sign_in() {
     let world = world().await;
-    let root = world.user(&world.acme, "root@example.com", &[Role::TenantAdministrator]).await;
+    let root = world
+        .user(
+            &world.acme,
+            "root@example.com",
+            &[Role::TenantAdministrator],
+        )
+        .await;
     let ana = world.user(&world.acme, "ana@example.com", &[]).await;
     let (_, secret) = world
         .tokens
-        .issue(&world.acme, root, "test", Duration::hours(1), Caller::system())
+        .issue(
+            &world.acme,
+            root,
+            "test",
+            Duration::hours(1),
+            Caller::system(),
+        )
         .await
         .expect("token");
     world.clock.advance(Duration::minutes(30));
@@ -1363,7 +1414,11 @@ async fn under_the_rule_an_administrator_without_a_key_reaches_only_enrollment()
     world.change_policy(&world.acme, 15, true).await;
 
     let users = world
-        .send(Method::GET, &console("/users"), World::reading(&root.cookie))
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
         .await;
     assert_eq!(users.status, StatusCode::FORBIDDEN);
     assert_eq!(users.code(), "console.enrollment_required");
@@ -1386,7 +1441,11 @@ async fn under_the_rule_an_administrator_without_a_key_reaches_only_enrollment()
     // With a key, the person is asked to prove who they are with it.
     world.give_key(root.user).await;
     let users = world
-        .send(Method::GET, &console("/users"), World::reading(&root.cookie))
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
         .await;
     assert_eq!(users.status, StatusCode::UNAUTHORIZED);
     assert_eq!(users.code(), "console.reauthentication_required");

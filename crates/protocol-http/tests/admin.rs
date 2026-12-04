@@ -8740,10 +8740,7 @@ async fn the_posture_names_every_administrator_without_a_security_key_or_a_passk
         [world.administrator.to_string(), auditor.to_string()],
         "oldest first"
     );
-    assert_eq!(
-        findings().await[1]["object"]["name"],
-        "auditor@example.com"
-    );
+    assert_eq!(findings().await[1]["object"]["name"], "auditor@example.com");
 
     // A key takes the finding away.
     world.give_key(auditor).await;
@@ -8813,7 +8810,11 @@ async fn the_administrator_session_policy_is_read_and_replaced() {
                 })),
             )
             .await;
-        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{minutes}");
+        assert_eq!(
+            refused.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{minutes}"
+        );
         assert_eq!(refused.code(), "tenant.settings_invalid");
     }
     let partial = world

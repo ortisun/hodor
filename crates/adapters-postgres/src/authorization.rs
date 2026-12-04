@@ -9,8 +9,8 @@ use hodor_authorization::api::{
     PermissionDefinition, PermissionName, Role, RoleAssignment, RoleAssignmentStore, RoleContents,
     RoleDefinition, RoleHolder, RoleKey, RoleName, Subject, SubjectKind,
 };
-use sqlx::types::Uuid;
 use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
+use sqlx::types::Uuid;
 use std::collections::BTreeMap;
 use std::time::Duration;
 

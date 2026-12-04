@@ -1439,7 +1439,10 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
     ("DELETE", "/users/{user_id}"),
     ("PUT", "/users/{user_id}/password"),
     ("POST", "/users/{user_id}:change-email"),
-    ("DELETE", "/users/{user_id}/factors/authenticator-application"),
+    (
+        "DELETE",
+        "/users/{user_id}/factors/authenticator-application",
+    ),
     ("DELETE", "/users/{user_id}/factors/keys/{key_id}"),
     ("DELETE", "/users/{user_id}/factors/recovery-codes"),
     ("DELETE", "/custom-attributes/{name}"),
@@ -1457,7 +1460,10 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
     ("DELETE", "/organizations/{organization_id}/units/{unit_id}"),
     ("POST", "/service-accounts/{service_account_id}:disable"),
     ("DELETE", "/service-accounts/{service_account_id}"),
-    ("DELETE", "/service-accounts/{service_account_id}/api-keys/{api_key_id}"),
+    (
+        "DELETE",
+        "/service-accounts/{service_account_id}/api-keys/{api_key_id}",
+    ),
     ("POST", "/agents/{agent_id}:disable"),
     ("DELETE", "/agents/{agent_id}"),
     ("DELETE", "/agents/{agent_id}/api-keys/{api_key_id}"),
@@ -1468,7 +1474,10 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
     ("POST", "/keys/{key_set}/versions/{version_id}:revoke"),
     ("POST", "/certificate-authority:install"),
     ("DELETE", "/certificate-authority"),
-    ("POST", "/certificate-authority/intermediates/{intermediate_id}:withdraw"),
+    (
+        "POST",
+        "/certificate-authority/intermediates/{intermediate_id}:withdraw",
+    ),
     ("PUT", "/password-policy"),
     ("PUT", "/session-policy"),
     ("PUT", "/second-factor-policy"),
@@ -2456,9 +2465,9 @@ async fn authorize(
                 .await?;
             match by_session.admit(state, tenant, &person).await? {
                 ConsoleSession::Active { .. } => {}
-                ConsoleSession::ReauthenticationRequired {
-                    phishing_resistant,
-                } => return Err(reauthentication_required(phishing_resistant)),
+                ConsoleSession::ReauthenticationRequired { phishing_resistant } => {
+                    return Err(reauthentication_required(phishing_resistant));
+                }
                 ConsoleSession::EnrollmentRequired => return Err(enrollment_required()),
             }
             (
