@@ -82,10 +82,12 @@ pub(super) fn breach(client_type: ClientType, settings: &ClientSettings) -> Opti
 /// The rules of each request, in the order of the table of Decision 0099,
 /// once the request object and every other check of the request passed.
 pub(super) fn request_breach(request: &RequestShape) -> Option<(&'static str, &'static str)> {
-    // Section 5.2.2, clause 2: `code id_token`, or `code` with JARM.
+    // Section 5.2.2, clause 2: `code id_token`, or `code` with JARM. The
+    // mode is what is refused, not the type: `invalid_request`, as the
+    // plan asks at the pushed request endpoint and here (Decision 0103).
     if request.response_type == ResponseType::Code && !request.response_mode.is_signed() {
         return Some((
-            "unsupported_response_type",
+            "invalid_request",
             "a client held to FAPI 1.0 Advanced is answered with `code` only in a mode of JARM",
         ));
     }

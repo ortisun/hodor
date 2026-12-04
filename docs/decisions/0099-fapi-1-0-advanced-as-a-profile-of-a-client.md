@@ -1,6 +1,6 @@
 # Decision 0099: FAPI 1.0 Advanced is a second profile of a client: a signed request object with bounded lifetimes at every request, an answer the client can check, and tokens bound to its certificate; its refresh tokens are rotated and it need not push
 
-Status: Proposed (requested by the project owner, who asked for every OpenID certification profile). It builds part of [Decision 0052](0052-security-profiles.md), beside the FAPI 2.0 Security Profile of [Decision 0092](0092-the-fapi-2-0-security-profile-as-built-first.md).
+Status: Proposed (requested by the project owner, who asked for every OpenID certification profile). It builds part of [Decision 0052](0052-security-profiles.md), beside the FAPI 2.0 Security Profile of [Decision 0092](0092-the-fapi-2-0-security-profile-as-built-first.md). Amended by [Decision 0103](0103-what-the-fapi-plans-asked-of-hodor.md): `code` without JARM is refused with `invalid_request`, not `unsupported_response_type`.
 
 ## Context
 

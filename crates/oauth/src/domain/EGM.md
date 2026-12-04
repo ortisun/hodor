@@ -59,8 +59,9 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `remove_key`, `set_status`, `accepts_redirect_uri` (exact equality) and
   `accepts_secret` (hash compared in constant time with every secret that
   has not expired). Changes return their `OauthEvent`s. `add_key` takes a
-  key of any use for a method of `AuthenticationMethod::uses_keys`
-  (`private_key_jwt` and `self_signed_tls_client_auth`) and only a key of
+  key of any use for a method of `AuthenticationMethod::keeps_signing_keys`
+  (`private_key_jwt`, `self_signed_tls_client_auth` and `tls_client_auth`,
+  whose keys check only what it signs, Decision 0103) and only a key of
   `use` `enc` for another confidential client (`oauth.client_key_not_allowed` otherwise);
   `check_encryption_keys` refuses, with
   `oauth.client_encryption_key_required` naming the member, a client that
@@ -104,7 +105,10 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   (`Certificate { certificate, chain }`, `Names { uris, dns_names, hash }`,
   `Linkerd`) and its `thumbprint(digest)`, with `presented_thumbprint`;
   `CertificateNames`; `names_match(method, identity, names)`;
-  `advertise_forwarded_methods(document, methods)` and
+  `advertise_forwarded_methods(document, methods)`,
+  `advertise_mtls_endpoint_aliases(document, issuer, alias_issuer)` (the
+  six endpoints of `ALIASED_ENDPOINTS`, the backchannel authentication
+  endpoint among them, Decision 0103) and
   `advertise_certificate_bound_tokens(document)`; the bounds
   `MAX_FORWARDED_CERTIFICATE_BYTES`, `MAX_FORWARDED_CHAIN`,
   `MAX_LINKERD_IDENTITY_LENGTH`.
@@ -225,7 +229,11 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   request with `request` is checked by `check_request_object` first, its
   refusal sent to the redirect address outside or inside it when that is
   one of the client's, in the mode named beside that address, otherwise
-  `oauth.authorization_request_object_invalid`; inside the crate,
+  `oauth.authorization_request_object_invalid`; the crate-visible
+  `unread_error_mode(response_type, response_mode, client)` gives that
+  mode, and that of a refused pushed reference: `error_mode`, but
+  `query.jwt` for `code` with no mode of a client held to FAPI 1.0
+  Advanced (Decision 0103); inside the crate,
   `check_arrived(…, Arrival { pushed_only, pushed, object })`, which
   `check_request` and `check_pushed_request` call, so that a profile that
   `requires_request_objects` refuses a request without one and its
@@ -323,7 +331,8 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `fapi2_message_signing`, none for `fapi1_advanced` and `fapi_ciba`),
   `requires_request_objects` (a signed request object at every request,
   with `exp`, `nbf` and `aud` within `LONGEST_REQUEST_OBJECT_SPAN`, 60
-  minutes, exact: `fapi2_message_signing` and `fapi1_advanced`),
+  minutes, exact: `fapi2_message_signing` and `fapi1_advanced`, and with
+  `scope` too for `fapi1_advanced`, Decision 0103),
   `signs_backchannel_requests` (every backchannel authentication request
   signed whatever the settings say, within the same 60 minutes, without
   the allowance for clocks: every profile, though only `fapi_ciba` has the
@@ -356,7 +365,8 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `ReferenceHash` (`of_presented`
   only for `REFERENCE_PREFIX` followed by 43 base64url characters);
   `RequestReference`, redacted; `PushedAuthorization` with `push(request,
-  lifetime, now, random, digest)` and `is_live_at`;
+  lifetime, now, random, digest)` and `is_live_at`; `TakenReference`
+  (`First`, taken by this use, `Again`, taken by an earlier use);
   `AuthorizationParameters::reference()`, a `Reference` (`Absent`,
   `Pushed`, `Address(value)` for `https://` and `http://`, `Unknown`); `check_reference(outside,
   client, taken, now)`, the pushed request as the request, with
@@ -365,7 +375,9 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `error_mode` of what is outside, otherwise
   `oauth.authorization_request_uri_invalid`, and `response_type` and
   `scope` repeated outside checked against the pushed request, refused in
-  its own response mode;
+  its own response mode; a live `TakenReference::Again` of the client is
+  `invalid_request_uri` at the pushed request's redirect address, with its
+  state, in its response mode;
   `PushedRequest::parse(basic, pairs)` (a parameter twice but `resource`
   is `invalid_request`; the client by `presented_client`; the
   authentication parameters left out of the request);
@@ -391,7 +403,8 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   issuer of `RequestObjectCheck`), `exp` and `nbf` with the clock
   allowance, and for a client whose profile `requires_request_objects` no
   `none`, and `exp`, `nbf` and `aud` required within
-  `LONGEST_REQUEST_OBJECT_SPAN`, without the allowance; it answers the object's claims as `AuthorizationParameters`
+  `LONGEST_REQUEST_OBJECT_SPAN`, without the allowance, and `scope` too
+  for `fapi1_advanced` (Decision 0103); it answers the object's claims as `AuthorizationParameters`
   (text as it is, numbers, booleans and objects as JSON, lists once per
   element, without `iss`, `aud`, `exp`, `nbf`, `iat` and `jti`, with the
   client's own `client_id`), after checking that `response_type` and

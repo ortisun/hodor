@@ -19,7 +19,8 @@ use hodor_kernel::{Caller, Secret, SystemClock, TenantContext};
 use hodor_keys::api::{KeyAlgorithm, KeyService, RotationPolicy};
 use hodor_oauth::api::{
     ApplicationId, ApplicationPorts, ApplicationService, ApplicationSettings, AuthenticationMethod,
-    ClientId, ClientSettings, ClientType, CreateClient, GrantType, s256_challenge,
+    ClientId, ClientSettings, ClientType, CreateClient, GrantType, REFERENCE_PREFIX,
+    s256_challenge,
 };
 use hodor_tenant::api::{CreateTenant, TenantService};
 use reqwest::header::HeaderMap;
@@ -369,26 +370,34 @@ async fn a_pushed_request_is_brought_once_by_its_reference_to_a_code_and_tokens(
     let id_token = payload(tokens["id_token"].as_str().expect("an ID token"));
     assert_eq!(id_token["nonce"], "n-pushed", "the nonce that was pushed");
 
-    // Used once: brought again, it is refused, at the client's address
-    // when one is outside, and on Hodor's own page otherwise.
-    let again = authorize(
-        &mut browser,
-        "acme",
-        &[
-            ("client_id", &id),
-            ("request_uri", &reference),
+    // Used once: brought again, it is refused at the pushed request's own
+    // address, with its state, whatever is outside or not.
+    for outside in [
+        vec![
+            ("client_id", id.as_str()),
+            ("request_uri", reference.as_str()),
             ("redirect_uri", REDIRECT),
             ("state", "again"),
         ],
-    )
-    .await
-    .expect("a redirect");
-    assert_eq!(again["error"], "invalid_request_uri", "{again:?}");
-    assert_eq!(again["state"], "again");
+        vec![
+            ("client_id", id.as_str()),
+            ("request_uri", reference.as_str()),
+        ],
+    ] {
+        let again = authorize(&mut browser, "acme", &outside)
+            .await
+            .expect("a redirect");
+        assert_eq!(again["error"], "invalid_request_uri", "{again:?}");
+        assert_eq!(again["state"], "pushed", "the pushed request's state");
+        assert!(!again.contains_key("code"), "{again:?}");
+    }
+    // A reference never pushed, with no address outside, goes nowhere:
+    // Hodor's own page.
+    let unknown = format!("{REFERENCE_PREFIX}{}", "A".repeat(43));
     let page = authorize(
         &mut browser,
         "acme",
-        &[("client_id", &id), ("request_uri", &reference)],
+        &[("client_id", &id), ("request_uri", &unknown)],
     )
     .await
     .expect_err("Hodor's own page");
@@ -708,13 +717,23 @@ async fn a_pushed_request_keeps_its_response_mode_and_its_hint() {
         .expect("Ana's ID token")
         .to_owned();
 
-    // A refused reference is answered in the mode named beside the
-    // redirect address it goes to.
+    // A reference used before is refused in the mode it was pushed with,
+    // though the browser names none.
+    let (status, _, body) = ana
+        .navigate(Method::GET, &bring(&reference_of(&pushed), &[]), None)
+        .await;
+    let fields = posted_fields(status, &body);
+    assert_eq!(fields["error"], "invalid_request_uri", "{fields:?}");
+    assert_eq!(fields["state"], "pushed");
+
+    // A refused reference never pushed is answered in the mode named
+    // beside the redirect address it goes to.
+    let unknown = format!("{REFERENCE_PREFIX}{}", "B".repeat(43));
     let (status, _, body) = ana
         .navigate(
             Method::GET,
             &bring(
-                &reference_of(&pushed),
+                &unknown,
                 &[
                     ("redirect_uri", REDIRECT),
                     ("response_mode", "form_post"),

@@ -1,6 +1,6 @@
 // The tests of runs.mjs: the checks of plans.json and expected.json, the
 // results allowed for a test in a plan, the set of plans each event calls
-// for, and the issue of a failed night.
+// for, the issue of a failed night, and what a failed test's log says.
 //
 //   node --test deploy/conformance/test/runs.test.mjs
 
@@ -22,6 +22,7 @@ import {
   readPlans,
   readResults,
   report,
+  whatFailed,
 } from "../runs.mjs";
 
 const RUNS = join(dirname(fileURLToPath(import.meta.url)), "..", "runs.mjs");
@@ -288,4 +289,32 @@ test("report reads the artifacts as download-artifact leaves them", () => {
   });
   assert.match(printed, /### `basic`\n\n- `oidcc-server` ended `FAILED`/);
   assert.match(printed, /### `config`\n\nIt ended before/);
+});
+
+test("whatFailed names each failed condition of a test's log, and nothing else", () => {
+  const log = [
+    { src: "CheckForUnexpectedParametersInErrorResponse", result: "SUCCESS", msg: "fine" },
+    { src: "CallProtectedResource", msg: "HTTP request", http: "request", request_body: "secret" },
+    {
+      src: "ValidateJARMResponse",
+      result: "FAILURE",
+      msg: "the response is not a JWT",
+      expected: "a JWT",
+      actual: "error=invalid_request_uri",
+      time: 1,
+      testId: "x",
+    },
+    { src: "CheckScopes", result: "WARNING", msg: "a scope is not listed", missing: ["authz:evaluate"] },
+    { src: "-START-BLOCK-", startBlock: true, msg: "Second visit" },
+    { result: "FAILURE", msg: "Test was interrupted", error: "boom".repeat(200) },
+  ];
+  const lines = whatFailed(log);
+  assert.deepEqual(lines.slice(0, 2), [
+    'ValidateJARMResponse: the response is not a JWT {"expected":"a JWT","actual":"error=invalid_request_uri"}',
+    'CheckScopes: a scope is not listed {"missing":["authz:evaluate"]}',
+  ]);
+  assert.equal(lines.length, 3);
+  assert.match(lines[2], /^the test: Test was interrupted \{"error":"(boom)+/);
+  assert.ok(lines[2].length <= 600, lines[2].length);
+  assert.deepEqual(whatFailed(null), []);
 });

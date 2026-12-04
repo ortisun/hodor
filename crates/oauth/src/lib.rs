@@ -242,8 +242,8 @@ pub mod api {
     pub use crate::domain::pushed::{
         DEFAULT_PUSHED_LIFETIME, LONGEST_PUSHED_LIFETIME, MAX_PUSHED_PER_CLIENT, PushedAnswer,
         PushedAuthorization, PushedRequest, PushedRequestPolicy, REFERENCE_PREFIX, Reference,
-        ReferenceHash, RequestReference, SHORTEST_PUSHED_LIFETIME, check_pushed_request,
-        check_reference, client_pushed_lifetime, pushed_lifetime,
+        ReferenceHash, RequestReference, SHORTEST_PUSHED_LIFETIME, TakenReference,
+        check_pushed_request, check_reference, client_pushed_lifetime, pushed_lifetime,
     };
     pub use crate::domain::refresh::{
         DEFAULT_RETRY_WINDOW, FAMILY_SECRET_PURPOSE, FamilySecret, FamilyStatus,

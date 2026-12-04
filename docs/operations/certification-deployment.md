@@ -36,6 +36,10 @@ Hodor does not end TLS; the web server in front of it does, and the suite checks
 - **No client certificate is asked for at `HODOR_PUBLIC_URL`**, and `Client-Cert` and `Client-Cert-Chain` are removed from every request there. The profiles of 0.5.0 never present one, and a browser asked for one may show the person a choice of certificates.
 - **A second name for the FAPI profiles**, which present client certificates. `Caddyfile` holds its site, commented out: for a FAPI profile, point a second name at the host, set it in `.env` as `HODOR_MTLS_PUBLIC_URL`, add `HODOR_CLIENT_IDENTITY_HEADER=client-cert`, and uncomment the site. Caddy then asks for a certificate there without checking it, and forwards it in `Client-Cert`; Hodor checks it, and names its endpoints at that name in discovery as `mtls_endpoint_aliases` ([the endpoints for mutual TLS](../architecture/contexts/oauth.md#the-endpoints-for-mutual-tls)). The FAPI plans and what they need of the tenants are Issue-147's.
 
+## Limits on requests
+
+The hosted suite sends every request of a plan from one or a few addresses of its own, and a plan's tests follow one another within seconds: the dynamic registration plan can register more clients in a minute than the default ceiling of 30 registrations per address allows ([limits on requests](../architecture/contexts/tenant.md#limited-endpoints-and-their-ceilings)). A test answered `429` fails. So `.env.example` sets `HODOR_REQUEST_LIMITS`, which the installation passes to the server, raising every ceiling per address and per client to 100,000 requests a minute, as the [conformance stack](conformance.md#how-it-runs) does, and keeping the defaults per tenant. The deployment serves the certification alone, for the hours its plans take, and nothing real.
+
 ## Starting the deployment
 
 On the host, in a checkout of the repository at the tag of the version to certify:

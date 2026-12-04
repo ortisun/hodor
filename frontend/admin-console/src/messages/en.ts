@@ -1024,7 +1024,7 @@ export const en = {
       "Access and ID tokens live 1 minute to 1 hour; a refresh token 1 hour to 365 days.",
     "oauth.client_secret_not_allowed": "This client proves itself without a secret, so it has none.",
     "oauth.client_key_invalid": "This is not a public key Hodor accepts: EC P-256 or P-384, RSA of 2048 bits or more, or Ed25519, with a kid and no private part.",
-    "oauth.client_key_not_allowed": "Only a client that proves itself with its own key has keys.",
+    "oauth.client_key_not_allowed": "Only a client of private_key_jwt, self_signed_tls_client_auth or tls_client_auth has signing keys; another confidential client has encryption keys only.",
     "oauth.audience_invalid": "The audience is an https:// or urn: address without a fragment, at most 255 characters.",
     "oauth.resource_scope_invalid":
       "Each scope is named once, without spaces, and is not one of OpenID Connect's; its description is at most 200 characters.",

@@ -1,16 +1,41 @@
 # The web server in front of the development stack, as a load balancer
 # would be. It trusts this machine and the stack's containers as proxies, so
 # it keeps the X-Forwarded-For a request brings and adds the address it saw,
-# and passes everything on to the server. Plain HTTP: this is for one machine.
-# See docs/development/local-setup.md.
+# and passes everything on to the server. See
+# docs/development/local-setup.md.
 {
 	admin off
-	auto_https off
+	# Plain HTTP at :8081; HTTPS only at the address for mutual TLS, with a
+	# certificate of Caddy's own authority.
+	auto_https disable_redirects
 	servers {
 		trusted_proxies static private_ranges
 	}
 }
 
 :8081 {
+	# No certificate is asked for here, so no header that could name one
+	# reaches the server from this address.
+	request_header -Client-Cert
+	request_header -Client-Cert-Chain
 	reverse_proxy server:8080
+}
+
+# The address for mutual TLS, HODOR_MTLS_PUBLIC_URL of the server, which
+# discovery names as `mtls_endpoint_aliases`. A client certificate is asked
+# for and not checked: the server checks it against the tenant's authorities
+# or the client's keys. The demonstration of Milestone 17 presents one here.
+https://localhost:8444 {
+	tls internal {
+		client_auth {
+			mode request
+		}
+	}
+	reverse_proxy server:8080 {
+		# RFC 9440: the certificate the client presented, and nothing a
+		# client sent under that name. Without one, `::`, which the server
+		# reads as no certificate.
+		header_up Client-Cert ":{http.request.tls.client.certificate_der_base64}:"
+		header_up -Client-Cert-Chain
+	}
 }

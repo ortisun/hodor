@@ -1,0 +1,60 @@
+# The web server in front of Hodor in the conformance stack: the settings of
+# deploy/certification/Caddyfile, with certificates of Caddy's own authority
+# instead of Let's Encrypt's. Read by compose.yaml beside it.
+# docs/operations/conformance.md, "How it runs", says why each setting is
+# there.
+#
+# NOT FOR ANYTHING REAL: the suite trusts whatever certificate this shows,
+# and this asks for client certificates without checking them, as Hodor
+# checks them itself.
+
+{
+	# RSA certificates: the cipher suites FAPI 1.0 Advanced names for
+	# TLS 1.2 are those of RSA.
+	key_type rsa2048
+	# No certificate for the authority itself is installed anywhere.
+	skip_install_trust
+}
+
+# Hodor's public address: the issuer, the authorization endpoint and every
+# page a person sees. No client certificate is asked for here.
+https://hodor.localhost:8453 {
+	tls internal {
+		protocols tls1.2 tls1.3
+		# On TLS 1.2, the two suites of FAPI 1.0 Advanced Caddy offers,
+		# both recommended by RFC 9325 for FAPI 2.0. TLS 1.3 chooses its
+		# own.
+		ciphers TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+	}
+
+	# A client never names a certificate itself: no header that could
+	# carry one reaches Hodor from this name.
+	request_header -Client-Cert
+	request_header -Client-Cert-Chain
+
+	reverse_proxy hodor:8080
+}
+
+# The second address, HODOR_MTLS_PUBLIC_URL, which discovery names as
+# `mtls_endpoint_aliases`: the token, pushed request, revocation,
+# introspection and UserInfo endpoints, where the suite presents the
+# certificates of its clients.
+https://mtls.hodor.localhost:8454 {
+	tls internal {
+		protocols tls1.2 tls1.3
+		ciphers TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+		# Asked for and not checked: Hodor checks it against the tenant's
+		# authorities or the client's keys.
+		client_auth {
+			mode request
+		}
+	}
+
+	reverse_proxy hodor:8080 {
+		# RFC 9440: the certificate the client presented, and nothing a
+		# client sent under that name. Without one, the value `::` reads
+		# as no certificate.
+		header_up Client-Cert ":{http.request.tls.client.certificate_der_base64}:"
+		header_up -Client-Cert-Chain
+	}
+}

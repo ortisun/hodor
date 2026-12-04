@@ -1027,7 +1027,7 @@ export const ptBR: Messages = {
     "oauth.client_secret_not_allowed": "Este cliente prova quem é sem segredo, então não tem nenhum.",
     "oauth.client_key_invalid":
       "Esta não é uma chave pública que o Hodor aceita: EC P-256 ou P-384, RSA de 2048 bits ou mais, ou Ed25519, com kid e sem parte privada.",
-    "oauth.client_key_not_allowed": "Só um cliente que prova quem é com sua própria chave tem chaves.",
+    "oauth.client_key_not_allowed": "Só um cliente de private_key_jwt, self_signed_tls_client_auth ou tls_client_auth tem chaves de assinatura; outro cliente confidencial só tem chaves de cifragem.",
     "oauth.audience_invalid": "A audiência é um endereço https:// ou urn: sem fragmento, com no máximo 255 caracteres.",
     "oauth.resource_scope_invalid":
       "Cada escopo aparece uma vez, sem espaços, e não é um dos do OpenID Connect; sua descrição tem no máximo 200 caracteres.",

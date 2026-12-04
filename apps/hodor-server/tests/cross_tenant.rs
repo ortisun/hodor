@@ -7877,8 +7877,24 @@ async fn a_reference_pushed_at_one_tenant_is_refused_by_another_and_used_once() 
     assert!(
         location
             .as_deref()
-            .is_some_and(|to| to.contains("error=invalid_request_uri") && !to.contains("code=")),
-        "used twice: {location:?}"
+            .is_some_and(|to| to.contains("error=invalid_request_uri")
+                && to.contains("state=pushed")
+                && !to.contains("code=")),
+        "used twice, refused as it was pushed: {location:?}"
+    );
+
+    // Taken and kept at Acme, it is still nothing at Globex: nothing of
+    // Acme's pushed request, its state included, is answered there.
+    let (status, location) =
+        with_reference(&mut at_globex, globex, &globex_client, &reference).await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert!(
+        location
+            .as_deref()
+            .is_some_and(|to| to.contains("error=invalid_request_uri")
+                && !to.contains("state=")
+                && !to.contains("code=")),
+        "{location:?}"
     );
 }
 
@@ -11393,4 +11409,191 @@ async fn a_search_a_filter_or_a_cursor_never_reaches_another_tenants_list() {
         assert_eq!(ascending, descending, "{order}");
         assert!(ascending.len() >= 5, "{ascending:?}");
     }
+}
+
+/// Pushes a request to `tenant`'s pushed request endpoint as a client of
+/// mutual TLS: its identifier, `certificate` in `Client-Cert` as the
+/// trusted proxy forwards it, and `pairs`.
+async fn push_with_certificate(
+    world: &World,
+    tenant: &Tenant,
+    client: &str,
+    certificate: &[u8],
+    pairs: &[(&str, &str)],
+) -> (StatusCode, serde_json::Value) {
+    use base64::Engine as _;
+    let response = Client::new()
+        .post(format!(
+            "{}/t/{}/oauth2/par",
+            world.server.base, tenant.slug
+        ))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header(
+            "client-cert",
+            format!(
+                ":{}:",
+                base64::engine::general_purpose::STANDARD.encode(certificate)
+            ),
+        )
+        .body(
+            form_urlencoded::Serializer::new(String::new())
+                .append_pair("client_id", client)
+                .extend_pairs(pairs)
+                .finish(),
+        )
+        .send()
+        .await
+        .expect("response");
+    let status = response.status();
+    (
+        status,
+        response.json().await.unwrap_or(serde_json::Value::Null),
+    )
+}
+
+/// Issue-147 and Issue-153: a client's security profile, and the key a
+/// client of `tls_client_auth` signs its request objects with (Decision
+/// 0103), hold in the client's tenant alone, though both tenants trust the
+/// same authority for client certificates.
+#[tokio::test]
+async fn a_security_profile_and_the_request_keys_of_a_client_of_mutual_tls_hold_in_their_tenant_alone()
+ {
+    use hodor_adapters_crypto::testing::certificates::{Leaf, TestAuthority};
+    let world = world_with(&[
+        ("HODOR_SECRET_KEYS", ROOT_KEY),
+        ("HODOR_TRUSTED_PROXIES", "127.0.0.1"),
+        ("HODOR_FORWARDED_HEADER", "none"),
+        ("HODOR_CLIENT_IDENTITY_HEADER", "client-cert"),
+    ])
+    .await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let company = TestAuthority::root("Example Bank");
+    let certificate = company.issue(&Leaf::dns("bank.example.com"));
+    let key = support::DpopKey::generate();
+    let mut jwk = key.jwk().clone();
+    jwk["kid"] = serde_json::json!("requests");
+    let mut clients = Vec::new();
+    for (tenant, profile) in [
+        (acme, serde_json::json!("fapi1_advanced")),
+        (globex, serde_json::Value::Null),
+    ] {
+        let application = shop(&world, tenant).await;
+        let (status, _) = world
+            .admin(
+                tenant,
+                &tenant.administrator_token,
+                Method::POST,
+                "/client-certificate-authorities",
+                Some(serde_json::json!({ "name": "Example Bank", "certificate": company.pem() })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED);
+        // The same client in each tenant, held to FAPI 1.0 Advanced in
+        // Acme alone, each keeping the same key for its request objects.
+        let client = client_with(
+            &world,
+            tenant,
+            &application,
+            serde_json::json!({
+                "authentication_method": "tls_client_auth",
+                "tls_client_auth_san_dns": "bank.example.com",
+                "grant_types": ["authorization_code"],
+                "response_types": ["code id_token", "code"],
+                "redirect_uris": [REDIRECT],
+                "allowed_scopes": ["openid"],
+                "require_pkce": false,
+                "tls_client_certificate_bound_access_tokens": true,
+                "id_token_signed_response_alg": "PS256",
+                "security_profile": profile,
+            }),
+        )
+        .await;
+        let (status, answer) = world
+            .admin(
+                tenant,
+                &tenant.administrator_token,
+                Method::POST,
+                &format!("/clients/{client}/keys"),
+                Some(serde_json::json!({ "jwk": jwk })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+        clients.push(client);
+    }
+    let (acme_client, globex_client) = (&clients[0], &clients[1]);
+    let challenge = hodor_oauth::api::s256_challenge(VERIFIER, &Sha256Digest);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_secs();
+    let object = |client: &str, tenant: &Tenant| {
+        key.signed(
+            &serde_json::json!({ "alg": "ES256", "kid": "requests" }),
+            &serde_json::json!({
+                "iss": client, "client_id": client,
+                "aud": format!("http://localhost:8080/t/{}", tenant.slug),
+                "exp": now + 300, "nbf": now - 5,
+                "response_type": "code id_token", "redirect_uri": REDIRECT,
+                "scope": "openid", "state": "pushed", "nonce": "a nonce",
+                "code_challenge": challenge, "code_challenge_method": "S256",
+            }),
+        )
+    };
+
+    // In Acme the client's certificate and its signed request object push.
+    let acme_object = object(acme_client, acme);
+    let (status, pushed) = push_with_certificate(
+        &world,
+        acme,
+        acme_client,
+        &certificate,
+        &[("request", &acme_object)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{pushed}");
+
+    // At Globex, Acme's client is unknown with the same certificate, which
+    // Globex's authority vouches for, and the same object.
+    let (status, refused) = push_with_certificate(
+        &world,
+        globex,
+        acme_client,
+        &certificate,
+        &[("request", &acme_object)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{refused}");
+    assert_eq!(refused["error"], "invalid_client");
+
+    // Globex's own client, held to no profile, pushes without a request
+    // object; Acme's profile asks its client for one, and for nothing of
+    // Globex's.
+    let plain = [
+        ("response_type", "code"),
+        ("redirect_uri", REDIRECT),
+        ("scope", "openid"),
+        ("state", "pushed"),
+        ("code_challenge", challenge.as_str()),
+        ("code_challenge_method", "S256"),
+    ];
+    let (status, pushed) =
+        push_with_certificate(&world, globex, globex_client, &certificate, &plain).await;
+    assert_eq!(status, StatusCode::CREATED, "{pushed}");
+    let (status, refused) =
+        push_with_certificate(&world, acme, acme_client, &certificate, &plain).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["error"], "invalid_request");
+
+    // An object signed for Acme by the same key is refused at Globex for
+    // Globex's own client: its audience is Acme.
+    let (status, refused) = push_with_certificate(
+        &world,
+        globex,
+        globex_client,
+        &certificate,
+        &[("request", &object(globex_client, acme))],
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["error"], "invalid_request_object");
 }

@@ -189,10 +189,66 @@ pub fn proof_access_token_hash(access_token: &str, digest: &dyn Digest) -> Strin
     URL_SAFE_NO_PAD.encode(digest.sha256(access_token.as_bytes()))
 }
 
-/// The address of a proof's `htu` without its query and fragment.
-fn without_query(address: &str) -> &str {
+/// The address of a proof's `htu` without its query and fragment, written
+/// as RFC 9449, section 4.3, compares it: by the syntax-based and
+/// scheme-based normalization of RFC 3986, sections 6.2.2 and 6.2.3. The
+/// scheme and the host in lower case, the default port of the scheme left
+/// out, an empty path as `/`, percent-encoded unreserved characters decoded
+/// and every other percent-encoding in upper case. A path's dot segments
+/// are not removed: an address of Hodor has none, so an `htu` with one is
+/// another address.
+fn without_query(address: &str) -> String {
     let end = address.find(['?', '#']).unwrap_or(address.len());
-    &address[..end]
+    let address = &address[..end];
+    let Some((scheme, rest)) = address.split_once("://") else {
+        return address.to_owned();
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    let (authority, path) = rest.find('/').map_or((rest, ""), |at| rest.split_at(at));
+    let mut authority = authority.to_ascii_lowercase();
+    let default_port = match scheme.as_str() {
+        "https" => Some(":443"),
+        "http" => Some(":80"),
+        _ => None,
+    };
+    if let Some(port) = default_port
+        && authority.ends_with(port)
+    {
+        authority.truncate(authority.len() - port.len());
+    }
+    let path = if path.is_empty() { "/" } else { path };
+    format!("{scheme}://{authority}{}", percent_normalized(path))
+}
+
+/// `text` with its percent-encoded unreserved characters decoded and every
+/// other percent-encoding in upper case (RFC 3986, sections 6.2.2.1 and
+/// 6.2.2.2).
+fn percent_normalized(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut written = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let encoded = (bytes[at] == b'%')
+            .then(|| text.get(at + 1..at + 3))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match encoded {
+            Some(byte) if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) => {
+                written.push(char::from(byte));
+                at += 3;
+            }
+            Some(byte) => {
+                written.push_str(&format!("%{byte:02X}"));
+                at += 3;
+            }
+            None => {
+                let next = text[at..].chars().next().unwrap_or_default();
+                written.push(next);
+                at += next.len_utf8().max(1);
+            }
+        }
+    }
+    written
 }
 
 /// Checks a proof against the request it came with, in the order the

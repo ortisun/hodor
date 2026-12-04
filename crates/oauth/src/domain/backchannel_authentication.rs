@@ -645,8 +645,11 @@ impl BackchannelRequest {
     }
 
     /// `client` polls for it at `now`. A request of another client is left
-    /// as it is; otherwise the poll is recorded, and a poll before the
-    /// interval makes the interval 5 seconds longer, up to 60.
+    /// as it is; otherwise the poll is recorded, and a poll of a pending
+    /// request before the interval makes the interval 5 seconds longer, up
+    /// to 60. An answered request is answered however soon: `slow_down`
+    /// says a request is still pending (CIBA Core, section 11, Decision
+    /// 0103).
     pub fn poll(&mut self, client: ClientId, now: Timestamp) -> PollAnswer {
         if self.state.client_id != client {
             return PollAnswer::OtherClient;
@@ -657,10 +660,11 @@ impl BackchannelRequest {
         if self.has_expired(now) {
             return PollAnswer::Expired;
         }
-        let too_soon = self
-            .state
-            .last_polled_at
-            .is_some_and(|last| now < last + self.state.interval);
+        let too_soon = self.state.status == BackchannelStatus::Pending
+            && self
+                .state
+                .last_polled_at
+                .is_some_and(|last| now < last + self.state.interval);
         self.state.last_polled_at = Some(now);
         if too_soon {
             self.state.interval = (self.state.interval + SLOW_DOWN_STEP).min(LONGEST_INTERVAL);

@@ -12,6 +12,8 @@
 # Two names reach this stack, from a browser on this machine and from inside
 # it alike:
 #   https://hodor.localhost:8453        Hodor, behind a web server with its own certificate
+#   https://mtls.hodor.localhost:8454   Hodor's address for mutual TLS, where the same web
+#                                       server asks for client certificates
 #   https://localhost.emobix.co.uk:8443 the suite (a public name that points to 127.0.0.1)
 #
 # Inside it, the worker sends logout tokens to the suite through
@@ -90,8 +92,45 @@ services:
       # checks when such a client is made. Never anywhere real.
       HODOR_OUTBOUND_DEVELOPMENT_HOSTS: localhost.emobix.co.uk:8443,suite-relay:8080
       SSL_CERT_FILE: /suite-trust/root.crt
+      # The second address, where the web server asks for client
+      # certificates: discovery names it as `mtls_endpoint_aliases`. Hodor
+      # reads the certificate it forwards in `Client-Cert` from the web
+      # server alone, which is on the stack's private network.
+      HODOR_MTLS_PUBLIC_URL: https://mtls.hodor.localhost:8454
+      HODOR_CLIENT_IDENTITY_HEADER: client-cert
+      HODOR_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      # Every request of the suite comes from one address, the web
+      # server's, and a plan sends more in a minute than some default
+      # ceilings allow, such as 30 registrations per address: a test
+      # answered 429 fails. Every ceiling per address and per client is
+      # raised far above what a plan sends; those per tenant keep their
+      # defaults. docs/operations/conformance.md, "How it runs".
+      HODOR_REQUEST_LIMITS: >-
+        token.address=100000,
+        token.client=100000,
+        pushed_request.address=100000,
+        pushed_request.client=100000,
+        backchannel_authentication.address=100000,
+        backchannel_authentication.client=100000,
+        revocation.address=100000,
+        revocation.client=100000,
+        introspection.address=100000,
+        introspection.client=100000,
+        authorization.address=100000,
+        authorization.client=100000,
+        registration.address=100000,
+        registration.client=100000,
+        authorization_api.address=100000,
+        interaction.address=100000,
+        identity_provider.address=100000
+      # The development stack's short list of breached passwords, read in
+      # place of the range service over the network, so that a run asks no
+      # service outside and gives the same answer every time. The suite's
+      # person's password is not in it.
+      HODOR_BREACHED_PASSWORDS_FILE: /etc/hodor/breached-passwords.txt
     volumes:
       - suite-trust:/suite-trust:ro
+      - ../docker/breached-passwords.txt:/etc/hodor/breached-passwords.txt:ro
     depends_on:
       system-tenant:
         condition: service_completed_successfully
@@ -125,15 +164,22 @@ services:
 
   # HTTPS in front of Hodor, as the installation packages put it: the
   # session cookies are `Secure`, and the suite expects an issuer over HTTPS.
+  # The second name, `mtls.hodor.localhost:8454`, asks for client
+  # certificates and forwards them in `Client-Cert`, for the FAPI plans;
+  # Caddyfile says how each name is set.
   https:
     image: caddy:2.10-alpine
-    command: ["caddy", "reverse-proxy", "--from", "https://hodor.localhost:8453", "--to", "hodor:8080", "--internal-certs"]
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
       - "127.0.0.1:8453:8453"
+      - "127.0.0.1:8454:8454"
     networks:
       default:
         aliases:
           - hodor.localhost
+          - mtls.hodor.localhost
     depends_on:
       hodor:
         condition: service_healthy

@@ -251,6 +251,12 @@ services:
       # installation: `edge` in front, and this machine, are the only ways
       # in, since the ports are published on 127.0.0.1 alone.
       HODOR_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      # The address for mutual TLS, `edge` at its port 8444, and the header
+      # it writes the client's certificate into. Since this machine is a
+      # trusted proxy too, a request to port 8080 can name any certificate:
+      # the stack is for one machine and nothing real.
+      HODOR_MTLS_PUBLIC_URL: https://localhost:${HODOR_EDGE_TLS_PORT:-8444}
+      HODOR_CLIENT_IDENTITY_HEADER: client-cert
       HODOR_LOG_FORMAT: pretty
       HODOR_OTLP_METRICS_ENDPOINT: http://victoriametrics:8428/opentelemetry/v1/metrics
       HODOR_OTLP_TRACES_ENDPOINT: http://victoriatraces:10428/insert/opentelemetry/v1/traces
@@ -294,6 +300,7 @@ services:
       - ./edge.Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
       - "127.0.0.1:${HODOR_EDGE_PORT:-8081}:8081"
+      - "127.0.0.1:${HODOR_EDGE_TLS_PORT:-8444}:8444"
     depends_on:
       server:
         condition: service_healthy

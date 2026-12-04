@@ -128,7 +128,7 @@ A confidential client proves who it is at the token endpoint, and at the pushed 
 | `client_secret_basic` | Its `client_id` and secret in the `Authorization: Basic` header. The default for a confidential client |
 | `client_secret_post` | Its `client_id` and secret in the form |
 | `private_key_jwt` | An assertion it signed with its own private key; Hodor keeps the public key, or reads it at the client's own address |
-| `tls_client_auth`, `self_signed_tls_client_auth` | Its certificate, in mutual TLS through the proxy in front of Hodor |
+| `tls_client_auth`, `self_signed_tls_client_auth` | Its certificate, in mutual TLS through the proxy in front of Hodor. A client of `tls_client_auth` may keep keys too, which check only the request objects it signs and never prove who it is ([Decision 0103](../../decisions/0103-what-the-fapi-plans-asked-of-hodor.md)) |
 | `spiffe_jwt`, `spiffe_x509`, `linkerd_identity` | The identity its service mesh or SPIRE gives a workload |
 | `none` | Its `client_id` alone. The only method of a public client |
 

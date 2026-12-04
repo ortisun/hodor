@@ -1848,7 +1848,7 @@ async fn the_database_binds_tokens_only_where_a_certificate_can_come() {
 async fn a_pushed_request_brought_twice_at_the_same_moment_is_used_once() {
     use hodor_oauth::api::{
         AuthorizationCodePorts, AuthorizationCodeService, AuthorizationParameters,
-        PushedRequestPolicy, s256_challenge,
+        AuthorizationRefusal, PushedRequestPolicy, s256_challenge,
     };
 
     let database = TestDatabase::start().await;
@@ -1961,15 +1961,36 @@ async fn a_pushed_request_brought_twice_at_the_same_moment_is_used_once() {
     }
     assert_eq!(used, 1, "of eight uses at once, exactly one has it");
 
-    // The reference is in the database only as its hash, and nothing of
-    // the request waits once it is used.
-    let everything: Option<String> = sqlx::query_scalar(
-        "SELECT string_agg(to_jsonb(t)::text, '') FROM oauth.authorization_request t",
+    // Nothing of the request waits once it is used: it is kept, taken,
+    // until its life ends, to refuse a second use as it named.
+    let (taken, waiting): (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE taken_at IS NOT NULL),
+                count(*) FILTER (WHERE taken_at IS NULL)
+         FROM oauth.authorization_request",
     )
     .fetch_one(database.owner())
     .await
-    .expect("dump");
-    assert_eq!(everything, None, "taken");
+    .expect("count");
+    assert_eq!((taken, waiting), (1, 0), "taken once, and kept");
+    let again = service
+        .check(
+            &tenant,
+            "https://hodor.example.com/t/acme",
+            &brought,
+            &policy,
+        )
+        .await
+        .expect("storage");
+    match again {
+        Err(AuthorizationRefusal::Redirect(error)) => {
+            assert_eq!(error.error, "invalid_request_uri");
+            assert_eq!(
+                error.redirect_uri, "com.example.payroll:/callback",
+                "its own address, which the browser did not name"
+            );
+        }
+        other => panic!("refused as it was pushed, got {other:?}"),
+    }
 
     // A client keeps at most five waiting, on PostgreSQL too.
     let mut references = Vec::new();
@@ -1994,7 +2015,8 @@ async fn a_pushed_request_brought_twice_at_the_same_moment_is_used_once() {
         );
     }
     let waiting: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM oauth.authorization_request WHERE reference_hash IS NOT NULL",
+        "SELECT count(*) FROM oauth.authorization_request
+         WHERE reference_hash IS NOT NULL AND taken_at IS NULL",
     )
     .fetch_one(database.owner())
     .await
@@ -2116,6 +2138,17 @@ async fn the_database_keeps_a_pending_request_bound_one_way() {
         insert(None, Some(vec![8_u8; 32]), 60).await.is_err(),
         "a reference names one request of its tenant"
     );
+    let take = |pushed: bool| {
+        sqlx::query(
+            "UPDATE oauth.authorization_request SET taken_at = now()
+             WHERE tenant_id = $1 AND (reference_hash IS NOT NULL) = $2",
+        )
+        .bind(tenant)
+        .bind(pushed)
+        .execute(database.owner())
+    };
+    assert!(take(true).await.is_ok(), "a pushed one is taken");
+    assert!(take(false).await.is_err(), "a browser's is never taken");
 }
 
 #[tokio::test]

@@ -637,6 +637,18 @@ impl AuthenticationMethod {
     pub const fn uses_keys(self) -> bool {
         matches!(self, Self::PrivateKeyJwt | Self::SelfSignedTlsClientAuth)
     }
+
+    /// Whether a client of the method keeps keys it signs with: those it
+    /// proves who it is with, for `private_key_jwt` and
+    /// `self_signed_tls_client_auth`, and for `tls_client_auth` those of its
+    /// request objects alone, which FAPI 1.0 Advanced and FAPI 2.0 Message
+    /// Signing ask a client of mutual TLS to sign. Such keys never prove
+    /// who a client of `tls_client_auth` is: its certificate does
+    /// (Decision 0103).
+    #[must_use]
+    pub const fn keeps_signing_keys(self) -> bool {
+        self.uses_keys() || matches!(self, Self::TlsClientAuth)
+    }
 }
 
 fn spiffe_id_required(reason: &'static str) -> DomainError {
@@ -2401,7 +2413,7 @@ impl Client {
             ));
         }
         let method = settings.authentication_method;
-        let keeps = |key: &ClientKey| method.uses_keys() || key.is_for_encryption_only();
+        let keeps = |key: &ClientKey| method.keeps_signing_keys() || key.is_for_encryption_only();
         if check_keys {
             let kept: Vec<ClientKey> = self
                 .state
@@ -2539,25 +2551,27 @@ impl Client {
         })
     }
 
-    /// Adds a public key: of any use for `private_key_jwt`, of `use` `enc`
+    /// Adds a public key: of any use for `private_key_jwt`,
+    /// `self_signed_tls_client_auth` and `tls_client_auth`, of `use` `enc`
     /// for any other confidential client.
     ///
     /// # Errors
     ///
     /// Returns `oauth.client_key_not_allowed` for a public client and for
-    /// a key that is not of `use` `enc` on a client that does not use
-    /// `private_key_jwt`, `oauth.client_keys_at_address` for one with
+    /// a key that is not of `use` `enc` on a client that uses none of those
+    /// methods, `oauth.client_keys_at_address` for one with
     /// a key set address, `oauth.client_key_taken` if it has a key
     /// with the same `kid`, and `oauth.client_too_many_keys` if it has 5.
     pub fn add_key(&mut self, key: ClientKey, now: Timestamp) -> Result<OauthEvent, DomainError> {
         let method = self.state.settings.authentication_method;
-        let allowed = method.uses_keys()
+        let allowed = method.keeps_signing_keys()
             || (self.state.client_type == ClientType::Confidential && key.is_for_encryption_only());
         if !allowed {
             return Err(DomainError::invalid(
                 "oauth.client_key_not_allowed",
-                "a client using `private_key_jwt` or `self_signed_tls_client_auth` has keys, and \
-                 another confidential client only keys of `use` `enc`",
+                "a client using `private_key_jwt`, `self_signed_tls_client_auth` or \
+                 `tls_client_auth` has keys, and another confidential client only keys of `use` \
+                 `enc`",
             ));
         }
         if self.state.settings.jwks_uri.is_some() {
@@ -4353,6 +4367,42 @@ mod tests {
             "oauth.client_key_not_found"
         );
         assert_eq!(client.snapshot().keys.len(), 4);
+    }
+
+    #[test]
+    fn a_client_of_tls_client_auth_keeps_the_keys_it_signs_its_requests_with() {
+        // Decision 0103: FAPI 1.0 Advanced and FAPI 2.0 Message Signing ask
+        // a client of mutual TLS to sign its requests.
+        let key = ClientKey::parse(
+            r#"{"kty":"OKP","crv":"Ed25519","kid":"requests","x":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"}"#,
+            NOW,
+        )
+        .expect("key");
+        let mut mutual = web();
+        mutual.authentication_method = AuthenticationMethod::TlsClientAuth;
+        mutual.certificate_subject = Some(
+            crate::domain::client_certificate::CertificateSubject::parse(
+                crate::domain::client_certificate::SubjectKind::SubjectDn,
+                "CN=billing,O=Example Corp,C=GB",
+            )
+            .expect("a name"),
+        );
+        let (mut client, _) = create(ClientType::Confidential, mutual.clone()).expect("valid");
+        client
+            .add_key(key, NOW)
+            .expect("a client of `tls_client_auth` keeps a key");
+        assert_eq!(client.snapshot().keys.len(), 1);
+        // A change that keeps the method keeps the key; moving to a secret
+        // drops it, as it drops the keys of `private_key_jwt`.
+        mutual.name = "Billing".to_owned();
+        client.change(mutual, NOW).expect("changed");
+        assert_eq!(client.snapshot().keys.len(), 1);
+        client.change(web(), NOW).expect("changed");
+        assert!(client.snapshot().keys.is_empty());
+        assert!(AuthenticationMethod::TlsClientAuth.keeps_signing_keys());
+        assert!(!AuthenticationMethod::TlsClientAuth.uses_keys());
+        assert!(!AuthenticationMethod::SpiffeX509.keeps_signing_keys());
+        assert!(!AuthenticationMethod::ClientSecretBasic.keeps_signing_keys());
     }
 
     #[test]
