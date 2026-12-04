@@ -227,6 +227,8 @@ A client's general form offers, for a confidential client, the methods of secret
 
 Its secrets are given again with their lifetime, 365 days unless changed, and how long the newest previous secret keeps working, 7 days unless changed, from 0 to 30.
 
+A client that [registered itself](contexts/oauth.md#managing-a-registration) shows, in a section of its own and read-only, what its registration named, and an administrator changes it as any other client; the client may still change its registration with its registration access token, which sends no `If-Match`. Whichever change is stored later wins: a change of the registration replaces the members it names whatever the console showed, and a change from the console whose form was read before it is refused with `412`, changing nothing, since the client's tag is no longer the one the form sent ([changing what someone else changed](#changing-what-someone-else-changed)).
+
 A claim mapper adds one claim to the client's tokens ([claim mappers](contexts/oauth.md#claim-mappers)). The section lists the client's mappers by claim, each with its targets, the scope it needs and its source in words. Adding or changing one asks for the claim's name, the tokens it goes in, ID token, access token or UserInfo, an optional scope among the client's, and its source: one of the person's attributes, a custom attribute by name, the person's groups, whether the person is in a group given by its identifier, the person's organization, its identifier or its name, or a constant written as JSON, which the console refuses before asking when it is not JSON or is `null`.
 
 ### The tenant's OAuth settings

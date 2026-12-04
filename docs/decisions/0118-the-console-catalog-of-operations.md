@@ -1,6 +1,6 @@
 # Decision 0118: The console sends only the operations its catalog names, each change with the tag of its read and each `POST` with a key; a test holds the catalog to the OpenAPI document; publishing a policy version stays with the command line
 
-Status: Proposed. It builds Issue-174 of [Milestone 23](../product/epics.md#milestone-23-the-consoles-completed), the last part of 0.7.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)).
+Status: Accepted. It builds Issue-174 of [Milestone 23](../product/epics.md#milestone-23-the-consoles-completed), the last part of 0.7.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)).
 
 ## Context
 
