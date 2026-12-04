@@ -71,7 +71,7 @@ export function ProvidersScreen({ client, me, text, go, path, say }: ScreenProps
             {
               key: "issuer",
               header: text.kindLabel,
-              renderCell: ({ provider }) => <Text color="secondary">{named(text.providerKinds, provider.kind)}</Text>,
+              renderCell: ({ provider }) => <Text color="secondary">{named(text.providerKindNames, provider.kind)}</Text>,
             },
             {
               key: "status",
@@ -90,8 +90,9 @@ export function ProvidersScreen({ client, me, text, go, path, say }: ScreenProps
       {adding ? (
         <ProviderForm
           adding
+          client={client}
+          mayReadAttributes={me.permissions.includes("users:read")}
           text={text}
-          submit={(added) => client.addProvider(added)}
           onClose={() => setAdding(false)}
           onDone={(provider) => {
             setAdding(false);

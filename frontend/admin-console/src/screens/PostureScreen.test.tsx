@@ -298,11 +298,12 @@ describe("a record of the audit log opened by its address", () => {
   it("is read by its sequence and shown whole, and closing it goes back to the audit log", async () => {
     const { go, user } = show("/t/acme/console/audit/42", {
       "GET /console/api/me": [json(200, meBody(["audit:read"], ["tenant_auditor"]))],
+      "GET /console/api/audit-chain": [json(200, { head: { sequence: 42, hash: "9a41" }, anchor: null })],
       "GET /console/api/audit-records?limit=50": [json(200, { items: [] })],
       "GET /console/api/audit-records?limit=1&cursor=41": [json(200, { items: [suspension], next_cursor: "42" })],
     });
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(en.recordTitle(42))).toBeTruthy();
+    expect(within(dialog).getByText(en.recordTitle("42"))).toBeTruthy();
     expect(within(dialog).getByText("c07e")).toBeTruthy();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(go).toHaveBeenCalledWith({ name: "audit" }));
@@ -311,9 +312,10 @@ describe("a record of the audit log opened by its address", () => {
   it("says so when the audit log no longer has it", async () => {
     show("/t/acme/console/audit/42", {
       "GET /console/api/me": [json(200, meBody(["audit:read"], ["tenant_auditor"]))],
+      "GET /console/api/audit-chain": [json(200, { head: { sequence: 42, hash: "9a41" }, anchor: null })],
       "GET /console/api/audit-records?limit=50": [json(200, { items: [] })],
       "GET /console/api/audit-records?limit=1&cursor=41": [json(200, { items: [{ ...suspension, sequence: 43 }] })],
     });
-    expect(await screen.findByText(en.recordNotFound(42))).toBeTruthy();
+    expect(await screen.findByText(en.recordNotFound("42"))).toBeTruthy();
   });
 });

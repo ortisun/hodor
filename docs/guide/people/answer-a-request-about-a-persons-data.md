@@ -34,7 +34,7 @@ A person who asked on their own page has `deletion_due_at` on their read: Hodor 
 
 ## To set how long Hodor waits
 
-When a person asks on their own page, Hodor waits the tenant's **account deletion grace**, 14 days unless you change it, so that the person can change their mind by signing in:
+When a person asks on their own page, Hodor waits the tenant's **account deletion grace**, 14 days unless you change it, so that the person can change their mind by signing in. In the console, under **Settings**, **Tenant settings**, choose **Change** on the **Retention** card and type the **Days an account is kept after its deletion is asked**. With the administration interface:
 
 ```bash
 curl -sS -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \

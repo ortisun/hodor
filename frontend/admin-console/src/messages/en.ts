@@ -8,6 +8,11 @@ import { enClients, enClientsInvalid } from "./en-clients";
 import { enOAuth, enOAuthInvalid } from "./en-oauth";
 import { enPolicies, enPoliciesInvalid } from "./en-policies";
 import { enPosture, enPostureInvalid } from "./en-posture";
+import { enDirectory, enDirectoryInvalid } from "./en-directory";
+import { enSecurity, enSecurityInvalid } from "./en-security";
+import { enTenant, enTenantInvalid } from "./en-tenant";
+import { enProviders, enProvidersInvalid } from "./en-providers";
+import { enAlerts, enAlertsInvalid } from "./en-alerts";
 
 export const en = {
   ...enClients,
@@ -15,6 +20,11 @@ export const en = {
   ...enAuthorization,
   ...enPolicies,
   ...enPosture,
+  ...enDirectory,
+  ...enSecurity,
+  ...enTenant,
+  ...enProviders,
+  ...enAlerts,
   locale: "en",
 
   product: "Hodor",
@@ -310,7 +320,7 @@ export const en = {
   actorSystem: "Hodor",
   actorAnonymous: "Nobody signed in",
   viewRecord: "View record",
-  recordTitle: (sequence: number) => `Audit record ${sequence}`,
+  recordTitle: (sequence: string) => `Audit record ${sequence}`,
   recorded: "Recorded",
   correlation: "Correlation",
   details: "Details",
@@ -330,18 +340,12 @@ export const en = {
   createsUsersYes: "Get an account",
   createsUsersNo: "Turned away",
   providerStatus: { enabled: "Enabled", disabled: "Disabled" } as Record<string, string>,
-  providerKinds: { openid_connect: "OpenID Connect", github: "GitHub", ldap: "Directory (LDAP)" } as Record<
-    string,
-    string
-  >,
   trustsEmailLabel: "Addresses it gives",
   trustsEmailYes: "Taken as verified",
   trustsEmailNo: "Verified only when it says so",
   directorySearch: "Where it searches",
   directoryBase: "Base",
   directoryFilter: "Filter",
-  managedElsewhere:
-    "Settings and the secret of this kind of provider are changed through the administration interface for now.",
   backToProviders: "Back to identity providers",
   providerTitle: "Identity provider",
   providerNotFound: "This identity provider does not exist in this tenant.",
@@ -611,6 +615,11 @@ export const en = {
   notEncrypted: "Not encrypted",
   encryptionLabel: (kind: string) => `Encryption of ${kind}`,
   contentEncryptionLabel: (kind: string) => `Content encryption of ${kind}`,
+  chooseUserHint: "Type two letters or more of the person's name, address or username, or paste their identifier.",
+  chooseGroupHint: "Type two letters or more of the group's name, or paste its identifier.",
+  chooseNothingFound: "Nobody of that name. Type the start of a name, an address or a username.",
+  /** A refusal whose reason the server names, after what the console says of the refusal. */
+  serverReason: (said: string, reason: string) => `${said} The server says: ${reason}`,
   securityProfileUnkept: (rule: string) => `This change breaks a rule of the client's security profile: ${rule}.`,
 
   // Groups and organizations alike
@@ -649,9 +658,7 @@ export const en = {
   addMember: "Add member",
   addMemberTitle: (group: string) => `Add a member to ${group}`,
   memberKindLabel: "Kind of member",
-  userIdentifierLabel: "User identifier",
   groupIdentifierLabel: "Group identifier",
-  memberIdentifierHint: "Copy it from the page of the user or the group.",
   addUserConsequence: (group: string) => `The user will be a member of ${group}.`,
   addGroupConsequence: (group: string) => `Every member of the group you add will be in ${group} too, through it.`,
   memberAdded: "Member added.",
@@ -710,7 +717,6 @@ export const en = {
   putMemberTitle: (organization: string) => `Put a member in ${organization}`,
   changeMemberUnits: "Change units",
   changeMemberUnitsTitle: "Change the units of a member",
-  userIdentifierHint: "Copy it from the page of the user.",
   memberUnitsLabel: "Units",
   putMemberLead: (organization: string) =>
     `The user becomes a member of ${organization}, in the units chosen. A member already there keeps the membership, with these units in place of theirs.`,
@@ -795,9 +801,6 @@ export const en = {
   columnOwners: "Owners",
   ownerCount: (count: number) => (count === 1 ? "1 owner" : `${count} owners`),
   ownersTitle: "Owners",
-  ownersLabel: "Owners",
-  ownersHint: "The user identifier of each person responsible for it, one a line, 1 to 10. Copy it from the person's page.",
-  ownersNotIdentifiers: "An owner is not a user identifier. Copy each from the person's page, one a line.",
   saveWorkload: "Save",
   changeWorkloadTitle: (name: string) => `Change ${name}`,
   workloadKept: (name: string) => `The clients, API keys and roles of ${name} stay as they are: its identifier does not change.`,
@@ -852,7 +855,6 @@ export const en = {
   rotateApiKeyNew: "A new key",
   rotateApiKeyNewValue: "Shown once",
   rotateApiKeyOld: "This key",
-  rotateApiKeyOldValue: "Keeps working for seven days",
   revokeApiKey: "Revoke",
   revokeApiKeyTitle: (name: string) => `Revoke ${name}`,
   revokeApiKeyLead: "Whatever still uses this key is refused at once. It cannot be undone.",
@@ -1123,6 +1125,11 @@ export const en = {
     ...enAuthorizationInvalid,
     ...enPoliciesInvalid,
     ...enPostureInvalid,
+    ...enDirectoryInvalid,
+    ...enSecurityInvalid,
+    ...enTenantInvalid,
+    ...enProvidersInvalid,
+    ...enAlertsInvalid,
   } as Record<string, string>,
 };
 

@@ -7,15 +7,23 @@
 import type { ReactNode } from "react";
 import type { Screen } from "../address";
 import type { Permission } from "../client";
+import { AlertsScreen } from "./AlertsScreen";
 import { ApplicationScreen } from "./ApplicationScreen";
 import { ApplicationsScreen } from "./ApplicationsScreen";
 import { AuditScreen } from "./AuditScreen";
+import { AuditStreamScreen } from "./AuditStreamScreen";
+import { AuditStreamsScreen } from "./AuditStreamsScreen";
 import { AuthorizationScreen } from "./AuthorizationScreen";
+import { BreakGlassAccountsScreen } from "./BreakGlassAccountsScreen";
+import { CertificateAuthorityScreen } from "./CertificateAuthorityScreen";
+import { ClientCertificateAuthoritiesScreen } from "./ClientCertificateAuthoritiesScreen";
 import { ClientRegistrationScreen } from "./ClientRegistrationScreen";
 import { ClientScreen } from "./ClientScreen";
+import { CustomAttributesScreen } from "./CustomAttributesScreen";
 import { DecisionsScreen } from "./DecisionsScreen";
 import { GroupScreen } from "./GroupScreen";
 import { GroupsScreen } from "./GroupsScreen";
+import { KeysScreen } from "./KeysScreen";
 import { OAuthSettingsScreen } from "./OAuthSettingsScreen";
 import { OrganizationScreen } from "./OrganizationScreen";
 import { OrganizationsScreen } from "./OrganizationsScreen";
@@ -25,7 +33,9 @@ import { PostureScreen } from "./PostureScreen";
 import { ProviderScreen } from "./ProviderScreen";
 import { ProvidersScreen } from "./ProvidersScreen";
 import { ResourceServerScreen } from "./ResourceServerScreen";
+import { SettingsScreen } from "./SettingsScreen";
 import type { ScreenProps } from "./shared";
+import { SupportGrantsScreen } from "./SupportGrantsScreen";
 import { TrustDomainScreen } from "./TrustDomainScreen";
 import { TrustDomainsScreen } from "./TrustDomainsScreen";
 import { UserScreen } from "./UserScreen";
@@ -154,12 +164,48 @@ export const SCREENS: { [Name in Screen["name"]]: Registered<Name> } = {
     under: "webhooks",
     show: (screen, props) => <WebhookScreen key={screen.id} id={screen.id} {...props} />,
   },
+  alerts: { needs: "webhooks:read", under: "alerts", show: (_, props) => <AlertsScreen {...props} /> },
+  auditStreams: { needs: "webhooks:read", under: "auditStreams", show: (_, props) => <AuditStreamsScreen {...props} /> },
+  auditStream: {
+    needs: "webhooks:read",
+    under: "auditStreams",
+    show: (screen, props) => <AuditStreamScreen key={screen.id} id={screen.id} {...props} />,
+  },
   trustDomains: { needs: "keys:read", under: "trustDomains", show: (_, props) => <TrustDomainsScreen {...props} /> },
   trustDomain: {
     needs: "keys:read",
     under: "trustDomains",
     show: (screen, props) => <TrustDomainScreen key={screen.id} id={screen.id} {...props} />,
   },
+  customAttributes: {
+    needs: "users:read",
+    under: "customAttributes",
+    show: (_, props) => <CustomAttributesScreen {...props} />,
+  },
+  breakGlassAccounts: {
+    needs: "users:read",
+    under: "breakGlassAccounts",
+    show: (_, props) => <BreakGlassAccountsScreen {...props} />,
+  },
+  clientCertificateAuthorities: {
+    needs: "applications:read",
+    under: "clientCertificateAuthorities",
+    show: (_, props) => <ClientCertificateAuthoritiesScreen {...props} />,
+  },
+  keys: { needs: "keys:read", under: "keys", show: (_, props) => <KeysScreen {...props} /> },
+  certificateAuthority: {
+    // Listed by `/me` only when the installation turns the authority on.
+    needs: "certificate-authority:read",
+    under: "certificateAuthority",
+    show: (_, props) => <CertificateAuthorityScreen {...props} />,
+  },
+  supportGrants: {
+    needs: "support-grants:read",
+    under: "supportGrants",
+    show: (_, props) => <SupportGrantsScreen {...props} />,
+  },
+  // One card for each document of the tenant's settings the person may read (Decision 0120).
+  settings: { needs: "users:read", under: "settings", show: (_, props) => <SettingsScreen {...props} /> },
 };
 
 /** What a screen needs; `null` for the start. */

@@ -527,6 +527,7 @@ describe("the audit screen", () => {
     };
     const { user } = show("/t/acme/console/audit", {
       "GET /console/api/me": [json(200, meBody())],
+      "GET /console/api/audit-chain": [json(200, { head: { sequence: 42, hash: "9a41" }, anchor: null })],
       "GET /console/api/audit-records?limit=50": [json(200, { items: [record] })],
     });
     expect(await screen.findByText("identity.user_suspended")).toBeTruthy();
@@ -619,7 +620,7 @@ describe("the identity providers", () => {
     expect(sent.at(-1)?.body).toEqual({ creates_users: false });
   });
 
-  it("show a directory, which has no callback address, and leave its settings to the administration interface", async () => {
+  it("show a directory with its own settings, which has no callback address, and change it with the form of its kind", async () => {
     const DIRECTORY = "0193f1c2-0000-7000-8000-00000000000b";
     const directory = providerBody({
       id: DIRECTORY,
@@ -636,8 +637,10 @@ describe("the identity providers", () => {
       "GET /console/api/me": [json(200, meBody())],
       "GET /console/api/identity-providers": [json(200, { items: [providerBody(), directory] })],
     });
-    expect(await screen.findByText(en.providerKinds["ldap"] ?? "")).toBeTruthy();
-    await user.click(screen.getByRole("link", { name: "Company" }));
+    const company = await screen.findByRole("link", { name: "Company" });
+    // The kind is in its column; "Directory" is also a heading of the navigation.
+    expect(screen.getAllByText(en.providerKindNames["ldap"] ?? "").length).toBeGreaterThan(1);
+    await user.click(company);
     expect(go).toHaveBeenCalledWith({ name: "provider", id: DIRECTORY });
     cleanup();
 
@@ -647,8 +650,10 @@ describe("the identity providers", () => {
     });
     expect(await screen.findByText("(uid={identifier})")).toBeTruthy();
     expect(screen.queryByText(en.callbackAddress)).toBeNull();
-    expect(screen.getByText(en.managedElsewhere)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: en.changeSettings })).toBeNull();
+    expect(screen.getByRole("button", { name: en.changeSettings })).toBeTruthy();
+    expect(screen.getByRole("button", { name: en.replaceDirectoryPassword })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: en.replaceSecret })).toBeNull();
+    expect(screen.getByText(en.directoryPasswordSet)).toBeTruthy();
     expect(screen.getByRole("button", { name: en.disableProvider })).toBeTruthy();
   });
 });
@@ -1267,7 +1272,7 @@ describe("groups", () => {
     expect(bia.compareDocumentPosition(payables) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("add a member by identifier, and say in words a group that would be inside itself or too deep", async () => {
+  it("add a member chosen by name, and say in words a group that would be inside itself or too deep", async () => {
     const { sent, user } = show(
       `/t/acme/console/groups/${FINANCE}`,
       page({
@@ -1280,6 +1285,7 @@ describe("groups", () => {
           json(200, { items: [] }),
           json(200, { items: [{ kind: "group", id: PAYABLES }] }),
         ],
+        "GET /console/api/groups?search=pay&limit=10": [json(200, { items: [namedBody(PAYABLES, "payables")] })],
       }),
     );
     await user.click(await screen.findByRole("button", { name: en.addMember }));
@@ -1287,16 +1293,11 @@ describe("groups", () => {
     expect(within(dialog).getByText(en.addUserConsequence("finance"))).toBeTruthy();
     await user.click(within(dialog).getByRole("radio", { name: en.memberKinds["group"] ?? "" }));
     expect(within(dialog).getByText(en.addGroupConsequence("finance"))).toBeTruthy();
-    const identifier = within(dialog).getByLabelText(en.groupIdentifierLabel);
-    await user.type(identifier, "payables");
     const add = within(dialog).getByRole("button", { name: en.addMember });
-    await user.click(add);
-    // Not an identifier: said before the server is asked.
-    expect(await within(dialog).findByText(en.notAnIdentifier)).toBeTruthy();
-    expect(sent.some((request) => request.method === "POST")).toBe(false);
-
-    await user.clear(identifier);
-    await user.type(identifier, PAYABLES);
+    // Nothing chosen yet: nothing to add.
+    expect(add.hasAttribute("disabled") || add.getAttribute("aria-disabled") === "true").toBe(true);
+    await user.type(within(dialog).getByRole("combobox", { name: en.groupMemberChoiceLabel }), "pay");
+    await user.click(await screen.findByRole("option", { name: "payables" }));
     await user.click(add);
     expect(await within(dialog).findByText(en.groupCycle)).toBeTruthy();
     await user.click(add);
@@ -1543,7 +1544,10 @@ describe("organizations", () => {
     );
     await user.click(await screen.findByRole("button", { name: en.putMember }));
     let dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText(en.userIdentifierLabel), CAIO);
+    // An identifier pasted whole is taken as it is.
+    await user.click(within(dialog).getByRole("combobox", { name: en.memberChoiceLabel }));
+    await user.paste(CAIO);
+    await user.click(await screen.findByRole("option", { name: CAIO }));
     await user.click(within(dialog).getByRole("checkbox", { name: "Sales" }));
     await user.click(within(dialog).getByRole("button", { name: en.saveMember }));
     expect(await within(dialog).findByText(en.userNotFound)).toBeTruthy();
@@ -1700,10 +1704,13 @@ describe("service accounts and agents", () => {
     expect(go).toHaveBeenCalledWith({ name: "serviceAccount", id: EXPORT });
   });
 
-  it("are created with a name and owners by identifier, and an owner that is not one is said before asking", async () => {
+  it("are created with a name and owners chosen by name, and a refused owner is said in words", async () => {
     const { sent, go, user } = show("/t/acme/console/agents", {
       "GET /console/api/me": [json(200, meBody(WORKLOADS))],
       "GET /console/api/agents?limit=50": [json(200, { items: [] })],
+      "GET /console/api/users?search=ana&limit=10": [
+        json(200, { items: [userBody(ANA, "ana@example.com", { display_name: "Ana Lima" })] }),
+      ],
       "POST /console/api/agents": [
         problem(422, "identity.workload_owner_invalid"),
         json(201, workloadBody(ASSISTANT, "Assistant", { kind: "agent" })),
@@ -1714,15 +1721,11 @@ describe("service accounts and agents", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(en.level(0), { exact: false })).toBeTruthy();
     await user.type(within(dialog).getByLabelText(en.nameLabel), "Assistant");
-    const owners = within(dialog).getByLabelText(en.ownersLabel);
-    await user.type(owners, "ana@example.com");
+    expect(within(dialog).getByText(en.noOwnersChosen)).toBeTruthy();
+    await user.type(within(dialog).getByRole("combobox", { name: en.ownerChoiceLabel }), "ana");
+    await user.click(await screen.findByRole("option", { name: "Ana Lima (ana@example.com)" }));
+    expect(await within(dialog).findByText("Ana Lima (ana@example.com)")).toBeTruthy();
     const create = within(dialog).getByRole("button", { name: en.createWorkload.agent });
-    await user.click(create);
-    expect(await within(dialog).findByText(en.ownersNotIdentifiers)).toBeTruthy();
-    expect(sent.some((request) => request.method === "POST")).toBe(false);
-
-    await user.clear(owners);
-    await user.type(owners, `${ANA}{enter}{enter}`);
     await user.click(create);
     expect(await within(dialog).findByText(en.valueInvalid["identity.workload_owner_invalid"] ?? "")).toBeTruthy();
     await user.click(create);
@@ -1830,9 +1833,15 @@ describe("service accounts and agents", () => {
     const reports = await screen.findByRole("row", { name: /Reports/ });
     await user.click(within(reports).getByRole("button", { name: en.rotateApiKey }));
     dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(en.rotateApiKeyOldValue)).toBeTruthy();
+    // Ninety days and seven unless changed: the old key keeps working a day here.
+    expect(within(dialog).getByText(en.rotateApiKeyKeptFor(7))).toBeTruthy();
+    const keep = within(dialog).getByLabelText(en.rotateKeepPreviousLabel);
+    await user.clear(keep);
+    await user.type(keep, "1");
+    expect(within(dialog).getByText(en.rotateApiKeyKeptFor(1))).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: en.rotateApiKey }));
     expect((await screen.findByTestId("shown-once")).textContent).toBe(KEY);
+    expect(sent.find((request) => request.path.endsWith(":rotate"))?.body).toEqual({ lifetime_days: 90, keep_previous_days: 1 });
     await user.click(screen.getByRole("button", { name: en.secretKept }));
     // The replaced key is not rotated again.
     expect(await screen.findByText(en.keyReplaced)).toBeTruthy();
@@ -2052,9 +2061,12 @@ describe("trust domains", () => {
   it("are under Security for whoever may read them, a page at a time, and an auditor may not add one", async () => {
     const { go } = show("/t/acme/console", {
       "GET /console/api/me": [json(200, meBody(["keys:read"], ["tenant_auditor"]))],
-      "GET /console/api/trust-domains?limit=50": [json(200, { items: [] })],
+      "GET /console/api/keys/sig": [json(200, { items: [] })],
+      "GET /console/api/keys/enc": [json(200, { items: [] })],
+      "GET /console/api/keys/data": [json(200, { items: [] })],
     });
-    await waitFor(() => expect(go).toHaveBeenCalledWith({ name: "trustDomains" }));
+    // The signing keys come first under Security.
+    await waitFor(() => expect(go).toHaveBeenCalledWith({ name: "keys" }));
     expect(screen.getByText(en.security)).toBeTruthy();
     expect(screen.getByRole("link", { name: en.trustDomains }).getAttribute("href")).toBe("/t/acme/console/trust-domains");
     cleanup();

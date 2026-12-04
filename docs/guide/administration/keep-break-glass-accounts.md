@@ -5,10 +5,19 @@ A break-glass account is a person of your tenant kept for the day every other wa
 ## Before you begin
 
 - Two persons of the tenant that hold the `tenant_administrator` role, each with a password and a second factor that you can seal away, for instance written down and kept in two safes. A security key kept in the safe with the password is the strongest.
-- `hodor-cli` on a machine that reaches the tenant's database, or a token whose role holds `users:write`.
-- Through the console's interface, marking needs a sign-in of the last five minutes.
+- The permission `users:write`, which the role `tenant_administrator` holds, for the console and the administration interface; or `hodor-cli` on a machine that reaches the tenant's database.
+- In the console, marking and taking a mark away need a sign-in of the last five minutes.
 
 ## To mark an account
+
+#### With the administration console
+
+1. Under **Security**, choose **Break-glass accounts**, then **Mark a person**.
+2. In **Person**, type the start of the person's name or address, and choose them in the list.
+3. Type the **Reason** the tenant keeps the account, such as where its credentials are sealed.
+4. Type the person's name to confirm, and choose **Mark account**.
+
+The person's own page, under **Directory**, **Users**, offers the same with **Mark as break-glass account**.
 
 #### With hodor-cli
 
@@ -32,6 +41,8 @@ curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-7a4b-7c2
 The answer is the mark, with `uses` at zero. A tenant marks at most ten persons; a service account or an agent cannot be marked.
 
 ## To see your break-glass accounts and their uses
+
+In the console, **Security**, **Break-glass accounts** lists each with its reason, who marked it and when, and how many times it was used since, with the first and the last use. With `hodor-cli`:
 
 ```bash
 hodor-cli user break-glass-accounts --tenant acme
@@ -63,9 +74,11 @@ Every use also raises the alert `break_glass_account_used`, by email to your sec
 
 1. Find out who used it and why, from the audit log: `GET /audit-records?filter[action]=identity.break_glass_account_used`.
 2. Change its password, and its second factor if it was taken out of the safe, then seal them away again.
-3. Mark it again, with the same command or `PUT` as above. Its `uses` goes back to zero, and the finding is gone from the next answer of the posture.
+3. Mark it again: in the console, choose the account on **Break-glass accounts**, then **Mark again**, with the reason; or with the same command or `PUT` as above. Its `uses` goes back to zero, and the finding is gone from the next answer of the posture.
 
 ## To take the mark away
+
+In the console, choose the account on **Break-glass accounts**, then **Take the mark away**, and type the person's name to confirm. With `hodor-cli`:
 
 ```bash
 hodor-cli user break-glass --tenant acme --user emergency-1@example.com --remove

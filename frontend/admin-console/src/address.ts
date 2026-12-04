@@ -5,7 +5,9 @@
 /**
  * The addresses of the console's screens, under `/t/{tenant}/console`:
  * the screen's name and the parts of its address, `{id}` for an
- * identifier and `{number}` for a whole number. A new screen adds a line
+ * identifier and `{number}` for a whole number, kept as the text the
+ * address wrote: an audit record's sequence may be past what a JavaScript
+ * number holds exactly. A new screen adds a line
  * here, a component in `screens/registry.tsx` and, when the navigation
  * shows it, an entry of `SECTIONS` in `App.tsx`. See
  * docs/architecture/admin-console.md, "How a screen is built".
@@ -39,15 +41,25 @@ const ADDRESSES = {
   agent: "agents/{id}",
   webhooks: "webhooks",
   webhook: "webhooks/{id}",
+  alerts: "alerts",
+  auditStreams: "audit-streams",
+  auditStream: "audit-streams/{id}",
   trustDomains: "trust-domains",
   trustDomain: "trust-domains/{id}",
+  customAttributes: "custom-attributes",
+  breakGlassAccounts: "break-glass-accounts",
+  clientCertificateAuthorities: "client-certificate-authorities",
+  keys: "keys",
+  certificateAuthority: "certificate-authority",
+  supportGrants: "support-grants",
+  settings: "settings",
 } as const;
 
 type Addresses = typeof ADDRESSES;
 type Named<Name extends keyof Addresses> = Addresses[Name] extends `${string}{id}`
   ? { name: Name; id: string }
   : Addresses[Name] extends `${string}{number}`
-    ? { name: Name; number: number }
+    ? { name: Name; number: string }
     : { name: Name };
 
 /** A screen of the console, with the identifier or the number its address names. */
@@ -61,7 +73,19 @@ export interface Place {
 
 const TENANT = /^[a-z0-9][a-z0-9-]*$/;
 const IDENTIFIER = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const NUMBER = /^[1-9][0-9]{0,8}$/;
+const NUMBER = /^[1-9][0-9]{0,18}$/;
+/** The largest whole number the server takes in an address: the largest signed 64-bit integer. */
+const LARGEST = "9223372036854775807";
+
+/**
+ * Whether a text is a whole number the server takes in an address: 1 to
+ * 19 digits, no leading zero, and not past the largest signed 64-bit
+ * integer. It is compared as text, never turned into a JavaScript number,
+ * which is exact only up to 2^53.
+ */
+export function isWholeNumber(text: string): boolean {
+  return NUMBER.test(text) && (text.length < LARGEST.length || text <= LARGEST);
+}
 
 /** Whether a text has the shape of an identifier, such as a user's. */
 export function isIdentifier(text: string): boolean {
@@ -93,7 +117,7 @@ function screenOf(rest: string[]): Screen | null {
       if (part === "{id}") {
         found = isIdentifier(given) ? { ...found, id: given.toLowerCase() } : null;
       } else if (part === "{number}") {
-        found = NUMBER.test(given) ? { ...found, number: Number(given) } : null;
+        found = isWholeNumber(given) ? { ...found, number: given } : null;
       } else if (part !== given) {
         found = null;
       }
@@ -110,7 +134,7 @@ export function pathOf(tenant: string, screen: Screen): string {
   const address: string = ADDRESSES[screen.name];
   const filled = address
     .replace("{id}", "id" in screen ? screen.id : "")
-    .replace("{number}", "number" in screen ? String(screen.number) : "");
+    .replace("{number}", "number" in screen ? screen.number : "");
   return filled === "" ? `/t/${tenant}/console` : `/t/${tenant}/console/${filled}`;
 }
 

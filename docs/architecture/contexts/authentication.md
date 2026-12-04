@@ -811,7 +811,6 @@ All four are tenant tables under row-level security. The worker removes the rows
 | Item | Planned in |
 |---|---|
 | Editing flows and simulating them | Phase 4 |
-| Setting the tenant's second factor policy from the console. The administration interface and the command-line tool set it | With the console's screens, Issue-175 |
 | Enrolling a second factor during a sign-in for a person whose tenant does not require one, or in a step-up an application asked for. Today it is offered only under the policy, in a sign-in that proved its first factor | Not planned |
 | Serializing two enrollments of one person finishing at the same moment in two sign-ins. Today both factors may be put in use | Not planned |
 | Offering a choice between several second factors at one step. Today a person with both a security key and an authenticator application is asked for the key, which comes first, and cannot choose the code instead. A recovery code is a substitute, not a choice of factor | Phase 4, outside the plan of 0.2.0 |

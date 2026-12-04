@@ -5,10 +5,18 @@ Hodor raises an alert when someone gives an administrator role, revokes a key, p
 ## Before you begin
 
 - An address your security team reads, such as a shared mailbox. The worker must have a mail server, `HODOR_SMTP_URL`.
-- `hodor-cli` on a machine that reaches the tenant's database, or a token whose role holds `webhooks:write`.
-- Through the console's interface, changing the alerts needs a sign-in of the last five minutes.
+- The permission `webhooks:write`, which the role `tenant_administrator` holds, for the console and the administration interface; or `hodor-cli` on a machine that reaches the tenant's database.
+- In the console, changing the alerts needs a sign-in of the last five minutes.
 
 ## To name your security contacts
+
+#### With the administration console
+
+1. Under **Audit**, choose **Security alerts**. The screen shows your contacts and each alert, with its severity and whether it is on.
+2. Choose **Change**.
+3. In **Security contacts**, type one address a line, at most ten.
+4. Leave on the alerts you want, and turn off the others.
+5. Type the tenant's slug to confirm, and choose **Save alerts**.
 
 #### With hodor-cli
 

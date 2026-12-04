@@ -1,11 +1,11 @@
 // What the console knows of the operations of the console interface
 // besides its actions (`actions.ts`): the reads it makes, the read whose
 // tag each change sends in `If-Match`, and every other operation of the
-// interface with the issue that brings it to the console or why it is not
-// a tenant console's. A test of the console holds these lists and the
-// catalog to the OpenAPI document: every operation of the document is in
-// exactly one of them. See docs/architecture/admin-console.md, "How a
-// screen is built", and Decision 0118.
+// interface with why it is not a tenant console's. A test of the console
+// holds these lists and the catalog to the OpenAPI document: every
+// operation of the document is in exactly one of them. See
+// docs/architecture/admin-console.md, "How a screen is built", and
+// Decisions 0118 and 0120.
 
 import { ACTIONS } from "./actions";
 
@@ -79,6 +79,34 @@ export const READS = [
   "GET /webhook-endpoints",
   "GET /webhook-endpoints/{endpoint_id}",
   "GET /webhook-deliveries",
+  "GET /users/{user_id}/consents",
+  "GET /users/{user_id}/break-glass",
+  "GET /break-glass-accounts",
+  "GET /custom-attributes",
+  "GET /custom-attributes/{name}",
+  "GET /audit-chain",
+  "GET /retention",
+  "GET /alerts",
+  "GET /audit-streams",
+  "GET /audit-streams/{audit_stream_id}",
+  "GET /keys/{key_set}",
+  "GET /password-policy",
+  "GET /session-policy",
+  "GET /second-factor-policy",
+  "GET /registration-policy",
+  "GET /administrator-sessions",
+  "GET /scim-deprovisioning",
+  "GET /breached-passwords",
+  "GET /email-sign-in",
+  "GET /request-limits",
+  "GET /assurance-levels",
+  "GET /certificate-authority",
+  "GET /certificate-authority/intermediates",
+  "GET /certificate-authority/intermediates/{intermediate_id}",
+  "GET /client-certificate-authorities",
+  "GET /client-certificate-authorities/{authority_id}",
+  "GET /support-grants",
+  "GET /support-grants/{grant_id}",
 ] as const;
 
 /**
@@ -139,86 +167,50 @@ export const READ_OF: Readonly<Record<string, string>> = {
   "DELETE /webhook-endpoints/{endpoint_id}": "/webhook-endpoints/{endpoint_id}",
   "PUT /webhook-endpoints/{endpoint_id}/subscriptions": "/webhook-endpoints/{endpoint_id}",
   "POST /webhook-endpoints/{endpoint_id}:rotate-secret": "/webhook-endpoints/{endpoint_id}",
+  "PATCH /users/{user_id}": "/users/{user_id}",
+  "DELETE /users/{user_id}": "/users/{user_id}",
+  "POST /users/{user_id}:reactivate": "/users/{user_id}",
+  "PUT /users/{user_id}/claims": "/users/{user_id}",
+  "PUT /users/{user_id}/attributes": "/users/{user_id}",
+  "PUT /custom-attributes/{name}": "/custom-attributes/{name}",
+  "DELETE /custom-attributes/{name}": "/custom-attributes/{name}",
+  "PUT /users/{user_id}/break-glass": "/users/{user_id}/break-glass",
+  "DELETE /users/{user_id}/break-glass": "/users/{user_id}/break-glass",
+  "POST /support-grants/{grant_id}:approve": "/support-grants/{grant_id}",
+  "POST /support-grants/{grant_id}:deny": "/support-grants/{grant_id}",
+  "POST /support-grants/{grant_id}:end": "/support-grants/{grant_id}",
+  "POST /keys/{key_set}:rotate": "/keys/{key_set}",
+  "POST /keys/{key_set}/versions/{version_id}:revoke": "/keys/{key_set}",
+  "POST /certificate-authority:install": "/certificate-authority",
+  "DELETE /certificate-authority": "/certificate-authority",
+  "POST /certificate-authority/intermediates/{intermediate_id}:withdraw":
+    "/certificate-authority/intermediates/{intermediate_id}",
+  "DELETE /client-certificate-authorities/{authority_id}": "/client-certificate-authorities/{authority_id}",
+  "PUT /password-policy": "/password-policy",
+  "PUT /session-policy": "/session-policy",
+  "PUT /second-factor-policy": "/second-factor-policy",
+  "PUT /registration-policy": "/registration-policy",
+  "PUT /administrator-sessions": "/administrator-sessions",
+  "PUT /scim-deprovisioning": "/scim-deprovisioning",
+  "PUT /breached-passwords": "/breached-passwords",
+  "PUT /email-sign-in": "/email-sign-in",
+  "PUT /request-limits": "/request-limits",
+  "PUT /assurance-levels": "/assurance-levels",
+  "PUT /retention": "/retention",
+  "PUT /alerts": "/alerts",
+  "DELETE /audit-streams/{audit_stream_id}": "/audit-streams/{audit_stream_id}",
+  "POST /audit-streams/{audit_stream_id}:retry": "/audit-streams/{audit_stream_id}",
+  "POST /audit-streams/{audit_stream_id}:rotate-secret": "/audit-streams/{audit_stream_id}",
 };
 
-const ISSUE_175 = "Issue-175: security, directory and tenant in the console";
 const ISSUE_182 = "Issue-182: the domains screen comes with the routing rules that choose providers by verified domain";
 const PLATFORM =
   "Not a tenant console's: an operation of the system tenant on another tenant; the platform's screens are not scheduled";
 const DEVICE =
   "Not a tenant console's: the answer to a backchannel request, given for the person by the authentication device service the tenant trusts";
 
-/** Every other operation of the interface, with the issue that brings it to the console or why it is not the console's. */
+/** Every other operation of the interface, with why it is not a tenant console's (Decision 0120), or the later issue that brings it. */
 export const NOT_IN_THE_CONSOLE: Readonly<Record<string, string>> = {
-  "PATCH /users/{user_id}": ISSUE_175,
-  "DELETE /users/{user_id}": ISSUE_175,
-  "POST /users/{user_id}:reactivate": ISSUE_175,
-  "POST /users/{user_id}:change-email": ISSUE_175,
-  "PUT /users/{user_id}/password": ISSUE_175,
-  "PUT /users/{user_id}/claims": ISSUE_175,
-  "PUT /users/{user_id}/attributes": ISSUE_175,
-  "GET /custom-attributes": ISSUE_175,
-  "GET /custom-attributes/{name}": ISSUE_175,
-  "PUT /custom-attributes/{name}": ISSUE_175,
-  "DELETE /custom-attributes/{name}": ISSUE_175,
-  "GET /users/{user_id}/consents": ISSUE_175,
-  "DELETE /users/{user_id}/consents/{client_id}": ISSUE_175,
-  "GET /users/{user_id}/break-glass": ISSUE_175,
-  "PUT /users/{user_id}/break-glass": ISSUE_175,
-  "DELETE /users/{user_id}/break-glass": ISSUE_175,
-  "GET /break-glass-accounts": ISSUE_175,
-  "GET /audit-records/export": ISSUE_175,
-  "GET /audit-chain": ISSUE_175,
-  "GET /retention": ISSUE_175,
-  "PUT /retention": ISSUE_175,
-  "GET /keys/{key_set}": ISSUE_175,
-  "POST /keys/{key_set}:rotate": ISSUE_175,
-  "POST /keys/{key_set}/versions/{version_id}:revoke": ISSUE_175,
-  "GET /password-policy": ISSUE_175,
-  "PUT /password-policy": ISSUE_175,
-  "GET /session-policy": ISSUE_175,
-  "PUT /session-policy": ISSUE_175,
-  "GET /second-factor-policy": ISSUE_175,
-  "PUT /second-factor-policy": ISSUE_175,
-  "GET /registration-policy": ISSUE_175,
-  "PUT /registration-policy": ISSUE_175,
-  "GET /administrator-sessions": ISSUE_175,
-  "PUT /administrator-sessions": ISSUE_175,
-  "GET /scim-deprovisioning": ISSUE_175,
-  "PUT /scim-deprovisioning": ISSUE_175,
-  "GET /breached-passwords": ISSUE_175,
-  "PUT /breached-passwords": ISSUE_175,
-  "GET /email-sign-in": ISSUE_175,
-  "PUT /email-sign-in": ISSUE_175,
-  "GET /request-limits": ISSUE_175,
-  "PUT /request-limits": ISSUE_175,
-  "GET /assurance-levels": ISSUE_175,
-  "PUT /assurance-levels": ISSUE_175,
-  "GET /certificate-authority": ISSUE_175,
-  "POST /certificate-authority": ISSUE_175,
-  "DELETE /certificate-authority": ISSUE_175,
-  "POST /certificate-authority:install": ISSUE_175,
-  "GET /certificate-authority/intermediates": ISSUE_175,
-  "POST /certificate-authority/intermediates": ISSUE_175,
-  "GET /certificate-authority/intermediates/{intermediate_id}": ISSUE_175,
-  "POST /certificate-authority/intermediates/{intermediate_id}:withdraw": ISSUE_175,
-  "GET /client-certificate-authorities": ISSUE_175,
-  "POST /client-certificate-authorities": ISSUE_175,
-  "GET /client-certificate-authorities/{authority_id}": ISSUE_175,
-  "DELETE /client-certificate-authorities/{authority_id}": ISSUE_175,
-  "GET /support-grants": ISSUE_175,
-  "GET /support-grants/{grant_id}": ISSUE_175,
-  "POST /support-grants/{grant_id}:approve": ISSUE_175,
-  "POST /support-grants/{grant_id}:deny": ISSUE_175,
-  "POST /support-grants/{grant_id}:end": ISSUE_175,
-  "GET /alerts": ISSUE_175,
-  "PUT /alerts": ISSUE_175,
-  "GET /audit-streams": ISSUE_175,
-  "POST /audit-streams": ISSUE_175,
-  "GET /audit-streams/{audit_stream_id}": ISSUE_175,
-  "DELETE /audit-streams/{audit_stream_id}": ISSUE_175,
-  "POST /audit-streams/{audit_stream_id}:retry": ISSUE_175,
-  "POST /audit-streams/{audit_stream_id}:rotate-secret": ISSUE_175,
   "GET /domains": ISSUE_182,
   "POST /domains": ISSUE_182,
   "GET /domains/{domain_id}": ISSUE_182,

@@ -28,7 +28,7 @@ export const ptBRPolicies: typeof enPolicies = {
   columnState: "Estado",
   columnWrittenBy: "Escrita por",
   columnLastChanged: "Última mudança",
-  versionName: (number: number) => `Versão ${number}`,
+  versionName: (number: number | string) => `Versão ${number}`,
   policyStates: {
     draft: "Rascunho",
     validating: "Em verificação",
@@ -49,7 +49,7 @@ export const ptBRPolicies: typeof enPolicies = {
   addFile: "Adicionar um arquivo",
   removeFile: "Remover o arquivo",
   saveDraft: "Salvar o rascunho",
-  drafted: (number: number) => `A versão ${number} foi rascunhada.`,
+  drafted: (number: number | string) => `A versão ${number} foi rascunhada.`,
 
   // A version
   allPolicies: "Políticas",
@@ -61,9 +61,9 @@ export const ptBRPolicies: typeof enPolicies = {
   simulateVersion: "Simular",
   readAgain: "Ler de novo",
   draftFromVersion: "Rascunhar a partir desta versão",
-  checkAsked: (number: number) =>
+  checkAsked: (number: number | string) =>
     `A versão ${number} é verificada na próxima passada do worker. Escolha Ler de novo daqui a pouco.`,
-  testAsked: (number: number) =>
+  testAsked: (number: number | string) =>
     `Os testes da versão ${number} rodam na próxima passada do worker. Escolha Ler de novo daqui a pouco.`,
   reportTitle: "Relatório",
   noReport: "Nenhum relatório ainda.",

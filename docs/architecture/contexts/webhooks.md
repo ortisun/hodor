@@ -8,7 +8,7 @@ The `webhooks` context tells other systems and people what happened in a tenant,
 
 The context is a base context: it depends on the kernel and on nothing else. Like the audit log, it hears the events of every other context from the outbox, and no context knows it exists ([Decision 0032](../../decisions/0032-webhooks.md)). What it needs of the audit log, the notification queue and syslog's transport are [ports](#ports) ([Decision 0121](../../decisions/0121-alerts-and-audit-streams.md)).
 
-This page specifies Issue-96, Issue-97 for [the command-line tool](#command-line-tool), and Issue-172 for alerts and streams. The admin console manages endpoints from [its webhooks screens](../admin-console.md#screens); its screens for alerts and streams come with Issue-175.
+This page specifies Issue-96, Issue-97 for [the command-line tool](#command-line-tool), and Issue-172 for alerts and streams. The admin console manages endpoints, alerts and streams from [its screens](../admin-console.md#security-alerts-and-audit-streams-in-the-console).
 
 ## How an event reaches an endpoint
 
@@ -583,7 +583,6 @@ Streams are sent by the same worker, with `HODOR_SECRET_KEYS`, and wait without 
 | Turning an endpoint off without removing it, and turning it off by itself after it keeps failing | Not scheduled |
 | A test request sent on demand (`POST /webhooks/{id}:test` in [the outline](../../api/api-spec.md)) | Not scheduled |
 | Every event type in the catalog; subscribing to every type at once | When a receiver needs them |
-| The console's screens for alerts and audit streams | Issue-175 |
 | An alert's email in the language of each contact | Not scheduled |
 | Detections over the audit stream, each an alert through these channels | Issue-219 |
 | Syslog over UDP, or plain TCP | Not planned: the audit log never crosses a network in the clear |

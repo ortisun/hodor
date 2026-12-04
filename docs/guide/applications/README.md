@@ -19,6 +19,7 @@ An application is a web site, a single-page application, a mobile application or
 - [Add claims to a client's tokens](add-claims-to-tokens.md)
 - [Let clients register themselves](let-clients-register-themselves.md)
 - [Set the tenant's OAuth settings](set-the-oauth-settings.md)
+- [Trust authorities for client certificates](trust-authorities-for-client-certificates.md)
 - [Security of applications](security.md)
 - [Quotas and limits](quotas.md)
 - [Troubleshooting](troubleshooting.md)

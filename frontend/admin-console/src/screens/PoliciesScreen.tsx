@@ -107,7 +107,7 @@ export function PoliciesScreen({ client, me, text, go, path, say }: ScreenProps)
                 key: "number",
                 header: text.columnVersion,
                 renderCell: ({ version }) => {
-                  const screen = { name: "policyVersion" as const, number: version.number };
+                  const screen = { name: "policyVersion" as const, number: String(version.number) };
                   return (
                     <Link href={path(screen)} onClick={(event) => follow(event, go, screen)}>
                       {text.versionName(version.number)}
@@ -140,7 +140,7 @@ export function PoliciesScreen({ client, me, text, go, path, say }: ScreenProps)
           onDone={(drafted) => {
             setDrafting(false);
             say(text.drafted(drafted.number));
-            go({ name: "policyVersion", number: drafted.number });
+            go({ name: "policyVersion", number: String(drafted.number) });
           }}
         />
       ) : null}

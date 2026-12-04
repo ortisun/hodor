@@ -4,8 +4,9 @@
 
 The pieces the screens of the administration console share: the confirmation
 dialog that follows the dangerous action ladder, the form of a set of
-settings, why a change was refused, the display of a long identifier, and the
-loading state of anything fetched from the console interface. They are built on `@astryxdesign/core` components.
+settings, why a change was refused, the display of a long identifier, the
+field that chooses a user or a group by name, and the loading state of
+anything fetched from the console interface. They are built on `@astryxdesign/core` components.
 
 ## Interface
 
@@ -27,9 +28,11 @@ loading state of anything fetched from the console interface. They are built on 
 - `SettingsForm.tsx:linesIn(typed)` - the lines of a text area, trimmed,
   without the empty ones. `SettingsForm.tsx:wholeIn(typed)` - a whole number
   typed, or `null`.
-- `download.ts:saveFile(name, contents)` - saves text as a JSON file
-  through the browser's download: a `Blob` URL, a link with `download`
-  clicked, the URL revoked; the contents never go into the page.
+- `download.ts:download(contents, fileName, type)` - saves text as a file
+  of that type through the browser's download: a `Blob` URL, a link with
+  `download` clicked, the URL revoked; the contents never go into the page,
+  and a browser without `URL.createObjectURL` saves nothing.
+  `download.ts:saveFile(name, contents)` - the same for a JSON file.
 - `FormFailure.tsx:FormFailure` - an error banner titled
   `describe(failure, text)`, nothing when `failure` is `null`; for a stale
   failure (`412`) with `onLatest` given, a "Show the latest" button that
@@ -63,6 +66,17 @@ loading state of anything fetched from the console interface. They are built on 
   does not know offers to sign out and in again.
 - `StepUp.tsx:reasonOf(failure)` - `recent` for `console.step_up_required`,
   `idle` otherwise.
+- `ChooseByName.tsx:ChooseByName` - a typeahead that chooses a user or a
+  group by name. Props: `kind` (`user` or `group`), `client`, `label`,
+  optional `description` (the hint of its kind unless given), `value` and
+  `onChange` (a `Chosen`, `{ id, label }`, or `null`), `text`. From two
+  characters, 250 milliseconds after the last key, it asks
+  `client.searchUsers` or `client.searchGroups` and offers what they answer,
+  a user by name and primary address; an identifier typed or pasted whole
+  is offered as it is, lowercased, without asking the server.
+- `download.ts:download(contents, fileName, type)` - hands a text to the browser as a
+  named file through a `Blob`; it does nothing where `URL.createObjectURL` is
+  missing, as in the test environment.
 - `Loaded.tsx:Loading<T>` - `loading`, `failed` with a `Failure`, or `loaded`
   with a value.
 - `Loaded.tsx:useLoaded(load)` - returns `[state, again, replace]`.
@@ -106,9 +120,13 @@ loading state of anything fetched from the console interface. They are built on 
   `onClose()` on cancel or when the dialog closes; `SettingsForm` calls
   `onSubmit()` and `onClose()` the same way, and `onLatest()` from its
   failure banner.
+- `ChooseByName.tsx:ChooseByName` sends a search through the client for
+  each query of two characters or more that is not an identifier.
 
 ## Verification
 
 - Run from `frontend/admin-console`: `npm test` (Vitest; these parts are
   exercised through `App.test.tsx`, `clients.test.tsx`, `oauth.test.tsx`,
-  `authorization.test.tsx` and `policies.test.tsx`).
+  `authorization.test.tsx`, `policies.test.tsx` and the tests of Issue-175's
+  screens; `ChooseByName.test.tsx` holds the search from two characters and
+  the identifier pasted whole).

@@ -14,6 +14,7 @@ import {
   namedBody,
   problem,
   tagged,
+  userBody,
 } from "./testing";
 
 afterEach(cleanup);
@@ -326,6 +327,9 @@ describe("giving a role", () => {
       "GET /console/api/bindings": [json(200, { items: [] })],
       "GET /console/api/applications?limit=100": [json(200, { items: [applicationBody()] })],
       "POST /console/api/role-assignments": [problem(422, "authorization.validity_invalid"), json(201, assignment)],
+      "GET /console/api/users?search=ana&limit=10": [
+        json(200, { items: [userBody(ANA, "ana@example.com", { display_name: "Ana Lima" })] }),
+      ],
     });
     const link = await screen.findByRole("link", { name: PAYROLL });
     expect(link.getAttribute("href")).toBe(`/t/acme/console/resource-servers/${SERVER}`);
@@ -336,10 +340,14 @@ describe("giving a role", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(en.level(3), { exact: false })).toBeTruthy();
     expect(within(dialog).getByText(en.giveRoleNotice)).toBeTruthy();
-    await user.type(within(dialog).getByLabelText(en.principalIdentifierLabel), "ana");
+    // A client is named by its identifier, and an identifier that is not one is said.
+    await user.click(within(dialog).getByRole("radio", { name: en.principalKinds["client"] ?? "" }));
+    await user.type(within(dialog).getByLabelText(en.principalIdentifierLabel), "web");
     expect(await within(dialog).findByText(en.notAnIdentifier)).toBeTruthy();
-    await user.clear(within(dialog).getByLabelText(en.principalIdentifierLabel));
-    await user.type(within(dialog).getByLabelText(en.principalIdentifierLabel), ANA);
+    // A person is chosen by name.
+    await user.click(within(dialog).getByRole("radio", { name: en.principalKinds["user"] ?? "" }));
+    await user.type(within(dialog).getByRole("combobox", { name: en.principalUserLabel }), "ana");
+    await user.click(await screen.findByRole("option", { name: "Ana Lima (ana@example.com)" }));
     await user.click(within(dialog).getByRole("radio", { name: en.oneApplicationChoice }));
     await user.type(within(dialog).getByLabelText(en.columnUntil), "2027-01-31T18:00:00Z");
     const give = within(dialog).getByRole("button", { name: en.giveTheRole });

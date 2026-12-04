@@ -5,6 +5,7 @@ The people of a tenant are its users who sign in: they register or are created b
 **Topics**
 
 - [Manage a person: suspend, reactivate, change and remove](manage-a-person.md)
+- [Withdraw a person's consent](withdraw-a-consent.md)
 - [Change an email address](change-an-email-address.md)
 - [Give a temporary password](give-a-temporary-password.md)
 - [Set the tenant's policies for people](set-the-policies-for-people.md)
@@ -52,11 +53,11 @@ The pages on how signing in works, its concepts, a first sign-in, and the limits
 
 ## What is not built yet
 
-The console's screens for these tasks come with Issue-175 ([the epics](../../product/epics.md#milestone-23-the-consoles-completed)); until then use the administration interface or `hodor-cli`.
+A person's data in other formats than JSON, or sent to another provider, is not scheduled.
 
 ## How to start
 
-Get a token of an administrator of the tenant with [`hodor-cli admin bootstrap`](../../api/admin-api.md#the-first-administrator), then follow [manage a person](manage-a-person.md).
+Sign in to the tenant's [admin console](../../architecture/admin-console.md) as an administrator, or get a token with [`hodor-cli admin bootstrap`](../../api/admin-api.md#the-first-administrator), then follow [manage a person](manage-a-person.md). Every task of this guide is done from the console, the administration interface or `hodor-cli`.
 
 ## Related
 

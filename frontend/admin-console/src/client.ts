@@ -78,7 +78,14 @@ export type Permission =
   | "workloads:write"
   | "webhooks:read"
   | "webhooks:write"
-  | "posture:write";
+  | "posture:write"
+  | "certificate-authority:read"
+  | "certificate-authority:write"
+  | "certificate-authority:sign"
+  | "assurance-levels:read"
+  | "assurance-levels:write"
+  | "support-grants:read"
+  | "support-grants:write";
 
 /** A permission a role holds, with its condition when it has one. */
 export interface HeldPermission {
@@ -287,6 +294,8 @@ export interface User {
   phoneNumberVerified: boolean;
   /** When the deletion the person asked for is due; `null` when they asked for none. */
   deletionDueAt: string | null;
+  /** The person's custom attributes that have a value, by name, each in its type's own form. None for a workload. */
+  attributes: Record<string, AttributeValue>;
   createdAt: string;
   updatedAt: string;
 }
@@ -420,7 +429,8 @@ export const NO_AUDIT_FILTER: AuditFilter = {
 };
 
 export interface AuditRecord {
-  sequence: number;
+  /** Its place in the chain, as the text the server wrote: it may be past what a JavaScript number holds exactly. */
+  sequence: string;
   /** The client the record is about or that acted; `null` for none. */
   client: string | null;
   /** The address the request came from; `null` for none. */
@@ -523,21 +533,58 @@ export interface Provider {
   status: string;
   /** The address to register at the provider, where it sends people back to; `null` for a directory. */
   callbackAddress: string | null;
-  /** Where a directory searches; `null` for every other kind. */
-  directory: { base: string; filter: string } | null;
+  /** Where a directory searches, and which of its attributes say what; `null` for every other kind. */
+  directory: ProviderDirectory | null;
+  /** A SAML identity provider's settings; `null` for every other kind. */
+  saml: ProviderSaml | null;
+  /** What to give a SAML identity provider: Hodor's entity identifier and where responses are posted. */
+  metadataAddress: string | null;
+  /** Which claim or attribute of the provider gives which of the tenant's custom attributes. */
+  customAttributes: Record<string, string>;
   createdAt: string;
   updatedAt: string;
 }
 
+export const PROVIDER_KINDS = ["openid_connect", "github", "ldap", "saml"] as const;
+export type ProviderKind = (typeof PROVIDER_KINDS)[number];
+
+/** How a directory is searched, and which attribute gives the subject, the address, the name and each standard claim. */
+export interface ProviderDirectory {
+  base: string;
+  filter: string;
+  subjectAttribute: string;
+  emailAttribute: string;
+  nameAttribute: string;
+  claimAttributes: Record<string, string>;
+}
+
+/** Where a SAML identity provider signs people in, the certificate it signs with, and which attribute gives what. */
+export interface ProviderSaml {
+  singleSignOnAddress: string;
+  certificate: string;
+  emailAttribute: string;
+  nameAttribute: string;
+  claimAttributes: Record<string, string>;
+}
+
 /** What an administrator gives to add a provider. */
 export interface NewProvider {
+  /** `openid_connect` when left out. */
+  kind?: ProviderKind;
   alias: string;
   displayName: string;
+  /** Left empty for GitHub, which has none to give. */
   issuer: string;
+  /** Empty for SAML. */
   clientId: string;
+  /** Empty for SAML, which has no secret. */
   clientSecret: string;
   scopes: string[];
   createsUsers: boolean;
+  trustsEmail?: boolean;
+  directory?: ProviderDirectory;
+  saml?: ProviderSaml;
+  customAttributes?: Record<string, string>;
 }
 
 /** What an administrator may change of a provider; what is left out stays as it is. */
@@ -547,6 +594,10 @@ export interface ProviderChange {
   clientId?: string;
   scopes?: string[];
   createsUsers?: boolean;
+  trustsEmail?: boolean;
+  directory?: Partial<ProviderDirectory>;
+  saml?: Partial<ProviderSaml>;
+  customAttributes?: Record<string, string>;
 }
 
 /** An application registered in the tenant. */
@@ -1214,8 +1265,353 @@ export interface WebhookDelivery {
   finishedAt: string | null;
 }
 
+// ---- Issue-175: security, directory and the tenant ----
+
+/** What an administrator changes of a person; a member left out stays, `null` removes it. */
+export interface UserChange {
+  displayName?: string | null;
+  locale?: string | null;
+  username?: string | null;
+}
+
+/** A change of address asked for: the link goes to it, good until `expiresAt`. */
+export interface EmailChange {
+  email: string;
+  expiresAt: string;
+}
+
+/** A person's standard claims as a form writes them: each of `CLAIMS` by name, empty for none. */
+export interface ClaimsSettings {
+  /** Each of `CLAIMS` by name, the parts of the address as `address.locality`; one left out or empty is removed. */
+  claims: Partial<Record<(typeof CLAIMS)[number], string>>;
+  phoneNumberVerified: boolean;
+}
+
+/** A consent a person gave that stands. */
+export interface Consent {
+  clientId: string;
+  application: string;
+  scopes: string[];
+  givenAt: string;
+  expiresAt: string | null;
+}
+
+export const ATTRIBUTE_TYPES = ["text", "integer", "boolean", "date"] as const;
+export type AttributeType = (typeof ATTRIBUTE_TYPES)[number];
+/** A value of a custom attribute, in its type's own JSON form. */
+export type AttributeValue = string | number | boolean;
+
+/** An attribute of the tenant's schema of custom attributes. */
+export interface AttributeDefinition {
+  name: string;
+  displayName: string;
+  type: AttributeType;
+  maxLength: number | null;
+  allowedValues: string[] | null;
+  minimum: number | null;
+  maximum: number | null;
+  required: boolean;
+  editableBy: "person" | "administrators";
+  scimAttribute: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** What a form of an attribute sends: the whole definition but its name. */
+export type AttributeSettings = Omit<AttributeDefinition, "name" | "createdAt" | "updatedAt">;
+
+/** Who did something, as an audit record names its actor. */
+export interface Actor {
+  kind: string;
+  id: string | null;
+}
+
+/** A break-glass account: the mark on a person, and its uses since it was set. */
+export interface BreakGlassMark {
+  userId: string;
+  /** The person's primary address, or their username; `null` for neither. */
+  name: string | null;
+  reason: string;
+  markedAt: string;
+  markedBy: Actor;
+  uses: number;
+  firstUsedAt: string | null;
+  lastUsedAt: string | null;
+}
+
+export type SupportGrantState = "requested" | "active" | "denied" | "ended" | "expired";
+
+/** A support grant asked of the tenant by a platform administrator. */
+export interface SupportGrant {
+  id: string;
+  state: SupportGrantState;
+  requestedBy: { id: string; name: string | null };
+  reason: string;
+  scope: string[];
+  minutes: number;
+  requestedAt: string;
+  answeredBy: Actor | null;
+  answeredAt: string | null;
+  expiresAt: string | null;
+  endedBy: Actor | null;
+  endedAt: string | null;
+}
+
+export const KEY_SETS = ["sig", "enc", "data"] as const;
+export type KeySet = (typeof KEY_SETS)[number];
+
+/** A version of one of the tenant's keys: nothing of the key itself. */
+export interface KeyVersion {
+  /** Its `kid` in the published key set. */
+  id: string;
+  keyUse: string;
+  algorithm: string;
+  state: string;
+  provider: string;
+  createdAt: string;
+  activatedAt: string | null;
+  retiringAt: string | null;
+  retireAfter: string | null;
+  retiredAt: string | null;
+  revokedAt: string | null;
+  revocationReason: string | null;
+}
+
+/** The tenant's certificate authority. */
+export interface CertificateAuthority {
+  id: string;
+  kind: "root" | "intermediate";
+  state: string;
+  trustDomains: string[];
+  commonName: string;
+  lifetimeDays: number | null;
+  intermediateLifetimeDays: number;
+  forDevelopment: boolean;
+  uriConstraints: boolean;
+  additionalDnsNames: string[];
+  key: { id: string; provider: string; algorithm: string };
+  permittedUris: string[];
+  permittedDnsNames: string[];
+  excludedIpRanges: string[];
+  certificate: string | null;
+  certificateSigningRequest: string | null;
+  serialNumber: string | null;
+  notBefore: string | null;
+  notAfter: string | null;
+  certificateSha256: string | null;
+  chain: string[];
+  bundleEndpoint: string | null;
+  createdAt: string;
+  activatedAt: string | null;
+}
+
+/** What creating the authority asks; `null` for what the server chooses. */
+export interface NewAuthority {
+  kind: "root" | "intermediate";
+  trustDomains: string[];
+  commonName: string | null;
+  lifetimeDays: number | null;
+  intermediateLifetimeDays: number | null;
+  uriConstraints: boolean;
+  additionalDnsNames: string[];
+}
+
+/** An intermediate the tenant's authority signed for a mesh. */
+export interface Intermediate {
+  id: string;
+  state: string;
+  serialNumber: string;
+  subject: string;
+  uris: string[];
+  dnsNames: string[];
+  permittedDnsNames: string[];
+  excludedDnsNames: string[];
+  excludedIpRanges: string[];
+  notBefore: string;
+  notAfter: string;
+  certificate: string;
+  chain: string[];
+  certificateSha256: string;
+  publicKeySha256: string;
+  signedAt: string;
+  withdrawnAt: string | null;
+  withdrawalReason: string | null;
+}
+
+/** An authority whose certificates may authenticate clients of `tls_client_auth`. */
+export interface ClientCertificateAuthority {
+  id: string;
+  name: string;
+  subject: string;
+  issuer: string;
+  notBefore: string;
+  notAfter: string;
+  fingerprint: string;
+  certificate: string;
+  addedAt: string;
+}
+
+export interface PasswordPolicy {
+  minLength: number;
+  maxLength: number;
+  historyDepth: number;
+}
+
+export interface SessionPolicy {
+  idleSeconds: number;
+  absoluteSeconds: number;
+}
+
+export interface EmailSignIn {
+  code: boolean;
+  link: boolean;
+}
+
+export interface AdministratorSessions {
+  idleMinutes: number;
+  phishingResistantRequired: boolean;
+}
+
+export interface BreachedPasswords {
+  reject: boolean;
+  whenUnreachable: "allow" | "refuse";
+}
+
+export const REQUIREMENTS = ["single_factor", "multi_factor", "phishing_resistant"] as const;
+export type Requirement = (typeof REQUIREMENTS)[number];
+
+export interface AssuranceLevel {
+  acr: string;
+  requirement: Requirement;
+}
+
+export const LIMITED_ENDPOINTS = [
+  "token",
+  "pushed_request",
+  "backchannel_authentication",
+  "revocation",
+  "introspection",
+  "authorization",
+  "registration",
+  "authorization_api",
+  "interaction",
+  "identity_provider",
+] as const;
+export const BOUNDS = ["tenant", "client", "address"] as const;
+
+export interface RequestLimit {
+  endpoint: string;
+  bound: string;
+  perMinute: number;
+}
+
+export interface RequestLimits {
+  /** The tenant's own bounds. */
+  limits: RequestLimit[];
+  /** Every bound of every limited endpoint, with the count in force and the installation's ceiling. */
+  inForce: (RequestLimit & { ceiling: number })[];
+}
+
+export interface Retention {
+  /** `null`: kept forever. */
+  auditRecordsDays: number | null;
+  /** `null`: as the installation keeps them. */
+  sessionsDays: number | null;
+  /** Days an account is kept after its person asked for its deletion, 0 to 30. */
+  accountDeletionGraceDays: number;
+}
+
+/** One alert: what raises it, how severe it is, and whether the tenant keeps it on. */
+export interface Alert {
+  alert: string;
+  severity: "high" | "medium";
+  eventType: string;
+  on: boolean;
+}
+
+/** The tenant's security contacts and its alerts. */
+export interface Alerts {
+  securityContacts: string[];
+  alerts: Alert[];
+  /** `null` until the tenant first changes them. */
+  updatedAt: string | null;
+}
+
+export type AuditStreamFormat = "syslog" | "json_lines";
+
+/** A stream of the audit log to a security event management system. Never its secret. */
+export interface AuditStream {
+  id: string;
+  format: AuditStreamFormat;
+  address: string;
+  description: string | null;
+  /** A syslog stream's own roots, in PEM; `null` for the operating system's. */
+  certificateAuthority: string | null;
+  status: "delivering" | "failing";
+  /** The sequence of the last record delivered, as text: a sequence may be past what a number holds exactly. */
+  place: string;
+  /** Failed attempts in a row since the last delivery. */
+  attempts: number;
+  nextAttemptAt: string | null;
+  lastError: string | null;
+  failingSince: string | null;
+  lastDeliveredAt: string | null;
+  /** A stream of JSON lines' secrets in force, newest first; `expiresAt` is `null` for the current one. */
+  secrets: { createdAt: string; expiresAt: string | null }[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** What an administrator gives to make a stream. */
+export interface AuditStreamSettings {
+  format: AuditStreamFormat;
+  address: string;
+  /** Empty for none. */
+  description: string;
+  /** Empty for none; syslog only. */
+  certificateAuthority: string;
+}
+
+/** A stream with its new secret, shown once; `null` for syslog, which has none. */
+export interface SignedAuditStream {
+  auditStream: AuditStream;
+  secret: string | null;
+}
+
+/** The end of the audit chain and the anchor of its last cut. */
+export interface AuditChain {
+  head: { sequence: string; hash: string };
+  anchor: { sequence: string; hash: string; removed: number; cutAt: string } | null;
+}
+
+/** A run of the chain, as the file the server named. */
+export interface AuditExport {
+  fileName: string;
+  contents: string;
+  /** How many records it holds. */
+  records: number;
+  /** Where the next part starts when the run asked for was longer; `null` otherwise. */
+  next: string | null;
+}
+
+/** One found by a search: a user or a group, by its identifier and what names it. */
+export interface Found {
+  id: string;
+  name: string;
+  /** A user's primary address, when it is not the name. */
+  detail: string | null;
+}
+
 type Fetch = typeof globalThis.fetch;
 type Fields = Record<string, unknown>;
+
+/** An answer of the server: its body read as JSON, its tag, its text, and the file name it gave. */
+interface Answer {
+  body: Fields;
+  tag: string | null;
+  raw: string;
+  fileName: string | null;
+}
 
 function text(value: unknown): string | null {
   return typeof value === "string" ? value : null;
@@ -1255,6 +1651,7 @@ function user(body: Fields): User {
     })),
     ...claimsOf(body["claims"]),
     deletionDueAt: text(body["deletion_due_at"]),
+    attributes: attributesOf(body["attributes"]),
     createdAt: required(body["created_at"]),
     updatedAt: required(body["updated_at"]),
   };
@@ -1304,10 +1701,35 @@ function session(body: Fields): Session {
   };
 }
 
+/**
+ * A sequence of the audit log as text. An answer's whole numbers past 2^53
+ * reach here as the text the server wrote (`#request`), the others as
+ * numbers that are exact.
+ */
+function sequenceOf(value: unknown): string | null {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+    return String(value);
+  }
+  return typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value) ? value : null;
+}
+
+/**
+ * Reads an answer's JSON, keeping each whole number that a JavaScript
+ * number cannot hold exactly as the text the server wrote, where the
+ * browser gives it, so that an audit record's sequence is never rounded.
+ */
+function parseAnswer(body: string): unknown {
+  return JSON.parse(body, (_key, value: unknown, context?: { source?: string }) =>
+    typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && context?.source !== undefined
+      ? context.source
+      : value,
+  );
+}
+
 function auditRecord(body: Fields): AuditRecord {
   const actor = fields(body["actor"]);
-  const sequence = body["sequence"];
-  if (typeof sequence !== "number") {
+  const sequence = sequenceOf(body["sequence"]);
+  if (sequence === null) {
     throw new Failure(null, 502);
   }
   return {
@@ -1325,12 +1747,79 @@ function auditRecord(body: Fields): AuditRecord {
   };
 }
 
-function directoryOf(value: unknown): { base: string; filter: string } | null {
+function directoryOf(value: unknown): ProviderDirectory | null {
   if (typeof value !== "object" || value === null) {
     return null;
   }
   const found = fields(value);
-  return { base: required(found["base"]), filter: required(found["filter"]) };
+  return {
+    base: required(found["base"]),
+    filter: required(found["filter"]),
+    subjectAttribute: text(found["subject_attribute"]) ?? "",
+    emailAttribute: text(found["email_attribute"]) ?? "",
+    nameAttribute: text(found["name_attribute"]) ?? "",
+    claimAttributes: pairsOf(found["claim_attributes"]),
+  };
+}
+
+function samlOf(value: unknown): ProviderSaml | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const found = fields(value);
+  return {
+    singleSignOnAddress: required(found["single_sign_on_address"]),
+    certificate: required(found["certificate"]),
+    emailAttribute: text(found["email_attribute"]) ?? "",
+    nameAttribute: text(found["name_attribute"]) ?? "",
+    claimAttributes: pairsOf(found["claim_attributes"]),
+  };
+}
+
+/** An object of names to names, such as a provider's mapping of attributes. */
+function pairsOf(value: unknown): Record<string, string> {
+  const found: Record<string, string> = {};
+  for (const [name, given] of Object.entries(fields(value))) {
+    if (typeof given === "string") {
+      found[name] = given;
+    }
+  }
+  return found;
+}
+
+/** A person's custom attributes, each in its type's own form. */
+function attributesOf(value: unknown): Record<string, AttributeValue> {
+  const found: Record<string, AttributeValue> = {};
+  for (const [name, given] of Object.entries(fields(value))) {
+    if (typeof given === "string" || typeof given === "number" || typeof given === "boolean") {
+      found[name] = given;
+    }
+  }
+  return found;
+}
+
+function directoryBody(directory: Partial<ProviderDirectory>): Fields {
+  const body: Fields = {};
+  if (directory.base !== undefined) body["base"] = directory.base.trim();
+  if (directory.filter !== undefined) body["filter"] = directory.filter.trim();
+  if (directory.subjectAttribute !== undefined && directory.subjectAttribute.trim() !== "")
+    body["subject_attribute"] = directory.subjectAttribute.trim();
+  if (directory.emailAttribute !== undefined && directory.emailAttribute.trim() !== "")
+    body["email_attribute"] = directory.emailAttribute.trim();
+  if (directory.nameAttribute !== undefined && directory.nameAttribute.trim() !== "")
+    body["name_attribute"] = directory.nameAttribute.trim();
+  if (directory.claimAttributes !== undefined) body["claim_attributes"] = directory.claimAttributes;
+  return body;
+}
+
+function samlBody(saml: Partial<ProviderSaml>): Fields {
+  const body: Fields = {};
+  if (saml.singleSignOnAddress !== undefined) body["single_sign_on_address"] = saml.singleSignOnAddress.trim();
+  if (saml.certificate !== undefined) body["certificate"] = saml.certificate.trim();
+  if (saml.emailAttribute !== undefined && saml.emailAttribute.trim() !== "") body["email_attribute"] = saml.emailAttribute.trim();
+  if (saml.nameAttribute !== undefined && saml.nameAttribute.trim() !== "") body["name_attribute"] = saml.nameAttribute.trim();
+  if (saml.claimAttributes !== undefined) body["claim_attributes"] = saml.claimAttributes;
+  return body;
 }
 
 function provider(body: Fields): Provider {
@@ -1347,6 +1836,9 @@ function provider(body: Fields): Provider {
     status: required(body["status"]),
     callbackAddress: text(body["callback_address"]),
     directory: directoryOf(body["directory"]),
+    saml: samlOf(body["saml"]),
+    metadataAddress: text(body["metadata_address"]),
+    customAttributes: pairsOf(body["custom_attributes"]),
     createdAt: required(body["created_at"]),
     updatedAt: required(body["updated_at"]),
   };
@@ -1876,6 +2368,11 @@ export class Client {
    * token of the raised session and the same tag and key.
    */
   async #send(method: string, path: string, body?: unknown, base = "console/api"): Promise<Fields> {
+    return (await this.#exchange(method, path, body, base)).body;
+  }
+
+  /** Sends as `#send` does, and gives back the whole answer: its body read as JSON, its text and its file name. */
+  async #exchange(method: string, path: string, body?: unknown, base = "console/api"): Promise<Answer> {
     const extra: Record<string, string> = {};
     let read: string | null = null;
     if (base === "console/api") {
@@ -1910,8 +2407,8 @@ export class Client {
     }
   }
 
-  /** Keeps the tag an answer gave for the read of what it read or changed, and gives back its body. */
-  #keep(read: string | null, answer: { body: Fields; tag: string | null }): Fields {
+  /** Keeps the tag an answer gave for the read of what it read or changed, and gives the answer back. */
+  #keep(read: string | null, answer: Answer): Answer {
     if (read !== null) {
       if (answer.tag === null) {
         this.#tags.delete(read);
@@ -1919,7 +2416,7 @@ export class Client {
         this.#tags.set(read, answer.tag);
       }
     }
-    return answer.body;
+    return answer;
   }
 
   async #request(
@@ -1929,7 +2426,7 @@ export class Client {
     base: string,
     csrfToken: string | null = this.#csrfToken,
     extra: Record<string, string> = {},
-  ): Promise<{ body: Fields; tag: string | null }> {
+  ): Promise<Answer> {
     const headers: Record<string, string> = { Accept: "application/json", ...extra };
     if (body !== undefined) {
       headers["Content-Type"] = "application/json";
@@ -1951,8 +2448,10 @@ export class Client {
       throw new Failure(null, 0);
     }
     let parsed: unknown = null;
+    let raw = "";
     try {
-      parsed = await response.json();
+      raw = await response.text();
+      parsed = parseAnswer(raw);
     } catch {
       // No body, or not JSON: handled below by the status alone.
     }
@@ -1969,7 +2468,12 @@ export class Client {
         text(answer["detail"]),
       );
     }
-    return { body: answer, tag: response.headers.get("ETag") };
+    return {
+      body: answer,
+      tag: response.headers.get("ETag"),
+      raw,
+      fileName: fileNameOf(response.headers.get("Content-Disposition")),
+    };
   }
 
   /**
@@ -2117,18 +2621,26 @@ export class Client {
     return provider(await this.#send("GET", `/identity-providers/${encodeURIComponent(id)}`));
   }
 
+  /** Adds a provider of any kind; the fields a kind does not take are left out of the request. */
   async addProvider(added: NewProvider): Promise<Provider> {
-    return provider(
-      await this.#send("POST", "/identity-providers", {
-        alias: added.alias.trim(),
-        display_name: added.displayName.trim(),
-        issuer: added.issuer.trim(),
-        client_id: added.clientId.trim(),
-        client_secret: added.clientSecret,
-        scopes: added.scopes,
-        creates_users: added.createsUsers,
-      }),
-    );
+    const kind = added.kind ?? "openid_connect";
+    const body: Fields = {
+      ...(added.kind === undefined ? {} : { kind }),
+      alias: added.alias.trim(),
+      display_name: added.displayName.trim(),
+      scopes: added.scopes,
+      creates_users: added.createsUsers,
+    };
+    if (kind !== "github" || added.issuer.trim() !== "") body["issuer"] = added.issuer.trim();
+    if (kind !== "saml") {
+      body["client_id"] = added.clientId.trim();
+      body["client_secret"] = added.clientSecret;
+    }
+    if (added.trustsEmail !== undefined) body["trusts_email"] = added.trustsEmail;
+    if (kind === "ldap" && added.directory !== undefined) body["directory"] = directoryBody(added.directory);
+    if (kind === "saml" && added.saml !== undefined) body["saml"] = samlBody(added.saml);
+    if (added.customAttributes !== undefined) body["custom_attributes"] = added.customAttributes;
+    return provider(await this.#send("POST", "/identity-providers", body));
   }
 
   async changeProvider(id: string, change: ProviderChange): Promise<Provider> {
@@ -2138,6 +2650,10 @@ export class Client {
     if (change.clientId !== undefined) body["client_id"] = change.clientId.trim();
     if (change.scopes !== undefined) body["scopes"] = change.scopes;
     if (change.createsUsers !== undefined) body["creates_users"] = change.createsUsers;
+    if (change.trustsEmail !== undefined) body["trusts_email"] = change.trustsEmail;
+    if (change.directory !== undefined) body["directory"] = directoryBody(change.directory);
+    if (change.saml !== undefined) body["saml"] = samlBody(change.saml);
+    if (change.customAttributes !== undefined) body["custom_attributes"] = change.customAttributes;
     return provider(await this.#send("PATCH", `/identity-providers/${encodeURIComponent(id)}`, body));
   }
 
@@ -2313,7 +2829,7 @@ export class Client {
       .sort((one, other) => other.number - one.number);
   }
 
-  async getPolicyVersion(number: number): Promise<PolicyVersion> {
+  async getPolicyVersion(number: number | string): Promise<PolicyVersion> {
     return policyVersion(await this.#send("GET", `/policy-versions/${number}`));
   }
 
@@ -2327,12 +2843,12 @@ export class Client {
   }
 
   /** Asks the worker to check a version, `validate`, or run its tests, `test`, on its next pass. */
-  async checkPolicyVersion(number: number, what: "validate" | "test"): Promise<PolicyVersion> {
+  async checkPolicyVersion(number: number | string, what: "validate" | "test"): Promise<PolicyVersion> {
     return policyVersion(await this.#send("POST", `/policy-versions/${number}:${what}`));
   }
 
   /** Asks the worker to evaluate a version against inputs, beside what is published. */
-  async simulate(number: number, resourceServerId: string, inputs: unknown[]): Promise<PolicySimulation> {
+  async simulate(number: number | string, resourceServerId: string, inputs: unknown[]): Promise<PolicySimulation> {
     return policySimulation(
       await this.#send("POST", `/policy-versions/${number}/simulations`, {
         resource_server_id: resourceServerId,
@@ -2871,12 +3387,25 @@ export class Client {
   }
 
   /** Replaces a key with a new one, shown once; the old one keeps working for the server's default overlap. */
-  async rotateApiKey(kind: WorkloadKind, id: string, keyId: string): Promise<MadeApiKey> {
+  /**
+   * Replaces a key with a new one, shown once. The new key lives
+   * `lifetimeDays`, 90 unless given, and the one it replaces keeps working
+   * `keepPreviousDays`, 0 to 30, as the server chooses unless given.
+   */
+  async rotateApiKey(
+    kind: WorkloadKind,
+    id: string,
+    keyId: string,
+    options: { lifetimeDays?: number; keepPreviousDays?: number } = {},
+  ): Promise<MadeApiKey> {
+    const body: Fields = {};
+    if (options.lifetimeDays !== undefined) body["lifetime_days"] = options.lifetimeDays;
+    if (options.keepPreviousDays !== undefined) body["keep_previous_days"] = options.keepPreviousDays;
     return madeApiKey(
       await this.#send(
         "POST",
         `${collectionOf(kind)}/${encodeURIComponent(id)}/api-keys/${encodeURIComponent(keyId)}:rotate`,
-        {},
+        body,
       ),
     );
   }
@@ -2915,9 +3444,15 @@ export class Client {
     );
   }
 
-  /** A new secret, shown once; the previous one keeps signing for the server's default overlap. */
-  async rotateEndpointSecret(id: string): Promise<SignedEndpoint> {
-    return signedEndpoint(await this.#send("POST", `/webhook-endpoints/${encodeURIComponent(id)}:rotate-secret`));
+  /** Gives an endpoint a new secret, shown once; the previous one keeps signing `overlapHours`, 24 unless given. */
+  async rotateEndpointSecret(id: string, overlapHours?: number): Promise<SignedEndpoint> {
+    return signedEndpoint(
+      await this.#send(
+        "POST",
+        `/webhook-endpoints/${encodeURIComponent(id)}:rotate-secret`,
+        overlapHours === undefined ? undefined : { overlap_hours: overlapHours },
+      ),
+    );
   }
 
   async removeEndpoint(id: string): Promise<void> {
@@ -2983,8 +3518,9 @@ export class Client {
    * that continues after the one before it. `null` when the log no
    * longer has it.
    */
-  async getAuditRecord(sequence: number): Promise<AuditRecord | null> {
-    const cursor = sequence > 0 ? `&cursor=${sequence - 1}` : "";
+  async getAuditRecord(sequence: string): Promise<AuditRecord | null> {
+    // Counted as a big integer, so that a sequence past 2^53 is not rounded.
+    const cursor = BigInt(sequence) > 0n ? `&cursor=${(BigInt(sequence) - 1n).toString()}` : "";
     const found = page(await this.#send("GET", `/audit-records?limit=1${cursor}`), auditRecord).items[0];
     return found !== undefined && found.sequence === sequence ? found : null;
   }
@@ -3015,6 +3551,528 @@ export class Client {
 
   async withdrawAcceptance(id: string): Promise<void> {
     await this.#send("DELETE", `/posture/acceptances/${encodeURIComponent(id)}`);
+  }
+
+  // ---- Issue-175: a person ----
+
+  /** Changes a person's display name, language or username; what is left out stays, `null` removes it. */
+  async changeUser(id: string, change: UserChange): Promise<User> {
+    const body: Fields = {};
+    if (change.displayName !== undefined) body["display_name"] = blankless(change.displayName);
+    if (change.locale !== undefined) body["locale"] = blankless(change.locale);
+    if (change.username !== undefined) body["username"] = blankless(change.username);
+    return user(await this.#send("PATCH", `/users/${encodeURIComponent(id)}`, body));
+  }
+
+  /** Sends a link to a new address; nothing changes until the person follows it. */
+  async changeEmail(id: string, email: string): Promise<EmailChange> {
+    const body = await this.#send("POST", `/users/${encodeURIComponent(id)}:change-email`, { email: email.trim() });
+    return { email: required(body["email"]), expiresAt: required(body["expires_at"]) };
+  }
+
+  /** Gives a temporary password, sent once. The page keeps no copy of it, and no answer holds it. */
+  async givePassword(id: string, password: string): Promise<void> {
+    await this.#send("PUT", `/users/${encodeURIComponent(id)}/password`, { password });
+  }
+
+  async reactivateUser(id: string): Promise<User> {
+    return user(await this.#send("POST", `/users/${encodeURIComponent(id)}:reactivate`));
+  }
+
+  /** Removes a person for good: their identifiers, name and claims are erased. */
+  async removeUser(id: string): Promise<void> {
+    await this.#send("DELETE", `/users/${encodeURIComponent(id)}`);
+  }
+
+  /** Replaces a person's standard claims; a claim left out or empty is removed. */
+  async changeClaims(id: string, settings: ClaimsSettings): Promise<User> {
+    const body: Fields = {};
+    const address: Fields = {};
+    for (const name of CLAIMS) {
+      const value = settings.claims[name]?.trim() ?? "";
+      if (value === "") {
+        continue;
+      }
+      if (name.startsWith("address.")) {
+        address[name.slice("address.".length)] = value;
+      } else {
+        body[name] = value;
+      }
+    }
+    if (Object.keys(address).length > 0) body["address"] = address;
+    body["phone_number_verified"] = settings.phoneNumberVerified;
+    return user(await this.#send("PUT", `/users/${encodeURIComponent(id)}/claims`, body));
+  }
+
+  /** Replaces a person's custom attributes; one left out or an empty text is removed. */
+  async changeAttributes(id: string, attributes: Record<string, AttributeValue>): Promise<User> {
+    const body: Fields = {};
+    for (const [name, value] of Object.entries(attributes)) {
+      if (typeof value === "string" && value.trim() === "") {
+        continue;
+      }
+      body[name] = typeof value === "string" ? value.trim() : value;
+    }
+    return user(await this.#send("PUT", `/users/${encodeURIComponent(id)}/attributes`, body));
+  }
+
+  async listConsents(id: string): Promise<Consent[]> {
+    return list((await this.#send("GET", `/users/${encodeURIComponent(id)}/consents`))["items"]).map((given) => ({
+      clientId: required(given["client_id"]),
+      application: text(given["application"]) ?? required(given["client_id"]),
+      scopes: strings(given["scopes"]),
+      givenAt: required(given["given_at"]),
+      expiresAt: text(given["expires_at"]),
+    }));
+  }
+
+  /** Withdraws a consent: every active grant of the person for that client is revoked. */
+  async withdrawConsent(id: string, clientId: string): Promise<void> {
+    await this.#send("DELETE", `/users/${encodeURIComponent(id)}/consents/${encodeURIComponent(clientId)}`);
+  }
+
+  /** Users whose display name, address or username starts with what was typed, ten at most. */
+  async searchUsers(typed: string): Promise<Found[]> {
+    const body = await this.#send("GET", `/users?search=${encodeURIComponent(typed.trim())}&limit=10`);
+    return list(body["items"]).map((found) => {
+      const person = user(found);
+      const address = person.identifiers.find((identifier) => identifier.kind === "email" && identifier.primary)?.value ?? null;
+      const name = person.displayName ?? address ?? person.identifiers[0]?.value ?? person.id;
+      return { id: person.id, name, detail: address === name ? null : address };
+    });
+  }
+
+  /** Groups whose name starts with what was typed, ten at most. */
+  async searchGroups(typed: string): Promise<Found[]> {
+    const body = await this.#send("GET", `/groups?search=${encodeURIComponent(typed.trim())}&limit=10`);
+    return list(body["items"]).map((found) => ({ id: required(found["id"]), name: required(found["name"]), detail: null }));
+  }
+
+  // ---- Issue-175: custom attributes ----
+
+  async listAttributeDefinitions(cursor: string | null = null): Promise<Page<AttributeDefinition>> {
+    return page(await this.#send("GET", `/custom-attributes${query(cursor)}`), attributeDefinition);
+  }
+
+  /** Every attribute of the schema, at most 50, read a page at a time. */
+  async allAttributeDefinitions(): Promise<AttributeDefinition[]> {
+    const found: AttributeDefinition[] = [];
+    let cursor: string | null = null;
+    do {
+      const next: Page<AttributeDefinition> = await this.listAttributeDefinitions(cursor);
+      found.push(...next.items);
+      cursor = next.nextCursor;
+    } while (cursor !== null);
+    return found;
+  }
+
+  async getAttributeDefinition(name: string): Promise<AttributeDefinition> {
+    return attributeDefinition(await this.#send("GET", `/custom-attributes/${encodeURIComponent(name)}`));
+  }
+
+  /** Adds an attribute to the schema, or replaces it with the tag of its read. */
+  async defineAttribute(name: string, settings: AttributeSettings): Promise<AttributeDefinition> {
+    const body: Fields = {
+      type: settings.type,
+      display_name: settings.displayName.trim() === "" ? name.trim() : settings.displayName.trim(),
+      required: settings.required,
+      editable_by: settings.editableBy,
+    };
+    if (settings.maxLength !== null) body["max_length"] = settings.maxLength;
+    if (settings.allowedValues !== null && settings.allowedValues.length > 0) body["allowed_values"] = settings.allowedValues;
+    if (settings.minimum !== null) body["minimum"] = settings.minimum;
+    if (settings.maximum !== null) body["maximum"] = settings.maximum;
+    if (settings.scimAttribute !== null && settings.scimAttribute.trim() !== "") body["scim_attribute"] = settings.scimAttribute.trim();
+    return attributeDefinition(await this.#send("PUT", `/custom-attributes/${encodeURIComponent(name.trim())}`, body));
+  }
+
+  /** Removes an attribute, and every person's value of it. */
+  async removeAttribute(name: string): Promise<void> {
+    await this.#send("DELETE", `/custom-attributes/${encodeURIComponent(name)}`);
+  }
+
+  // ---- Issue-175: break-glass accounts ----
+
+  async listBreakGlassAccounts(): Promise<BreakGlassMark[]> {
+    return list((await this.#send("GET", "/break-glass-accounts"))["items"]).map(breakGlassMark);
+  }
+
+  /** The mark of a person, read with its tag; `null` when they are not marked. */
+  async getBreakGlass(userId: string): Promise<BreakGlassMark | null> {
+    try {
+      return breakGlassMark(await this.#send("GET", `/users/${encodeURIComponent(userId)}/break-glass`));
+    } catch (failure) {
+      if (failure instanceof Failure && failure.code === "identity.break_glass_account_not_found") {
+        return null;
+      }
+      throw failure;
+    }
+  }
+
+  /** Marks a person, or marks them again: the count of uses goes back to zero. */
+  async markBreakGlass(userId: string, reason: string): Promise<BreakGlassMark> {
+    return breakGlassMark(
+      await this.#send("PUT", `/users/${encodeURIComponent(userId)}/break-glass`, { reason: reason.trim() }),
+    );
+  }
+
+  async unmarkBreakGlass(userId: string): Promise<void> {
+    await this.#send("DELETE", `/users/${encodeURIComponent(userId)}/break-glass`);
+  }
+
+  // ---- Issue-175: support grants ----
+
+  async listSupportGrants(): Promise<SupportGrant[]> {
+    return list((await this.#send("GET", "/support-grants"))["items"]).map(supportGrant);
+  }
+
+  async getSupportGrant(id: string): Promise<SupportGrant> {
+    return supportGrant(await this.#send("GET", `/support-grants/${encodeURIComponent(id)}`));
+  }
+
+  async approveSupportGrant(id: string): Promise<SupportGrant> {
+    return supportGrant(await this.#send("POST", `/support-grants/${encodeURIComponent(id)}:approve`));
+  }
+
+  async denySupportGrant(id: string): Promise<SupportGrant> {
+    return supportGrant(await this.#send("POST", `/support-grants/${encodeURIComponent(id)}:deny`));
+  }
+
+  async endSupportGrant(id: string): Promise<SupportGrant> {
+    return supportGrant(await this.#send("POST", `/support-grants/${encodeURIComponent(id)}:end`));
+  }
+
+  // ---- Issue-175: keys ----
+
+  /** A key set's versions, newest first; nothing of a key. */
+  async listKeyVersions(keySet: KeySet): Promise<KeyVersion[]> {
+    return list((await this.#send("GET", `/keys/${keySet}`))["items"]).map(keyVersion);
+  }
+
+  /** Activates a new version of a signing or encryption key set at once. */
+  async rotateKeySet(keySet: "sig" | "enc", algorithm: string): Promise<KeyVersion> {
+    return keyVersion(await this.#send("POST", `/keys/${keySet}:rotate`, { algorithm }));
+  }
+
+  async revokeKeyVersion(keySet: KeySet, versionId: string, reason: string): Promise<KeyVersion> {
+    return keyVersion(
+      await this.#send("POST", `/keys/${keySet}/versions/${encodeURIComponent(versionId)}:revoke`, {
+        reason: reason.trim(),
+      }),
+    );
+  }
+
+  // ---- Issue-175: the certificate authority ----
+
+  /** The tenant's authority; `null` when it has none. */
+  async getCertificateAuthority(): Promise<CertificateAuthority | null> {
+    try {
+      return certificateAuthority(await this.#send("GET", "/certificate-authority"));
+    } catch (failure) {
+      if (failure instanceof Failure && failure.code === "keys.authority_not_found") {
+        return null;
+      }
+      throw failure;
+    }
+  }
+
+  async createCertificateAuthority(asked: NewAuthority): Promise<CertificateAuthority> {
+    const body: Fields = {
+      kind: asked.kind,
+      trust_domains: asked.trustDomains,
+      uri_constraints: asked.uriConstraints,
+    };
+    if (asked.commonName !== null && asked.commonName.trim() !== "") body["common_name"] = asked.commonName.trim();
+    if (asked.kind === "root" && asked.lifetimeDays !== null) body["lifetime_days"] = asked.lifetimeDays;
+    if (asked.intermediateLifetimeDays !== null) body["intermediate_lifetime_days"] = asked.intermediateLifetimeDays;
+    if (asked.additionalDnsNames.length > 0) body["additional_dns_names"] = asked.additionalDnsNames;
+    return certificateAuthority(await this.#send("POST", "/certificate-authority", body));
+  }
+
+  /** Installs the certificate the tenant's root signed for an intermediate authority. */
+  async installAuthorityCertificate(certificate: string, chain: string[]): Promise<CertificateAuthority> {
+    return certificateAuthority(
+      await this.#send("POST", "/certificate-authority:install", { certificate: certificate.trim(), chain }),
+    );
+  }
+
+  async removeCertificateAuthority(): Promise<void> {
+    await this.#send("DELETE", "/certificate-authority");
+  }
+
+  async listIntermediates(cursor: string | null = null): Promise<Page<Intermediate>> {
+    return page(await this.#send("GET", `/certificate-authority/intermediates${query(cursor)}`), intermediate);
+  }
+
+  async getIntermediate(id: string): Promise<Intermediate> {
+    return intermediate(await this.#send("GET", `/certificate-authority/intermediates/${encodeURIComponent(id)}`));
+  }
+
+  async signIntermediate(request: string, lifetimeDays: number | null): Promise<Intermediate> {
+    const body: Fields = { certificate_signing_request: request.trim() };
+    if (lifetimeDays !== null) body["lifetime_days"] = lifetimeDays;
+    return intermediate(await this.#send("POST", "/certificate-authority/intermediates", body));
+  }
+
+  /** Withdraws an intermediate, with every other one of the same key. */
+  async withdrawIntermediate(id: string, reason: string): Promise<Intermediate> {
+    return intermediate(
+      await this.#send("POST", `/certificate-authority/intermediates/${encodeURIComponent(id)}:withdraw`, {
+        reason: reason.trim(),
+      }),
+    );
+  }
+
+  // ---- Issue-175: authorities for client certificates ----
+
+  async listClientCertificateAuthorities(): Promise<ClientCertificateAuthority[]> {
+    return list((await this.#send("GET", "/client-certificate-authorities"))["items"]).map(clientCertificateAuthority);
+  }
+
+  async getClientCertificateAuthority(id: string): Promise<ClientCertificateAuthority> {
+    return clientCertificateAuthority(
+      await this.#send("GET", `/client-certificate-authorities/${encodeURIComponent(id)}`),
+    );
+  }
+
+  async addClientCertificateAuthority(name: string, certificate: string): Promise<ClientCertificateAuthority> {
+    return clientCertificateAuthority(
+      await this.#send("POST", "/client-certificate-authorities", { name: name.trim(), certificate: certificate.trim() }),
+    );
+  }
+
+  async removeClientCertificateAuthority(id: string): Promise<void> {
+    await this.#send("DELETE", `/client-certificate-authorities/${encodeURIComponent(id)}`);
+  }
+
+  // ---- Issue-175: the tenant's settings ----
+
+  async getPasswordPolicy(): Promise<PasswordPolicy> {
+    return passwordPolicy(await this.#send("GET", "/password-policy"));
+  }
+
+  async changePasswordPolicy(policy: PasswordPolicy): Promise<PasswordPolicy> {
+    return passwordPolicy(
+      await this.#send("PUT", "/password-policy", {
+        min_length: policy.minLength,
+        max_length: policy.maxLength,
+        history_depth: policy.historyDepth,
+      }),
+    );
+  }
+
+  async getSessionPolicy(): Promise<SessionPolicy> {
+    return sessionPolicy(await this.#send("GET", "/session-policy"));
+  }
+
+  async changeSessionPolicy(policy: SessionPolicy): Promise<SessionPolicy> {
+    return sessionPolicy(
+      await this.#send("PUT", "/session-policy", {
+        idle_timeout_seconds: policy.idleSeconds,
+        absolute_timeout_seconds: policy.absoluteSeconds,
+      }),
+    );
+  }
+
+  /** Whether every sign-in must prove a second factor. */
+  async getSecondFactorRequired(): Promise<boolean> {
+    return (await this.#send("GET", "/second-factor-policy"))["second_factor"] === "required";
+  }
+
+  async changeSecondFactorRequired(required: boolean): Promise<boolean> {
+    const body = await this.#send("PUT", "/second-factor-policy", {
+      second_factor: required ? "required" : "not_required",
+    });
+    return body["second_factor"] === "required";
+  }
+
+  /** Whether anyone may register. */
+  async getRegistrationOpen(): Promise<boolean> {
+    return (await this.#send("GET", "/registration-policy"))["registration"] === "open";
+  }
+
+  async changeRegistrationOpen(open: boolean): Promise<boolean> {
+    const body = await this.#send("PUT", "/registration-policy", { registration: open ? "open" : "closed" });
+    return body["registration"] === "open";
+  }
+
+  async getEmailSignIn(): Promise<EmailSignIn> {
+    const body = await this.#send("GET", "/email-sign-in");
+    return { code: body["code"] === true, link: body["link"] === true };
+  }
+
+  async changeEmailSignIn(policy: EmailSignIn): Promise<EmailSignIn> {
+    const body = await this.#send("PUT", "/email-sign-in", { code: policy.code, link: policy.link });
+    return { code: body["code"] === true, link: body["link"] === true };
+  }
+
+  async getAdministratorSessions(): Promise<AdministratorSessions> {
+    return administratorSessions(await this.#send("GET", "/administrator-sessions"));
+  }
+
+  async changeAdministratorSessions(policy: AdministratorSessions): Promise<AdministratorSessions> {
+    return administratorSessions(
+      await this.#send("PUT", "/administrator-sessions", {
+        idle_minutes: policy.idleMinutes,
+        phishing_resistant_required: policy.phishingResistantRequired,
+      }),
+    );
+  }
+
+  /** Whether a SCIM client's removal deactivates a person, `deactivate`, or deletes them, `delete`. */
+  async getScimDeprovisioning(): Promise<"deactivate" | "delete"> {
+    return (await this.#send("GET", "/scim-deprovisioning"))["deprovisioning"] === "delete" ? "delete" : "deactivate";
+  }
+
+  async changeScimDeprovisioning(deprovisioning: "deactivate" | "delete"): Promise<"deactivate" | "delete"> {
+    const body = await this.#send("PUT", "/scim-deprovisioning", { deprovisioning });
+    return body["deprovisioning"] === "delete" ? "delete" : "deactivate";
+  }
+
+  async getBreachedPasswords(): Promise<BreachedPasswords> {
+    return breachedPasswords(await this.#send("GET", "/breached-passwords"));
+  }
+
+  async changeBreachedPasswords(policy: BreachedPasswords): Promise<BreachedPasswords> {
+    return breachedPasswords(
+      await this.#send("PUT", "/breached-passwords", {
+        reject: policy.reject,
+        when_unreachable: policy.whenUnreachable,
+      }),
+    );
+  }
+
+  async getAssuranceLevels(): Promise<AssuranceLevel[]> {
+    return assuranceLevels(await this.#send("GET", "/assurance-levels"));
+  }
+
+  async changeAssuranceLevels(levels: AssuranceLevel[]): Promise<AssuranceLevel[]> {
+    return assuranceLevels(
+      await this.#send("PUT", "/assurance-levels", {
+        levels: levels.map((level) => ({ acr: level.acr.trim(), requirement: level.requirement })),
+      }),
+    );
+  }
+
+  async getRequestLimits(): Promise<RequestLimits> {
+    return requestLimits(await this.#send("GET", "/request-limits"));
+  }
+
+  /** Replaces the tenant's own bounds. */
+  async changeRequestLimits(limits: RequestLimit[]): Promise<RequestLimits> {
+    return requestLimits(
+      await this.#send("PUT", "/request-limits", {
+        limits: limits.map((limit) => ({ endpoint: limit.endpoint, bound: limit.bound, per_minute: limit.perMinute })),
+      }),
+    );
+  }
+
+  async getRetention(): Promise<Retention> {
+    return retention(await this.#send("GET", "/retention"));
+  }
+
+  async changeRetention(policy: Retention): Promise<Retention> {
+    return retention(
+      await this.#send("PUT", "/retention", {
+        audit_records_days: policy.auditRecordsDays,
+        sessions_days: policy.sessionsDays,
+        account_deletion_grace_days: policy.accountDeletionGraceDays,
+      }),
+    );
+  }
+
+  // ---- Issue-175: security alerts and audit streams ----
+
+  async getAlerts(): Promise<Alerts> {
+    return alerts(await this.#send("GET", "/alerts"));
+  }
+
+  /** Replaces the contacts and the alerts turned off, both whole, with the tag of the read. */
+  async changeAlerts(securityContacts: string[], turnedOff: string[]): Promise<Alerts> {
+    return alerts(await this.#send("PUT", "/alerts", { security_contacts: securityContacts, turned_off: turnedOff }));
+  }
+
+  /** Every stream of the tenant, oldest first: at most five, with no pages. */
+  async listAuditStreams(): Promise<AuditStream[]> {
+    return list((await this.#send("GET", "/audit-streams"))["items"]).map(auditStream);
+  }
+
+  async getAuditStream(id: string): Promise<AuditStream> {
+    return auditStream(await this.#send("GET", auditStreamPath(id)));
+  }
+
+  /** Makes a stream placed at the chain head; one of JSON lines comes with its secret, shown once. */
+  async makeAuditStream(settings: AuditStreamSettings): Promise<SignedAuditStream> {
+    const description = settings.description.trim();
+    const authority = settings.certificateAuthority.trim();
+    return signedAuditStream(
+      await this.#send("POST", "/audit-streams", {
+        format: settings.format,
+        address: settings.address.trim(),
+        ...(description === "" ? {} : { description }),
+        ...(settings.format === "syslog" && authority !== "" ? { certificate_authority: authority } : {}),
+      }),
+    );
+  }
+
+  /** Makes the stream due at once, whatever its status, and answers it. */
+  async retryAuditStream(id: string): Promise<AuditStream> {
+    return auditStream(await this.#send("POST", `${auditStreamPath(id)}:retry`));
+  }
+
+  /** Gives a stream of JSON lines a new secret, shown once; the previous one keeps signing `overlapHours`. */
+  async rotateAuditStreamSecret(id: string, overlapHours: number): Promise<SignedAuditStream> {
+    return signedAuditStream(
+      await this.#send("POST", `${auditStreamPath(id)}:rotate-secret`, { overlap_hours: overlapHours }),
+    );
+  }
+
+  async removeAuditStream(id: string): Promise<void> {
+    await this.#send("DELETE", auditStreamPath(id));
+  }
+
+  // ---- Issue-175: the audit log's chain and export ----
+
+  async getAuditChain(): Promise<AuditChain> {
+    const body = await this.#send("GET", "/audit-chain");
+    const head = fields(body["head"]);
+    const anchor = body["anchor"];
+    return {
+      head: { sequence: sequenceText(head["sequence"]), hash: required(head["hash"]) },
+      anchor:
+        typeof anchor === "object" && anchor !== null
+          ? {
+              sequence: sequenceText(fields(anchor)["sequence"]),
+              hash: required(fields(anchor)["hash"]),
+              removed: whole(fields(anchor)["removed"]),
+              cutAt: required(fields(anchor)["cut_at"]),
+            }
+          : null,
+    };
+  }
+
+  /**
+   * A run of the chain, `from` and `to` its first and last sequence, the
+   * whole chain when left out: the text of the export as the server wrote
+   * it, the file name it gave, and where the next part starts.
+   */
+  async exportAuditLog(from: string | null, to: string | null): Promise<AuditExport> {
+    const asked = [from === null ? null : `from=${from}`, to === null ? null : `to=${to}`].filter((part) => part !== null);
+    const answer = await this.#exchange("GET", `/audit-records/export${asked.length === 0 ? "" : `?${asked.join("&")}`}`);
+    const lines = answer.raw.split("\n").filter((line) => line.trim() !== "");
+    let end: Fields = {};
+    try {
+      end = fields(parseAnswer(lines[lines.length - 1] ?? ""));
+    } catch {
+      // An export without its last line: nothing more to say of it.
+    }
+    const next = end["next"];
+    return {
+      fileName: answer.fileName ?? "audit.ndjson",
+      contents: answer.raw,
+      records: whole(end["records"]),
+      next: next === null || next === undefined ? null : sequenceText(next),
+    };
   }
 }
 
@@ -3285,4 +4343,285 @@ const PAGE_SIZE = 50;
 
 function query(cursor: string | null): string {
   return `?limit=${PAGE_SIZE}${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
+}
+
+// ---- Issue-175: what the answers of security, directory and the tenant hold ----
+
+/** A text with its surrounding spaces taken away, or `null` for a text left empty. */
+function blankless(value: string | null): string | null {
+  if (value === null) {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+/** The file name a `Content-Disposition` gives; `null` when it gives none. */
+function fileNameOf(disposition: string | null): string | null {
+  const found = disposition === null ? null : /filename="([^"]+)"/.exec(disposition);
+  return found?.[1] ?? null;
+}
+
+/** A sequence of the audit chain, as a text: past 2^53 the answer keeps it as its digits. */
+function sequenceText(value: unknown): string {
+  if (typeof value === "number" && Number.isSafeInteger(value)) {
+    return String(value);
+  }
+  if (typeof value === "string" && /^[0-9]+$/.test(value)) {
+    return value;
+  }
+  throw new Failure(null, 502);
+}
+
+function numberOrNull(value: unknown): number | null {
+  return typeof value === "number" ? value : null;
+}
+
+function actorOf(value: unknown): Actor | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const found = fields(value);
+  return { kind: required(found["kind"]), id: text(found["id"]) };
+}
+
+function attributeType(value: unknown): AttributeType {
+  return (ATTRIBUTE_TYPES as readonly unknown[]).includes(value) ? (value as AttributeType) : "text";
+}
+
+function attributeDefinition(body: Fields): AttributeDefinition {
+  const allowed = body["allowed_values"];
+  return {
+    name: required(body["name"]),
+    displayName: text(body["display_name"]) ?? required(body["name"]),
+    type: attributeType(body["type"]),
+    maxLength: numberOrNull(body["max_length"]),
+    allowedValues: Array.isArray(allowed) ? strings(allowed) : null,
+    minimum: numberOrNull(body["minimum"]),
+    maximum: numberOrNull(body["maximum"]),
+    required: body["required"] === true,
+    editableBy: body["editable_by"] === "person" ? "person" : "administrators",
+    scimAttribute: text(body["scim_attribute"]),
+    createdAt: required(body["created_at"]),
+    updatedAt: required(body["updated_at"]),
+  };
+}
+
+function breakGlassMark(body: Fields): BreakGlassMark {
+  return {
+    userId: required(body["user_id"]),
+    name: text(body["name"]),
+    reason: required(body["reason"]),
+    markedAt: required(body["marked_at"]),
+    markedBy: actorOf(body["marked_by"]) ?? { kind: "system", id: null },
+    uses: whole(body["uses"]),
+    firstUsedAt: text(body["first_used_at"]),
+    lastUsedAt: text(body["last_used_at"]),
+  };
+}
+
+function supportGrantState(value: unknown): SupportGrantState {
+  return value === "active" || value === "denied" || value === "ended" || value === "expired" ? value : "requested";
+}
+
+function supportGrant(body: Fields): SupportGrant {
+  const asker = fields(body["requested_by"]);
+  return {
+    id: required(body["id"]),
+    state: supportGrantState(body["state"]),
+    requestedBy: { id: required(asker["id"]), name: text(asker["name"]) },
+    reason: required(body["reason"]),
+    scope: strings(body["scope"]),
+    minutes: whole(body["minutes"]),
+    requestedAt: required(body["requested_at"]),
+    answeredBy: actorOf(body["answered_by"]),
+    answeredAt: text(body["answered_at"]),
+    expiresAt: text(body["expires_at"]),
+    endedBy: actorOf(body["ended_by"]),
+    endedAt: text(body["ended_at"]),
+  };
+}
+
+function keyVersion(body: Fields): KeyVersion {
+  return {
+    id: required(body["id"]),
+    keyUse: required(body["key_use"]),
+    algorithm: required(body["algorithm"]),
+    state: required(body["state"]),
+    provider: text(body["provider"]) ?? "",
+    createdAt: required(body["created_at"]),
+    activatedAt: text(body["activated_at"]),
+    retiringAt: text(body["retiring_at"]),
+    retireAfter: text(body["retire_after"]),
+    retiredAt: text(body["retired_at"]),
+    revokedAt: text(body["revoked_at"]),
+    revocationReason: text(body["revocation_reason"]),
+  };
+}
+
+function certificateAuthority(body: Fields): CertificateAuthority {
+  const key = fields(body["key"]);
+  const constraints = fields(body["name_constraints"]);
+  return {
+    id: required(body["id"]),
+    kind: body["kind"] === "intermediate" ? "intermediate" : "root",
+    state: required(body["state"]),
+    trustDomains: strings(body["trust_domains"]),
+    commonName: text(body["common_name"]) ?? "",
+    lifetimeDays: numberOrNull(body["lifetime_days"]),
+    intermediateLifetimeDays: whole(body["intermediate_lifetime_days"]),
+    forDevelopment: body["for_development"] === true,
+    uriConstraints: body["uri_constraints"] !== false,
+    additionalDnsNames: strings(body["additional_dns_names"]),
+    key: { id: text(key["id"]) ?? "", provider: text(key["provider"]) ?? "", algorithm: text(key["algorithm"]) ?? "" },
+    permittedUris: strings(constraints["permitted_uris"]),
+    permittedDnsNames: strings(constraints["permitted_dns_names"]),
+    excludedIpRanges: strings(constraints["excluded_ip_ranges"]),
+    certificate: text(body["certificate"]),
+    certificateSigningRequest: text(body["certificate_signing_request"]),
+    serialNumber: text(body["serial_number"]),
+    notBefore: text(body["not_before"]),
+    notAfter: text(body["not_after"]),
+    certificateSha256: text(body["certificate_sha256"]),
+    chain: strings(body["chain"]),
+    bundleEndpoint: text(body["bundle_endpoint"]),
+    createdAt: required(body["created_at"]),
+    activatedAt: text(body["activated_at"]),
+  };
+}
+
+function intermediate(body: Fields): Intermediate {
+  const constraints = fields(body["name_constraints"]);
+  return {
+    id: required(body["id"]),
+    state: required(body["state"]),
+    serialNumber: text(body["serial_number"]) ?? "",
+    subject: text(body["subject"]) ?? "",
+    uris: strings(body["uris"]),
+    dnsNames: strings(body["dns_names"]),
+    permittedDnsNames: strings(constraints["permitted_dns_names"]),
+    excludedDnsNames: strings(constraints["excluded_dns_names"]),
+    excludedIpRanges: strings(constraints["excluded_ip_ranges"]),
+    notBefore: required(body["not_before"]),
+    notAfter: required(body["not_after"]),
+    certificate: required(body["certificate"]),
+    chain: strings(body["chain"]),
+    certificateSha256: text(body["certificate_sha256"]) ?? "",
+    publicKeySha256: text(body["public_key_sha256"]) ?? "",
+    signedAt: required(body["signed_at"]),
+    withdrawnAt: text(body["withdrawn_at"]),
+    withdrawalReason: text(body["withdrawal_reason"]),
+  };
+}
+
+function clientCertificateAuthority(body: Fields): ClientCertificateAuthority {
+  return {
+    id: required(body["id"]),
+    name: required(body["name"]),
+    subject: text(body["subject"]) ?? "",
+    issuer: text(body["issuer"]) ?? "",
+    notBefore: required(body["not_before"]),
+    notAfter: required(body["not_after"]),
+    fingerprint: text(body["fingerprint"]) ?? "",
+    certificate: text(body["certificate"]) ?? "",
+    addedAt: required(body["added_at"]),
+  };
+}
+
+function passwordPolicy(body: Fields): PasswordPolicy {
+  return {
+    minLength: number(body["min_length"]),
+    maxLength: number(body["max_length"]),
+    historyDepth: number(body["history_depth"]),
+  };
+}
+
+function sessionPolicy(body: Fields): SessionPolicy {
+  return {
+    idleSeconds: number(body["idle_timeout_seconds"]),
+    absoluteSeconds: number(body["absolute_timeout_seconds"]),
+  };
+}
+
+function administratorSessions(body: Fields): AdministratorSessions {
+  return {
+    idleMinutes: number(body["idle_minutes"]),
+    phishingResistantRequired: body["phishing_resistant_required"] === true,
+  };
+}
+
+function breachedPasswords(body: Fields): BreachedPasswords {
+  return { reject: body["reject"] === true, whenUnreachable: body["when_unreachable"] === "refuse" ? "refuse" : "allow" };
+}
+
+function assuranceLevels(body: Fields): AssuranceLevel[] {
+  return list(body["levels"]).map((level) => ({
+    acr: required(level["acr"]),
+    requirement: (REQUIREMENTS as readonly unknown[]).includes(level["requirement"])
+      ? (level["requirement"] as Requirement)
+      : "single_factor",
+  }));
+}
+
+function requestLimit(body: Fields): RequestLimit {
+  return { endpoint: required(body["endpoint"]), bound: required(body["bound"]), perMinute: whole(body["per_minute"]) };
+}
+
+function requestLimits(body: Fields): RequestLimits {
+  return {
+    limits: list(body["limits"]).map(requestLimit),
+    inForce: list(body["in_force"]).map((limit) => ({ ...requestLimit(limit), ceiling: whole(limit["ceiling"]) })),
+  };
+}
+
+function retention(body: Fields): Retention {
+  return {
+    auditRecordsDays: numberOrNull(body["audit_records_days"]),
+    sessionsDays: numberOrNull(body["sessions_days"]),
+    accountDeletionGraceDays: number(body["account_deletion_grace_days"]),
+  };
+}
+
+function alerts(body: Fields): Alerts {
+  return {
+    securityContacts: strings(body["security_contacts"]),
+    alerts: list(body["alerts"]).map((alert) => ({
+      alert: required(alert["alert"]),
+      severity: alert["severity"] === "high" ? "high" : "medium",
+      eventType: required(alert["event_type"]),
+      on: alert["on"] === true,
+    })),
+    updatedAt: text(body["updated_at"]),
+  };
+}
+
+function auditStream(body: Fields): AuditStream {
+  return {
+    id: required(body["id"]),
+    format: body["format"] === "json_lines" ? "json_lines" : "syslog",
+    address: required(body["address"]),
+    description: text(body["description"]),
+    certificateAuthority: text(body["certificate_authority"]),
+    status: body["status"] === "failing" ? "failing" : "delivering",
+    place: sequenceText(body["place"]),
+    attempts: whole(body["attempts"]),
+    nextAttemptAt: text(body["next_attempt_at"]),
+    lastError: text(body["last_error"]),
+    failingSince: text(body["failing_since"]),
+    lastDeliveredAt: text(body["last_delivered_at"]),
+    secrets: list(body["secrets"]).map((secret) => ({
+      createdAt: required(secret["created_at"]),
+      expiresAt: text(secret["expires_at"]),
+    })),
+    createdAt: required(body["created_at"]),
+    updatedAt: required(body["updated_at"]),
+  };
+}
+
+function signedAuditStream(body: Fields): SignedAuditStream {
+  return { auditStream: auditStream(fields(body["audit_stream"])), secret: text(body["secret"]) };
+}
+
+function auditStreamPath(id: string): string {
+  return `/audit-streams/${encodeURIComponent(id)}`;
 }

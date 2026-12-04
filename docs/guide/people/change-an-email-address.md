@@ -5,7 +5,7 @@ A person's email address is changed by the person on their profile page, or by a
 ## Before you begin
 
 - For the person: be signed in, and have signed in within the last five minutes; the page asks you to sign in again otherwise.
-- For an administrator: the person's identifier and a token whose role holds `users:write`.
+- For an administrator: the permission `users:write`, and in the console a sign-in of the last five minutes; through the administration interface, the person's identifier and a token.
 - The new address must be one no other person of the tenant has.
 
 ## To change your own address
@@ -18,6 +18,14 @@ A person's email address is changed by the person on their profile page, or by a
 The message reaches the new address only if it can be used. Until you follow the link, your previous address keeps working, and the new one does not.
 
 ## To change a person's address for them
+
+#### With the administration console
+
+1. Under **Directory**, choose **Users**, then the person.
+2. Choose **Change email address** and type the new address.
+3. Type the person's current address to confirm, and choose **Send the link**. The page says until when the link works.
+
+#### With the administration interface
 
 ```bash
 curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a:change-email \
