@@ -8,6 +8,7 @@ mod authority;
 mod client_certificate_authorities;
 mod decisions;
 mod domains;
+mod held_keys;
 mod lists;
 mod memberships;
 mod mesh;
@@ -40,8 +41,9 @@ use hodor_authorization::api::{AuthorizationService, Namespace, Role};
 use hodor_authorization_opa::api::{BundleFile, BundleService, bundle_name, decision_path};
 use hodor_credential::api::{AccessTokenService, RecoveryCodeService, RecoveryCodes, TotpService};
 use hodor_federation::api::{
-    CreateProvider, DirectorySettings, FederationService, IdentityProvider, ProviderKind,
-    ProviderSettings, ProviderStatus, SamlSettings, callback_address, saml_metadata_address,
+    AppleSettings, CreateProvider, DirectorySettings, FederationService, IdentityProvider,
+    MicrosoftSettings, ProviderKind, ProviderSettings, ProviderStatus, SamlSettings,
+    callback_address, form_post_address, saml_metadata_address,
 };
 use hodor_identity::api::{
     BreakGlassUse, CreateUser, IdentifierKind, IdentityService, NormalizedIdentifier, Profile,
@@ -52,8 +54,8 @@ use hodor_kernel::{
     TenantContext,
 };
 use hodor_keys::api::{
-    KeyAlgorithm, KeyProvider, KeyProviders, KeyService, KeyState, KeyUse, KeyVersion,
-    KeyVersionId, RotationPolicy, TenantSecretBox,
+    ImportedKeys, KeyAlgorithm, KeyProvider, KeyProviders, KeyService, KeyState, KeyUse,
+    KeyVersion, KeyVersionId, RotationPolicy, TenantSecretBox,
 };
 use hodor_tenant::api::DomainService;
 use hodor_tenant::api::{
@@ -692,6 +694,8 @@ enum ProviderKindArg {
     Github,
     Ldap,
     Saml,
+    Apple,
+    Microsoft,
 }
 
 #[allow(
@@ -778,6 +782,22 @@ enum ProviderCommand {
         /// given once per custom attribute.
         #[arg(long = "custom-attribute")]
         custom_attributes: Vec<String>,
+        /// For Apple: the identifier of the team at Apple, 10 letters and
+        /// digits. The private key is read from
+        /// `HODOR_PROVIDER_CLIENT_SECRET`.
+        #[arg(long)]
+        team_id: Option<String>,
+        /// For Apple: the identifier Apple gave the private key.
+        #[arg(long)]
+        key_id: Option<String>,
+        /// For Microsoft: a Microsoft tenant whose people may sign in, a
+        /// UUID. May be given up to 100 times.
+        #[arg(long = "allowed-tenant")]
+        allowed_tenants: Vec<String>,
+        /// For Microsoft: let people of any organization sign in, in place
+        /// of `--allowed-tenant`.
+        #[arg(long)]
+        any_tenant: bool,
     },
     /// List a tenant's providers that the options read.
     List {
@@ -2322,7 +2342,9 @@ fn provider_line(provider: &IdentityProvider, public_url: &str, slug: &str) -> S
         ProviderKind::Ldap => "-".to_owned(),
         // A SAML identity provider is given Hodor's metadata.
         ProviderKind::Saml => saml_metadata_address(public_url, slug, state.alias.as_str()),
-        ProviderKind::OpenIdConnect | ProviderKind::GitHub => {
+        // Apple posts its answer to an address of its own.
+        ProviderKind::Apple => form_post_address(public_url, slug, state.alias.as_str()),
+        ProviderKind::OpenIdConnect | ProviderKind::GitHub | ProviderKind::Microsoft => {
             callback_address(public_url, slug, state.alias.as_str())
         }
     };
@@ -2361,11 +2383,14 @@ async fn run_provider(
         units(),
         Arc::new(PgProviderStore),
         Arc::new(PgLinkStore),
-        secret_box(database, setting)?,
+        secret_box(database, setting.clone())?,
         clock,
     )
     .allowing_development_hosts(development_hosts)
-    .allowing_directory_hosts(directory_hosts);
+    .allowing_directory_hosts(directory_hosts)
+    .with_held_keys(Arc::new(held_keys::CliHeldKeys(ImportedKeys::new(
+        key_provider(Arc::new(SecretKeys::parse(&Secret::from(setting))?))?,
+    ))));
     let slug = match &command {
         ProviderCommand::Add { tenant, .. }
         | ProviderCommand::List { tenant, .. }
@@ -2396,6 +2421,10 @@ async fn run_provider(
             certificate,
             claim_attributes,
             custom_attributes,
+            team_id,
+            key_id,
+            allowed_tenants,
+            any_tenant,
             ..
         } => {
             let mut custom = hodor_federation::api::CustomAttributes::new();
@@ -2423,7 +2452,24 @@ async fn run_provider(
                 ProviderKindArg::Github => ProviderKind::GitHub,
                 ProviderKindArg::Ldap => ProviderKind::Ldap,
                 ProviderKindArg::Saml => ProviderKind::Saml,
+                ProviderKindArg::Apple => ProviderKind::Apple,
+                ProviderKindArg::Microsoft => ProviderKind::Microsoft,
             };
+            // Apple's and Microsoft's settings, given for their kinds; any
+            // other kind that is given them is refused by the federation
+            // context.
+            let apple = match (team_id, key_id) {
+                (None, None) => None,
+                (team_id, key_id) => Some(AppleSettings {
+                    team_id: team_id.unwrap_or_default(),
+                    key_id: key_id.unwrap_or_default(),
+                }),
+            };
+            let microsoft =
+                (!allowed_tenants.is_empty() || any_tenant).then(|| MicrosoftSettings {
+                    allowed_tenants,
+                    any_tenant,
+                });
             // A directory's settings, given for a directory; any other
             // kind that is given them is refused by the federation context.
             let directory = match (base, filter) {
@@ -2495,6 +2541,8 @@ async fn run_provider(
                             creates_users: !no_create_users,
                             trusts_email: trust_email,
                             directory,
+                            apple,
+                            microsoft,
                             custom_attributes: custom,
                         },
                         client_secret: Secret::from(client_secret),
@@ -2510,10 +2558,16 @@ async fn run_provider(
                     "{created}\ngive this metadata to the identity provider: {}",
                     saml_metadata_address(public_url, &slug, alias)
                 ),
-                ProviderKind::OpenIdConnect | ProviderKind::GitHub => format!(
+                ProviderKind::Apple => format!(
                     "{created}\nregister this address at the provider: {}",
-                    callback_address(public_url, &slug, alias)
+                    form_post_address(public_url, &slug, alias)
                 ),
+                ProviderKind::OpenIdConnect | ProviderKind::GitHub | ProviderKind::Microsoft => {
+                    format!(
+                        "{created}\nregister this address at the provider: {}",
+                        callback_address(public_url, &slug, alias)
+                    )
+                }
             })
         }
         ProviderCommand::List { list, .. } => Ok(lists::every(
