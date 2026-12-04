@@ -44,11 +44,22 @@ here.
   `finish(head) -> Verification`, `finish_run()`, `finish_broken(sequence, break)`.
 - `AuditQuery` (`query.rs:AuditQuery`): `actor`, `action`
   (`ActionFilter::Exact` or `ActionFilter::Context`), `target`, `client`,
-  `address` (`Network`), `since`, `until`, `newest_first`, `after`, `limit`.
+  `address` (`Network`), `since`, `until`, `newest_first`, `administrative`
+  (not a filter of the query string: only the administrative changes, which
+  the security posture asks for), `after`, `limit`.
   `read(pairs)` reads the query of `GET /audit-records`; `matches(record)`,
   `is_past_cursor(sequence)`, `cursor_after(sequence)`. `FILTERS` names the
   filters; `parse_actor` reads `user:<id>`, `client:<id>`, `system`,
   `anonymous`.
+- `signal.rs` (Decision 0116): `SELF_SERVICE_CONTEXTS` (`authentication`,
+  `session`) and `SELF_SERVICE_ACTIONS`, the actions a sign-in, a token or a
+  person's own account writes, with the uses and limits recorded while
+  something else happens; `is_self_service(action)`,
+  `self_service_actions()` and `is_administrative(record)`: a person's
+  record whose action is none of those. `Signal` (`SignInsSucceeded`,
+  `SignInsFailed`, `Lockouts`, `StepUps`, `RefreshTokenReuse`; `ALL`,
+  `name()`, `action()`, `reason()`, `of(record)`, `of_action(action,
+  reason)`), `SignalCount { signal, hour, count }` and `hour_of(moment)`.
 - `export.rs`: `EXPORT_FORMAT` (`"hodor.audit.v1"`), `EXPORT_LIMIT` (100,000),
   `ExportStart`, `start_line`, `record_line`, `end_line`, `hex`,
   `hash_from_hex`, `verify_export(contents, kept, digest) -> ExportVerification`,

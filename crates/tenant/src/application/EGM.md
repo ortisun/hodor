@@ -93,6 +93,29 @@ what routing needs to know about a tenant.
 | `in_force(tenant, id, person)` | The grant, if it is active now and `person` asked for it; otherwise `Forbidden` `tenant.support_grant_not_in_force`. |
 | `admit(tenant, id, SupportRead { person, permission, operation, path }, caller)` | Checks the grant again in its own unit of work, records `tenant.support_grant_used` with the person as actor and commits, before anything is read. A refusal is `Forbidden` `tenant.support_grant_not_in_force` or `admin.forbidden`; a store that fails fails the read. |
 
+### The security posture (`posture.rs`)
+
+- Port (`ports.rs`): `PostureStore` with `insert_acceptance` (`Conflict`
+  `tenant.posture_acceptance_exists` when the finding has one),
+  `acceptance(id)`, `acceptance_of(check, object_id)`, `acceptances()`
+  (newest first), `remove_acceptance(id) -> bool`,
+  `remove_acceptances_ended(before) -> u64`, `keep_day(day, oldest)`
+  (replaces the day's row and removes the days before `oldest`) and
+  `days(from, until)` (half-open, oldest first), each in the tenant's unit
+  of work. Implemented by `PgPostureStore` and `testing::InMemoryPosture`.
+- `PostureService::new(units_of_work, store, directory, clock)` (Decision
+  0116):
+
+| Entry point | Meaning |
+| --- | --- |
+| `now()` | The moment the posture is computed at. |
+| `accept(tenant, AcceptFinding { check, object_id, reason, days }, caller)` | Removes the acceptances that ended 90 days or more before, then the one the finding had, refuses past `MOST_ACCEPTANCES` = 500 (`Invalid` `tenant.posture_acceptances_too_many`), inserts the acceptance and records `tenant.posture_finding_accepted`. The interface checks first that the finding is in the posture. |
+| `withdraw(tenant, id, caller)` | Removes it and records `tenant.posture_acceptance_withdrawn`; `NotFound` `tenant.posture_acceptance_not_found`. |
+| `acceptances(tenant)` | Those in force and those that ended in the last 90 days, newest first. |
+| `keep_day(tenant, summary, at) -> PostureDay` | Keeps the summary as the score of the day of `at`, and removes the days older than `TREND_DAYS` = 30. |
+| `trend(tenant, today)` | The days of the 30 before `today` that have a score, oldest first. |
+| `tenants_without_a_day()` | The active tenants of the directory with no score for today, which the server computes once an hour. |
+
 ### Guards of the administration interface (`guards.rs`)
 
 `IdempotencyStore` (`claim(uow, &NewClaim) -> StoredClaim`, `answer(uow,

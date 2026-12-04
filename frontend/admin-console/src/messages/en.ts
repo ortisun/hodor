@@ -7,12 +7,14 @@ import { enAuthorization, enAuthorizationInvalid } from "./en-authorization";
 import { enClients, enClientsInvalid } from "./en-clients";
 import { enOAuth, enOAuthInvalid } from "./en-oauth";
 import { enPolicies, enPoliciesInvalid } from "./en-policies";
+import { enPosture, enPostureInvalid } from "./en-posture";
 
 export const en = {
   ...enClients,
   ...enOAuth,
   ...enAuthorization,
   ...enPolicies,
+  ...enPosture,
   locale: "en",
 
   product: "Hodor",
@@ -130,6 +132,8 @@ export const en = {
   backToConsole: "Back to the console",
 
   // Navigation
+  overview: "Overview",
+  posture: "Security posture",
   directory: "Directory",
   users: "Users",
   audit: "Audit",
@@ -1113,6 +1117,7 @@ export const en = {
     ...enOAuthInvalid,
     ...enAuthorizationInvalid,
     ...enPoliciesInvalid,
+    ...enPostureInvalid,
   } as Record<string, string>,
 };
 

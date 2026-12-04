@@ -28,4 +28,8 @@ pub mod api {
     pub use crate::domain::record::{
         AuditRecord, ChainAnchor, ChainBreak, ChainHead, Verification, Verifier,
     };
+    pub use crate::domain::signal::{
+        SELF_SERVICE_ACTIONS, SELF_SERVICE_CONTEXTS, Signal, SignalCount, hour_of,
+        is_administrative, is_self_service, self_service_actions,
+    };
 }

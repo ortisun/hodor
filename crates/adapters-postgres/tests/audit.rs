@@ -4,7 +4,9 @@
 use hodor_adapters_postgres::testing::TestDatabase;
 use hodor_adapters_postgres::{AuditChainHeads, AuditRetention, OutboxDispatcher, PgAuditLog};
 use hodor_audit::api::{AuditHandler, AuditLog, AuditRecord, AuditService, ChainBreak, ChainHead};
-use hodor_audit::testing::{Ports, run_contract, run_search_contract, sample_event};
+use hodor_audit::testing::{
+    Ports, run_contract, run_posture_contract, run_search_contract, sample_event,
+};
 use hodor_kernel::clock::testing::FixedClock;
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{
@@ -339,6 +341,16 @@ async fn verifying_while_records_are_appended_never_reports_a_break() {
 async fn the_postgres_log_passes_the_search_contract() {
     let database = TestDatabase::start().await;
     run_search_contract(Ports {
+        units_of_work: database.app(),
+        log: &PgAuditLog,
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_postgres_log_passes_the_posture_contract() {
+    let database = TestDatabase::start().await;
+    run_posture_contract(Ports {
         units_of_work: database.app(),
         log: &PgAuditLog,
     })

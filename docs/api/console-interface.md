@@ -112,6 +112,13 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `GET /users/{user_id}/sessions` | `sessions:read` |
 | `DELETE /sessions/{session_id}` | `sessions:revoke` |
 | `GET /audit-records` | `audit:read` |
+| `GET /posture` | `audit:read` |
+| `GET /posture/findings` | `audit:read` |
+| `GET /posture/signals` | `audit:read` |
+| `GET /posture/changes` | `audit:read` |
+| `GET /posture/acceptances` | `audit:read` |
+| `POST /posture/acceptances` | `posture:write` |
+| `DELETE /posture/acceptances/{acceptance_id}` | `posture:write` |
 | `GET /identity-providers` | `identity-providers:read` |
 | `POST /identity-providers` | `identity-providers:write` |
 | `GET /identity-providers/{provider_id}` | `identity-providers:read` |

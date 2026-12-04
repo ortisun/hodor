@@ -32,7 +32,11 @@ loading state of anything fetched from the console interface. They are built on 
   failure (`412`) with `onLatest` given, a "Show the latest" button that
   calls it.
 - `Confirm.tsx:Ladder` - four step marks filled up to the action's level, with
-  `text.level(level)` and `text.levelFriction[level]`.
+  `text.level(level)` and the words of what the dialog asks:
+  `text.levelFriction[level]`, but `text.levelFriction[1]`, "confirm the
+  consequence", for an action of level 2 and above when `typed` is not set,
+  so that "type to confirm" shows only when the dialog asks for a typed
+  name. `Confirm` and `SettingsForm` set `typed` when they ask for one.
 - `Confirm.tsx:Consequence` - one list item, `what` beside a strong `value`.
 - `Identifier.tsx:shortened(value)` - values of 14 characters or fewer
   unchanged; longer ones as the first 8 characters, an ellipsis and the last 4.

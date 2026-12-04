@@ -454,6 +454,12 @@ async fn world() -> World {
         support_grants: hodor_tenant::testing::in_memory_support_grants(
             units(),
             hodor_tenant::testing::InMemorySupportGrants::default(),
+            tenant_rows.clone(),
+            clock.clone(),
+        ),
+        posture: hodor_tenant::testing::in_memory_posture(
+            units(),
+            hodor_tenant::testing::InMemoryPosture::default(),
             tenant_rows,
             clock.clone(),
         ),
@@ -1904,4 +1910,127 @@ async fn the_console_ignores_a_support_grant_header() {
         )
         .await;
     assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+}
+
+#[tokio::test]
+async fn the_posture_is_the_same_through_the_console_and_accepting_needs_a_recent_sign_in() {
+    let world = world().await;
+    let root = world
+        .signed_in("root@example.com", &[Role::TenantAdministrator])
+        .await;
+    let (_, secret) = world
+        .tokens
+        .issue(
+            &world.acme,
+            root.user,
+            "test",
+            Duration::hours(1),
+            Caller::system(),
+        )
+        .await
+        .expect("token");
+    let bearer = format!("Bearer {}", secret.expose());
+    let through_the_interface = |path: &'static str| {
+        let world = &world;
+        let bearer = bearer.clone();
+        async move {
+            world
+                .send(
+                    Method::GET,
+                    &format!("/t/acme/api/v1/admin{path}"),
+                    With {
+                        authorization: Some(&bearer),
+                        ..With::default()
+                    },
+                )
+                .await
+        }
+    };
+    for path in ["/posture", "/posture/findings"] {
+        let console_reply = world
+            .send(Method::GET, &console(path), World::reading(&root.cookie))
+            .await;
+        assert_eq!(
+            console_reply.status,
+            StatusCode::OK,
+            "{}",
+            console_reply.body
+        );
+        let interface_reply = through_the_interface(path).await;
+        assert_eq!(interface_reply.status, StatusCode::OK);
+        let mut console_body = console_reply.body.clone();
+        let mut interface_body = interface_reply.body.clone();
+        for body in [&mut console_body, &mut interface_body] {
+            if let Some(object) = body.as_object_mut() {
+                object.remove("computed_at");
+            }
+        }
+        assert_eq!(console_body, interface_body, "{path}");
+    }
+
+    // Accepting is refused five minutes after the sign-in, and given once
+    // the person proves who they are again.
+    let tenant = world.acme.tenant_id().to_string();
+    let acceptance = serde_json::json!({
+        "check": "fewer_than_two_break_glass_accounts",
+        "object_id": tenant,
+        "reason": "The accounts are sealed tomorrow",
+        "days": 1,
+    });
+    world.clock.advance(Duration::minutes(6));
+    let refused = world
+        .send(
+            Method::POST,
+            &console("/posture/acceptances"),
+            World::changing(&root, acceptance.clone()),
+        )
+        .await;
+    assert_eq!(
+        (refused.status, refused.code()),
+        (StatusCode::UNAUTHORIZED, "console.step_up_required"),
+        "{}",
+        refused.body
+    );
+    let raised = world.step_up(&root).await;
+    let me = world.me(&raised).await;
+    let after = SignedIn {
+        user: root.user,
+        cookie: raised,
+        csrf_token: me.body["csrf_token"].as_str().expect("token").to_owned(),
+    };
+    let accepted = world
+        .send(
+            Method::POST,
+            &console("/posture/acceptances"),
+            World::changing(&after, acceptance),
+        )
+        .await;
+    assert_eq!(accepted.status, StatusCode::CREATED, "{}", accepted.body);
+    let posture = world
+        .send(
+            Method::GET,
+            &console("/posture"),
+            World::reading(&after.cookie),
+        )
+        .await;
+    assert_eq!(posture.body["findings"]["accepted"], 1);
+
+    // Withdrawing needs the permission only.
+    world.clock.advance(Duration::minutes(6));
+    let withdrawn = world
+        .send(
+            Method::DELETE,
+            &console(&format!(
+                "/posture/acceptances/{}",
+                accepted.body["id"].as_str().expect("id")
+            )),
+            World::changing(&after, serde_json::Value::Null),
+        )
+        .await;
+    assert_eq!(
+        withdrawn.status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        withdrawn.body
+    );
 }

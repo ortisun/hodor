@@ -19,6 +19,11 @@ export const READS = [
   "GET /users/{user_id}/organizations",
   "GET /users/{user_id}/role-assignments",
   "GET /audit-records",
+  "GET /posture",
+  "GET /posture/findings",
+  "GET /posture/signals",
+  "GET /posture/changes",
+  "GET /posture/acceptances",
   "GET /identity-providers",
   "GET /identity-providers/{provider_id}",
   "GET /trust-domains",
@@ -136,7 +141,6 @@ export const READ_OF: Readonly<Record<string, string>> = {
 };
 
 const ISSUE_175 = "Issue-175: security, directory and tenant in the console";
-const POSTURE = "Issue-171: the security posture completed";
 const PLATFORM =
   "Not a tenant console's: an operation of the system tenant on another tenant; the platform's screens are not scheduled";
 const DEVICE =
@@ -165,7 +169,6 @@ export const NOT_IN_THE_CONSOLE: Readonly<Record<string, string>> = {
   "GET /audit-chain": ISSUE_175,
   "GET /retention": ISSUE_175,
   "PUT /retention": ISSUE_175,
-  "GET /posture/findings": POSTURE,
   "GET /keys/{key_set}": ISSUE_175,
   "POST /keys/{key_set}:rotate": ISSUE_175,
   "POST /keys/{key_set}/versions/{version_id}:revoke": ISSUE_175,

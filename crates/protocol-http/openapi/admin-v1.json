@@ -2409,10 +2409,10 @@
         }
       }
     },
-    "/posture/findings": {
+    "/posture": {
       "get": {
-        "operationId": "listPostureFindings",
-        "summary": "Read the findings of the tenant's security posture, computed now",
+        "operationId": "readPosture",
+        "summary": "Read the score of the tenant's security posture, computed now, with its counts, its checks and its trend over 30 days; keeps it as today's score",
         "x-hodor-permission": "audit:read",
         "responses": {
           "401": {
@@ -2443,7 +2443,53 @@
             }
           },
           "200": {
-            "description": "Every finding, in the order of the checks, then the oldest first. A client marked for access tokens through the browser is one.",
+            "description": "The posture.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Posture"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/posture/findings": {
+      "get": {
+        "operationId": "listPostureFindings",
+        "summary": "Read every finding of the tenant's security posture, computed now, with its acceptance in force",
+        "x-hodor-permission": "audit:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Every finding, by severity, then in the order of the checks, then the oldest first.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2459,6 +2505,320 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/posture/signals": {
+      "get": {
+        "operationId": "readPostureSignals",
+        "summary": "Count the live signals of the security posture over the last 24 hours, hour by hour",
+        "x-hodor-permission": "audit:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The signals, in a fixed order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostureSignals"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/posture/changes": {
+      "get": {
+        "operationId": "listPostureChanges",
+        "summary": "Read the latest 20 administrative changes of the audit log",
+        "x-hodor-permission": "audit:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The changes, the newest first, written as the audit log writes a record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AuditRecord"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/posture/acceptances": {
+      "get": {
+        "operationId": "listPostureAcceptances",
+        "summary": "Read the acceptances of findings in force and those that ended in the last 90 days",
+        "x-hodor-permission": "audit:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The acceptances, the newest first, with no pages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PostureAcceptance"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "acceptPostureFinding",
+        "summary": "Accept a finding of the security posture as a known risk, for a reason and a number of days. Through the console, needs a recent sign-in",
+        "x-hodor-permission": "posture:write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostureAcceptanceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The acceptance; it replaces the one the finding had.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostureAcceptance"
+                }
+              }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "The check and the object identifier name no finding of the posture now (`tenant.posture_finding_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`request.idempotency_key_in_progress` or `request.idempotency_answer_not_kept`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A reason or a number of days that breaks its rule (`tenant.posture_acceptance_invalid`), more than 500 acceptances (`tenant.posture_acceptances_too_many`), another body (`request.body_invalid`), or `request.idempotency_key_invalid` or `request.idempotency_key_reused`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/posture/acceptances/{acceptance_id}": {
+      "delete": {
+        "operationId": "withdrawPostureAcceptance",
+        "summary": "Withdraw an acceptance: its finding counts again at once",
+        "x-hodor-permission": "posture:write",
+        "parameters": [
+          {
+            "name": "acceptance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The acceptance is withdrawn."
+          },
+          "404": {
+            "description": "The tenant has no acceptance with the identifier (`tenant.posture_acceptance_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -25922,23 +26282,35 @@
           "object",
           "detail",
           "set_by",
-          "since"
+          "since",
+          "accepted"
         ],
         "properties": {
           "check": {
             "type": "string",
             "enum": [
-              "client_marked_for_browser_access_tokens",
               "administrator_without_phishing_resistant_factor",
-              "break_glass_account_used"
+              "break_glass_account_used",
+              "fewer_than_two_break_glass_accounts",
+              "binding_fails_open",
+              "client_marked_for_browser_access_tokens",
+              "administrator_role_unused",
+              "signing_key_past_rotation",
+              "retired_signing_key_still_published",
+              "client_weakened_setting",
+              "registration_without_pkce",
+              "identity_provider_trusts_email",
+              "password_policy_below_baseline",
+              "client_secret_expiring",
+              "session_lifetime_above_baseline"
             ]
           },
           "severity": {
             "type": "string",
             "enum": [
-              "low",
+              "high",
               "medium",
-              "high"
+              "low"
             ]
           },
           "summary": {
@@ -25946,14 +26318,23 @@
           },
           "object": {
             "type": "object",
-            "description": "What the finding is about: for a client, its `type`, `id`, `application_id` and `name`; for an administrator or a break-glass account, `type` `user`, its `id` and its `name`, the primary address or username.",
+            "description": "What the finding is about: its `type`, its `id`, and a `name` to show or `null`; a client also has its `application_id`.",
             "required": [
               "type",
-              "id"
+              "id",
+              "name"
             ],
             "properties": {
               "type": {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "user",
+                  "client",
+                  "key",
+                  "identity_provider",
+                  "resource_server",
+                  "tenant"
+                ]
               },
               "id": {
                 "type": "string"
@@ -25962,25 +26343,42 @@
                 "type": "string"
               },
               "name": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             }
           },
           "detail": {
             "type": "object",
-            "description": "For a marked client, the `scopes` of its mark; for an administrator, the `roles` they hold; for a break-glass account, its `uses` and `last_used_at` since it was marked."
+            "description": "What the check found, by check: see the table of checks of the security posture."
           },
           "set_by": {
             "type": [
               "object",
               "null"
             ],
-            "description": "Who made the setting found, written as the actor of an audit record is: who marked the client or the break-glass account; `null` for an administrator without a security key or a passkey."
+            "description": "Who set what the finding reports, written as the actor of an audit record is, or `null` when nothing keeps it."
           },
           "since": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time",
-            "description": "Since when the setting found holds; for an administrator, since when they hold a role; for a break-glass account, its first use since it was marked."
+            "description": "When the finding started to hold, or `null` when nothing keeps it."
+          },
+          "accepted": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PostureAcceptanceInForce"
+              }
+            ],
+            "description": "The acceptance in force, or `null`. An accepted finding does not count in the score."
           }
         }
       },
@@ -27275,6 +27673,324 @@
             "minimum": 15,
             "maximum": 480,
             "description": "How long the grant lasts once approved."
+          }
+        }
+      },
+      "PostureAcceptanceInForce": {
+        "type": "object",
+        "required": [
+          "id",
+          "reason",
+          "accepted_by",
+          "accepted_at",
+          "expires_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "accepted_by": {
+            "type": "object",
+            "description": "Written as the actor of an audit record is."
+          },
+          "accepted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PostureAcceptance": {
+        "type": "object",
+        "required": [
+          "id",
+          "check",
+          "object_id",
+          "reason",
+          "accepted_by",
+          "accepted_at",
+          "expires_at",
+          "in_force"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "check": {
+            "type": "string",
+            "enum": [
+              "administrator_without_phishing_resistant_factor",
+              "break_glass_account_used",
+              "fewer_than_two_break_glass_accounts",
+              "binding_fails_open",
+              "client_marked_for_browser_access_tokens",
+              "administrator_role_unused",
+              "signing_key_past_rotation",
+              "retired_signing_key_still_published",
+              "client_weakened_setting",
+              "registration_without_pkce",
+              "identity_provider_trusts_email",
+              "password_policy_below_baseline",
+              "client_secret_expiring",
+              "session_lifetime_above_baseline"
+            ]
+          },
+          "object_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "accepted_by": {
+            "type": "object",
+            "description": "Written as the actor of an audit record is."
+          },
+          "accepted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "in_force": {
+            "type": "boolean",
+            "description": "Whether it is in force now; `false` once its days have passed."
+          }
+        }
+      },
+      "PostureAcceptanceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "check",
+          "object_id",
+          "reason",
+          "days"
+        ],
+        "properties": {
+          "check": {
+            "type": "string",
+            "enum": [
+              "administrator_without_phishing_resistant_factor",
+              "break_glass_account_used",
+              "fewer_than_two_break_glass_accounts",
+              "binding_fails_open",
+              "client_marked_for_browser_access_tokens",
+              "administrator_role_unused",
+              "signing_key_past_rotation",
+              "retired_signing_key_still_published",
+              "client_weakened_setting",
+              "registration_without_pkce",
+              "identity_provider_trusts_email",
+              "password_policy_below_baseline",
+              "client_secret_expiring",
+              "session_lifetime_above_baseline"
+            ]
+          },
+          "object_id": {
+            "type": "string",
+            "description": "The `id` of the finding's `object`."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Why the risk is accepted; 1 to 500 characters once trimmed."
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 90
+          }
+        }
+      },
+      "Posture": {
+        "type": "object",
+        "required": [
+          "score",
+          "computed_at",
+          "findings",
+          "checks",
+          "trend"
+        ],
+        "properties": {
+          "score": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "100 less 20 for each failing check of severity high, 10 for medium and 5 for low; a check fails when it has a finding not accepted."
+          },
+          "computed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "findings": {
+            "type": "object",
+            "description": "The findings not accepted by severity, and the accepted ones apart.",
+            "required": [
+              "high",
+              "medium",
+              "low",
+              "accepted"
+            ],
+            "properties": {
+              "high": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "medium": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "low": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "accepted": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "checks": {
+            "type": "array",
+            "description": "Every check, in the order of the table of checks.",
+            "items": {
+              "type": "object",
+              "required": [
+                "check",
+                "severity",
+                "findings",
+                "accepted"
+              ],
+              "properties": {
+                "check": {
+                  "type": "string",
+                  "enum": [
+                    "administrator_without_phishing_resistant_factor",
+                    "break_glass_account_used",
+                    "fewer_than_two_break_glass_accounts",
+                    "binding_fails_open",
+                    "client_marked_for_browser_access_tokens",
+                    "administrator_role_unused",
+                    "signing_key_past_rotation",
+                    "retired_signing_key_still_published",
+                    "client_weakened_setting",
+                    "registration_without_pkce",
+                    "identity_provider_trusts_email",
+                    "password_policy_below_baseline",
+                    "client_secret_expiring",
+                    "session_lifetime_above_baseline"
+                  ]
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "high",
+                    "medium",
+                    "low"
+                  ]
+                },
+                "findings": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "The findings not accepted."
+                },
+                "accepted": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "trend": {
+            "type": "array",
+            "description": "The score of each of the 30 days before today that has one, oldest first, then today's. Days are UTC dates.",
+            "items": {
+              "type": "object",
+              "required": [
+                "day",
+                "score"
+              ],
+              "properties": {
+                "day": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "score": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              }
+            }
+          }
+        }
+      },
+      "PostureSignals": {
+        "type": "object",
+        "required": [
+          "from",
+          "until",
+          "signals"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The start of the hour 24 hours before the current one."
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Now."
+          },
+          "signals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "signal",
+                "total",
+                "hours"
+              ],
+              "properties": {
+                "signal": {
+                  "type": "string",
+                  "enum": [
+                    "sign_ins_succeeded",
+                    "sign_ins_failed",
+                    "lockouts",
+                    "step_ups",
+                    "refresh_token_reuse",
+                    "authorization_denials"
+                  ]
+                },
+                "total": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "hours": {
+                  "type": "array",
+                  "minItems": 25,
+                  "maxItems": 25,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "description": "The counts of the 25 hours from `from`, oldest first; the last is the current hour so far."
+                }
+              }
+            }
           }
         }
       }

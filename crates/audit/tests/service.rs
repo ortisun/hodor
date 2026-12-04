@@ -2,7 +2,7 @@
 
 use hodor_audit::api::{AuditHandler, AuditService, ChainBreak, Verification};
 use hodor_audit::testing::{
-    InMemoryAuditLog, Ports, run_contract, run_search_contract, sample_event,
+    InMemoryAuditLog, Ports, run_contract, run_posture_contract, run_search_contract, sample_event,
 };
 use hodor_kernel::clock::testing::FixedClock;
 use hodor_kernel::random::testing::FakeDigest;
@@ -73,6 +73,17 @@ async fn the_in_memory_log_passes_the_search_contract() {
     let units_of_work = InMemoryUnitOfWorkFactory::default();
     let log = InMemoryAuditLog::default();
     run_search_contract(Ports {
+        units_of_work: &units_of_work,
+        log: &log,
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_in_memory_log_passes_the_posture_contract() {
+    let units_of_work = InMemoryUnitOfWorkFactory::default();
+    let log = InMemoryAuditLog::default();
+    run_posture_contract(Ports {
         units_of_work: &units_of_work,
         log: &log,
     })

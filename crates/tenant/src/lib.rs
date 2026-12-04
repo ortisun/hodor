@@ -44,6 +44,18 @@ pub mod api {
     };
     pub use crate::domain::tenant::{Tenant, TenantSnapshot, TenantStatus};
 
+    /// The security posture: `docs/architecture/contexts/tenant.md`, "The
+    /// security posture".
+    pub use crate::application::ports::PostureStore;
+    pub use crate::application::posture::PostureService;
+    pub use crate::domain::posture::{
+        AcceptFinding, CheckCount, ENDED_ACCEPTANCE_KEPT, FEWEST_ACCEPTANCE_DAYS,
+        LONGEST_ACCEPTANCE_REASON, LONGEST_FINDING_OBJECT, MOST_ACCEPTANCE_DAYS, MOST_ACCEPTANCES,
+        PostureAcceptance, PostureAcceptanceId, PostureAcceptanceSnapshot, PostureCheck,
+        PostureDay, PostureEvent, PostureSeverity, PostureSummary, TREND_DAYS,
+        posture_acceptance_not_found, posture_score,
+    };
+
     /// Deleting a tenant: `docs/architecture/contexts/tenant.md`,
     /// "Deletion and the purge".
     pub use crate::application::purge::{

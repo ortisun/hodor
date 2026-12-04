@@ -181,6 +181,36 @@ impl DecisionLogStore for PgDecisionLogStore {
         Ok(())
     }
 
+    async fn count_denials(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        from: Timestamp,
+        until: Timestamp,
+    ) -> Result<Vec<(Timestamp, u64)>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        // Hours are counted from 1970 in UTC, whatever the time zone of the
+        // connection.
+        let rows: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT floor(extract(epoch FROM decided_at) / 3600)::bigint AS hour, count(*)
+             FROM \"authorization\".decision_log
+             WHERE tenant_id = $1 AND effect = 'deny' AND decided_at >= $2 AND decided_at < $3
+             GROUP BY hour
+             ORDER BY hour",
+        )
+        .bind(tenant.as_uuid())
+        .bind(from)
+        .bind(until)
+        .fetch_all(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        rows.into_iter()
+            .map(|(hour, count)| {
+                let start = Timestamp::from_unix_timestamp(hour * 3600).map_err(|_| corrupt())?;
+                Ok((start, u64::try_from(count).unwrap_or_default()))
+            })
+            .collect()
+    }
+
     async fn page(
         &self,
         uow: &mut dyn UnitOfWork,

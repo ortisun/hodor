@@ -4,9 +4,10 @@ use crate::application::ports::AuditLog;
 use crate::domain::export::{EXPORT_LIMIT, ExportStart, end_line, hex, record_line, start_line};
 use crate::domain::query::AuditQuery;
 use crate::domain::record::{AuditRecord, ChainAnchor, ChainHead, Verification, Verifier};
+use crate::domain::signal::SignalCount;
 use hodor_kernel::{
     Actor, Clock, CorrelationId, Cursor, Digest, DomainError, EventEnvelope, EventHandler,
-    EventMetadata, Page, PageRequest, TenantContext, UnitOfWork, UnitOfWorkFactory,
+    EventMetadata, Page, PageRequest, TenantContext, Timestamp, UnitOfWork, UnitOfWorkFactory,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -188,6 +189,22 @@ impl AuditService {
             })
             .flatten();
         Ok(Page { items, next_cursor })
+    }
+
+    /// Counts the tenant's records of each signal of the posture between
+    /// `from` and `until`, by hour.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn count_signals(
+        &self,
+        tenant: &TenantContext,
+        from: Timestamp,
+        until: Timestamp,
+    ) -> Result<Vec<SignalCount>, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.log.count_signals(uow.as_mut(), from, until).await
     }
 
     /// Returns the head of the tenant's chain and the anchor of its last

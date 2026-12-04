@@ -515,6 +515,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
                 .replace("{issuer_id}", &globex.ana.to_string())
                 .replace("{request_id}", &globex.ana.to_string())
                 .replace("{grant_id}", &globex.ana.to_string())
+                .replace("{acceptance_id}", &globex.ana.to_string())
                 .replace("{name}", "department");
             let method: Method = method.to_uppercase().parse().expect("method");
             let (status, body) = world
@@ -534,7 +535,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 224, "every documented operation was tried");
+    assert_eq!(tried, 230, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -12626,4 +12627,155 @@ async fn a_break_glass_sign_in_is_found_in_its_tenant_and_not_in_another() {
     )
     .await;
     assert!(!log.to_string().contains("break_glass"), "{log}");
+}
+
+#[tokio::test]
+async fn a_tenants_posture_its_acceptances_and_its_scores_are_its_own() {
+    let world = world().await;
+    let (acme, globex) = (&world.acme, &world.globex);
+
+    // The server computed both tenants' postures when it started.
+    let mut kept: Vec<(sqlx::types::Uuid, i16)> = Vec::new();
+    for _ in 0..100 {
+        kept =
+            sqlx::query_as("SELECT tenant_id, score FROM tenant.posture_score ORDER BY tenant_id")
+                .fetch_all(world.database.owner())
+                .await
+                .expect("scores");
+        if kept.len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let owners: std::collections::BTreeSet<sqlx::types::Uuid> =
+        kept.iter().map(|(tenant, _)| *tenant).collect();
+    assert!(
+        owners.contains(&acme.context.tenant_id().as_uuid())
+            && owners.contains(&globex.context.tenant_id().as_uuid()),
+        "{kept:?}"
+    );
+
+    let acme_id = acme.context.tenant_id().to_string();
+    let acceptance = |object_id: &str| {
+        serde_json::json!({
+            "check": "fewer_than_two_break_glass_accounts",
+            "object_id": object_id,
+            "reason": "The accounts are sealed on Monday",
+            "days": 7,
+        })
+    };
+    let (status, accepted) = call(
+        &world,
+        acme,
+        Method::POST,
+        "/posture/acceptances".to_owned(),
+        Some(acceptance(&acme_id)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{accepted}");
+    let accepted_id = accepted["id"].as_str().expect("id").to_owned();
+
+    // Globex can neither accept Acme's finding, nor see or withdraw Acme's
+    // acceptance.
+    let (status, refused) = call(
+        &world,
+        globex,
+        Method::POST,
+        "/posture/acceptances".to_owned(),
+        Some(acceptance(&acme_id)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    assert_eq!(refused["code"], "tenant.posture_finding_not_found");
+    let (status, refused) = call(
+        &world,
+        globex,
+        Method::DELETE,
+        format!("/posture/acceptances/{accepted_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    assert_eq!(refused["code"], "tenant.posture_acceptance_not_found");
+    let (_, listed) = call(
+        &world,
+        globex,
+        Method::GET,
+        "/posture/acceptances".to_owned(),
+        None,
+    )
+    .await;
+    assert_eq!(listed["items"], serde_json::json!([]));
+
+    // Each posture counts its own: Acme's accepted finding, and Globex's
+    // findings name Globex alone.
+    let (_, acme_posture) = call(&world, acme, Method::GET, "/posture".to_owned(), None).await;
+    assert_eq!(acme_posture["findings"]["accepted"], 1, "{acme_posture}");
+    assert_eq!(acme_posture["score"], 80, "{acme_posture}");
+    let (_, globex_posture) = call(&world, globex, Method::GET, "/posture".to_owned(), None).await;
+    assert_eq!(
+        globex_posture["findings"]["accepted"], 0,
+        "{globex_posture}"
+    );
+    assert_eq!(globex_posture["score"], 60, "{globex_posture}");
+    let (_, globex_findings) = call(
+        &world,
+        globex,
+        Method::GET,
+        "/posture/findings".to_owned(),
+        None,
+    )
+    .await;
+    let written = globex_findings.to_string();
+    assert!(!written.contains(&acme_id), "{written}");
+    assert!(
+        !written.contains(&acme.administrator.to_string()),
+        "{written}"
+    );
+
+    // The rows are Acme's alone, and so is the record of the acceptance.
+    let owners: Vec<(sqlx::types::Uuid,)> =
+        sqlx::query_as("SELECT tenant_id FROM tenant.posture_acceptance")
+            .fetch_all(world.database.owner())
+            .await
+            .expect("acceptances");
+    assert_eq!(owners, vec![(acme.context.tenant_id().as_uuid(),)]);
+    world.record_events().await;
+    let (_, changes) = call(
+        &world,
+        acme,
+        Method::GET,
+        "/posture/changes".to_owned(),
+        None,
+    )
+    .await;
+    assert!(
+        changes["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|record| record["action"] == "tenant.posture_finding_accepted"),
+        "{changes}"
+    );
+    let (_, theirs) = call(
+        &world,
+        globex,
+        Method::GET,
+        "/posture/changes".to_owned(),
+        None,
+    )
+    .await;
+    assert!(
+        !theirs.to_string().contains("posture_finding_accepted"),
+        "{theirs}"
+    );
+    let (status, signals) = call(
+        &world,
+        globex,
+        Method::GET,
+        "/posture/signals".to_owned(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{signals}");
 }

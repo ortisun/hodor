@@ -77,12 +77,12 @@ describe("who may use the console", () => {
     expect(screen.getByRole("link", { name: en.goToAccount }).getAttribute("href")).toBe("/t/acme/account");
   });
 
-  it("shows an auditor the audit log and nothing of the users", async () => {
+  it("shows an auditor the security posture first and nothing of the users", async () => {
     const { go } = show("/t/acme/console", {
       "GET /console/api/me": [json(200, meBody(["audit:read"], ["tenant_auditor"]))],
     });
-    // The start of the console is the first screen the person may open.
-    await waitFor(() => expect(go).toHaveBeenCalledWith({ name: "audit" }));
+    // The start of the console is the first screen the person may open: the posture, for whoever reads the audit log.
+    await waitFor(() => expect(go).toHaveBeenCalledWith({ name: "posture" }));
     expect(screen.queryByRole("link", { name: en.users })).toBeNull();
     expect(screen.getByText(en.roles["tenant_auditor"] ?? "")).toBeTruthy();
   });

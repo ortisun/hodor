@@ -143,6 +143,12 @@ export function describe(failure: Failure, text: Messages): string {
       return text.spiffeIdTaken;
     case "oauth.client_linkerd_identity_taken":
       return text.linkerdIdentityTaken;
+    case "tenant.posture_finding_not_found":
+      return text.postureFindingNotFound;
+    case "tenant.posture_acceptance_not_found":
+      return text.postureAcceptanceNotFound;
+    case "tenant.posture_acceptances_too_many":
+      return text.postureAcceptancesTooMany;
     case "oauth.client_security_profile_unkept":
       // The server names the rule; without it, the sentence that says one is broken.
       return failure.detail === null

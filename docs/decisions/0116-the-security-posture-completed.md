@@ -34,7 +34,7 @@ The posture runs fourteen checks. Each finds one kind of case, and names one obj
 | `administrator_role_unused` | Medium | A person who may sign in, has held a role for more than 30 days and has not used it in the last 30 |
 | `signing_key_past_rotation` | Medium | An active signing key version more than a day past its rotation date |
 | `retired_signing_key_still_published` | Medium | A replaced signing key version still published more than a day after its overlap ended |
-| `client_weakened_setting` | Medium | A confidential client that does not require PKCE, or any client whose refresh tokens live more than 90 days |
+| `client_weakened_setting` | Medium | A confidential client of the authorization code grant that does not require PKCE, or any client whose refresh tokens live more than 90 days |
 | `registration_without_pkce` | Medium | The tenant, when clients may register themselves and its registration policy lets confidential clients go without PKCE (Decision 0089) |
 | `identity_provider_trusts_email` | Medium | An identity provider set to take every address it gives as vouched for |
 | `password_policy_below_baseline` | Medium | The tenant, when its passwords may be shorter than 12 characters or passwords found in breach lists are accepted |

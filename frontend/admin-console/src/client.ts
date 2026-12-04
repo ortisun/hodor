@@ -76,7 +76,8 @@ export type Permission =
   | "workloads:read"
   | "workloads:write"
   | "webhooks:read"
-  | "webhooks:write";
+  | "webhooks:write"
+  | "posture:write";
 
 /** A permission a role holds, with its condition when it has one. */
 export interface HeldPermission {
@@ -429,6 +430,79 @@ export interface AuditRecord {
   details: Record<string, unknown>;
   previousHash: string;
   hash: string;
+}
+
+/** Who did something, written as the actor of an audit record is. */
+export interface Actor {
+  kind: string;
+  id: string | null;
+}
+
+/** The severity of a check of the security posture. */
+export type Severity = "high" | "medium" | "low";
+
+/** One check the server runs, with its findings not accepted and accepted. */
+export interface PostureCheck {
+  check: string;
+  severity: Severity;
+  findings: number;
+  accepted: number;
+}
+
+/** The security posture: the score the server computed, its counts and its trend. */
+export interface Posture {
+  score: number;
+  computedAt: string;
+  findings: { high: number; medium: number; low: number; accepted: number };
+  checks: PostureCheck[];
+  /** The score of each day that has one, oldest first, today's last. */
+  trend: { day: string; score: number }[];
+}
+
+/** That a finding is known and its risk accepted, for a reason and until a date. */
+export interface Acceptance {
+  id: string;
+  reason: string;
+  acceptedBy: Actor;
+  acceptedAt: string;
+  expiresAt: string;
+}
+
+/** What a finding names: a person, a client, a key, a provider, a resource server or the tenant. */
+export interface FindingObject {
+  type: string;
+  id: string;
+  /** What to show for it; `null` when the server has no name for it. */
+  name: string | null;
+  /** The application of a client; `null` for anything else. */
+  applicationId: string | null;
+}
+
+/** One case a check of the posture found. */
+export interface Finding {
+  check: string;
+  severity: Severity;
+  /** Why it matters, in English, from the server. */
+  summary: string;
+  object: FindingObject;
+  /** Who set what the finding reports; `null` when nothing keeps it. */
+  setBy: Actor | null;
+  /** When the finding started to hold; `null` when nothing keeps it. */
+  since: string | null;
+  accepted: Acceptance | null;
+}
+
+/** One live signal: its total of the last 24 hours and its 25 hourly counts, oldest first. */
+export interface Signal {
+  signal: string;
+  total: number;
+  hours: number[];
+}
+
+export interface Signals {
+  from: string;
+  until: string;
+  signals: Signal[];
 }
 
 /** An identity provider. Its client secret is never part of it: the server never gives it back. */
@@ -1589,6 +1663,87 @@ function endpoint(body: Fields): WebhookEndpoint {
 
 function count(value: unknown): number | null {
   return typeof value === "number" ? value : null;
+}
+
+function number(value: unknown): number {
+  if (typeof value !== "number") {
+    throw new Failure(null, 502);
+  }
+  return value;
+}
+
+function severity(value: unknown): Severity {
+  return value === "high" || value === "medium" ? value : "low";
+}
+
+function actor(value: unknown): Actor {
+  const body = fields(value);
+  return { kind: text(body["kind"]) ?? "unknown", id: text(body["id"]) };
+}
+
+function posture(body: Fields): Posture {
+  const counts = fields(body["findings"]);
+  return {
+    score: number(body["score"]),
+    computedAt: required(body["computed_at"]),
+    findings: {
+      high: count(counts["high"]) ?? 0,
+      medium: count(counts["medium"]) ?? 0,
+      low: count(counts["low"]) ?? 0,
+      accepted: count(counts["accepted"]) ?? 0,
+    },
+    checks: list(body["checks"]).map((check) => ({
+      check: required(check["check"]),
+      severity: severity(check["severity"]),
+      findings: count(check["findings"]) ?? 0,
+      accepted: count(check["accepted"]) ?? 0,
+    })),
+    trend: list(body["trend"]).map((day) => ({ day: required(day["day"]), score: number(day["score"]) })),
+  };
+}
+
+function acceptance(body: Fields): Acceptance {
+  return {
+    id: required(body["id"]),
+    reason: required(body["reason"]),
+    acceptedBy: actor(body["accepted_by"]),
+    acceptedAt: required(body["accepted_at"]),
+    expiresAt: required(body["expires_at"]),
+  };
+}
+
+function finding(body: Fields): Finding {
+  const object = fields(body["object"]);
+  const accepted = body["accepted"];
+  const setBy = body["set_by"];
+  return {
+    check: required(body["check"]),
+    severity: severity(body["severity"]),
+    summary: text(body["summary"]) ?? "",
+    object: {
+      type: required(object["type"]),
+      id: required(object["id"]),
+      name: text(object["name"]),
+      applicationId: text(object["application_id"]),
+    },
+    setBy: typeof setBy === "object" && setBy !== null ? actor(setBy) : null,
+    since: text(body["since"]),
+    accepted: typeof accepted === "object" && accepted !== null ? acceptance(fields(accepted)) : null,
+  };
+}
+
+function signals(body: Fields): Signals {
+  return {
+    from: required(body["from"]),
+    until: required(body["until"]),
+    signals: list(body["signals"]).map((signal) => ({
+      signal: required(signal["signal"]),
+      total: count(signal["total"]) ?? 0,
+      hours: Array.isArray(signal["hours"])
+        ? signal["hours"].map((hour: unknown) => (typeof hour === "number" ? hour : 0))
+        : [],
+    })),
+  };
 }
 
 function trustDomainSource(value: unknown): TrustDomainSource {
@@ -2801,6 +2956,45 @@ export class Client {
       .join("");
     const order = filter.newestFirst ? "&sort=-sequence" : "";
     return page(await this.#send("GET", `/audit-records${query(cursor)}${parts}${order}`), auditRecord);
+  }
+
+  /**
+   * One record of the audit log, by its sequence: the page of one record
+   * that continues after the one before it. `null` when the log no
+   * longer has it.
+   */
+  async getAuditRecord(sequence: number): Promise<AuditRecord | null> {
+    const cursor = sequence > 0 ? `&cursor=${sequence - 1}` : "";
+    const found = page(await this.#send("GET", `/audit-records?limit=1${cursor}`), auditRecord).items[0];
+    return found !== undefined && found.sequence === sequence ? found : null;
+  }
+
+  async getPosture(): Promise<Posture> {
+    return posture(await this.#send("GET", "/posture"));
+  }
+
+  async listFindings(): Promise<Finding[]> {
+    return list((await this.#send("GET", "/posture/findings"))["items"]).map(finding);
+  }
+
+  async listSignals(): Promise<Signals> {
+    return signals(await this.#send("GET", "/posture/signals"));
+  }
+
+  /** The latest 20 administrative changes of the audit log, newest first. */
+  async listChanges(): Promise<AuditRecord[]> {
+    return list((await this.#send("GET", "/posture/changes"))["items"]).map(auditRecord);
+  }
+
+  /** Accepts a finding as a known risk, for a reason and a number of days. */
+  async acceptFinding(check: string, objectId: string, reason: string, days: number): Promise<Acceptance> {
+    return acceptance(
+      await this.#send("POST", "/posture/acceptances", { check, object_id: objectId, reason: reason.trim(), days }),
+    );
+  }
+
+  async withdrawAcceptance(id: string): Promise<void> {
+    await this.#send("DELETE", `/posture/acceptances/${encodeURIComponent(id)}`);
   }
 }
 

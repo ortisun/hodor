@@ -81,7 +81,7 @@ export function SettingsForm({
 
   return (
     <Dialog isOpen onOpenChange={onClose} width={width} purpose="form">
-      <DialogHeader title={title} subtitle={<Ladder action={action} text={text} />} />
+      <DialogHeader title={title} subtitle={<Ladder action={action} typed={mustType} text={text} />} />
       <form noValidate onSubmit={(event) => void send(event)}>
         <VStack gap={4} padding={4}>
           <FormFailure failure={failure} onLatest={onLatest} text={text} />

@@ -161,6 +161,39 @@ tenant it reaches.
   (`tenant.support_grant_ended`), `Used { grant_id, operation, path }`
   (`tenant.support_grant_used`).
 
+### `posture.rs`
+
+The rules of the security posture (Decision 0116): its checks, its score,
+the score of each day, and the acceptance of a finding as a known risk.
+
+- `PostureSeverity` (`High`, `Medium`, `Low`, ordered so; `as_str()`,
+  `points()`: 20, 10 and 5).
+- `PostureCheck`, the fourteen checks in the order of the interface's
+  table, `ALL`, `name()`, `severity()` and `from_name(name)`. A check's
+  name and severity never change once released.
+- `posture_score(failing)`: 100 less the points of each failing check,
+  counted once, never below 0.
+- `PostureSummary::of(findings)` from `(check, accepted)` pairs: the score,
+  the findings not accepted by severity, the accepted ones, and a
+  `CheckCount { check, findings, accepted }` for every check;
+  `failing()`; `day(at) -> PostureDay { day, score, high, medium, low,
+  accepted, failing, computed_at }`, its day the UTC date of `at`.
+- `PostureAcceptanceId` (`define_id!`). Bounds: a reason of 1 to
+  `LONGEST_ACCEPTANCE_REASON` = 500 characters once trimmed, an object
+  identifier of 1 to `LONGEST_FINDING_OBJECT` = 200, `FEWEST_ACCEPTANCE_DAYS`
+  = 1 to `MOST_ACCEPTANCE_DAYS` = 90, `MOST_ACCEPTANCES` = 500, an ended
+  acceptance kept `ENDED_ACCEPTANCE_KEPT` = 90 days, `TREND_DAYS` = 30.
+- `PostureAcceptance`: `accept(AcceptFinding, by, now)` (`Invalid`
+  `tenant.posture_acceptance_invalid` for an unknown check or a bound
+  broken), `from_snapshot`, `snapshot`, `id`, `check`, `object_id`,
+  `names(check, object_id)`, `in_force_at(now)` (before its end),
+  `forgotten_at(now)` (90 days after its end) and `withdrawn()`.
+  `posture_acceptance_not_found()`.
+- `PostureEvent`, untagged: `FindingAccepted { acceptance_id, check,
+  object_id, reason, expires_at }` (`tenant.posture_finding_accepted`) and
+  `AcceptanceWithdrawn { acceptance_id, check, object_id }`
+  (`tenant.posture_acceptance_withdrawn`).
+
 ### `event.rs`
 
 `TenantEvent` (`Serialize`, untagged) implements `hodor_kernel::DomainEvent`:

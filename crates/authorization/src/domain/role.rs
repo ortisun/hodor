@@ -111,11 +111,14 @@ pub enum Permission {
     /// tenant; in the system tenant, asking another tenant for one,
     /// withdrawing it and reading through it.
     SupportGrantsWrite,
+    /// Accepting a finding of the security posture as a known risk, and
+    /// withdrawing an acceptance.
+    PostureWrite,
 }
 
 impl Permission {
     /// Every permission.
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 43] = [
         Self::UsersRead,
         Self::UsersWrite,
         Self::SessionsRead,
@@ -158,6 +161,7 @@ impl Permission {
         Self::TenantsWrite,
         Self::SupportGrantsRead,
         Self::SupportGrantsWrite,
+        Self::PostureWrite,
     ];
 
     /// The permission written as `resource:action`.
@@ -206,6 +210,7 @@ impl Permission {
             Self::TenantsWrite => "tenants:write",
             Self::SupportGrantsRead => "support-grants:read",
             Self::SupportGrantsWrite => "support-grants:write",
+            Self::PostureWrite => "posture:write",
         }
     }
 

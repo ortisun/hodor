@@ -43,7 +43,7 @@ mod token;
 pub use admin::{
     ADMIN_CHANGES_WITHOUT_A_READ, ADMIN_CONDITIONAL_CHANGES, ADMIN_LISTS, ADMIN_OPENAPI,
     ADMIN_OPERATIONS, ADMIN_RECENT_AUTHENTICATION, AdminState, CERTIFICATE_AUTHORITY_AUDIENCE,
-    ConsoleState, IfMatch, admin_routes, console_routes,
+    ConsoleState, IfMatch, admin_routes, console_routes, record_posture,
 };
 pub use authority_bundle::authority_bundle_routes;
 pub use authorization_api::{

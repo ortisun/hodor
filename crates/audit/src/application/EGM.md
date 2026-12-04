@@ -30,6 +30,9 @@ the unit of work is bound to.
   records whose sequence is greater than `after`, in order.
 - `search(uow, query) -> Vec<AuditRecord>`: up to `query.limit` records the
   query keeps, past its cursor, in its order.
+- `count_signals(uow, from, until) -> Vec<SignalCount>`: the records of each
+  `Signal` of the security posture that occurred in `[from, until)`, by the
+  UTC hour they started in; an hour without any is left out.
 - `anchor(uow) -> Option<ChainAnchor>`: the anchor of the last cut.
 - `cut(uow, before, most) -> Option<ChainAnchor>`: removes the longest run
   from the start of the chain recorded before `before`, at most `most`,
@@ -49,6 +52,8 @@ the unit of work is bound to.
   - `search(tenant, query) -> Page<AuditRecord>`: reads one more than the
     limit to know whether there is a next page; the cursor is
     `query.cursor_after` of the last record.
+  - `count_signals(tenant, from, until) -> Vec<SignalCount>`: the live
+    signals of the security posture (Decision 0116).
   - `chain(tenant) -> (ChainHead, Option<ChainAnchor>)`.
   - `export(tenant, slug, from, to) -> AuditExport`: a run without gaps,
     kept within the records the tenant has, at most `EXPORT_LIMIT`;

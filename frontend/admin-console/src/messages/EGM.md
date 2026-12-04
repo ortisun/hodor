@@ -29,9 +29,14 @@ read it from a `Messages` object.
   `en-oauth.ts:enOAuth` (the tenant's OAuth settings and client
   registration), `en-authorization.ts:enAuthorization` (roles and
   permissions, resource servers, bindings, access control lists, giving a
-  role) and `en-policies.ts:enPolicies` (policies, the record of decisions,
-  the audit log's filters); and each file's refusals, `enClientsInvalid`,
-  `enOAuthInvalid`, `enAuthorizationInvalid` and `enPoliciesInvalid`, into
+  role), `en-policies.ts:enPolicies` (policies, the record of decisions,
+  the audit log's filters) and `en-posture.ts:enPosture` (the security
+  posture, with its lookup tables `severities`, `postureChecks` and
+  `postureFixes` by check, `postureObjects` by object type and
+  `postureSignals` by signal, and `recordNotFound` of the audit record its
+  changes open; its "Read again" is the policies' `readAgain`); and each
+  file's refusals, `enClientsInvalid`, `enOAuthInvalid`,
+  `enAuthorizationInvalid`, `enPoliciesInvalid` and `enPostureInvalid`, into
   `valueInvalid`.
 - `en.ts:en` groups - plain keys (`locale`, `product`, `console`, `loading`,
   `scope`, `navigation`, `tenant`), then comment-marked groups for who may be
@@ -51,7 +56,7 @@ read it from a `Messages` object.
   others), the claim's own name when unknown.
 - `pt-BR.ts:ptBR` - the Brazilian Portuguese copy, `locale: "pt-BR"`, declared
   as `Messages`, spreading `pt-BR-clients.ts`, `pt-BR-oauth.ts`,
-  `pt-BR-authorization.ts` and `pt-BR-policies.ts` as `en.ts` spreads its
+  `pt-BR-authorization.ts`, `pt-BR-policies.ts` and `pt-BR-posture.ts` as `en.ts` spreads its
   area files; each is typed `typeof` its English one.
 - A new area of screens adds `en-<area>.ts` and `pt-BR-<area>.ts` and spreads
   them in `en.ts` and `pt-BR.ts`, keeping its keys apart from those of other
@@ -85,8 +90,9 @@ read it from a `Messages` object.
   codes of groups and organizations, of workloads and webhooks, and
   `keys.trust_domain_not_found`, `keys.trust_domain_name_taken`,
   `keys.too_many_trust_domains`, `keys.trust_domain_changed`,
-  `oauth.client_spiffe_id_taken` and `oauth.client_linkerd_identity_taken`)
-  to their text, then tries
+  `oauth.client_spiffe_id_taken`, `oauth.client_linkerd_identity_taken`,
+  `tenant.posture_finding_not_found`, `tenant.posture_acceptance_not_found`
+  and `tenant.posture_acceptances_too_many`) to their text, then tries
   `text.valueInvalid[code]`, and falls back to `somethingWrong` followed by
   `requestIdentifier(requestId)` when the failure carries a request identifier.
   No HTTP status other than `0` is looked at.
