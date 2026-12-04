@@ -332,6 +332,11 @@ async fn every_source_is_stored_and_read_back_by_claim_name(ports: ClaimMapperSt
             "company",
             ClaimSource::Organization(OrganizationAttribute::Name),
         ),
+        a_mapper(
+            client,
+            "department",
+            ClaimSource::CustomAttribute("department".to_owned()),
+        ),
     ];
     for mapper in &mappers {
         insert(ports, &tenant, mapper).await.expect("stored");

@@ -334,6 +334,10 @@ services:
       # Milestone 8 sees it in seconds rather than hours.
       HODOR_WEBHOOK_MAX_ATTEMPTS: "3"
       HODOR_WEBHOOK_FIRST_RETRY_MS: "1000"
+      # A tenant past its deletion date is purged within five seconds
+      # rather than a minute, so that the demonstration of Milestone 21
+      # reads its report at once.
+      HODOR_TENANT_PURGE_INTERVAL_MS: "5000"
       HODOR_LOG_FORMAT: pretty
       HODOR_OTLP_METRICS_ENDPOINT: http://victoriametrics:8428/opentelemetry/v1/metrics
       HODOR_OTLP_TRACES_ENDPOINT: http://victoriatraces:10428/insert/opentelemetry/v1/traces
