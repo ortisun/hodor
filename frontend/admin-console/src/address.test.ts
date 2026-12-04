@@ -26,6 +26,21 @@ describe("placeOf", () => {
       tenant: "acme",
       screen: { name: "trustDomain", id: ID },
     });
+    expect(placeOf("/t/acme/console/oauth-settings")).toEqual({ tenant: "acme", screen: { name: "oauthSettings" } });
+    expect(placeOf("/t/acme/console/client-registration")).toEqual({
+      tenant: "acme",
+      screen: { name: "clientRegistration" },
+    });
+    expect(placeOf(`/t/acme/console/resource-servers/${ID}`)).toEqual({
+      tenant: "acme",
+      screen: { name: "resourceServer", id: ID },
+    });
+    expect(placeOf("/t/acme/console/policies")).toEqual({ tenant: "acme", screen: { name: "policies" } });
+    expect(placeOf("/t/acme/console/policies/12")).toEqual({
+      tenant: "acme",
+      screen: { name: "policyVersion", number: 12 },
+    });
+    expect(placeOf("/t/acme/console/decisions")).toEqual({ tenant: "acme", screen: { name: "decisions" } });
   });
 
   it("names no screen for an address of the console that has none", () => {
@@ -39,6 +54,11 @@ describe("placeOf", () => {
     expect(placeOf("/t/acme/console/webhook-endpoints")).toEqual({ tenant: "acme", screen: null });
     expect(placeOf("/t/acme/console/trust-domains/cluster.local")).toEqual({ tenant: "acme", screen: null });
     expect(placeOf(`/t/acme/console/trust-domains/${ID}/bundle`)).toEqual({ tenant: "acme", screen: null });
+    // A policy version is named by its number, never 0 nor with a leading zero.
+    expect(placeOf("/t/acme/console/policies/0")).toEqual({ tenant: "acme", screen: null });
+    expect(placeOf("/t/acme/console/policies/012")).toEqual({ tenant: "acme", screen: null });
+    expect(placeOf("/t/acme/console/policies/draft")).toEqual({ tenant: "acme", screen: null });
+    expect(placeOf("/t/acme/console/resource-servers/https%3A%2F%2Fapi")).toEqual({ tenant: "acme", screen: null });
   });
 
   it("is not the console's when the address is elsewhere", () => {
@@ -58,6 +78,12 @@ describe("pathOf", () => {
       { name: "providers" },
       { name: "provider", id: ID },
       { name: "groups" },
+      { name: "oauthSettings" },
+      { name: "clientRegistration" },
+      { name: "resourceServer", id: ID },
+      { name: "policies" },
+      { name: "policyVersion", number: 7 },
+      { name: "decisions" },
       { name: "group", id: ID },
       { name: "organizations" },
       { name: "organization", id: ID },

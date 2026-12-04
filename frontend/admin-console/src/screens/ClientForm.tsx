@@ -213,6 +213,8 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
         principal: ofWorkload ? principal : null,
         spiffeId: identity === "spiffe" ? spiffeId : null,
         linkerdIdentity: identity === "linkerd" ? linkerdIdentity : null,
+        tlsSubject: null,
+        secretLifetimeDays: null,
         certificateBoundAccessTokens: mayBind && bound,
         // A public client may not introspect: it sends none.
         introspectionAlgorithm: isPublic ? null : introspection,

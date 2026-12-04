@@ -13,7 +13,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type FormEvent, useCallback, useState } from "react";
 import { may } from "../actions";
-import type { Binding, DecisionRecord, Failure, PolicyStatus, ResourceServer, RoleDefinition } from "../client";
+import { type Binding, type DecisionRecord, type Failure, NO_DECISION_FILTER, type PolicyStatus, type ResourceServer, type RoleDefinition } from "../client";
 import { describe, type Messages, moment } from "../messages";
 import { Confirm, Consequence, Ladder } from "../parts/Confirm";
 import { asFailure, Failed, useLoaded, Waiting } from "../parts/Loaded";
@@ -71,7 +71,7 @@ export function AuthorizationScreen({ client, me, text, say }: ScreenProps) {
   const mayDecisions = me.permissions.includes("decisions:read");
   const [effect, setEffect] = useState<string>("all");
   const loadDecisions = useCallback(
-    () => (mayDecisions ? client.listDecisions(effect === "all" ? null : effect) : Promise.resolve<DecisionRecord[]>([])),
+    () => (mayDecisions ? client.listDecisions({ ...NO_DECISION_FILTER, effect: effect === "all" ? null : effect }).then((found) => found.items) : Promise.resolve<DecisionRecord[]>([])),
     [client, mayDecisions, effect],
   );
   const [decisions, againDecisions] = useLoaded<DecisionRecord[]>(loadDecisions);

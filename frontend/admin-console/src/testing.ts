@@ -9,12 +9,24 @@ export interface Sent {
   path: string;
   body: unknown;
   csrfToken: string | null;
+  /** The tag the request was sent with, in `If-Match`. */
+  ifMatch: string | null;
+  /** Its `Idempotency-Key`. */
+  idempotencyKey: string | null;
 }
 
 type Answer = Response | (() => Response);
 
 export function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+/** An answer of a read or a change of a resource, with the tag the server gives it. */
+export function tagged(status: number, body: unknown, tag: string): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", ETag: `"${tag}"` },
+  });
 }
 
 /** A problem document, as the server writes them. */
@@ -37,11 +49,14 @@ export function scripted(script: Record<string, Answer[]>) {
     const url = typeof input === "string" ? input : input.toString();
     const method = init?.method ?? "GET";
     const path = url.replace("/t/acme", "");
+    const headers = new Headers(init?.headers);
     sent.push({
       method,
       path,
       body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
-      csrfToken: new Headers(init?.headers).get("X-CSRF-Token"),
+      csrfToken: headers.get("X-CSRF-Token"),
+      ifMatch: headers.get("If-Match"),
+      idempotencyKey: headers.get("Idempotency-Key"),
     });
     const answer = script[`${method} ${path}`]?.shift();
     if (answer === undefined) {

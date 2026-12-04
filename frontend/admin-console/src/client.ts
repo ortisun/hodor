@@ -1,6 +1,12 @@
 // The client for the console interface. It is the only place that knows
-// paths, headers and the shape of answers; the screens see values.
-// See docs/api/console-interface.md.
+// paths, headers and the shape of answers; the screens see values. It
+// sends only the operations the catalog names (`actions.ts` and
+// `operations.ts`), each change with the tag of the read the screen showed
+// and each `POST` with an idempotency key. See docs/api/console-interface.md
+// and docs/architecture/admin-console.md, "Changing what someone else
+// changed".
+
+import { fill, operationOf } from "./operations";
 
 /** Why a request did not do what was asked. */
 export class Failure {
@@ -14,6 +20,11 @@ export class Failure {
     /** The `detail` of the problem document, in English; `null` when there was none. */
     readonly detail: string | null = null,
   ) {}
+
+  /** Someone changed what the screen showed since it was read: nothing was changed. */
+  get stale(): boolean {
+    return this.status === 412;
+  }
 
   /** The session is gone: the person signs in again. */
   get signedOut(): boolean {
@@ -50,6 +61,8 @@ export type Permission =
   | "credentials:write"
   | "decisions:read"
   | "decision-log:write"
+  | "access-entries:read"
+  | "access-entries:write"
   | "roles:read"
   | "roles:write"
   | "bindings:read"
@@ -80,12 +93,44 @@ export interface RoleDefinition {
   includes: { namespace: string; name: string }[];
 }
 
-/** A role given to a user or a client. */
+/** Who may hold a role or an entry of an access control list: a service account or an agent is a `user`. */
+export type PrincipalKind = "user" | "client" | "group";
+
+/** A role given to a user, a client or a group. */
 export interface RoleAssignment {
-  principal: { kind: "user" | "client"; id: string };
+  principal: { kind: PrincipalKind; id: string };
   role: { namespace: string; name: string };
+  /** The application it is limited to; `null` for the whole tenant or an organization. */
   applicationId: string | null;
+  /** The organization it is limited to; `null` for the whole tenant or an application. */
+  organizationId: string | null;
+  validFrom: string | null;
   validUntil: string | null;
+}
+
+/** A permission a resource server declares, written `resource:action`. */
+export interface DeclaredPermission {
+  namespace: string;
+  name: string;
+  description: string;
+}
+
+/** One entry of a resource server's access control list. */
+export interface AccessEntry {
+  id: string;
+  namespace: string;
+  permission: string;
+  resourceKind: string;
+  resourceId: string;
+  principal: { kind: PrincipalKind; id: string };
+  grantedAt: string;
+}
+
+/** What narrows a list of entries of an access control list; `null` for any. */
+export interface AccessEntryFilter {
+  resourceKind: string | null;
+  resourceId: string | null;
+  principal: { kind: PrincipalKind; id: string } | null;
 }
 
 /** Which engine answers for a resource server. */
@@ -95,7 +140,80 @@ export interface Binding {
   timeLimitMilliseconds: number;
   sensitive: boolean;
   failOpenActions: string[];
+  /** Whether the engine trusts what the asking application asserts. */
+  trustAsserted: boolean;
 }
+
+/** What an administrator decides about a binding. */
+export interface BindingSettings {
+  engine: "native" | "open_policy_agent";
+  timeLimitMilliseconds: number;
+  sensitive: boolean;
+  failOpenActions: string[];
+  trustAsserted: boolean;
+}
+
+/** A file of a policy version, its path within the tenant's tree. */
+export interface PolicyFile {
+  path: string;
+  contents: string;
+}
+
+/** A problem a check found, or a test that ran. */
+export interface PolicyReport {
+  diagnostics: { file: string | null; row: number | null; code: string; message: string }[];
+  tests: { package: string; name: string; passed: boolean; error: string | null }[];
+}
+
+/** A version of the tenant's policies for Open Policy Agent. */
+export interface PolicyVersion {
+  number: number;
+  /** `tenant` for one drafted by the tenant, `operator` for one the operator wrote. */
+  writtenBy: string;
+  digest: string;
+  /** `draft`, `validating`, `validated`, `testing`, `tested` or `rejected`. */
+  state: string;
+  report: PolicyReport | null;
+  draftedAt: string;
+  changedAt: string;
+  /** Its files; the list of versions gives none. */
+  files: PolicyFile[];
+}
+
+/** A simulation of a version against inputs, beside what is published. */
+export interface PolicySimulation {
+  id: string;
+  version: number;
+  namespace: string;
+  /** `waiting`, `done` or `failed`. */
+  state: string;
+  comparedWith: number | null;
+  results: { index: number; candidate: unknown; published: unknown; differs: boolean }[];
+  report: PolicyReport | null;
+  askedAt: string;
+  doneAt: string | null;
+}
+
+/** What the record of decisions keeps. */
+export interface DecisionLogSettings {
+  /** `full`, `sampled`, `deny_only` or `off`. */
+  mode: string;
+  /** The share of allows kept, with `sampled` only. */
+  allowSamplePercent: number | null;
+  masks: string[];
+  retentionDays: number;
+}
+
+/** What narrows the record of decisions; `null` for any. */
+export interface DecisionFilter {
+  from: string | null;
+  to: string | null;
+  effect: string | null;
+  namespace: string | null;
+  subject: { kind: "user" | "client"; id: string } | null;
+}
+
+export const NO_DECISION_FILTER: DecisionFilter = { from: null, to: null, effect: null, namespace: null, subject: null };
 
 /** What is published for Open Policy Agent, and what each instance runs. */
 export interface PolicyStatus {
@@ -104,16 +222,23 @@ export interface PolicyStatus {
   pendingActivation: boolean;
 }
 
-/** One recorded decision, as the list shows it. */
+/** One recorded decision. */
 export interface DecisionRecord {
   id: string;
   namespace: string;
   subject: string;
   action: string;
+  resource: string;
   effect: "allow" | "deny" | "indeterminate";
   reason: string;
   engine: string | null;
+  policyVersion: string | null;
   decidedAt: string;
+  durationMicroseconds: number;
+  /** What the engine was given, after the tenant's masks. */
+  input: Record<string, unknown>;
+  /** The masks that erased something. */
+  masked: string[];
 }
 
 /** A security key or a passkey of a person. Nothing of its key is ever here. */
@@ -264,8 +389,38 @@ export interface Session {
   description: string | null;
 }
 
+/** What narrows the audit log; `null` for any. */
+export interface AuditFilter {
+  /** `user:<identifier>`, `client:<identifier>`, `system` or `anonymous`. */
+  actor: string | null;
+  /** An event type, or every event type of a context, such as `identity.*`. */
+  action: string | null;
+  target: string | null;
+  client: string | null;
+  /** An address, or a network such as `203.0.113.0/24`. */
+  address: string | null;
+  since: string | null;
+  until: string | null;
+  newestFirst: boolean;
+}
+
+export const NO_AUDIT_FILTER: AuditFilter = {
+  actor: null,
+  action: null,
+  target: null,
+  client: null,
+  address: null,
+  since: null,
+  until: null,
+  newestFirst: false,
+};
+
 export interface AuditRecord {
   sequence: number;
+  /** The client the record is about or that acted; `null` for none. */
+  client: string | null;
+  /** The address the request came from; `null` for none. */
+  address: string | null;
   action: string;
   occurredAt: string;
   recordedAt: string;
@@ -340,6 +495,158 @@ export interface TokenPolicy {
   idTokenSeconds: number;
   refreshTokenSeconds: number;
   refreshIdleSeconds: number;
+  /** How long a person's consent to the client lasts before they are asked again. */
+  consentSeconds: number;
+}
+
+/** The members of RFC 8705 that name the one value a client's certificate must hold. */
+export const TLS_SUBJECT_MEMBERS = ["subject_dn", "san_dns", "san_uri", "san_ip", "san_email"] as const;
+export type TlsSubjectMember = (typeof TLS_SUBJECT_MEMBERS)[number];
+
+/** The value of a certificate a client of `tls_client_auth` that is not a workload proves itself with. */
+export interface TlsSubject {
+  member: TlsSubjectMember;
+  value: string;
+}
+
+/** What an agent's client may exchange for which audience. */
+export interface ExchangeRule {
+  subjectAudience: string;
+  audience: string;
+}
+
+/** The mark that lets a client get an access token through the browser. */
+export interface BrowserAccessTokens {
+  /** The scopes the token may carry beyond those of OpenID Connect. */
+  scopes: string[];
+  markedBy: { kind: string; id: string | null };
+  markedAt: string;
+}
+
+/** Where a claim's value comes from. */
+export interface ClaimSource {
+  /** `attribute`, `custom_attribute`, `groups`, `group_member`, `organization` or `constant`. */
+  kind: string;
+  /** The attribute, for `attribute`, `custom_attribute` and `organization`. */
+  attribute: string | null;
+  /** The group, for `group_member`. */
+  groupId: string | null;
+  /** The value, for `constant`: any JSON value but null. */
+  value: unknown;
+}
+
+/** A claim added to a client's tokens. */
+export interface ClaimMapper {
+  id: string;
+  clientId: string;
+  claim: string;
+  /** `id_token`, `access_token` and `userinfo`. */
+  targets: string[];
+  /** The scope a token must hold for the claim to be added; `null` for any. */
+  scope: string | null;
+  source: ClaimSource;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** What an administrator decides about a claim mapper. */
+export type ClaimMapperSettings = Pick<ClaimMapper, "claim" | "targets" | "scope" | "source">;
+
+/** The tenant's pushed authorization requests. */
+export interface PushedRequestsSettings {
+  lifetimeSeconds: number;
+  /** Whether every client must push its requests. */
+  required: boolean;
+}
+
+/** The tenant's DPoP nonces. */
+export interface DpopSettings {
+  noncesRequired: boolean;
+}
+
+/** The tenant's session management of OpenID Connect. */
+export interface SessionManagementSettings {
+  enabled: boolean;
+}
+
+/** The tenant's backchannel authentication. */
+export interface BackchannelSettings {
+  enabled: boolean;
+  lifetimeSeconds: number;
+  intervalSeconds: number;
+  /** The least an approval must reach: `single_factor`, `multi_factor` or `phishing_resistant`. */
+  approvalAssurance: string;
+  /** Whether the person is sent an email when a request arrives. */
+  email: boolean;
+  /** The most an authentication device service may vouch for; `null` for none. */
+  deviceServiceAssurance: string | null;
+}
+
+/** What a registration may name. */
+export interface RegistrationPolicy {
+  grantTypes: string[];
+  responseTypes: string[];
+  scopes: string[];
+  /** The authentication methods. */
+  methods: string[];
+  subjectTypes: string[];
+  /** The hosts every address must name; `null` for any. */
+  hosts: string[] | null;
+  confidentialWithoutPkce: boolean;
+}
+
+/** The tenant's client registration. */
+export interface ClientRegistration {
+  enabled: boolean;
+  /** The application every registered client belongs to. */
+  applicationId: string | null;
+  /** `initial_access_token`, `software_statement` and `open`. */
+  ways: string[];
+  maxClients: number;
+  policy: RegistrationPolicy;
+  updatedAt: string | null;
+}
+
+export type ClientRegistrationSettings = Omit<ClientRegistration, "updatedAt">;
+
+/** A token that lets clients register. The token itself is shown once. */
+export interface InitialAccessToken {
+  id: string;
+  name: string;
+  /** Its last four characters, after an ellipsis. */
+  hint: string;
+  /** `active`, `expired`, `used_up` or `revoked`. */
+  status: string;
+  maxRegistrations: number;
+  registrations: number;
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+
+export interface MadeInitialAccessToken {
+  token: InitialAccessToken;
+  /** The token, in this answer only. */
+  secret: string;
+}
+
+/** An issuer whose software statements the tenant trusts. */
+export interface StatementIssuer {
+  id: string;
+  issuer: string;
+  name: string;
+  keys: Record<string, unknown>[];
+  jwksUri: string | null;
+  createdAt: string;
+}
+
+export interface NewStatementIssuer {
+  issuer: string;
+  name: string;
+  /** Its public keys; used when `jwksUri` is `null`. */
+  keys: unknown[];
+  jwksUri: string | null;
 }
 
 /** What of a client may be encrypted: its answers of four kinds, and its request objects. */
@@ -406,9 +713,130 @@ export interface ApplicationClient {
   securityProfile: string | null;
   /** How each of its answers is encrypted to it, and how its request objects must be; `null` for none. */
   encryption: Record<Encrypted, Encryption | null>;
+  /** What the authorization endpoint may answer it with, such as `code` or `code id_token`. */
+  responseTypes: string[];
+  /** The mark for access tokens through the browser; `null` for none. */
+  browserAccessTokens: BrowserAccessTokens | null;
+  /** `public` or `pairwise`. */
+  subjectType: string;
+  sectorIdentifierUri: string | null;
+  /** Where it publishes its keys; `null` for keys kept by Hodor. */
+  jwksUri: string | null;
+  /** The `max_age`, in seconds, of a request that names none; `null` for none. */
+  defaultMaxAge: number | null;
+  defaultAcrValues: string[];
+  requireAuthTime: boolean;
+  idTokenAlgorithm: string;
+  /** `null` for UserInfo answered as JSON, unsigned. */
+  userinfoAlgorithm: string | null;
+  authorizationAlgorithm: string;
+  /** How it signs its request objects; `null` for any the tenant takes. */
+  requestObjectAlgorithm: string | null;
+  requestUris: string[];
+  backchannelLogoutUri: string | null;
+  backchannelLogoutSessionRequired: boolean;
+  exchangeRules: ExchangeRule[];
+  /** `poll`, `ping` or `push`, for a client of backchannel authentication; `null` otherwise. */
+  backchannelDeliveryMode: string | null;
+  backchannelNotificationEndpoint: string | null;
+  backchannelSigningAlgorithm: string | null;
+  /** The value its certificate holds, for `tls_client_auth` without a workload's identity; `null` otherwise. */
+  tlsSubject: TlsSubject | null;
+  /** Whether it registered itself; such a client shows what its registration named. */
+  registered: boolean;
+  /** What a registration named; `null` for a client an administrator made. */
+  registration: {
+    applicationType: string | null;
+    clientUri: string | null;
+    logoUri: string | null;
+    policyUri: string | null;
+    tosUri: string | null;
+    initiateLoginUri: string | null;
+  };
   status: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/**
+ * A change of some of a client's settings, as a section of its page makes
+ * it: what is left out stays as it is.
+ */
+export interface ClientChange {
+  responseTypes?: string[];
+  /** The scopes of the mark; `null` removes the mark. */
+  browserAccessTokens?: { scopes: string[] } | null;
+  requirePkce?: boolean;
+  subjectType?: string;
+  sectorIdentifierUri?: string | null;
+  defaultMaxAge?: number | null;
+  defaultAcrValues?: string[];
+  requireAuthTime?: boolean;
+  idTokenAlgorithm?: string;
+  userinfoAlgorithm?: string | null;
+  authorizationAlgorithm?: string;
+  requestObjectAlgorithm?: string | null;
+  requestUris?: string[];
+  jwksUri?: string | null;
+  backchannelLogoutUri?: string | null;
+  backchannelLogoutSessionRequired?: boolean;
+  tokenPolicy?: TokenPolicy;
+  backchannelDeliveryMode?: string | null;
+  backchannelNotificationEndpoint?: string | null;
+  backchannelSigningAlgorithm?: string | null;
+  exchangeRules?: ExchangeRule[];
+}
+
+/** The member of the administration interface each part of a change is sent as. */
+const CHANGE_MEMBERS: Record<keyof ClientChange, string> = {
+  responseTypes: "response_types",
+  browserAccessTokens: "browser_access_tokens",
+  requirePkce: "require_pkce",
+  subjectType: "subject_type",
+  sectorIdentifierUri: "sector_identifier_uri",
+  defaultMaxAge: "default_max_age",
+  defaultAcrValues: "default_acr_values",
+  requireAuthTime: "require_auth_time",
+  idTokenAlgorithm: "id_token_signed_response_alg",
+  userinfoAlgorithm: "userinfo_signed_response_alg",
+  authorizationAlgorithm: "authorization_signed_response_alg",
+  requestObjectAlgorithm: "request_object_signing_alg",
+  requestUris: "request_uris",
+  jwksUri: "jwks_uri",
+  backchannelLogoutUri: "backchannel_logout_uri",
+  backchannelLogoutSessionRequired: "backchannel_logout_session_required",
+  tokenPolicy: "token_policy",
+  backchannelDeliveryMode: "backchannel_token_delivery_mode",
+  backchannelNotificationEndpoint: "backchannel_client_notification_endpoint",
+  backchannelSigningAlgorithm: "backchannel_authentication_request_signing_alg",
+  exchangeRules: "exchange_rules",
+};
+
+function clientChangeBody(change: ClientChange): Fields {
+  const body: Fields = {};
+  for (const [key, value] of Object.entries(change) as [keyof ClientChange, unknown][]) {
+    if (value === undefined) {
+      continue;
+    }
+    if (key === "tokenPolicy") {
+      const policy = value as TokenPolicy;
+      body[CHANGE_MEMBERS[key]] = {
+        access_token_seconds: policy.accessTokenSeconds,
+        id_token_seconds: policy.idTokenSeconds,
+        refresh_token_seconds: policy.refreshTokenSeconds,
+        refresh_idle_seconds: policy.refreshIdleSeconds,
+        consent_seconds: policy.consentSeconds,
+      };
+    } else if (key === "exchangeRules") {
+      body[CHANGE_MEMBERS[key]] = (value as ExchangeRule[]).map((rule) => ({
+        subject_audience: rule.subjectAudience.trim(),
+        audience: rule.audience.trim(),
+      }));
+    } else {
+      body[CHANGE_MEMBERS[key]] = typeof value === "string" ? value.trim() : value;
+    }
+  }
+  return body;
 }
 
 /** What an administrator decides about a client. */
@@ -443,6 +871,13 @@ export interface ClientSettings {
   requirePushedRequests: boolean;
   /** The security profile; `null` for none, which removes a changed client's. */
   securityProfile: string | null;
+  /**
+   * The value of a certificate for `tls_client_auth` without a workload's
+   * identity; `null` to send none, which leaves a changed client's as it is.
+   */
+  tlsSubject: TlsSubject | null;
+  /** How many days a new client's first secret lasts; `null` to send none, 365 days. Only on creation. */
+  secretLifetimeDays: number | null;
   /**
    * How each is encrypted, `null` for one not encrypted, which removes a
    * changed client's; the whole `null` to send none, for a public client,
@@ -804,6 +1239,8 @@ function auditRecord(body: Fields): AuditRecord {
     recordedAt: required(body["recorded_at"]),
     actor: { kind: text(actor["kind"]) ?? "unknown", id: text(actor["id"]) },
     correlationId: required(body["correlation_id"]),
+    client: text(body["client"]),
+    address: text(body["address"]),
     details: fields(body["details"]),
     previousHash: required(body["previous_hash"]),
     hash: required(body["hash"]),
@@ -873,6 +1310,7 @@ function applicationClient(body: Fields): ApplicationClient {
       idTokenSeconds: seconds(policy["id_token_seconds"]),
       refreshTokenSeconds: seconds(policy["refresh_token_seconds"]),
       refreshIdleSeconds: seconds(policy["refresh_idle_seconds"]),
+      consentSeconds: seconds(policy["consent_seconds"]),
     },
     secrets: list(body["secrets"]).map((secret) => ({
       id: required(secret["id"]),
@@ -893,6 +1331,38 @@ function applicationClient(body: Fields): ApplicationClient {
     requirePushedRequests: body["require_pushed_authorization_requests"] === true,
     securityProfile: text(body["security_profile"]),
     encryption: encryptionOf(body),
+    responseTypes: Array.isArray(body["response_types"]) ? strings(body["response_types"]) : ["code"],
+    browserAccessTokens: browserAccessTokensOf(body["browser_access_tokens"]),
+    subjectType: text(body["subject_type"]) ?? "public",
+    sectorIdentifierUri: text(body["sector_identifier_uri"]),
+    jwksUri: text(body["jwks_uri"]),
+    defaultMaxAge: wholeOrNull(body["default_max_age"]),
+    defaultAcrValues: strings(body["default_acr_values"]),
+    requireAuthTime: body["require_auth_time"] === true,
+    idTokenAlgorithm: text(body["id_token_signed_response_alg"]) ?? "ES256",
+    userinfoAlgorithm: text(body["userinfo_signed_response_alg"]),
+    authorizationAlgorithm: text(body["authorization_signed_response_alg"]) ?? "ES256",
+    requestObjectAlgorithm: text(body["request_object_signing_alg"]),
+    requestUris: strings(body["request_uris"]),
+    backchannelLogoutUri: text(body["backchannel_logout_uri"]),
+    backchannelLogoutSessionRequired: body["backchannel_logout_session_required"] === true,
+    exchangeRules: list(body["exchange_rules"]).map((rule) => ({
+      subjectAudience: required(rule["subject_audience"]),
+      audience: required(rule["audience"]),
+    })),
+    backchannelDeliveryMode: text(body["backchannel_token_delivery_mode"]),
+    backchannelNotificationEndpoint: text(body["backchannel_client_notification_endpoint"]),
+    backchannelSigningAlgorithm: text(body["backchannel_authentication_request_signing_alg"]),
+    tlsSubject: tlsSubjectOf(body),
+    registered: body["registered"] === true,
+    registration: {
+      applicationType: text(body["application_type"]),
+      clientUri: text(body["client_uri"]),
+      logoUri: text(body["logo_uri"]),
+      policyUri: text(body["policy_uri"]),
+      tosUri: text(body["tos_uri"]),
+      initiateLoginUri: text(body["initiate_login_uri"]),
+    },
     status: required(body["status"]),
     createdAt: required(body["created_at"]),
     updatedAt: required(body["updated_at"]),
@@ -1019,7 +1489,44 @@ function clientBody(settings: ClientSettings): Fields {
     require_pushed_authorization_requests: settings.requirePushedRequests,
     security_profile: settings.securityProfile,
     ...(settings.encryption === null ? {} : encryptionBody(settings.encryption)),
+    ...(settings.tlsSubject === null ? {} : tlsSubjectBody(settings.tlsSubject)),
   };
+}
+
+/** The five members, the chosen one with its value and the others `null`, which removes them. */
+function tlsSubjectBody(subject: TlsSubject): Fields {
+  const body: Fields = {};
+  for (const member of TLS_SUBJECT_MEMBERS) {
+    body[`tls_client_auth_${member}`] = member === subject.member ? subject.value.trim() : null;
+  }
+  return body;
+}
+
+function tlsSubjectOf(body: Fields): TlsSubject | null {
+  for (const member of TLS_SUBJECT_MEMBERS) {
+    const value = text(body[`tls_client_auth_${member}`]);
+    if (value !== null) {
+      return { member, value };
+    }
+  }
+  return null;
+}
+
+function browserAccessTokensOf(value: unknown): BrowserAccessTokens | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const mark = fields(value);
+  const by = fields(mark["marked_by"]);
+  return {
+    scopes: strings(mark["scopes"]),
+    markedBy: { kind: text(by["kind"]) ?? "system", id: text(by["id"]) },
+    markedAt: required(mark["marked_at"]),
+  };
+}
+
+function wholeOrNull(value: unknown): number | null {
+  return typeof value === "number" ? value : null;
 }
 
 /** The collection a kind of workload is under. */
@@ -1172,6 +1679,8 @@ export class Client {
   #steppingUp: Promise<boolean> | null = null;
   readonly #meListeners = new Set<(me: Me) => void>();
   readonly #activityListeners = new Set<(at: number) => void>();
+  /** The tag of each read, by its path, as the server last answered it. */
+  readonly #tags = new Map<string, string>();
   readonly #tenant: string;
   readonly #fetch: Fetch;
 
@@ -1198,13 +1707,32 @@ export class Client {
   }
 
   /**
-   * Sends a request of the console interface. One refused until the person
-   * proves who they are again is sent once more after the step-up the
-   * handler runs, with the token of the raised session.
+   * Sends a request of the console interface. A request of the console
+   * interface must be an operation of the catalog; a change carries the tag
+   * of its resource's read when the client holds one, and a `POST` a new
+   * idempotency key. One refused until the person proves who they are
+   * again is sent once more after the step-up the handler runs, with the
+   * token of the raised session and the same tag and key.
    */
   async #send(method: string, path: string, body?: unknown, base = "console/api"): Promise<Fields> {
+    const extra: Record<string, string> = {};
+    let read: string | null = null;
+    if (base === "console/api") {
+      const found = operationOf(method, path);
+      if (found === null) {
+        throw new Error(`${method} ${path} is not an operation of the console's catalog`);
+      }
+      read = method === "GET" ? path.split("?")[0] ?? path : found.operation.read === null ? null : fill(found.operation.read, found.values);
+      const tag = method === "GET" || read === null ? undefined : this.#tags.get(read);
+      if (tag !== undefined) {
+        extra["If-Match"] = tag;
+      }
+      if (method === "POST") {
+        extra["Idempotency-Key"] = globalThis.crypto.randomUUID();
+      }
+    }
     try {
-      return await this.#request(method, path, body, base);
+      return this.#keep(read, await this.#request(method, path, body, base, this.#csrfToken, extra));
     } catch (failure) {
       const handler = this.#stepUpHandler;
       if (!(failure instanceof Failure) || !failure.needsStepUp || handler === null || base !== "console/api") {
@@ -1217,8 +1745,20 @@ export class Client {
         throw failure;
       }
       await this.me();
-      return this.#request(method, path, body, base);
+      return this.#keep(read, await this.#request(method, path, body, base, this.#csrfToken, extra));
     }
+  }
+
+  /** Keeps the tag an answer gave for the read of what it read or changed, and gives back its body. */
+  #keep(read: string | null, answer: { body: Fields; tag: string | null }): Fields {
+    if (read !== null) {
+      if (answer.tag === null) {
+        this.#tags.delete(read);
+      } else {
+        this.#tags.set(read, answer.tag);
+      }
+    }
+    return answer.body;
   }
 
   async #request(
@@ -1227,8 +1767,9 @@ export class Client {
     body: unknown,
     base: string,
     csrfToken: string | null = this.#csrfToken,
-  ): Promise<Fields> {
-    const headers: Record<string, string> = { Accept: "application/json" };
+    extra: Record<string, string> = {},
+  ): Promise<{ body: Fields; tag: string | null }> {
+    const headers: Record<string, string> = { Accept: "application/json", ...extra };
     if (body !== undefined) {
       headers["Content-Type"] = "application/json";
     }
@@ -1267,7 +1808,7 @@ export class Client {
         text(answer["detail"]),
       );
     }
-    return answer;
+    return { body: answer, tag: response.headers.get("ETag") };
   }
 
   /**
@@ -1277,7 +1818,7 @@ export class Client {
   async me(): Promise<Me | null> {
     let body: Fields;
     try {
-      body = await this.#request("GET", "/me", undefined, "console/api");
+      body = (await this.#request("GET", "/me", undefined, "console/api")).body;
     } catch (failure) {
       if (failure instanceof Failure && failure.signedOut) {
         return null;
@@ -1302,14 +1843,14 @@ export class Client {
    * `console.step_up_unreachable` means they cannot here.
    */
   async startStepUp(): Promise<StepUpAnswer> {
-    const body = await this.#request("POST", "/step-up", {}, "console/api");
+    const body = (await this.#request("POST", "/step-up", {}, "console/api")).body;
     this.#stepUpToken = text(body["csrf_token"]);
     return stepUpAnswer(body);
   }
 
   /** Submits a step of the step-up to the interaction interface, as the sign-in page would. */
   async submitStepUp(step: "password" | "totp" | "recovery_code" | "webauthn", answer: unknown): Promise<StepUpAnswer> {
-    const body = await this.#request("POST", `/sign-in/steps/${step}`, answer, "interaction", this.#stepUpToken);
+    const { body } = await this.#request("POST", `/sign-in/steps/${step}`, answer, "interaction", this.#stepUpToken);
     const reached = stepUpAnswer(body);
     if (reached.status === "failed" || reached.status === "completed") {
       this.#stepUpToken = null;
@@ -1321,7 +1862,7 @@ export class Client {
 
   /** The challenge of the step of a security key or a passkey, in the options the interface gives. */
   async stepUpKeyOptions(): Promise<Record<string, unknown>> {
-    const body = await this.#request("POST", "/sign-in/steps/webauthn/options", undefined, "interaction", this.#stepUpToken);
+    const { body } = await this.#request("POST", "/sign-in/steps/webauthn/options", undefined, "interaction", this.#stepUpToken);
     const options = body["public_key"];
     if (typeof options !== "object" || options === null) {
       throw new Failure(null, 200);
@@ -1439,26 +1980,14 @@ export class Client {
   }
 
   async listRoles(): Promise<RoleDefinition[]> {
-    return list((await this.#send("GET", "/roles"))["items"]).map((role) => ({
-      namespace: required(role["namespace"]),
-      name: required(role["name"]),
-      description: text(role["description"]) ?? "",
-      permissions: list(role["permissions"]).map((held) => ({
-        name: required(held["name"]),
-        condition: text(held["condition"]),
-      })),
-      includes: list(role["includes"]).map((included) => ({
-        namespace: required(included["namespace"]),
-        name: required(included["name"]),
-      })),
-    }));
+    return list((await this.#send("GET", "/roles"))["items"]).map(roleDefinition);
   }
 
   /** Defines a role, or replaces it whole; the server checks its conditions. */
   async defineRole(resourceServerId: string, role: RoleDefinition): Promise<void> {
     await this.#send(
       "PUT",
-      `/resource-servers/${encodeURIComponent(resourceServerId)}/roles/${encodeURIComponent(role.name)}`,
+      rolePath(resourceServerId, role.name),
       {
         description: role.description,
         permissions: role.permissions.map((held) =>
@@ -1469,19 +1998,24 @@ export class Client {
     );
   }
 
-  async listAssignments(kind: "user" | "client", id: string): Promise<RoleAssignment[]> {
-    const owner = kind === "user" ? "users" : "clients";
+  async listAssignments(kind: PrincipalKind, id: string): Promise<RoleAssignment[]> {
+    const owner = kind === "user" ? "users" : kind === "client" ? "clients" : "groups";
     return list((await this.#send("GET", `/${owner}/${encodeURIComponent(id)}/role-assignments`))["items"]).map(
-      (held) => {
-        const principal = fields(held["principal"]);
-        const role = fields(held["role"]);
-        return {
-          principal: { kind: principal["kind"] === "client" ? "client" : "user", id: required(principal["id"]) },
-          role: { namespace: required(role["namespace"]), name: required(role["name"]) },
-          applicationId: text(held["application_id"]),
-          validUntil: text(held["valid_until"]),
-        };
-      },
+      roleAssignment,
+    );
+  }
+
+  /** Gives a role; with an application or an organization, only there. */
+  async giveRole(assignment: Omit<RoleAssignment, "validFrom"> & { validFrom: string | null }): Promise<RoleAssignment> {
+    return roleAssignment(
+      await this.#send("POST", "/role-assignments", {
+        principal: assignment.principal,
+        role: assignment.role,
+        ...(assignment.applicationId === null ? {} : { application_id: assignment.applicationId }),
+        ...(assignment.organizationId === null ? {} : { organization_id: assignment.organizationId }),
+        ...(assignment.validFrom === null ? {} : { valid_from: assignment.validFrom }),
+        ...(assignment.validUntil === null ? {} : { valid_until: assignment.validUntil }),
+      }),
     );
   }
 
@@ -1490,7 +2024,101 @@ export class Client {
       principal: assignment.principal,
       role: assignment.role,
       ...(assignment.applicationId === null ? {} : { application_id: assignment.applicationId }),
+      ...(assignment.organizationId === null ? {} : { organization_id: assignment.organizationId }),
     });
+  }
+
+  async getRole(resourceServerId: string, name: string): Promise<RoleDefinition> {
+    return roleDefinition(await this.#send("GET", rolePath(resourceServerId, name)));
+  }
+
+  /** Removes a role: what it allowed is denied from the next decision. */
+  async removeRole(resourceServerId: string, name: string): Promise<void> {
+    await this.#send("DELETE", rolePath(resourceServerId, name));
+  }
+
+  async listPermissions(resourceServerId: string): Promise<DeclaredPermission[]> {
+    return list(
+      (await this.#send("GET", `/resource-servers/${encodeURIComponent(resourceServerId)}/permissions`))["items"],
+    ).map(declaredPermission);
+  }
+
+  /** Declares a permission, written `resource:action`, or changes its description. */
+  async declarePermission(resourceServerId: string, name: string, description: string): Promise<DeclaredPermission> {
+    return declaredPermission(
+      await this.#send("PUT", permissionPath(resourceServerId, name), { description: description.trim() }),
+    );
+  }
+
+  async removePermission(resourceServerId: string, name: string): Promise<void> {
+    await this.#send("DELETE", permissionPath(resourceServerId, name));
+  }
+
+  async listAccessEntries(
+    resourceServerId: string,
+    filter: AccessEntryFilter,
+    cursor: string | null = null,
+  ): Promise<Page<AccessEntry>> {
+    const parts = [
+      filter.resourceKind === null ? "" : `&resource_kind=${encodeURIComponent(filter.resourceKind)}`,
+      filter.resourceId === null ? "" : `&resource_id=${encodeURIComponent(filter.resourceId)}`,
+      filter.principal === null
+        ? ""
+        : `&principal_kind=${filter.principal.kind}&principal_id=${encodeURIComponent(filter.principal.id)}`,
+    ].join("");
+    return page(
+      await this.#send(
+        "GET",
+        `/resource-servers/${encodeURIComponent(resourceServerId)}/access-entries${query(cursor)}${parts}`,
+      ),
+      accessEntry,
+    );
+  }
+
+  async getAccessEntry(id: string): Promise<AccessEntry> {
+    return accessEntry(await this.#send("GET", `/access-entries/${encodeURIComponent(id)}`));
+  }
+
+  /** Lets a principal do what a permission says to one resource. */
+  async grantAccess(
+    resourceServerId: string,
+    entry: { permission: string; resourceId: string; principal: { kind: PrincipalKind; id: string } },
+  ): Promise<AccessEntry> {
+    return accessEntry(
+      await this.#send("POST", `/resource-servers/${encodeURIComponent(resourceServerId)}/access-entries`, {
+        permission: entry.permission,
+        resource_id: entry.resourceId.trim(),
+        principal: { kind: entry.principal.kind, id: entry.principal.id.trim() },
+      }),
+    );
+  }
+
+  async removeAccessEntry(id: string): Promise<void> {
+    await this.#send("DELETE", `/access-entries/${encodeURIComponent(id)}`);
+  }
+
+  /** The binding of a resource server; `null` when it has none, and the native engine answers with its defaults. */
+  async getBinding(resourceServerId: string): Promise<Binding | null> {
+    try {
+      return binding(await this.#send("GET", `/resource-servers/${encodeURIComponent(resourceServerId)}/binding`));
+    } catch (failure) {
+      if (failure instanceof Failure && failure.status === 404) {
+        return null;
+      }
+      throw failure;
+    }
+  }
+
+  async bind(resourceServerId: string, settings: BindingSettings): Promise<Binding> {
+    return binding(
+      await this.#send("PUT", `/resource-servers/${encodeURIComponent(resourceServerId)}/binding`, {
+        engine: settings.engine,
+        time_limit_milliseconds: settings.timeLimitMilliseconds,
+        sensitive: settings.sensitive,
+        fail_open_actions: settings.failOpenActions,
+        trust_asserted: settings.trustAsserted,
+      }),
+    );
   }
 
   async unbind(resourceServerId: string): Promise<void> {
@@ -1498,15 +2126,46 @@ export class Client {
   }
 
   async listBindings(): Promise<Binding[]> {
-    return list((await this.#send("GET", "/bindings"))["items"]).map((binding) => ({
-      namespace: required(binding["namespace"]),
-      engine: required(binding["engine"]),
-      timeLimitMilliseconds: typeof binding["time_limit_milliseconds"] === "number" ? binding["time_limit_milliseconds"] : 0,
-      sensitive: binding["sensitive"] === true,
-      failOpenActions: Array.isArray(binding["fail_open_actions"])
-        ? binding["fail_open_actions"].filter((action): action is string => typeof action === "string")
-        : [],
-    }));
+    return list((await this.#send("GET", "/bindings"))["items"]).map(binding);
+  }
+
+  /** The tenant's policy versions, newest first, without their files. */
+  async listPolicyVersions(): Promise<PolicyVersion[]> {
+    return list((await this.#send("GET", "/policy-versions"))["items"])
+      .map(policyVersion)
+      .sort((one, other) => other.number - one.number);
+  }
+
+  async getPolicyVersion(number: number): Promise<PolicyVersion> {
+    return policyVersion(await this.#send("GET", `/policy-versions/${number}`));
+  }
+
+  /** Drafts the tenant's next version from these files. */
+  async draftPolicyVersion(files: PolicyFile[]): Promise<PolicyVersion> {
+    return policyVersion(
+      await this.#send("POST", "/policy-versions", {
+        files: files.map((file) => ({ path: file.path.trim(), contents: file.contents })),
+      }),
+    );
+  }
+
+  /** Asks the worker to check a version, `validate`, or run its tests, `test`, on its next pass. */
+  async checkPolicyVersion(number: number, what: "validate" | "test"): Promise<PolicyVersion> {
+    return policyVersion(await this.#send("POST", `/policy-versions/${number}:${what}`));
+  }
+
+  /** Asks the worker to evaluate a version against inputs, beside what is published. */
+  async simulate(number: number, resourceServerId: string, inputs: unknown[]): Promise<PolicySimulation> {
+    return policySimulation(
+      await this.#send("POST", `/policy-versions/${number}/simulations`, {
+        resource_server_id: resourceServerId,
+        inputs,
+      }),
+    );
+  }
+
+  async getSimulation(id: string): Promise<PolicySimulation> {
+    return policySimulation(await this.#send("GET", `/policy-simulations/${encodeURIComponent(id)}`));
   }
 
   async policyStatus(): Promise<PolicyStatus> {
@@ -1531,22 +2190,34 @@ export class Client {
     };
   }
 
-  async listDecisions(effect: string | null): Promise<DecisionRecord[]> {
-    const query = effect === null ? "" : `&effect=${encodeURIComponent(effect)}`;
-    return list((await this.#send("GET", `/decisions?limit=50${query}`))["items"]).map((record) => {
-      const subject = fields(record["subject"]);
-      const effectOf = record["effect"];
-      return {
-        id: required(record["decision_id"]),
-        namespace: required(record["namespace"]),
-        subject: `${required(subject["kind"])}:${required(subject["id"])}`,
-        action: required(record["action"]),
-        effect: effectOf === "allow" || effectOf === "indeterminate" ? effectOf : "deny",
-        reason: required(record["reason"]),
-        engine: text(record["engine"]),
-        decidedAt: required(record["decided_at"]),
-      };
-    });
+  async listDecisions(filter: DecisionFilter, cursor: string | null = null): Promise<Page<DecisionRecord>> {
+    const parts = [
+      filter.from === null ? "" : `&from=${encodeURIComponent(filter.from)}`,
+      filter.to === null ? "" : `&to=${encodeURIComponent(filter.to)}`,
+      filter.effect === null ? "" : `&effect=${encodeURIComponent(filter.effect)}`,
+      filter.namespace === null ? "" : `&namespace=${encodeURIComponent(filter.namespace)}`,
+      filter.subject === null
+        ? ""
+        : `&subject_kind=${filter.subject.kind}&subject_id=${encodeURIComponent(filter.subject.id)}`,
+    ].join("");
+    return page(await this.#send("GET", `/decisions${query(cursor)}${parts}`), decisionRecord);
+  }
+
+  async getDecisionLog(): Promise<DecisionLogSettings> {
+    return decisionLog(await this.#send("GET", "/decision-log"));
+  }
+
+  async changeDecisionLog(settings: DecisionLogSettings): Promise<DecisionLogSettings> {
+    return decisionLog(
+      await this.#send("PUT", "/decision-log", {
+        mode: settings.mode,
+        ...(settings.mode === "sampled" && settings.allowSamplePercent !== null
+          ? { allow_sample_percent: settings.allowSamplePercent }
+          : {}),
+        masks: settings.masks,
+        retention_days: settings.retentionDays,
+      }),
+    );
   }
 
   /** Every application: a tenant has at most 100, which one page holds. */
@@ -1590,6 +2261,7 @@ export class Client {
   async addClient(applicationId: string, type: string, settings: ClientSettings): Promise<CreatedClient> {
     const body = await this.#send("POST", `/applications/${encodeURIComponent(applicationId)}/clients`, {
       ...clientBody(settings),
+      ...(settings.secretLifetimeDays === null ? {} : { secret_lifetime_days: settings.secretLifetimeDays }),
       type,
     });
     return { client: applicationClient(body), secret: text(body["client_secret"]) };
@@ -1603,6 +2275,167 @@ export class Client {
     return applicationClient(await this.#send("PATCH", `/clients/${encodeURIComponent(id)}`, clientBody(settings)));
   }
 
+  /** Changes some of a client's settings, as a section of its page does; the rest stays. */
+  async changeClientSection(id: string, change: ClientChange): Promise<ApplicationClient> {
+    return applicationClient(
+      await this.#send("PATCH", `/clients/${encodeURIComponent(id)}`, clientChangeBody(change)),
+    );
+  }
+
+  async listClaimMappers(clientId: string): Promise<ClaimMapper[]> {
+    return list((await this.#send("GET", `/clients/${encodeURIComponent(clientId)}/claim-mappers`))["items"]).map(
+      claimMapper,
+    );
+  }
+
+  async getClaimMapper(clientId: string, id: string): Promise<ClaimMapper> {
+    return claimMapper(await this.#send("GET", claimMapperPath(clientId, id)));
+  }
+
+  async addClaimMapper(clientId: string, settings: ClaimMapperSettings): Promise<ClaimMapper> {
+    return claimMapper(
+      await this.#send("POST", `/clients/${encodeURIComponent(clientId)}/claim-mappers`, claimMapperBody(settings)),
+    );
+  }
+
+  async changeClaimMapper(clientId: string, id: string, settings: ClaimMapperSettings): Promise<ClaimMapper> {
+    return claimMapper(await this.#send("PUT", claimMapperPath(clientId, id), claimMapperBody(settings)));
+  }
+
+  async removeClaimMapper(clientId: string, id: string): Promise<void> {
+    await this.#send("DELETE", claimMapperPath(clientId, id));
+  }
+
+  async getPushedRequests(): Promise<PushedRequestsSettings> {
+    return pushedRequests(await this.#send("GET", "/pushed-authorization-requests"));
+  }
+
+  async changePushedRequests(settings: PushedRequestsSettings): Promise<PushedRequestsSettings> {
+    return pushedRequests(
+      await this.#send("PUT", "/pushed-authorization-requests", {
+        lifetime_seconds: settings.lifetimeSeconds,
+        required: settings.required,
+      }),
+    );
+  }
+
+  async getDpop(): Promise<DpopSettings> {
+    return { noncesRequired: (await this.#send("GET", "/dpop"))["nonces_required"] === true };
+  }
+
+  async changeDpop(settings: DpopSettings): Promise<DpopSettings> {
+    const body = await this.#send("PUT", "/dpop", { nonces_required: settings.noncesRequired });
+    return { noncesRequired: body["nonces_required"] === true };
+  }
+
+  async getSessionManagement(): Promise<SessionManagementSettings> {
+    return { enabled: (await this.#send("GET", "/session-management"))["enabled"] === true };
+  }
+
+  async changeSessionManagement(settings: SessionManagementSettings): Promise<SessionManagementSettings> {
+    const body = await this.#send("PUT", "/session-management", { enabled: settings.enabled });
+    return { enabled: body["enabled"] === true };
+  }
+
+  async getBackchannelAuthentication(): Promise<BackchannelSettings> {
+    return backchannelSettings(await this.#send("GET", "/backchannel-authentication"));
+  }
+
+  async changeBackchannelAuthentication(settings: BackchannelSettings): Promise<BackchannelSettings> {
+    return backchannelSettings(
+      await this.#send("PUT", "/backchannel-authentication", {
+        enabled: settings.enabled,
+        lifetime_seconds: settings.lifetimeSeconds,
+        interval_seconds: settings.intervalSeconds,
+        approval_assurance: settings.approvalAssurance,
+        email: settings.email,
+        device_service_assurance: settings.deviceServiceAssurance,
+      }),
+    );
+  }
+
+  async getClientRegistration(): Promise<ClientRegistration> {
+    return clientRegistration(await this.#send("GET", "/client-registration"));
+  }
+
+  /**
+   * Replaces the settings whole. Registration turned off is sent with its
+   * application, ways, number and policy, so that they are kept for when it
+   * is turned on again.
+   */
+  async changeClientRegistration(settings: ClientRegistrationSettings): Promise<ClientRegistration> {
+    return clientRegistration(
+      await this.#send("PUT", "/client-registration", {
+        enabled: settings.enabled,
+        application_id: settings.applicationId,
+        ways: settings.ways,
+        max_clients: settings.maxClients,
+        policy: {
+          grant_types: settings.policy.grantTypes,
+          response_types: settings.policy.responseTypes,
+          scopes: settings.policy.scopes,
+          token_endpoint_auth_methods: settings.policy.methods,
+          subject_types: settings.policy.subjectTypes,
+          hosts: settings.policy.hosts,
+          confidential_clients_without_pkce: settings.policy.confidentialWithoutPkce,
+        },
+      }),
+    );
+  }
+
+  async listInitialAccessTokens(): Promise<InitialAccessToken[]> {
+    return list((await this.#send("GET", "/client-registration/initial-access-tokens"))["items"]).map(
+      initialAccessToken,
+    );
+  }
+
+  async getInitialAccessToken(id: string): Promise<InitialAccessToken> {
+    return initialAccessToken(
+      await this.#send("GET", `/client-registration/initial-access-tokens/${encodeURIComponent(id)}`),
+    );
+  }
+
+  /** Makes an initial access token, in this answer only. */
+  async makeInitialAccessToken(name: string, lifetimeHours: number, maxRegistrations: number): Promise<MadeInitialAccessToken> {
+    const body = await this.#send("POST", "/client-registration/initial-access-tokens", {
+      name: name.trim(),
+      lifetime_hours: lifetimeHours,
+      max_registrations: maxRegistrations,
+    });
+    return { token: initialAccessToken(body), secret: required(body["initial_access_token"]) };
+  }
+
+  async revokeInitialAccessToken(id: string): Promise<void> {
+    await this.#send("DELETE", `/client-registration/initial-access-tokens/${encodeURIComponent(id)}`);
+  }
+
+  async listStatementIssuers(): Promise<StatementIssuer[]> {
+    return list((await this.#send("GET", "/client-registration/software-statement-issuers"))["items"]).map(
+      statementIssuer,
+    );
+  }
+
+  async getStatementIssuer(id: string): Promise<StatementIssuer> {
+    return statementIssuer(
+      await this.#send("GET", `/client-registration/software-statement-issuers/${encodeURIComponent(id)}`),
+    );
+  }
+
+  /** Trusts an issuer of software statements, with its keys or the address of its key set. */
+  async addStatementIssuer(added: NewStatementIssuer): Promise<StatementIssuer> {
+    return statementIssuer(
+      await this.#send("POST", "/client-registration/software-statement-issuers", {
+        issuer: added.issuer.trim(),
+        name: added.name.trim(),
+        ...(added.jwksUri === null ? { keys: added.keys } : { jwks_uri: added.jwksUri.trim() }),
+      }),
+    );
+  }
+
+  async removeStatementIssuer(id: string): Promise<void> {
+    await this.#send("DELETE", `/client-registration/software-statement-issuers/${encodeURIComponent(id)}`);
+  }
+
   async disableClient(id: string): Promise<ApplicationClient> {
     return applicationClient(await this.#send("POST", `/clients/${encodeURIComponent(id)}:disable`));
   }
@@ -1611,9 +2444,16 @@ export class Client {
     return applicationClient(await this.#send("POST", `/clients/${encodeURIComponent(id)}:enable`));
   }
 
-  /** Gives a client a new secret, in this answer only. */
-  async rotateSecret(id: string): Promise<NewSecret> {
-    const body = await this.#send("POST", `/clients/${encodeURIComponent(id)}/secrets`, {});
+  /**
+   * Gives a client a new secret, in this answer only, that lasts
+   * `lifetimeDays`; its newest previous secret keeps working
+   * `keepPreviousDays` more.
+   */
+  async rotateSecret(id: string, lifetimeDays = 365, keepPreviousDays = 7): Promise<NewSecret> {
+    const body = await this.#send("POST", `/clients/${encodeURIComponent(id)}/secrets`, {
+      lifetime_days: lifetimeDays,
+      keep_previous_days: keepPreviousDays,
+    });
     return { id: required(body["id"]), secret: required(body["client_secret"]), expiresAt: required(body["expires_at"]) };
   }
 
@@ -1643,6 +2483,10 @@ export class Client {
         scopes,
       }),
     );
+  }
+
+  async getResourceServer(id: string): Promise<ResourceServer> {
+    return resourceServer(await this.#send("GET", `/resource-servers/${encodeURIComponent(id)}`));
   }
 
   async changeResourceServer(id: string, name: string, scopes: Scope[]): Promise<ResourceServer> {
@@ -1939,9 +2783,286 @@ export class Client {
     await this.#send("DELETE", `/trust-domains/${encodeURIComponent(id)}`);
   }
 
-  async listAuditRecords(cursor: string | null = null): Promise<Page<AuditRecord>> {
-    return page(await this.#send("GET", `/audit-records${query(cursor)}`), auditRecord);
+  async listAuditRecords(filter: AuditFilter = NO_AUDIT_FILTER, cursor: string | null = null): Promise<Page<AuditRecord>> {
+    const named: [string, string | null][] = [
+      ["actor", filter.actor],
+      ["action", filter.action],
+      ["target", filter.target],
+      ["client", filter.client],
+      ["address", filter.address],
+      ["since", filter.since],
+      ["until", filter.until],
+    ];
+    const parts = named
+      .filter((pair): pair is [string, string] => pair[1] !== null && pair[1].trim() !== "")
+      .map(([name, value]) => `&filter%5B${name}%5D=${encodeURIComponent(value.trim())}`)
+      .join("");
+    const order = filter.newestFirst ? "&sort=-sequence" : "";
+    return page(await this.#send("GET", `/audit-records${query(cursor)}${parts}${order}`), auditRecord);
   }
+}
+
+function rolePath(resourceServerId: string, name: string): string {
+  return `/resource-servers/${encodeURIComponent(resourceServerId)}/roles/${encodeURIComponent(name)}`;
+}
+
+function permissionPath(resourceServerId: string, name: string): string {
+  return `/resource-servers/${encodeURIComponent(resourceServerId)}/permissions/${encodeURIComponent(name)}`;
+}
+
+function claimMapperPath(clientId: string, id: string): string {
+  return `/clients/${encodeURIComponent(clientId)}/claim-mappers/${encodeURIComponent(id)}`;
+}
+
+function principalKind(value: unknown): PrincipalKind {
+  return value === "client" || value === "group" ? value : "user";
+}
+
+function whole(value: unknown): number {
+  return typeof value === "number" ? value : 0;
+}
+
+function roleDefinition(role: Fields): RoleDefinition {
+  return {
+    namespace: required(role["namespace"]),
+    name: required(role["name"]),
+    description: text(role["description"]) ?? "",
+    permissions: list(role["permissions"]).map((held) => ({
+      name: required(held["name"]),
+      condition: text(held["condition"]),
+    })),
+    includes: list(role["includes"]).map((included) => ({
+      namespace: required(included["namespace"]),
+      name: required(included["name"]),
+    })),
+  };
+}
+
+function roleAssignment(held: Fields): RoleAssignment {
+  const principal = fields(held["principal"]);
+  const role = fields(held["role"]);
+  return {
+    principal: { kind: principalKind(principal["kind"]), id: required(principal["id"]) },
+    role: { namespace: required(role["namespace"]), name: required(role["name"]) },
+    applicationId: text(held["application_id"]),
+    organizationId: text(held["organization_id"]),
+    validFrom: text(held["valid_from"]),
+    validUntil: text(held["valid_until"]),
+  };
+}
+
+function declaredPermission(body: Fields): DeclaredPermission {
+  return {
+    namespace: required(body["namespace"]),
+    name: required(body["name"]),
+    description: text(body["description"]) ?? "",
+  };
+}
+
+function accessEntry(body: Fields): AccessEntry {
+  const principal = fields(body["principal"]);
+  return {
+    id: required(body["id"]),
+    namespace: required(body["namespace"]),
+    permission: required(body["permission"]),
+    resourceKind: required(body["resource_kind"]),
+    resourceId: required(body["resource_id"]),
+    principal: { kind: principalKind(principal["kind"]), id: required(principal["id"]) },
+    grantedAt: required(body["granted_at"]),
+  };
+}
+
+function binding(body: Fields): Binding {
+  return {
+    namespace: required(body["namespace"]),
+    engine: required(body["engine"]),
+    timeLimitMilliseconds: whole(body["time_limit_milliseconds"]),
+    sensitive: body["sensitive"] === true,
+    failOpenActions: strings(body["fail_open_actions"]),
+    trustAsserted: body["trust_asserted"] === true,
+  };
+}
+
+function policyReport(value: unknown): PolicyReport | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const report = fields(value);
+  return {
+    diagnostics: list(report["diagnostics"]).map((found) => ({
+      file: text(found["file"]),
+      row: typeof found["row"] === "number" ? found["row"] : null,
+      code: text(found["code"]) ?? "",
+      message: text(found["message"]) ?? "",
+    })),
+    tests: list(report["tests"]).map((ran) => ({
+      package: text(ran["package"]) ?? "",
+      name: text(ran["name"]) ?? "",
+      passed: ran["passed"] === true,
+      error: text(ran["error"]),
+    })),
+  };
+}
+
+function policyVersion(body: Fields): PolicyVersion {
+  return {
+    number: whole(body["number"]),
+    writtenBy: text(body["written_by"]) ?? "tenant",
+    digest: text(body["digest"]) ?? "",
+    state: required(body["state"]),
+    report: policyReport(body["report"]),
+    draftedAt: required(body["drafted_at"]),
+    changedAt: required(body["changed_at"]),
+    files: list(body["files"]).map((file) => ({ path: required(file["path"]), contents: text(file["contents"]) ?? "" })),
+  };
+}
+
+function policySimulation(body: Fields): PolicySimulation {
+  return {
+    id: required(body["simulation_id"]),
+    version: whole(body["version"]),
+    namespace: text(body["namespace"]) ?? "",
+    state: required(body["state"]),
+    comparedWith: typeof body["compared_with"] === "number" ? body["compared_with"] : null,
+    results: list(body["results"]).map((result) => ({
+      index: whole(result["index"]),
+      candidate: result["candidate"] ?? null,
+      published: result["published"] ?? null,
+      differs: result["differs"] === true,
+    })),
+    report: policyReport(body["report"]),
+    askedAt: required(body["asked_at"]),
+    doneAt: text(body["done_at"]),
+  };
+}
+
+function decisionLog(body: Fields): DecisionLogSettings {
+  return {
+    mode: required(body["mode"]),
+    allowSamplePercent: typeof body["allow_sample_percent"] === "number" ? body["allow_sample_percent"] : null,
+    masks: strings(body["masks"]),
+    retentionDays: whole(body["retention_days"]),
+  };
+}
+
+function decisionRecord(record: Fields): DecisionRecord {
+  const subject = fields(record["subject"]);
+  const resource = fields(record["resource"]);
+  const effect = record["effect"];
+  const resourceId = text(resource["id"]);
+  return {
+    id: required(record["decision_id"]),
+    namespace: required(record["namespace"]),
+    subject: `${required(subject["kind"])}:${required(subject["id"])}`,
+    action: required(record["action"]),
+    resource: resourceId === null ? (text(resource["type"]) ?? "") : `${text(resource["type"]) ?? ""}:${resourceId}`,
+    effect: effect === "allow" || effect === "indeterminate" ? effect : "deny",
+    reason: required(record["reason"]),
+    engine: text(record["engine"]),
+    policyVersion: text(record["policy_version"]),
+    decidedAt: required(record["decided_at"]),
+    durationMicroseconds: whole(record["duration_microseconds"]),
+    input: fields(record["input"]),
+    masked: strings(record["masked"]),
+  };
+}
+
+function claimMapper(body: Fields): ClaimMapper {
+  const source = fields(body["source"]);
+  return {
+    id: required(body["id"]),
+    clientId: required(body["client_id"]),
+    claim: required(body["claim"]),
+    targets: strings(body["targets"]),
+    scope: text(body["scope"]),
+    source: {
+      kind: required(source["kind"]),
+      attribute: text(source["attribute"]),
+      groupId: text(source["group_id"]),
+      value: source["value"] ?? null,
+    },
+    createdAt: required(body["created_at"]),
+    updatedAt: required(body["updated_at"]),
+  };
+}
+
+function claimMapperBody(settings: ClaimMapperSettings): Fields {
+  const { kind } = settings.source;
+  const source: Fields = { kind };
+  if (kind === "attribute" || kind === "organization" || kind === "custom_attribute") {
+    source["attribute"] = (settings.source.attribute ?? "").trim();
+  } else if (kind === "group_member") {
+    source["group_id"] = (settings.source.groupId ?? "").trim();
+  } else if (kind === "constant") {
+    source["value"] = settings.source.value;
+  }
+  return {
+    claim: settings.claim.trim(),
+    targets: settings.targets,
+    scope: settings.scope === null || settings.scope.trim() === "" ? null : settings.scope.trim(),
+    source,
+  };
+}
+
+function pushedRequests(body: Fields): PushedRequestsSettings {
+  return { lifetimeSeconds: whole(body["lifetime_seconds"]), required: body["required"] === true };
+}
+
+function backchannelSettings(body: Fields): BackchannelSettings {
+  return {
+    enabled: body["enabled"] === true,
+    lifetimeSeconds: whole(body["lifetime_seconds"]),
+    intervalSeconds: whole(body["interval_seconds"]),
+    approvalAssurance: text(body["approval_assurance"]) ?? "single_factor",
+    email: body["email"] === true,
+    deviceServiceAssurance: text(body["device_service_assurance"]),
+  };
+}
+
+function clientRegistration(body: Fields): ClientRegistration {
+  const policy = fields(body["policy"]);
+  return {
+    enabled: body["enabled"] === true,
+    applicationId: text(body["application_id"]),
+    ways: strings(body["ways"]),
+    maxClients: whole(body["max_clients"]),
+    policy: {
+      grantTypes: strings(policy["grant_types"]),
+      responseTypes: strings(policy["response_types"]),
+      scopes: strings(policy["scopes"]),
+      methods: strings(policy["token_endpoint_auth_methods"]),
+      subjectTypes: strings(policy["subject_types"]),
+      hosts: Array.isArray(policy["hosts"]) ? strings(policy["hosts"]) : null,
+      confidentialWithoutPkce: policy["confidential_clients_without_pkce"] === true,
+    },
+    updatedAt: text(body["updated_at"]),
+  };
+}
+
+function initialAccessToken(body: Fields): InitialAccessToken {
+  return {
+    id: required(body["id"]),
+    name: required(body["name"]),
+    hint: text(body["hint"]) ?? "",
+    status: required(body["status"]),
+    maxRegistrations: whole(body["max_registrations"]),
+    registrations: whole(body["registrations"]),
+    createdAt: required(body["created_at"]),
+    expiresAt: required(body["expires_at"]),
+    lastUsedAt: text(body["last_used_at"]),
+    revokedAt: text(body["revoked_at"]),
+  };
+}
+
+function statementIssuer(body: Fields): StatementIssuer {
+  return {
+    id: required(body["id"]),
+    issuer: required(body["issuer"]),
+    name: required(body["name"]),
+    keys: list(body["keys"]),
+    jwksUri: text(body["jwks_uri"]),
+    createdAt: required(body["created_at"]),
+  };
 }
 
 const PAGE_SIZE = 50;

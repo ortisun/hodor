@@ -1,7 +1,16 @@
 // The copy of the console in English. Words are written in full, buttons
 // are verbs that name the result (docs/design/design-system.md, section 9).
+// The copy of an area of screens is in a file of its own, `en-<area>.ts`,
+// spread here, with its Brazilian Portuguese in `pt-BR-<area>.ts`.
+
+import { enAuthorization, enAuthorizationInvalid } from "./en-authorization";
+import { enClients, enClientsInvalid } from "./en-clients";
+import { enOAuth, enOAuthInvalid } from "./en-oauth";
 
 export const en = {
+  ...enClients,
+  ...enOAuth,
+  ...enAuthorization,
   locale: "en",
 
   product: "Hodor",
@@ -150,6 +159,11 @@ export const en = {
   webhooks: "Webhooks",
   security: "Security",
   trustDomains: "Trust domains",
+  oauthSettings: "OAuth settings",
+  clientRegistration: "Client registration",
+  rolesAndPermissions: "Roles and permissions",
+  policies: "Policies",
+  decisions: "Decisions",
 
   // Failures
   unreachable: "The server could not be reached. Check your connection and try again.",
@@ -753,6 +767,9 @@ export const en = {
   secretCopied: "Secret copied.",
   secretKept: "I have kept it",
   changedConcurrently: "Someone else changed this a moment ago. Open it again to see their change.",
+  changedSinceOpened: "Someone changed this since you opened it. Nothing was changed: look at the latest, then make your change again.",
+  showLatest: "Show the latest",
+  changeInProgress: "Another change of this is still being made. Wait a moment, then try again.",
   applicationNotFound: "This application does not exist in this tenant.",
   clientNotFound: "This client does not exist in this tenant.",
   tooManyApplications: "This tenant already has 100 applications, the most it may have.",
@@ -1101,6 +1118,9 @@ export const en = {
     "keys.bundle_endpoint_unresolvable": "The address's name does not resolve to any address.",
     "keys.bundle_endpoint_unreachable":
       "The bundle endpoint did not answer a bundle: no answer in 10 seconds, a status other than success, a redirect, or more than 64 kibibytes.",
+    ...enClientsInvalid,
+    ...enOAuthInvalid,
+    ...enAuthorizationInvalid,
   } as Record<string, string>,
 };
 

@@ -1,10 +1,7 @@
-import { LayerProvider } from "@astryxdesign/core/Layer";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { placeOf, type Screen } from "./address";
-import { App } from "./App";
 import { en } from "./messages/en";
+import { show, UNPROTECTED } from "./showing";
 import {
   bundleBody,
   CLUSTER,
@@ -53,18 +50,6 @@ import {
 
 afterEach(cleanup);
 
-/** What the client's form sends for a client bound to no key, held to no profile and encrypted nothing. */
-const UNPROTECTED = {
-  dpop_bound_access_tokens: false,
-  require_pushed_authorization_requests: false,
-  security_profile: null,
-  id_token_encrypted_response_alg: null,
-  userinfo_encrypted_response_alg: null,
-  authorization_encrypted_response_alg: null,
-  introspection_encrypted_response_alg: null,
-  request_object_encryption_alg: null,
-};
-
 const USERS = "GET /console/api/users?limit=50";
 const twoUsers = () =>
   json(200, { items: [userBody(ANA, "ana@example.com"), userBody(BIA, "bia@example.com", { display_name: "Bia Souza" })] });
@@ -76,22 +61,6 @@ const session = {
   address: "203.0.113.9",
   description: "Example Browser",
 };
-
-function show(path: string, script: Parameters<typeof scripted>[0]) {
-  const { client, sent } = scripted(script);
-  const go = vi.fn<(screen: Screen) => void>();
-  const leave = vi.fn<(path: string) => void>();
-  const place = placeOf(path);
-  if (place === null) {
-    throw new Error(`${path} is not an address of the console`);
-  }
-  render(
-    <LayerProvider>
-      <App place={place} client={client} text={en} mode="dark" changeMode={() => undefined} go={go} leave={leave} />
-    </LayerProvider>,
-  );
-  return { sent, go, leave, user: userEvent.setup() };
-}
 
 describe("who may use the console", () => {
   it("sends a person who is not signed in to the sign-in page", async () => {

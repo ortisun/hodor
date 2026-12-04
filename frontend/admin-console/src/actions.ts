@@ -1,11 +1,15 @@
 // The action catalog: every action of the console that changes something,
-// with its level on the dangerous action ladder and the permission it
-// needs. The level is decided here, once, and the confirmation an action
-// gets follows from it (docs/design/design-system.md, section 6.2). An
-// action of level 2 and above names the operations of the console
-// interface it sends: each needs a sign-in of the last five minutes, which
-// the server checks, and a test of the server holds them to its table
-// (docs/architecture/admin-console.md, "Recent authentication").
+// with its level on the dangerous action ladder, the permission it needs
+// and the operations of the console interface it sends, as "METHOD /path"
+// written as the OpenAPI document writes them. The level is decided here,
+// once, and the confirmation an action gets follows from it
+// (docs/design/design-system.md, section 6.2). The client sends no change
+// that is not named here; a test of the console holds the catalog to the
+// OpenAPI document, and a test of the server holds the operations of the
+// actions of level 2 and above to its table of operations that need a
+// sign-in of the last five minutes, and the others to the operations
+// outside it (docs/architecture/admin-console.md, "How a screen is built",
+// and Decision 0118).
 
 import type { Permission } from "./client";
 
@@ -14,15 +18,15 @@ export type Level = 0 | 1 | 2 | 3 | 4;
 export interface Action {
   level: Level;
   permission: Permission;
-  /** The operations sent, as "METHOD /path", for actions of level 2 and above. */
-  operations?: readonly string[];
+  /** The operations sent, as "METHOD /path". */
+  operations: readonly string[];
 }
 
 export const ACTIONS = {
   /** A form is its own confirmation. */
-  createUser: { level: 0, permission: "users:write" },
+  createUser: { level: 0, permission: "users:write", operations: ["POST /users"] },
   /** One device signs in again. */
-  endSession: { level: 1, permission: "sessions:revoke" },
+  endSession: { level: 1, permission: "sessions:revoke", operations: ["DELETE /sessions/{session_id}"] },
   /** A person can no longer sign in, and every session of theirs ends. */
   suspendUser: {
     level: 2,
@@ -46,13 +50,13 @@ export const ACTIONS = {
     ],
   },
   /** People with an account at the provider can sign in, and may be created. */
-  addProvider: { level: 1, permission: "identity-providers:write" },
+  addProvider: { level: 1, permission: "identity-providers:write", operations: ["POST /identity-providers"] },
   /** Changes who the provider lets in, or whether they are created. */
-  changeProvider: { level: 1, permission: "identity-providers:write" },
+  changeProvider: { level: 1, permission: "identity-providers:write", operations: ["PATCH /identity-providers/{provider_id}"] },
   /** Sign-ins use the new secret at once. */
-  replaceClientSecret: { level: 1, permission: "identity-providers:write" },
+  replaceClientSecret: { level: 1, permission: "identity-providers:write", operations: ["PUT /identity-providers/{provider_id}/client-secret"] },
   /** The provider is offered on the sign-in page again. */
-  enableProvider: { level: 1, permission: "identity-providers:write" },
+  enableProvider: { level: 1, permission: "identity-providers:write", operations: ["POST /identity-providers/{provider_id}:enable"] },
   /** Nobody signs in through the provider until it is enabled again. */
   disableProvider: {
     level: 2,
@@ -62,11 +66,11 @@ export const ACTIONS = {
     ],
   },
   /** A first-party application's people are not asked for consent. */
-  addApplication: { level: 1, permission: "applications:write" },
+  addApplication: { level: 1, permission: "applications:write", operations: ["POST /applications"] },
   /** Changes its name, or whether people are asked for consent. */
-  changeApplication: { level: 1, permission: "applications:write" },
+  changeApplication: { level: 1, permission: "applications:write", operations: ["PATCH /applications/{application_id}"] },
   /** Its clients get tokens again. */
-  enableApplication: { level: 1, permission: "applications:write" },
+  enableApplication: { level: 1, permission: "applications:write", operations: ["POST /applications/{application_id}:enable"] },
   /** None of its clients gets a token until it is enabled again. */
   disableApplication: {
     level: 2,
@@ -76,11 +80,11 @@ export const ACTIONS = {
     ],
   },
   /** A client can ask for tokens; one with a secret gets it, shown once. */
-  addClient: { level: 1, permission: "applications:write" },
+  addClient: { level: 1, permission: "applications:write", operations: ["POST /applications/{application_id}/clients"] },
   /** Changes where people are sent back to, what it may ask for and how it proves itself. */
-  changeClient: { level: 1, permission: "applications:write" },
+  changeClient: { level: 1, permission: "applications:write", operations: ["PATCH /clients/{client_id}"] },
   /** Registers or changes the interface that accepts its tokens. */
-  changeResourceServer: { level: 1, permission: "applications:write" },
+  changeResourceServer: { level: 1, permission: "applications:write", operations: ["POST /resource-servers", "PATCH /resource-servers/{resource_server_id}"] },
   /** Every older secret but the newest stops at once. */
   rotateSecret: {
     level: 2,
@@ -98,11 +102,11 @@ export const ACTIONS = {
     ],
   },
   /** Assertions signed with the key are accepted. */
-  addKey: { level: 1, permission: "applications:write" },
+  addKey: { level: 1, permission: "applications:write", operations: ["POST /clients/{client_id}/keys"] },
   /** Assertions signed with the key are refused from now on. */
-  removeKey: { level: 1, permission: "applications:write" },
+  removeKey: { level: 1, permission: "applications:write", operations: ["DELETE /clients/{client_id}/keys/{key_id}"] },
   /** It gets tokens again. */
-  enableClient: { level: 1, permission: "applications:write" },
+  enableClient: { level: 1, permission: "applications:write", operations: ["POST /clients/{client_id}:enable"] },
   /** It gets no token until it is enabled again. */
   disableClient: {
     level: 2,
@@ -112,7 +116,7 @@ export const ACTIONS = {
     ],
   },
   /** Changes what the role allows, and so what everyone holding it may do. */
-  defineRole: { level: 1, permission: "roles:write" },
+  defineRole: { level: 1, permission: "roles:write", operations: ["PUT /resource-servers/{resource_server_id}/roles/{role}"] },
   /** What the role allowed them is denied from the next decision. */
   revokeRole: {
     level: 2,
@@ -130,19 +134,19 @@ export const ACTIONS = {
     ],
   },
   /** A form is its own confirmation. */
-  createGroup: { level: 0, permission: "groups:write" },
+  createGroup: { level: 0, permission: "groups:write", operations: ["POST /groups"] },
   /** Its name and description change; whatever was given to it stays given. */
-  changeGroup: { level: 1, permission: "groups:write" },
+  changeGroup: { level: 1, permission: "groups:write", operations: ["PATCH /groups/{group_id}"] },
   /** Every member is taken out of it, and it is taken out of every group it was in. */
   deleteGroup: { level: 2, permission: "groups:write", operations: ["DELETE /groups/{group_id}"] },
   /** The member is in the group, and so are the members of a group added. */
-  addGroupMember: { level: 1, permission: "groups:write" },
+  addGroupMember: { level: 1, permission: "groups:write", operations: ["POST /groups/{group_id}/members"] },
   /** The member, and whoever is in the group through it, are no longer in it. */
-  removeGroupMember: { level: 1, permission: "groups:write" },
+  removeGroupMember: { level: 1, permission: "groups:write", operations: ["POST /groups/{group_id}/members:remove"] },
   /** A form is its own confirmation. */
-  createOrganization: { level: 0, permission: "organizations:write" },
+  createOrganization: { level: 0, permission: "organizations:write", operations: ["POST /organizations"] },
   /** Its name and description change; whatever was given to it stays given. */
-  changeOrganization: { level: 1, permission: "organizations:write" },
+  changeOrganization: { level: 1, permission: "organizations:write", operations: ["PATCH /organizations/{organization_id}"] },
   /** Its units, members and pending invitations are deleted with it. */
   deleteOrganization: {
     level: 2,
@@ -152,9 +156,9 @@ export const ACTIONS = {
     ],
   },
   /** A form is its own confirmation. */
-  createUnit: { level: 0, permission: "organizations:write" },
+  createUnit: { level: 0, permission: "organizations:write", operations: ["POST /organizations/{organization_id}/units"] },
   /** Renames it, changes its kind, or moves it with every unit below it. */
-  changeUnit: { level: 1, permission: "organizations:write" },
+  changeUnit: { level: 1, permission: "organizations:write", operations: ["PUT /organizations/{organization_id}/units/{unit_id}"] },
   /** Its members are taken out of it, and stay in the organization. */
   deleteUnit: {
     level: 2,
@@ -164,19 +168,19 @@ export const ACTIONS = {
     ],
   },
   /** A user becomes a member with these units, or a member's units are replaced. */
-  putOrganizationMember: { level: 1, permission: "organizations:write" },
+  putOrganizationMember: { level: 1, permission: "organizations:write", operations: ["PUT /organizations/{organization_id}/members/{user_id}"] },
   /** The person is no longer a member, nor in any of its units. */
-  removeOrganizationMember: { level: 1, permission: "organizations:write" },
+  removeOrganizationMember: { level: 1, permission: "organizations:write", operations: ["DELETE /organizations/{organization_id}/members/{user_id}"] },
   /** A message with a link goes to the address; an earlier invitation to it stops working. */
-  invite: { level: 1, permission: "organizations:write" },
+  invite: { level: 1, permission: "organizations:write", operations: ["POST /organizations/{organization_id}/invitations"] },
   /** The link in the message stops working. */
-  withdrawInvitation: { level: 1, permission: "organizations:write" },
+  withdrawInvitation: { level: 1, permission: "organizations:write", operations: ["DELETE /organizations/{organization_id}/invitations/{invitation_id}"] },
   /** A form is its own confirmation. */
-  createWorkload: { level: 0, permission: "workloads:write" },
+  createWorkload: { level: 0, permission: "workloads:write", operations: ["POST /service-accounts", "POST /agents"] },
   /** Its name and owners change; its clients, keys and roles stay as they are. */
-  changeWorkload: { level: 1, permission: "workloads:write" },
+  changeWorkload: { level: 1, permission: "workloads:write", operations: ["PATCH /service-accounts/{service_account_id}", "PATCH /agents/{agent_id}"] },
   /** Its clients get tokens and its keys work again. */
-  enableWorkload: { level: 1, permission: "workloads:write" },
+  enableWorkload: { level: 1, permission: "workloads:write", operations: ["POST /service-accounts/{service_account_id}:enable", "POST /agents/{agent_id}:enable"] },
   /** Its clients get no tokens, its tokens stop at once and its keys stop working. */
   disableWorkload: {
     level: 2,
@@ -196,9 +200,9 @@ export const ACTIONS = {
     ],
   },
   /** A key that acts as the workload, within its scopes; shown once. */
-  createApiKey: { level: 1, permission: "workloads:write" },
+  createApiKey: { level: 1, permission: "workloads:write", operations: ["POST /service-accounts/{service_account_id}/api-keys", "POST /agents/{agent_id}/api-keys"] },
   /** A new key, shown once; the old one keeps working for seven days. */
-  rotateApiKey: { level: 1, permission: "workloads:write" },
+  rotateApiKey: { level: 1, permission: "workloads:write", operations: ["POST /service-accounts/{service_account_id}/api-keys/{api_key_id}:rotate", "POST /agents/{agent_id}/api-keys/{api_key_id}:rotate"] },
   /** Whatever still uses the key is refused at once. */
   revokeApiKey: {
     level: 2,
@@ -209,9 +213,9 @@ export const ACTIONS = {
     ],
   },
   /** Every event of the chosen types is sent to the address, signed with a secret shown once. */
-  registerEndpoint: { level: 1, permission: "webhooks:write" },
+  registerEndpoint: { level: 1, permission: "webhooks:write", operations: ["POST /webhook-endpoints"] },
   /** Only events that happen from now on are sent with the new choice. */
-  changeSubscriptions: { level: 1, permission: "webhooks:write" },
+  changeSubscriptions: { level: 1, permission: "webhooks:write", operations: ["PUT /webhook-endpoints/{endpoint_id}/subscriptions"] },
   /** A new secret, shown once; the previous one signs for 24 hours more, then a receiver checking with it refuses everything. */
   rotateEndpointSecret: {
     level: 2,
@@ -229,17 +233,147 @@ export const ACTIONS = {
     ],
   },
   /** The endpoint receives the event again, with the same webhook-id. */
-  redeliver: { level: 1, permission: "webhooks:write" },
+  redeliver: { level: 1, permission: "webhooks:write", operations: ["POST /webhook-deliveries/{delivery_id}:redeliver"] },
   /** Workloads of the trust domain are trusted, as its bundle or the mesh says, from the next request. */
-  addTrustDomain: { level: 1, permission: "keys:write" },
+  addTrustDomain: { level: 1, permission: "keys:write", operations: ["POST /trust-domains"] },
   /** The trust domain trusts what its new source says from the next request; a refusal keeps what it had. */
-  replaceTrustDomain: { level: 1, permission: "keys:write" },
+  replaceTrustDomain: { level: 1, permission: "keys:write", operations: ["PUT /trust-domains/{trust_domain_id}"] },
   /** Every workload of the trust domain is refused from the next request; its bundle goes with it. */
   removeTrustDomain: {
     level: 2,
     permission: "keys:write",
     operations: [
       "DELETE /trust-domains/{trust_domain_id}",
+    ],
+  },
+  /** A claim is added to the client's tokens issued from then on. */
+  addClaimMapper: { level: 1, permission: "applications:write", operations: ["POST /clients/{client_id}/claim-mappers"] },
+  /** The claim of the client's tokens issued from then on changes. */
+  changeClaimMapper: {
+    level: 1,
+    permission: "applications:write",
+    operations: ["PUT /clients/{client_id}/claim-mappers/{claim_mapper_id}"],
+  },
+  /** Tokens issued from then on do not carry the claim. */
+  removeClaimMapper: {
+    level: 1,
+    permission: "applications:write",
+    operations: ["DELETE /clients/{client_id}/claim-mappers/{claim_mapper_id}"],
+  },
+  /** When pushing is no longer required, clients may send requests through the browser again. */
+  changePushedRequests: {
+    level: 2,
+    permission: "applications:write",
+    operations: [
+      "PUT /pushed-authorization-requests",
+    ],
+  },
+  /** When nonces are no longer required, a proof made earlier may be used until it expires. */
+  changeDpop: {
+    level: 2,
+    permission: "applications:write",
+    operations: [
+      "PUT /dpop",
+    ],
+  },
+  /** Clients' pages are given session_state and the check-session frame, or no longer. */
+  changeSessionManagement: { level: 1, permission: "applications:write", operations: ["PUT /session-management"] },
+  /** The life of a request, the interval and the least an approval must reach apply from then on. */
+  changeBackchannelAuthentication: {
+    level: 2,
+    permission: "applications:write",
+    operations: [
+      "PUT /backchannel-authentication",
+    ],
+  },
+  /** The ways and the policy apply to every registration from then on; open lets anyone register. */
+  changeClientRegistration: {
+    level: 2,
+    permission: "applications:write",
+    operations: [
+      "PUT /client-registration",
+    ],
+  },
+  /** A token that lets clients register, shown once. */
+  makeInitialAccessToken: {
+    level: 1,
+    permission: "applications:write",
+    operations: ["POST /client-registration/initial-access-tokens"],
+  },
+  /** No registration is allowed with it from then on; the clients it registered stay. */
+  revokeInitialAccessToken: {
+    level: 1,
+    permission: "applications:write",
+    operations: ["DELETE /client-registration/initial-access-tokens/{token_id}"],
+  },
+  /** Software statements its keys sign are trusted from then on. */
+  addSoftwareStatementIssuer: {
+    level: 1,
+    permission: "applications:write",
+    operations: ["POST /client-registration/software-statement-issuers"],
+  },
+  /** Its statements are refused from then on; clients registered with them stay. */
+  removeSoftwareStatementIssuer: {
+    level: 1,
+    permission: "applications:write",
+    operations: ["DELETE /client-registration/software-statement-issuers/{issuer_id}"],
+  },
+  /** A permission roles of the resource server may hold. */
+  declarePermission: {
+    level: 1,
+    permission: "roles:write",
+    operations: ["PUT /resource-servers/{resource_server_id}/permissions/{permission}"],
+  },
+  /** A role that holds it is refused it from the next decision. */
+  removePermission: {
+    level: 2,
+    permission: "roles:write",
+    operations: [
+      "DELETE /resource-servers/{resource_server_id}/permissions/{permission}",
+    ],
+  },
+  /** What it allowed everyone who holds it is denied from the next decision. */
+  removeRole: {
+    level: 2,
+    permission: "roles:write",
+    operations: [
+      "DELETE /resource-servers/{resource_server_id}/roles/{role}",
+    ],
+  },
+  /** Whoever holds it may do what it allows from the next decision; a role of hodor:admin makes an administrator. */
+  giveRole: {
+    level: 3,
+    permission: "roles:write",
+    operations: [
+      "POST /role-assignments",
+    ],
+  },
+  /** The engine that answers for the resource server, and what it allows when the engine fails. */
+  bind: { level: 1, permission: "bindings:write", operations: ["PUT /resource-servers/{resource_server_id}/binding"] },
+  /** A principal may do what a permission says to one resource. */
+  grantAccess: {
+    level: 1,
+    permission: "access-entries:write",
+    operations: ["POST /resource-servers/{resource_server_id}/access-entries"],
+  },
+  /** What the entry allowed is denied from the next decision, unless a role allows it. */
+  removeAccessEntry: { level: 1, permission: "access-entries:write", operations: ["DELETE /access-entries/{entry_id}"] },
+  /** A new version, a draft: nothing reaches a decision until it is published with hodor-cli. */
+  draftPolicyVersion: { level: 0, permission: "policies:write", operations: ["POST /policy-versions"] },
+  /** The worker checks the version, or runs its tests, on its next pass. */
+  checkPolicyVersion: {
+    level: 0,
+    permission: "policies:write",
+    operations: ["POST /policy-versions/{number}:validate", "POST /policy-versions/{number}:test"],
+  },
+  /** The worker evaluates the version against inputs, beside what is published. */
+  simulatePolicyVersion: { level: 0, permission: "policies:write", operations: ["POST /policy-versions/{number}/simulations"] },
+  /** Decisions made from then on are kept as the settings say; one not kept cannot be read later. */
+  changeDecisionLog: {
+    level: 2,
+    permission: "decision-log:write",
+    operations: [
+      "PUT /decision-log",
     ],
   },
 } as const satisfies Record<string, Action>;

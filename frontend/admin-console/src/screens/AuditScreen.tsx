@@ -36,7 +36,7 @@ export function AuditScreen({ client, text }: ScreenProps) {
     }
     setMore({ busy: true, failure: null });
     try {
-      const next = await client.listAuditRecords(shown.nextCursor);
+      const next = await client.listAuditRecords(undefined, shown.nextCursor);
       replace({ items: [...shown.items, ...next.items], nextCursor: next.nextCursor });
       setMore({ busy: false, failure: null });
     } catch (thrown) {

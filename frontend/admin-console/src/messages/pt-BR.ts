@@ -1,8 +1,15 @@
-// The copy of the console in Brazilian Portuguese.
+// The copy of the console in Brazilian Portuguese. The copy of an area of
+// screens is in a file of its own, `pt-BR-<area>.ts`, spread here.
 
 import type { Messages } from "./en";
+import { ptBRAuthorization, ptBRAuthorizationInvalid } from "./pt-BR-authorization";
+import { ptBRClients, ptBRClientsInvalid } from "./pt-BR-clients";
+import { ptBROAuth, ptBROAuthInvalid } from "./pt-BR-oauth";
 
 export const ptBR: Messages = {
+  ...ptBRClients,
+  ...ptBROAuth,
+  ...ptBRAuthorization,
   locale: "pt-BR",
 
   product: "Hodor",
@@ -146,6 +153,11 @@ export const ptBR: Messages = {
   agents: "Agentes",
   webhooks: "Webhooks",
   security: "Segurança",
+  oauthSettings: "Configurações de OAuth",
+  clientRegistration: "Registro de clientes",
+  rolesAndPermissions: "Papéis e permissões",
+  policies: "Políticas",
+  decisions: "Decisões",
   trustDomains: "Domínios de confiança",
 
   unreachable: "Não foi possível falar com o servidor. Verifique sua conexão e tente de novo.",
@@ -743,6 +755,9 @@ export const ptBR: Messages = {
   secretCopied: "Segredo copiado.",
   secretKept: "Já guardei",
   changedConcurrently: "Outra pessoa mudou isto há um instante. Abra de novo para ver a mudança.",
+  changedSinceOpened: "Alguém mudou isto desde que você abriu. Nada foi mudado: veja a versão mais recente e faça sua mudança de novo.",
+  showLatest: "Mostrar a mais recente",
+  changeInProgress: "Outra mudança disto ainda está sendo feita. Espere um instante e tente de novo.",
   applicationNotFound: "Esta aplicação não existe neste tenant.",
   clientNotFound: "Este cliente não existe neste tenant.",
   tooManyApplications: "Este tenant já tem 100 aplicações, o máximo que pode ter.",
@@ -1103,5 +1118,8 @@ export const ptBR: Messages = {
     "keys.bundle_endpoint_unresolvable": "O nome do endereço não leva a nenhum endereço.",
     "keys.bundle_endpoint_unreachable":
       "O endpoint de bundle não respondeu um bundle: nenhuma resposta em 10 segundos, uma resposta que não é de sucesso, um redirecionamento ou mais de 64 kibibytes.",
+    ...ptBRClientsInvalid,
+    ...ptBROAuthInvalid,
+    ...ptBRAuthorizationInvalid,
   },
 };
