@@ -170,7 +170,7 @@ type Open = "simulate" | "draft" | null;
  * worker's next pass, and read again on request: the console does not
  * ask by itself. It is published with hodor-cli only.
  */
-export function PolicyVersionScreen({ number, client, tenant, me, text, go, path, say }: ScreenProps & { number: number }) {
+export function PolicyVersionScreen({ number, client, tenant, me, text, go, path, say }: ScreenProps & { number: string }) {
   const load = useCallback(() => client.getPolicyVersion(number), [client, number]);
   const [version, again, replace] = useLoaded<PolicyVersion>(load);
   const [simulation, setSimulation] = useState<PolicySimulation | null>(null);
@@ -311,7 +311,7 @@ export function PolicyVersionScreen({ number, client, tenant, me, text, go, path
           onDone={(drafted) => {
             setOpen(null);
             say(text.drafted(drafted.number));
-            go({ name: "policyVersion", number: drafted.number });
+            go({ name: "policyVersion", number: String(drafted.number) });
           }}
         />
       ) : null}

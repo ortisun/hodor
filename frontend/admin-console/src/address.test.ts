@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isIdentifier, pathOf, placeOf } from "./address";
+import { isIdentifier, isWholeNumber, pathOf, placeOf } from "./address";
 
 const ID = "0193f1c2-0000-7000-8000-000000000001";
 
@@ -10,7 +10,7 @@ describe("placeOf", () => {
     expect(placeOf("/t/acme/console/users")).toEqual({ tenant: "acme", screen: { name: "users" } });
     expect(placeOf(`/t/acme/console/users/${ID}`)).toEqual({ tenant: "acme", screen: { name: "user", id: ID } });
     expect(placeOf("/t/acme/console/audit")).toEqual({ tenant: "acme", screen: { name: "audit" } });
-    expect(placeOf("/t/acme/console/audit/42")).toEqual({ tenant: "acme", screen: { name: "auditRecord", number: 42 } });
+    expect(placeOf("/t/acme/console/audit/42")).toEqual({ tenant: "acme", screen: { name: "auditRecord", number: "42" } });
     expect(placeOf("/t/acme/console/posture")).toEqual({ tenant: "acme", screen: { name: "posture" } });
     expect(placeOf("/t/acme/console/identity-providers")).toEqual({ tenant: "acme", screen: { name: "providers" } });
     expect(placeOf(`/t/acme/console/identity-providers/${ID}`)).toEqual({
@@ -40,7 +40,7 @@ describe("placeOf", () => {
     expect(placeOf("/t/acme/console/policies")).toEqual({ tenant: "acme", screen: { name: "policies" } });
     expect(placeOf("/t/acme/console/policies/12")).toEqual({
       tenant: "acme",
-      screen: { name: "policyVersion", number: 12 },
+      screen: { name: "policyVersion", number: "12" },
     });
     expect(placeOf("/t/acme/console/decisions")).toEqual({ tenant: "acme", screen: { name: "decisions" } });
   });
@@ -73,6 +73,38 @@ describe("placeOf", () => {
   });
 });
 
+describe("a number in the address", () => {
+  it("is taken from one digit up to the largest signed 64-bit integer, and kept as the text written", () => {
+    expect(isWholeNumber("1")).toBe(true);
+    expect(isWholeNumber("9")).toBe(true);
+    expect(isWholeNumber("1000000000")).toBe(true);
+    expect(isWholeNumber("9223372036854775807")).toBe(true);
+    // Past 2^53 a JavaScript number would round it: the address keeps every digit.
+    expect(placeOf("/t/acme/console/audit/9223372036854775807")).toEqual({
+      tenant: "acme",
+      screen: { name: "auditRecord", number: "9223372036854775807" },
+    });
+    expect(placeOf("/t/acme/console/audit/9007199254740993")).toEqual({
+      tenant: "acme",
+      screen: { name: "auditRecord", number: "9007199254740993" },
+    });
+    expect(placeOf("/t/acme/console/audit/1")).toEqual({ tenant: "acme", screen: { name: "auditRecord", number: "1" } });
+  });
+
+  it("is refused past the largest signed 64-bit integer, with a leading zero, or when it is not digits", () => {
+    expect(isWholeNumber("9223372036854775808")).toBe(false);
+    expect(isWholeNumber("9999999999999999999")).toBe(false);
+    expect(isWholeNumber("10000000000000000000")).toBe(false);
+    expect(isWholeNumber("0")).toBe(false);
+    expect(isWholeNumber("07")).toBe(false);
+    expect(isWholeNumber("")).toBe(false);
+    expect(isWholeNumber("1e3")).toBe(false);
+    expect(isWholeNumber("+1")).toBe(false);
+    expect(placeOf("/t/acme/console/audit/9223372036854775808")).toEqual({ tenant: "acme", screen: null });
+    expect(placeOf("/t/acme/console/audit/0042")).toEqual({ tenant: "acme", screen: null });
+  });
+});
+
 describe("pathOf", () => {
   it("writes the address placeOf reads", () => {
     const screens = [
@@ -87,7 +119,7 @@ describe("pathOf", () => {
       { name: "clientRegistration" },
       { name: "resourceServer", id: ID },
       { name: "policies" },
-      { name: "policyVersion", number: 7 },
+      { name: "policyVersion", number: "7" },
       { name: "decisions" },
       { name: "group", id: ID },
       { name: "organizations" },
@@ -101,7 +133,8 @@ describe("pathOf", () => {
       { name: "trustDomains" },
       { name: "trustDomain", id: ID },
       { name: "posture" },
-      { name: "auditRecord", number: 42 },
+      { name: "auditRecord", number: "42" },
+      { name: "auditRecord", number: "9223372036854775807" },
     ] as const;
     for (const screen of screens) {
       expect(placeOf(pathOf("acme", screen))).toEqual({ tenant: "acme", screen });

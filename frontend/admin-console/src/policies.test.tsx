@@ -112,7 +112,7 @@ describe("the policies", () => {
     await user.click(within(dialog).getAllByRole("button", { name: en.removeFile })[1] as HTMLElement);
     expect(within(dialog).getAllByLabelText(en.filePath)).toHaveLength(1);
     await user.click(within(dialog).getByRole("button", { name: en.saveDraft }));
-    await waitFor(() => expect(go).toHaveBeenCalledWith({ name: "policyVersion", number: 1 }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith({ name: "policyVersion", number: "1" }));
     const drafts = sent.filter((request) => request.method === "POST");
     expect(drafts.at(-1)?.body).toEqual({ files: [{ path: "policy.rego", contents: "allow if  true" }] });
     expect(drafts.every((request) => request.idempotencyKey !== null)).toBe(true);

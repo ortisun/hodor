@@ -310,7 +310,7 @@ export const en = {
   actorSystem: "Hodor",
   actorAnonymous: "Nobody signed in",
   viewRecord: "View record",
-  recordTitle: (sequence: number) => `Audit record ${sequence}`,
+  recordTitle: (sequence: string) => `Audit record ${sequence}`,
   recorded: "Recorded",
   correlation: "Correlation",
   details: "Details",

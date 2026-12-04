@@ -302,7 +302,7 @@ describe("a record of the audit log opened by its address", () => {
       "GET /console/api/audit-records?limit=1&cursor=41": [json(200, { items: [suspension], next_cursor: "42" })],
     });
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(en.recordTitle(42))).toBeTruthy();
+    expect(within(dialog).getByText(en.recordTitle("42"))).toBeTruthy();
     expect(within(dialog).getByText("c07e")).toBeTruthy();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(go).toHaveBeenCalledWith({ name: "audit" }));
@@ -314,6 +314,6 @@ describe("a record of the audit log opened by its address", () => {
       "GET /console/api/audit-records?limit=50": [json(200, { items: [] })],
       "GET /console/api/audit-records?limit=1&cursor=41": [json(200, { items: [{ ...suspension, sequence: 43 }] })],
     });
-    expect(await screen.findByText(en.recordNotFound(42))).toBeTruthy();
+    expect(await screen.findByText(en.recordNotFound("42"))).toBeTruthy();
   });
 });

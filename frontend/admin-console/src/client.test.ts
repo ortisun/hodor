@@ -788,3 +788,33 @@ describe("the client of the console interface", () => {
     expect(sent[5]?.body).toEqual({ email: "caio@example.com", unit_ids: [PLATFORM], locale: "pt-BR" });
   });
 });
+
+describe("an audit record's sequence", () => {
+  /** A record as the server writes it, its sequence written as is: past 2^53, `JSON.stringify` would round it. */
+  const written = (sequence: string) =>
+    new Response(
+      `{"items":[{"sequence":${sequence},"action":"identity.user_suspended","occurred_at":"2026-11-20T14:03:11Z",` +
+        `"recorded_at":"2026-11-20T14:03:11Z","actor":{"kind":"system","id":null},"correlation_id":"c1",` +
+        `"client":null,"address":null,"details":{},"previous_hash":"9a41","hash":"c07e"}]}`,
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+
+  it("asks for the largest signed 64-bit sequence by every digit, and keeps it as text", async () => {
+    const { client, sent } = scripted({
+      "GET /console/api/audit-records?limit=1&cursor=9223372036854775806": [written("9223372036854775807")],
+    });
+    const record = await client.getAuditRecord("9223372036854775807");
+    expect(sent[0]?.path).toBe("/console/api/audit-records?limit=1&cursor=9223372036854775806");
+    expect(record?.sequence).toBe("9223372036854775807");
+  });
+
+  it("asks for a small sequence as it is", async () => {
+    const { client } = scripted({
+      "GET /console/api/audit-records?limit=1&cursor=0": [written("1")],
+      "GET /console/api/audit-records?limit=1&cursor=41": [written("43")],
+    });
+    expect((await client.getAuditRecord("1"))?.sequence).toBe("1");
+    // The log no longer has 42: the next record is another.
+    expect(await client.getAuditRecord("42")).toBeNull();
+  });
+});

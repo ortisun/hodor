@@ -420,7 +420,8 @@ export const NO_AUDIT_FILTER: AuditFilter = {
 };
 
 export interface AuditRecord {
-  sequence: number;
+  /** Its place in the chain, as the text the server wrote: it may be past what a JavaScript number holds exactly. */
+  sequence: string;
   /** The client the record is about or that acted; `null` for none. */
   client: string | null;
   /** The address the request came from; `null` for none. */
@@ -1304,10 +1305,35 @@ function session(body: Fields): Session {
   };
 }
 
+/**
+ * A sequence of the audit log as text. An answer's whole numbers past 2^53
+ * reach here as the text the server wrote (`#request`), the others as
+ * numbers that are exact.
+ */
+function sequenceOf(value: unknown): string | null {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+    return String(value);
+  }
+  return typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value) ? value : null;
+}
+
+/**
+ * Reads an answer's JSON, keeping each whole number that a JavaScript
+ * number cannot hold exactly as the text the server wrote, where the
+ * browser gives it, so that an audit record's sequence is never rounded.
+ */
+function parseAnswer(body: string): unknown {
+  return JSON.parse(body, (_key, value: unknown, context?: { source?: string }) =>
+    typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && context?.source !== undefined
+      ? context.source
+      : value,
+  );
+}
+
 function auditRecord(body: Fields): AuditRecord {
   const actor = fields(body["actor"]);
-  const sequence = body["sequence"];
-  if (typeof sequence !== "number") {
+  const sequence = sequenceOf(body["sequence"]);
+  if (sequence === null) {
     throw new Failure(null, 502);
   }
   return {
@@ -1952,7 +1978,7 @@ export class Client {
     }
     let parsed: unknown = null;
     try {
-      parsed = await response.json();
+      parsed = parseAnswer(await response.text());
     } catch {
       // No body, or not JSON: handled below by the status alone.
     }
@@ -2313,7 +2339,7 @@ export class Client {
       .sort((one, other) => other.number - one.number);
   }
 
-  async getPolicyVersion(number: number): Promise<PolicyVersion> {
+  async getPolicyVersion(number: number | string): Promise<PolicyVersion> {
     return policyVersion(await this.#send("GET", `/policy-versions/${number}`));
   }
 
@@ -2327,12 +2353,12 @@ export class Client {
   }
 
   /** Asks the worker to check a version, `validate`, or run its tests, `test`, on its next pass. */
-  async checkPolicyVersion(number: number, what: "validate" | "test"): Promise<PolicyVersion> {
+  async checkPolicyVersion(number: number | string, what: "validate" | "test"): Promise<PolicyVersion> {
     return policyVersion(await this.#send("POST", `/policy-versions/${number}:${what}`));
   }
 
   /** Asks the worker to evaluate a version against inputs, beside what is published. */
-  async simulate(number: number, resourceServerId: string, inputs: unknown[]): Promise<PolicySimulation> {
+  async simulate(number: number | string, resourceServerId: string, inputs: unknown[]): Promise<PolicySimulation> {
     return policySimulation(
       await this.#send("POST", `/policy-versions/${number}/simulations`, {
         resource_server_id: resourceServerId,
@@ -2983,8 +3009,9 @@ export class Client {
    * that continues after the one before it. `null` when the log no
    * longer has it.
    */
-  async getAuditRecord(sequence: number): Promise<AuditRecord | null> {
-    const cursor = sequence > 0 ? `&cursor=${sequence - 1}` : "";
+  async getAuditRecord(sequence: string): Promise<AuditRecord | null> {
+    // Counted as a big integer, so that a sequence past 2^53 is not rounded.
+    const cursor = BigInt(sequence) > 0n ? `&cursor=${(BigInt(sequence) - 1n).toString()}` : "";
     const found = page(await this.#send("GET", `/audit-records?limit=1${cursor}`), auditRecord).items[0];
     return found !== undefined && found.sequence === sequence ? found : null;
   }

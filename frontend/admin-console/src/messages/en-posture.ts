@@ -109,7 +109,7 @@ export const enPosture = {
   noChanges: "No administrative change yet",
   noChangesHint: "Changes that people and workloads make appear here.",
   openRecord: "Open the record",
-  recordNotFound: (sequence: number) => `The audit log no longer has record ${sequence}.`,
+  recordNotFound: (sequence: string) => `The audit log no longer has record ${sequence}.`,
 };
 
 /** Why the server refused a value of the posture screen, by the code it answered. */

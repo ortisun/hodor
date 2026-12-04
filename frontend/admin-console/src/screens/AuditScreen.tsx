@@ -109,7 +109,7 @@ function Filters({ apply, text }: { apply: (filter: AuditFilter) => void; text: 
  * its address names, that record is read and shown whole when the screen
  * opens; closing it goes back to the audit log.
  */
-export function AuditScreen({ client, text, go, opened }: ScreenProps & { opened?: number }) {
+export function AuditScreen({ client, text, go, opened }: ScreenProps & { opened?: string }) {
   const [filter, setFilter] = useState<AuditFilter>(NO_AUDIT_FILTER);
   const first = useCallback(() => client.listAuditRecords(filter), [client, filter]);
   const [loading, again, replace] = useLoaded<Paged<AuditRecord>>(first);

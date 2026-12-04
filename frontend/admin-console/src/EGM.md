@@ -46,7 +46,9 @@ component. `App.tsx` decides what a person sees from who they are
   `ScreenProps` with the tenant's slug.
 - `address.ts` - `ADDRESSES`, a table of each screen's name and the parts of
   its address under `/t/{tenant}/console`, `{id}` for an identifier and
-  `{number}` for a whole number: `home` (``), `posture`, `users`, `user`
+  `{number}` for a whole number of 1 to 19 digits, no leading zero, not
+  past 9223372036854775807, the largest signed 64-bit integer
+  (`isWholeNumber(text)`, which compares the digits as text): `home` (``), `posture`, `users`, `user`
   (`users/{id}`), `audit`, `auditRecord` (`audit/{number}`, the sequence of
   a record), `providers` (`identity-providers`), `provider`,
   `applications`, `application`, `client` (`clients/{id}`), `oauthSettings`
@@ -57,7 +59,9 @@ component. `App.tsx` decides what a person sees from who they are
   `serviceAccount`, `agents`, `agent`, `webhooks`, `webhook`,
   `trustDomains` (`trust-domains`) and `trustDomain`. `Screen` is derived
   from it: `{ name, id }` for an address with `{id}`, `{ name, number }`
-  for one with `{number}`, `{ name }` otherwise. `Place`, `placeOf(pathname)`
+  for one with `{number}`, the number kept as the text of the address and
+  never a JavaScript number, which is exact only up to 2^53, `{ name }`
+  otherwise. `Place`, `placeOf(pathname)`
   and `pathOf(tenant, screen)` read and write the table; `isIdentifier(text)`,
   `signInPath(tenant)` (`/t/{tenant}/account/sign-in`), `accountPath(tenant)`
   (`/t/{tenant}/account`) and `securityPath(tenant)`.
@@ -177,7 +181,7 @@ component. `App.tsx` decides what a person sees from who they are
   | `policyStatus()` | `GET /policy-status` |
   | `listDecisions(filter, cursor)` | `GET /decisions?limit=50[&cursor=]` with `from`, `to`, `effect`, `namespace`, `subject_kind` and `subject_id` when given |
   | `getDecisionLog()`, `changeDecisionLog(settings)` | `GET` and `PUT /decision-log`; `allow_sample_percent` is sent only with `sampled` |
-  | `getAuditRecord(sequence)` | `GET /audit-records?limit=1&cursor={sequence - 1}` (no cursor for 0): the record whose sequence follows the cursor, or `null` when the answer holds another or none |
+  | `getAuditRecord(sequence)` | `GET /audit-records?limit=1&cursor={sequence - 1}` (no cursor for 0), the sequence a string and the cursor counted with `BigInt`: the record whose sequence follows the cursor, or `null` when the answer holds another or none |
   | `getPosture()`, `listFindings()`, `listSignals()`, `listChanges()` | `GET /posture`, `GET /posture/findings`, `GET /posture/signals`, `GET /posture/changes` (audit records) |
   | `acceptFinding(check, objectId, reason, days)`, `withdrawAcceptance(id)` | `POST /posture/acceptances` with `{ check, object_id, reason, days }`, the reason trimmed; `DELETE /posture/acceptances/{id}` |
   | `listGroups(cursor)` | `GET /groups?limit=50[&cursor=]` |
@@ -237,7 +241,10 @@ component. `App.tsx` decides what a person sees from who they are
   `DecisionRecord` (with its resource, policy version, duration, input and
   masks), `DecisionFilter` and `NO_DECISION_FILTER`,
   `DecisionLogSettings`, `AuditFilter` and `NO_AUDIT_FILTER`; `AuditRecord`
-  has `client` and `address`. `ApplicationClient` holds every setting of a
+  has `client` and `address`, and its `sequence` is a string. Answers are
+  read with `JSON.parse` and a reviver that keeps a whole number past 2^53
+  as the text the server wrote, where the browser gives it, so that a
+  sequence is never rounded. `ApplicationClient` holds every setting of a
   client: beside those below, its response types, the mark for access
   tokens through the browser, subject type, sector address, `jwksUri`, the
   defaults of a sign-in, the four signing algorithms, request object

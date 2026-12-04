@@ -26,7 +26,7 @@ export const enPolicies = {
   columnState: "State",
   columnWrittenBy: "Written by",
   columnLastChanged: "Last changed",
-  versionName: (number: number) => `Version ${number}`,
+  versionName: (number: number | string) => `Version ${number}`,
   policyStates: {
     draft: "Draft",
     validating: "Being checked",
@@ -47,7 +47,7 @@ export const enPolicies = {
   addFile: "Add a file",
   removeFile: "Remove the file",
   saveDraft: "Save the draft",
-  drafted: (number: number) => `Version ${number} is drafted.`,
+  drafted: (number: number | string) => `Version ${number} is drafted.`,
 
   // A version
   allPolicies: "Policies",
@@ -59,8 +59,8 @@ export const enPolicies = {
   simulateVersion: "Simulate",
   readAgain: "Read again",
   draftFromVersion: "Draft from this version",
-  checkAsked: (number: number) => `Version ${number} is checked on the worker's next pass. Choose Read again in a moment.`,
-  testAsked: (number: number) => `The tests of version ${number} run on the worker's next pass. Choose Read again in a moment.`,
+  checkAsked: (number: number | string) => `Version ${number} is checked on the worker's next pass. Choose Read again in a moment.`,
+  testAsked: (number: number | string) => `The tests of version ${number} run on the worker's next pass. Choose Read again in a moment.`,
   reportTitle: "Report",
   noReport: "No report yet.",
   problemsTitle: "Problems",
