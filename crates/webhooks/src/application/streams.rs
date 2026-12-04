@@ -740,7 +740,12 @@ impl AuditStreamSender {
     async fn attempt(&self, lease: &StreamLease) -> Result<(), String> {
         match lease.format {
             StreamFormat::Syslog => {
-                let frames: Vec<Vec<u8>> = lease.records.iter().map(syslog_frame).collect();
+                let tenant = lease.tenant.tenant_id();
+                let frames: Vec<Vec<u8>> = lease
+                    .records
+                    .iter()
+                    .map(|record| syslog_frame(tenant, record))
+                    .collect();
                 self.ports
                     .syslog
                     .send(

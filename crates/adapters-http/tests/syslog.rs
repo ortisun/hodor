@@ -339,7 +339,11 @@ async fn a_stream_retries_a_receiver_that_was_down_and_then_sends_every_record_i
         (3, "session.ended"),
     ]) {
         assert!(
-            frame.starts_with("<110>1 1970-01-01T00:00:00.000000Z - hodor - audit - \u{feff}"),
+            frame.starts_with(&format!(
+                "<110>1 1970-01-01T00:00:00.000000Z - hodor - audit \
+                 [hodor@32473 tenant_id=\"{}\" sequence=\"{sequence}\"] \u{feff}",
+                tenant.tenant_id()
+            )),
             "{frame}"
         );
         assert!(

@@ -37,7 +37,8 @@ output.
   `is_as_leased`, `record_delivered`, `record_failure`, `retry_now`),
   `StreamFormat` (`syslog`, `json_lines`), `StreamStatus` (`delivering`,
   `failing`), `AuditStreamSecret`, `StreamRecord`; `syslog_frame` (RFC 5424
-  with octet counting), `json_lines_batch` (at most
+  with octet counting, the tenant and the sequence in the structured data
+  element `SYSLOG_STRUCTURED_DATA_ID`, `hodor@32473`), `json_lines_batch` (at most
   `MAX_STREAM_BODY_BYTES`, 1 mebibyte), `json_lines_body`, `batch_id`
   (`{stream}.{first}.{last}`); `MAX_AUDIT_STREAMS` (5).
 - `signature.rs`: `envelope` (the body of version 1), `signed_content`

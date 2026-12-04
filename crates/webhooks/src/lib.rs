@@ -61,7 +61,7 @@ pub mod api {
         AuditStream, AuditStreamId, AuditStreamSecret, AuditStreamSecretId, AuditStreamSnapshot,
         MAX_AUDIT_STREAMS, MAX_CERTIFICATE_AUTHORITY_CERTIFICATES,
         MAX_CERTIFICATE_AUTHORITY_LENGTH, MAX_STREAM_ADDRESS_LENGTH, MAX_STREAM_BODY_BYTES,
-        StreamFormat, StreamRecord, StreamStatus, batch_id, json_lines_batch, json_lines_body,
-        syslog_frame,
+        SYSLOG_STRUCTURED_DATA_ID, StreamFormat, StreamRecord, StreamStatus, batch_id,
+        json_lines_batch, json_lines_body, syslog_frame,
     };
 }

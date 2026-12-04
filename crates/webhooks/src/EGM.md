@@ -42,7 +42,7 @@ testing` (`#[cfg(any(test, feature = "testing"))]`).
     `StreamFormat`, `StreamStatus`, `StreamRecord`, `MAX_AUDIT_STREAMS`,
     `MAX_STREAM_ADDRESS_LENGTH`, `MAX_CERTIFICATE_AUTHORITY_LENGTH`,
     `MAX_CERTIFICATE_AUTHORITY_CERTIFICATES`, `MAX_STREAM_BODY_BYTES`,
-    `syslog_frame`, `json_lines_batch`, `json_lines_body`, `batch_id`.
+    `SYSLOG_STRUCTURED_DATA_ID`, `syslog_frame`, `json_lines_batch`, `json_lines_body`, `batch_id`.
 - `testing` (`testing.rs`):
   - `InMemoryWebhooks`: implements `EndpointStore`, `DeliveryStore` and
     `DueDeliveries` over one shared map; `deliveries_of(TenantId)` and

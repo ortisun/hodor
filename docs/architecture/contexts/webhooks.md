@@ -307,10 +307,10 @@ Each record is written as one line of JSON: the fields an [export](audit.md#expo
 {"tenant_id":"0193f0a1-…","sequence":4211,"event_id":"0193f1c2-…","action":"identity.user_suspended","occurred_at":"2026-12-04T14:03:11.482913Z","recorded_at":"2026-12-04T14:03:11.731002Z","actor":{"kind":"user","id":"0193f1c2-…"},"correlation_id":"0193f1d0-…","client":null,"address":"203.0.113.7","details":{"user_id":"0193f1c4-…","reason":"left the company"},"previous_hash":"5d1c…","hash":"c07e…"}
 ```
 
-A syslog message carries that line as its message, after the byte order mark RFC 5424 asks for UTF-8:
+A syslog message carries that line as its message, after the byte order mark RFC 5424 asks for UTF-8, and the tenant and the sequence again in its structured data, where a receiver reads them without reading the message:
 
 ```text
-<110>1 2026-12-04T14:03:11.482913Z - hodor - audit - ﻿{"tenant_id":"0193f0a1-…","sequence":4211,…}
+<110>1 2026-12-04T14:03:11.482913Z - hodor - audit [hodor@32473 tenant_id="0193f0a1-…" sequence="4211"] ﻿{"tenant_id":"0193f0a1-…","sequence":4211,…}
 ```
 
 | Part | Value |
@@ -322,17 +322,19 @@ A syslog message carries that line as its message, after the byte order mark RFC
 | Application | `hodor` |
 | Process | `-` |
 | Message identifier | `audit` |
-| Structured data | `-` |
+| Structured data | One element, `hodor@32473`, with the parameters `tenant_id`, the tenant's identifier, and `sequence`, the record's place in the tenant's chain. RFC 5424 names an element of its own as `name@<private enterprise number>`; 32473 is the number [RFC 5612](https://www.rfc-editor.org/rfc/rfc5612) keeps for documentation, and gives way to Hodor's own number once the Internet Assigned Numbers Authority assigns it |
 | Message | The byte order mark and the record's line |
 
 A `json_lines` batch carries the headers of a webhook: `webhook-id` is `<stream id>.<first sequence>.<last sequence>`, the same in every attempt of the same records; `webhook-timestamp` and `webhook-signature` are as [for webhooks](#how-it-is-signed), with the stream's secret. A body is at most 1 mebibyte: a batch stops at the record that would pass it.
+
+**A receiver drops duplicates by `tenant_id` and `sequence`, never by `webhook-id`.** A batch sent again starts at the same record but may carry more records after it, so its `webhook-id` changes while some of its records are ones the receiver already has. Every record carries its tenant and its sequence, in the line in both formats and in the structured data of a syslog message; a record whose `tenant_id` and `sequence` the receiver already stored is the same record, and is dropped.
 
 ### Order, retries and the stream's place
 
 - **A stream holds its place**: the sequence of the last record it delivered. A new stream's place is the chain head when it was made, so it sends what is recorded after; what came before is an [export](audit.md#exporting).
 - **One worker at a time.** A stream is leased while a batch is sent, for the time limit of an attempt and one minute, so batches never pass each other. A worker that stops in the middle leaves the stream to another when the lease ends.
 - **A batch is delivered** when the receiver answers `json_lines` with a status from 200 to 299, or when every syslog message was written and the TLS connection closed cleanly. Redirects are not followed. The place then moves to the last record of the batch, and the next batch is due at once.
-- **A failed batch is sent again from its first record**, perhaps with more records after it, after waits that grow as a webhook's: 30 seconds, doubled after each failed attempt, up to one hour. Delivery is at least once: a receiver recognizes a record it already has by `tenant_id` and `sequence`.
+- **A failed batch is sent again from its first record**, perhaps with more records after it, after waits that grow as a webhook's: 30 seconds, doubled after each failed attempt, up to one hour. Delivery is at least once: a receiver recognizes a record it already has by `tenant_id` and `sequence`, not by `webhook-id`, which changes when the batch sent again carries more records.
 - **A stream fails after its eighth failed attempt in a row**: its status becomes `failing`, `webhooks.audit_stream_failing` is recorded once, and the security posture's check [`audit_stream_failing`](../../api/admin-api.md#the-findings), of severity `high`, finds it, which raises the alert [`posture_worsened`](#alerts) when the posture is next computed.
 - **A failing stream is the dead letter of a stream.** Nothing is dropped or skipped: the records it holds are in the audit log, and it keeps being tried every hour, the longest wait, or at once when an administrator asks. When an attempt succeeds, the stream is `delivering` again, `webhooks.audit_stream_recovered` is recorded, and it sends every record it held, in order.
 - **Retention is the one way a stream misses records.** A tenant's [retention](audit.md#retention-and-the-anchor) removes nothing younger than 30 days. A stream that fails longer than the tenant keeps its records goes on, once it recovers, from the first record kept; the receiver sees the gap in the sequences.

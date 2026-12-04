@@ -11,7 +11,7 @@ use crate::domain::event::WebhookEvent;
 use crate::domain::secret::Rotating;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use hodor_kernel::{DomainError, SealedSecret, Timestamp};
+use hodor_kernel::{DomainError, SealedSecret, TenantId, Timestamp};
 
 hodor_kernel::define_id!(
     /// Identifies an audit stream.
@@ -475,12 +475,19 @@ impl Rotating for AuditStreamSecret {
     }
 }
 
+/// The identifier of the structured data element of a syslog message,
+/// `name@<private enterprise number>` as RFC 5424 asks of an element not
+/// registered with the Internet Assigned Numbers Authority. 32473 is the number RFC 5612 keeps for
+/// documentation: it stands until Hodor has a number of its own.
+pub const SYSLOG_STRUCTURED_DATA_ID: &str = "hodor@32473";
+
 /// One record as a syslog message of RFC 5424, of facility "log audit" and
 /// severity "informational", framed by octet counting as RFC 5425 says.
 /// Its time is when the record's event occurred, in UTC to the
-/// microsecond.
+/// microsecond; its structured data names the tenant and the record's
+/// sequence, by which a receiver drops a record it already has.
 #[must_use]
-pub fn syslog_frame(record: &StreamRecord) -> Vec<u8> {
+pub fn syslog_frame(tenant: TenantId, record: &StreamRecord) -> Vec<u8> {
     let at = record.occurred_at.to_offset(time::UtcOffset::UTC);
     let time = format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:06}Z",
@@ -492,7 +499,12 @@ pub fn syslog_frame(record: &StreamRecord) -> Vec<u8> {
         at.second(),
         at.microsecond()
     );
-    let message = format!("<110>1 {time} - hodor - audit - \u{feff}{}", record.line);
+    // A tenant identifier and a number need no escaping in a value.
+    let message = format!(
+        "<110>1 {time} - hodor - audit [{SYSLOG_STRUCTURED_DATA_ID} tenant_id=\"{tenant}\" \
+         sequence=\"{}\"] \u{feff}{}",
+        record.sequence, record.line
+    );
     format!("{} {message}", message.len()).into_bytes()
 }
 
@@ -783,14 +795,18 @@ mod tests {
 
     #[test]
     fn a_syslog_message_is_framed_by_its_length_in_octets() {
-        let frame = syslog_frame(&record(7, r#"{"tenant_id":"t","sequence":7}"#));
+        let tenant = TenantId::generate();
+        let frame = syslog_frame(tenant, &record(7, r#"{"tenant_id":"t","sequence":7}"#));
         let text = String::from_utf8(frame).expect("UTF-8");
         let (length, message) = text.split_once(' ').expect("framed");
         assert_eq!(length.parse::<usize>().expect("a length"), message.len());
         assert_eq!(
             message,
-            "<110>1 1970-01-01T00:00:00.482913Z - hodor - audit - \u{feff}\
-             {\"tenant_id\":\"t\",\"sequence\":7}"
+            format!(
+                "<110>1 1970-01-01T00:00:00.482913Z - hodor - audit \
+                 [hodor@32473 tenant_id=\"{tenant}\" sequence=\"7\"] \u{feff}\
+                 {{\"tenant_id\":\"t\",\"sequence\":7}}"
+            )
         );
     }
 

@@ -2163,7 +2163,7 @@ Specified in [audit streams](../architecture/contexts/webhooks.md#audit-streams)
 }
 ```
 
-`place` is the sequence of the last record delivered. `secrets` says, for a `json_lines` stream, which secrets sign now, newest first, and until when, as for an endpoint; never the secrets themselves. `certificate_authority` is `null` unless a `syslog` stream was given one.
+`place` is the sequence of the last record delivered. Delivery is at least once: a receiver drops a record it already has by the `tenant_id` and `sequence` every record carries, not by the `webhook-id` of a batch, which changes when a batch sent again carries more records ([the formats](../architecture/contexts/webhooks.md#audit-streams)). `secrets` says, for a `json_lines` stream, which secrets sign now, newest first, and until when, as for an endpoint; never the secrets themselves. `certificate_authority` is `null` unless a `syslog` stream was given one.
 
 | Route | Does |
 |---|---|

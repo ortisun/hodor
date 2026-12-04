@@ -21,7 +21,7 @@ created 0193f4a0-1b2c-7d3e-8f4a-5b6c7d8e9f0a syslog 4210
 
 The last number is the stream's place: the sequence of the last record before it. The stream sends what is recorded from then on. When your collector's certificate is signed by your own certificate authority, give it with `--certificate-authority ca.pem`; the stream then trusts only that authority.
 
-Each record is one RFC 5424 message, of facility "log audit" and severity "informational", whose message is the record as a line of JSON: its tenant, sequence, action, actor, address, details and hashes.
+Each record is one RFC 5424 message, of facility "log audit" and severity "informational", whose message is the record as a line of JSON: its tenant, sequence, action, actor, address, details and hashes. The tenant and the sequence are also in the message's structured data, `[hodor@32473 tenant_id="…" sequence="4211"]`, for a collector that indexes structured data without reading the message.
 
 ## To stream to an HTTPS address
 
@@ -34,7 +34,11 @@ created 0193f4a1-… json_lines 4210
 secret whsec_8h2D…
 ```
 
-Keep the secret: it is shown once. Each batch of up to 100 records arrives as one `POST` of type `application/x-ndjson`, signed as webhooks are, with `webhook-id`, `webhook-timestamp` and `webhook-signature`. Check the signature with a [Standard Webhooks](https://www.standardwebhooks.com/) library before you store anything.
+Keep the secret: it is shown once. Each batch of up to 100 records arrives as one `POST` of type `application/x-ndjson`, signed as webhooks are, with `webhook-id`, `webhook-timestamp` and `webhook-signature`. Check the signature with a [Standard Webhooks](https://www.standardwebhooks.com/) library before you store anything. Do not drop a batch because you saw its `webhook-id` before, nor keep one because you did not: a batch sent again may carry more records, and another `webhook-id`. Drop duplicates record by record, as the next section says.
+
+## To drop records you already have
+
+Delivery is at least once: after a failure, your receiver may get some records twice. Every record carries its tenant and its sequence, in the line of JSON and, for syslog, in the structured data. A record is the same record when its `tenant_id` and its `sequence` are, so store each pair once, and drop a record whose pair you already have.
 
 ## To see how a stream is doing
 
@@ -59,7 +63,7 @@ The columns are the stream, its format, its status, its place and its failed att
    hodor-cli webhook retry-stream --tenant acme --id 0193f4a0-1b2c-7d3e-8f4a-5b6c7d8e9f0a
    ```
 
-5. The stream is `delivering` again, and sends every record it held, in order. Your receiver may get some of them twice: recognize a record by its `tenant_id` and `sequence`.
+5. The stream is `delivering` again, and sends every record it held, in order. Your receiver may get some of them twice: [drop them](#to-drop-records-you-already-have) by their `tenant_id` and `sequence`.
 
 A stream that fails longer than your [retention](keep-records-for-a-time.md) misses the records the retention removed; it never misses one younger than 30 days.
 
