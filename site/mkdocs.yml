@@ -335,6 +335,7 @@ nav:
       - decisions/0111-managing-people.md
       - decisions/0112-the-audit-log-searched-kept-and-exported.md
       - decisions/0114-the-protected-resource-of-the-fapi-client-credentials-plans.md
+      - decisions/0113-custom-attributes.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

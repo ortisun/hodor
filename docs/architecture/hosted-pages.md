@@ -15,18 +15,19 @@ All paths are relative to the tenant: `https://{host}/t/{slug}`.
 | `/account/complete-registration` | Arrives from the link in the message, chooses a password | `POST /interaction/registration/complete` |
 | `/account/recover` | Asks for a link to choose a new password | `POST /interaction/recovery` |
 | `/account/reset-password` | Arrives from the link in the message, chooses a new password | `POST /interaction/recovery/complete` |
-| `/account` | Sees that they are signed in, approves or denies the sign-ins applications asked for through the backchannel, sees which applications they agreed to, withdraws an agreement, starts a sign-in at an application that offers one, goes to their profile or their factors, and signs out | `GET` and `DELETE /interaction/session`, [`GET` and `POST /interaction/backchannel-requests`](../api/interaction-api.md#backchannel-authentication-requests), [`GET` and `DELETE /interaction/consents`](../api/interaction-api.md#the-persons-consents) |
+| `/account` | Sees that they are signed in, approves or denies the sign-ins applications asked for through the backchannel, sees which applications they agreed to, withdraws an agreement, starts a sign-in at an application that offers one, goes to their profile, their attributes or their factors, and signs out | `GET` and `DELETE /interaction/session`, [`GET` and `POST /interaction/backchannel-requests`](../api/interaction-api.md#backchannel-authentication-requests), [`GET` and `DELETE /interaction/consents`](../api/interaction-api.md#the-persons-consents) |
 | `/account/sign-out` | Is asked whether to sign out, when an application asked Hodor to sign them out | `GET` and `DELETE /interaction/session` |
 | `/account/signed-out` | Waits, at most five seconds, while the applications they signed in to are told through hidden frames that they signed out | [`GET /interaction/signed-out`](../api/interaction-api.md#the-frames-of-a-sign-out) |
 | `/account/security` | Manages their second factors and recovery codes, and changes their password | [The factor routes](../api/interaction-api.md#managing-ones-factors), the WebAuthn registration routes and [`PUT /interaction/password`](../api/interaction-api.md#changing-ones-password) |
 | `/account/profile` | Sees and changes their name and their [standard claims](contexts/identity.md#standard-claims): names, nickname, addresses of pages and picture, gender, birth date, time zone, telephone number and postal address; asks to change their email address | [`GET` and `PUT /interaction/profile`](../api/interaction-api.md#the-persons-profile) and [`POST /interaction/email`](../api/interaction-api.md#changing-ones-email-address) |
 | `/account/confirm-email` | Arrives from the link sent to a new address, and makes it the account's address | [`POST /interaction/email/confirm`](../api/interaction-api.md#changing-ones-email-address) |
+| `/account/attributes` | Sees the tenant's [custom attributes](contexts/identity.md#custom-attributes) with their values, and changes those the tenant lets them edit | [`GET` and `PUT /interaction/attributes`](../api/interaction-api.md#the-persons-attributes) |
 | `/account/consent` | Is asked whether an application may have the access it asks for | [`GET` and `POST /interaction/consent`](../api/interaction-api.md#consent) |
 | `/account/accept-invitation` | Arrives from the link of an invitation, and joins the organization | [`POST /interaction/invitations/describe` and `/accept`](../api/interaction-api.md#accepting-an-invitation), and `GET /interaction/session` |
 | `/account/providers/{alias}/callback` | Arrives back from an identity provider | The sign-in routes, to [finish](../api/interaction-api.md#signing-in-through-an-identity-provider) |
 | `/account/sign-in-link` | Arrives from the link of a message to sign in, in the browser that asked for it | `GET /interaction/sign-in` and [`POST /interaction/sign-in/steps/email_link`](../api/interaction-api.md#signing-in-with-a-code-or-a-link-by-email) |
 
-`/account`, `/account/profile` and `/account/security` send a person who is not signed in to `/account/sign-in`, and `/account/sign-in` sends a person who is already signed in to `/account`.
+`/account`, `/account/profile`, `/account/attributes` and `/account/security` send a person who is not signed in to `/account/sign-in`, and `/account/sign-in` sends a person who is already signed in to `/account`.
 
 **Signing in for an application.** When an application sends a person to Hodor's [authorization endpoint](contexts/oauth.md#signing-in-and-coming-back) and they must sign in, the server sends them to `/account/sign-in?continue=authorization`. With `continue=authorization` in its address the sign-in page does not stop at the session it finds: it goes on with the sign-in in progress, or starts one, even when someone is signed in already, since the application asked for one. A [step-up](contexts/authentication.md#step-up) that the authorization endpoint started is such a sign-in in progress: the page shows the step it names, the second factor or the password, without asking for the identifier. When a sign-in completes, by any way, the identity providers' page that the person comes back to included, and the answer carries `continue`, the page goes there instead of to the account page. The page goes only to an address that starts with `/t/{slug}/oauth2/` of its own tenant; anything else is ignored and the account page is shown. When the application sent `login_hint`, the address carries it too and the sign-in page starts with that identifier filled in; when it sent `ui_locales`, the address carries them and the pages use the first of those languages they have ([the OpenID Provider](contexts/oauth.md#what-a-request-may-ask-of-the-sign-in)).
 
@@ -171,6 +172,21 @@ The person changes their own email address and password, by the rules of [the au
 | Password | `/account/security` | "Change password": the current password and the new one, with `autocomplete="current-password"` and `"new-password"`. A wrong current password is said next to its field; what is wrong with the new one, next to its own. Once changed, the page says the person's other sessions were ended |
 
 The token of the link never goes into storage, into another address or into a log, as for recovery.
+
+### A person's own attributes
+
+`/account/attributes` shows every [custom attribute](contexts/identity.md#custom-attributes) of the tenant's schema, in the order the schema lists them, by its display name. The account page links to it.
+
+| Attribute | What the person sees |
+|---|---|
+| Editable by the person, `text` with allowed values | A list to choose from, with an empty choice |
+| Editable by the person, `text` | A text field, as long as the attribute allows |
+| Editable by the person, `integer` | A number field, within the attribute's bounds |
+| Editable by the person, `date` | A date field |
+| Editable by the person, `boolean` | A choice of yes and no, with an empty choice |
+| Editable by administrators only | Its value as text, or "not set", which the person cannot change |
+
+A required attribute is marked so. Saving sends the values of the attributes the person may edit, all together; an attribute the server refuses is marked next to its field, by its code: a value that breaks the attribute, an attribute that is required, or one the person may not edit, which a page loaded before the schema changed could send. A page with no attribute the person may edit has no save button, and a tenant without attributes is told it has none.
 
 ### What a person is told when something goes wrong
 

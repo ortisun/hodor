@@ -2,7 +2,7 @@
 
 The `identity` context owns users: who exists inside a tenant, how they are found, and whether they may act. It does not know how a user proves who they are; that belongs to the `credential` and `authentication` contexts.
 
-This page specifies users and their login identifiers, built in Milestone 1, groups and organizations, built in Milestone 7, service accounts and agents, built in Milestone 8 (Issue-93), and a person's standard claims, built in Milestone 13 (Issue-123). Invitations and linked external identities belong to this context too and are specified here when their turn comes.
+This page specifies users and their login identifiers, built in Milestone 1, groups and organizations, built in Milestone 7, service accounts and agents, built in Milestone 8 (Issue-93), a person's standard claims, built in Milestone 13 (Issue-123), and a tenant's custom attributes, built in Milestone 21 (Issue-165). Invitations and linked external identities belong to this context too and are specified here when their turn comes.
 
 ## What a user is
 
@@ -15,6 +15,7 @@ This page specifies users and their login identifiers, built in Milestone 1, gro
 | Locale | Optional language tag such as `en` or `pt-BR`, used for messages sent to the user |
 | Login identifiers | The names the user can be found by; see [login identifiers](#login-identifiers) |
 | Standard claims | Optional names, addresses, telephone number and postal address of a person, as OpenID Connect names them; see [standard claims](#standard-claims) |
+| Custom attributes | The values of the attributes the tenant defines for its people, such as a department; see [custom attributes](#custom-attributes) |
 
 A user belongs to exactly one tenant. The same person in two tenants is two users.
 
@@ -35,7 +36,7 @@ Rules:
 - Every transition not drawn above is rejected.
 - Suspending requires a reason.
 - A user is created Pending unless the creator states that the user is already confirmed, as an administrator does when creating an account by hand.
-- Marking a user Deleted removes their login identifiers and clears the display name, the locale and the standard claims. This is the erasure step of a data subject's deletion request.
+- Marking a user Deleted removes their login identifiers and clears the display name, the locale, the standard claims and the custom attributes. This is the erasure step of a data subject's deletion request.
 - Each successful change produces one event (see [events](#events)).
 - Marking a user Deleted also takes them out of every group.
 - **Suspending a person ends what they hold.** In the same unit of work, every session of the person ends and every grant is revoked, with the refresh token families and access tokens issued from them, through the port `PersonAccess` ([removing and suspending](#removing-and-suspending-a-person)). Reactivating brings nothing back.
@@ -165,6 +166,84 @@ Hodor does not check that a number is the person's. `phone_number_verified` is w
 - **An administrator and an operator** say it, and it is false unless they do.
 - **SCIM** vouches for every number it sets, as it does for addresses: the tenant's system of record asserts them.
 - **An OpenID Connect provider** vouches when its token says `phone_number_verified` is exactly `true`. GitHub, SAML identity providers and directories never do.
+
+## Custom attributes
+
+A tenant gives its people attributes of its own, such as `department`, `employee_number` or `contractor`, under a **schema**: the list of the attributes it defines ([Decision 0113](../../decisions/0113-custom-attributes.md)). A person keeps a value of each, or none, beside their [standard claims](#standard-claims). One value, kept in one place, is what the account page shows, SCIM and identity providers set, [claim mappers](oauth.md#claim-mappers) write into tokens and [conditions](authorization.md#conditions) compare.
+
+### The schema
+
+Each attribute of the schema is a **definition**:
+
+| Field | Rule |
+|---|---|
+| Name | 1 to 64 characters: a lowercase letter, then lowercase letters, digits and `_`, such as `employee_number`. Unique in the tenant. **Never changes.** Not `status`, `kind`, `groups` or `organizations`, which Hodor [resolves of a subject](authorization.md#what-hodor-knows-about-a-subject) itself |
+| Display name | What the account page shows, such as "Department": 1 to 100 characters without control characters. The name when none is given |
+| Type | `text`, `integer`, `boolean` or `date`. **Never changes** |
+| Bounds | Of a `text`: `max_length`, 1 to 200 characters, 200 unless given; and `allowed_values`, optional, 1 to 50 different texts within that length, the only values it then takes. Of an `integer`: `minimum` and `maximum`, each optional, within −9007199254740991 and 9007199254740991, the minimum not above the maximum. A `boolean` and a `date` have none |
+| Required | Whether a change must leave the attribute with a value; see [the rules of values](#the-rules-of-values). No unless said otherwise |
+| Editable by | `person`: the person, on the account page, and administrators. `administrators`: administrators only; the person sees it and cannot change it. `administrators` unless said otherwise |
+| SCIM attribute | Optional: the attribute of SCIM's enterprise extension that sets it, one of `employeeNumber`, `costCenter`, `organization`, `division` and `department`. Each names at most one definition of the tenant |
+
+A tenant has at most **50** attributes. A definition that breaks a rule of the table is refused with `identity.attribute_definition_invalid`, naming the field; one of the four reserved names with `identity.attribute_name_reserved`. The schema is not personal data: its events carry the names of attributes.
+
+### What a value is
+
+| Type | A value | Written in JSON as |
+|---|---|---|
+| `text` | Trimmed; at most `max_length` characters, without control characters; one of `allowed_values` exactly, when there are some. An empty text is no value | A string |
+| `integer` | A whole number within the bounds, and within ±9007199254740991 whatever they say | A number |
+| `boolean` | `true` or `false` | `true` or `false` |
+| `date` | `YYYY-MM-DD`, a day that exists in the calendar | A string |
+
+The largest value of any attribute, as JSON writes it, is a text of 200 characters: **802 bytes**. A person's values are a JSON object from the name of each attribute they have a value of to its value; `null` is no value.
+
+Values are given as JSON by the administration interface and the account page, which take each type only in its own JSON form: `"12"` is not an integer. They are given as text by `hodor-cli`, SCIM, directories and SAML providers, and read by the type: an integer in decimal digits with an optional `-`, a boolean as `true` or `false`, a date as above. An OpenID Connect provider and GitHub give either.
+
+### The rules of values
+
+- **A value that breaks its definition refuses the whole change** with `identity.attribute_invalid`, `422` through the interfaces. The message names the attribute, such as `department`, and never the value.
+- **A name the schema does not have refuses the change** with `identity.attribute_unknown`, naming it.
+- **Required**: a change by an administrator, through [the administration interface](../../api/admin-api.md#a-users-custom-attributes) or [`hodor-cli`](#command-line-tool), that leaves a required attribute without a value is refused with `identity.attribute_required`, naming it; a change by the person, for the required attributes the person may edit. A person registered, invited, or created by an administrator, SCIM or a provider has no values until someone sets them, and is refused nothing for lacking one; SCIM and providers set what they have, required or not.
+- **The person may change only the attributes editable by `person`.** A change of theirs that names another is refused with `identity.attribute_not_editable`, naming it, whatever value it gives; the attributes they may not edit are kept as they were.
+- **A service account or an agent has none.** Giving one values is refused with `identity.workload_attributes_refused`.
+- **A change that leaves the values as they were changes nothing** and records nothing.
+- **Marking a person Deleted erases them**, with the standard claims.
+
+### Who sets them
+
+| Who | Through | What |
+|---|---|---|
+| The person | [The account page](../hosted-pages.md#a-persons-own-attributes), `/account/attributes`, over [`GET` and `PUT /interaction/attributes`](../../api/interaction-api.md#the-persons-attributes) | The attributes editable by `person`, replaced together; the others kept |
+| An administrator | [`PUT /users/{user_id}/attributes`](../../api/admin-api.md#a-users-custom-attributes) of the administration interface | Every attribute, replaced together |
+| An operator | [`hodor-cli user attributes`](#command-line-tool) | Every attribute, one at a time, the others kept |
+| SCIM | [The enterprise extension](provisioning.md#custom-attributes-through-the-enterprise-extension) | Each attribute whose SCIM attribute a request sets or clears, checked as strictly as an administrator's value. A value that breaks its definition refuses the request |
+| An identity provider | The first sign-in, which [creates the person](federation.md#who-the-person-is) | What the provider gives through [its custom attributes](federation.md#custom-attributes-from-a-provider), leniently: a value that breaks its definition, or names an attribute the schema does not have, is left out and the others are kept |
+
+### Changing the schema
+
+- **Adding an attribute** gives nobody a value. Making one required changes no person either: it is checked on the next change of their values.
+- **Changing an attribute** replaces its display name, bounds, whether it is required, who edits it and its SCIM attribute. Its type cannot change: a change that gives another is refused with `identity.attribute_type_fixed`; the administrator removes the attribute and adds it again.
+- **A bound narrowed below a value someone holds is refused** with `identity.attribute_values_out_of_bounds`, `409`, naming the attribute and how many people hold such a value: a shorter `max_length`, `allowed_values` that leave one out, a higher minimum or a lower maximum. The administrator changes those people's values first. A value never breaks the schema it is kept under.
+- **A SCIM attribute already named by another definition** is refused with `identity.attribute_scim_attribute_taken`.
+- **Removing an attribute removes every person's value of it**, in the same unit of work, and each of those people's versions moves on. Mappers and providers that name it write nothing from then on.
+- **More than 50 attributes** are refused with `identity.too_many_attributes`.
+- **Two changes of one attribute made at the same moment**: the second is refused with `identity.attribute_modified_concurrently`. A change or a removal of an attribute the schema does not have is `identity.attribute_not_found`.
+- **Changes of the schema are taken one at a time per tenant**, under a lock of the tenant's schema. A change of a person's values reads the definitions it checks under a shared lock of each, so that a narrowing waits for a value being set, and then sees it.
+
+### Where they are read
+
+| Reader | What it reads |
+|---|---|
+| [The read of a user](../../api/admin-api.md#a-user) | `attributes`, every value the person has |
+| [Claim mappers](oauth.md#sources) | The source `{"kind": "custom_attribute", "attribute": "<name>"}`: one value, by name, into a client's tokens |
+| [Conditions](authorization.md#conditions) of the native engine, and the input of Open Policy Agent | `subject.attributes.<name>`, beside what Hodor resolves of a subject |
+| The account page | Every attribute of the schema, with the person's value and whether they may edit it |
+| The export of a person's data | Every value, with the definitions' names ([Issue-177](../../product/epics.md#slice-the-account-pages-epics-18-and-2)) |
+
+UserInfo and the ID token answer none of them by themselves: a tenant chooses, with a mapper, what reaches which client.
+
+**No event, audit record, log, error message or record of decisions carries a value.** `identity.attributes_changed` carries the person's identifier only; a refusal names the attribute; and [the record of decisions](authorization.md#the-record-of-decisions) keeps of a subject only what Hodor resolves of it, never a custom attribute.
 
 ## Groups
 
@@ -342,6 +421,10 @@ Events carry identifiers of users and of login identifiers, and the kind of a lo
 | `identity.identifier_removed` | A login identifier is removed |
 | `identity.primary_identifier_changed` | Another identifier of a kind becomes primary |
 | `identity.profile_changed` | Display name, locale or standard claims changed. Carries the user's identifier, never a value |
+| `identity.attributes_changed` | A person's [custom attributes](#custom-attributes) changed, by anyone. Carries the user's identifier, never a name or a value |
+| `identity.attribute_defined` | An attribute was added to the tenant's schema; carries its name and type |
+| `identity.attribute_changed` | An attribute of the schema was changed; carries its name |
+| `identity.attribute_removed` | An attribute was removed from the schema, with every value of it; carries its name and how many people held one |
 | `identity.group_created` | A group is created |
 | `identity.group_changed` | A group's name or description changed |
 | `identity.group_deleted` | A group is deleted; carries how many members it had |
@@ -386,6 +469,10 @@ A group's name and description are not personal data, but they can say a great d
 | Change profile | Replace the display name and locale |
 | Change standard claims | Replace the [standard claims](#standard-claims) of a person |
 | Create user with standard claims, in the caller's unit of work | For a context that creates a person and gives their claims at once: an identity provider at a first sign-in, SCIM |
+| Define, change, remove an attribute | Apply [a change of the schema](#changing-the-schema) under the tenant's lock of its schema; removing also removes every value of it |
+| Get an attribute, find attributes | A definition of the tenant, or a page of [the list](../../api/admin-conventions.md#the-fields-of-each-list) `CUSTOM_ATTRIBUTES` read with a `ListQuery`, from the tenant's schema, which holds at most 50 |
+| Change attributes | Replace a person's values as an administrator, or those the person may edit as the person, by [the rules of values](#the-rules-of-values) |
+| Change attributes by text, in the caller's unit of work | Set or clear some values of a person given as text, strictly for SCIM or leniently for a provider at a first sign-in, the others kept |
 | Create group | Creates a group with a name and a description |
 | Get group, list groups | A group of the tenant, or a page of them in the order they were created |
 | Change group | Replaces the name and the description |
@@ -421,6 +508,7 @@ Every use case that changes a user loads it, applies the change, stores it and r
 | `OrganizationRepository` | Store, load, change and delete organizations with optimistic locking; store, change and delete units; take an organization's lock on its tree; add, change and remove memberships; list units, members and a user's organizations; find a page of a list's query |
 | `WorkloadRepository` | List the workloads of one kind that are not Deleted, a page at a time, or a page of a list's query; read, replace and forget a workload's owners |
 | `PersonAccess` | Ends whatever a person holds, their sessions and grants with what was issued from them, in the caller's unit of work, when they are suspended or removed. Implemented in the composition root by the same object as `WorkloadAccess` |
+| `AttributeSchemaRepository` | Store, change and remove the tenant's definitions; read them, or those a change of values checks under a shared lock; take the tenant's lock on its schema; count and remove the values of one attribute held by the tenant's people |
 | `WorkloadAccess` | Ends whatever a workload holds, its access tokens first, in the caller's unit of work, and revokes its API keys when it is deleted. Implemented in the composition root with the OAuth and session contexts, which this context does not depend on, by the same object that ends a deprovisioned person's access ([provisioning](provisioning.md#deprovisioning)) |
 
 Every method works inside the tenant of the unit of work it is given.
@@ -432,6 +520,10 @@ What an administrator does through [the administration interface](../../api/admi
 | Command | Does |
 |---|---|
 | `hodor-cli user claims --tenant <slug> --user <id or login identifier> [--given-name <text>] [--family-name <text>] [--middle-name <text>] [--nickname <text>] [--profile <address>] [--picture <address>] [--website <address>] [--gender <text>] [--birthdate <date>] [--zoneinfo <name>] [--phone-number <number>] [--phone-number-verified true\|false] [--formatted-address <text>] [--street-address <text>] [--locality <text>] [--region <text>] [--postal-code <text>] [--country <text>]` | Changes the [standard claims](#standard-claims) given, keeps the others, and prints `<claim> <value>` for every claim the person has, `address.locality` and the other parts of the address by their names. An empty value removes a claim. Without any of them, only prints. The user is named by its identifier, or by a username or email address it has |
+| `hodor-cli user attributes --tenant <slug> --user <id or login identifier> [--set <name>=<value> ...] [--unset <name> ...]` | Sets and clears the [custom attributes](#custom-attributes) given, as an administrator, keeps the others, and prints `<name> <value>` for every value the person has. Each value is text, read by the attribute's type. Without any option, only prints |
+| `hodor-cli attribute define --tenant <slug> --name <name> --type text\|integer\|boolean\|date [--display-name <text>] [--max-length <characters>] [--allowed-value <text> ...] [--minimum <integer>] [--maximum <integer>] [--required] [--editable-by person\|administrators] [--scim-attribute <name>]` | Adds the attribute to the tenant's schema, or replaces it, and prints `defined <name> <type>` |
+| `hodor-cli attribute list --tenant <slug> [--filter …] [--search …] [--sort …]` | Prints `<name> <type> <required or optional> <editable by> <display name>` for every attribute the options read |
+| `hodor-cli attribute remove --tenant <slug> --name <name>` | Removes it with every value of it, and prints `removed <name> <how many people held a value>` |
 | `hodor-cli group create --tenant <slug> --name <name> [--description <text>]` | Creates a group, and prints `created <id> <name>` |
 | `hodor-cli user list --tenant <slug> [--filter <field>=<value> ...] [--search <text>] [--sort <field>\|-<field>]` | Prints `<id> <kind> <status> <email or -> <display name>` for every user of [the list](../../api/admin-conventions.md#the-fields-of-each-list) the options read |
 | `hodor-cli group list --tenant <slug> [--filter …] [--search …] [--sort …]` | Prints `<id> <name>` for every group the options read |
@@ -473,6 +565,7 @@ A refusal is the same as through the administration interface, with the same cod
 | `birthdate` | `text` | Optional; `YYYY`, or `YYYY-MM-DD`, checked by the database for its shape and by the domain for its day |
 | `phone_number_verified` | `boolean` | False unless there is a number |
 | `address_formatted`, `address_street_address`, `address_locality`, `address_region`, `address_postal_code`, `address_country` | `text` | Optional, the parts of the address |
+| `attributes` | `jsonb` | The person's [custom attributes](#custom-attributes): an object of at most 50 members, `{}` when none. Added by migration 0158 |
 | `created_at`, `updated_at` | `timestamptz` | |
 | `version` | `integer` | Incremented on every update; a stale update is rejected |
 
@@ -494,6 +587,24 @@ The standard claims are added by migration 0098, which also moves the given and 
 Both tables are tenant tables under row-level security. Uniqueness of login identifiers is enforced by the database, so two concurrent registrations of the same address cannot both succeed.
 
 Migration 0152 adds the indexes [the lists](../../api/admin-conventions.md#lists) read by, each starting with the tenant: users by `created_at` and by their display name in lowercase, in the `C` collation, each then by identifier; login identifiers by `value_normalized` in the `C` collation, which serves a search of the start of an address or a username; groups and organizations by `name_normalized` in the `C` collation, then by identifier.
+
+### `identity.attribute_definition`
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `name` | `uuid`, `text` | Primary key |
+| `display_name` | `text` | |
+| `type` | `text` | `text`, `integer`, `boolean` or `date` |
+| `max_length` | `integer` | 1 to 200 for `text`; absent otherwise |
+| `allowed_values` | `text[]` | At most 50, for `text`; absent otherwise |
+| `minimum`, `maximum` | `bigint` | For `integer`, each optional; absent otherwise |
+| `required` | `boolean` | |
+| `editable_by` | `text` | `person` or `administrators` |
+| `scim_attribute` | `text` | One of the five attributes of the enterprise extension, or absent. Unique per tenant when present |
+| `created_at`, `updated_at` | `timestamptz` | |
+| `version` | `integer` | Incremented on every change; a stale change is rejected |
+
+A tenant table under row-level security, added by migration 0158. The database checks the rules of each column; the domain checks the rest, such as the values that a narrowing would leave out. The lock on a tenant's schema is a PostgreSQL advisory lock of the transaction, on a key made from the tenant; a change of values reads the definitions it checks with `FOR SHARE`.
 
 ### `identity.group`
 
@@ -563,7 +674,10 @@ A tenant table under row-level security. That the workload is a service account 
 
 | Item | Planned in |
 |---|---|
-| Custom attributes of a person, validated by a tenant's schema | Not scheduled |
+| Editing a person's custom attributes in the admin console, and the schema | Issue-175 |
+| The export of a person's data, which holds their custom attributes | Issue-177 |
+| Bringing a provider's custom attributes up to date on later sign-ins | Milestone 24 |
+| Custom attributes of several values, of an object, or set through another extension of SCIM than the enterprise one | Not scheduled |
 | Editing a person's standard claims in the admin console, which shows them | With the console's user pages |
 | A `picture` kept by Hodor, uploaded by the person | Not scheduled: a picture is an address the person gives |
 | Managing organizations through the administration interface, the command-line tool and the console | Milestone 7, Issue-88 |

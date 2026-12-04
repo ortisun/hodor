@@ -77,6 +77,11 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `POST /users/{user_id}:change-email` | `users:write` | Send a link to a new address, which replaces the person's once followed |
 | `PUT /users/{user_id}/password` | `credentials:write` | Give a person a temporary password, which they replace at their next sign-in |
 | `PUT /users/{user_id}/claims` | `users:write` | Replace a person's standard claims |
+| `PUT /users/{user_id}/attributes` | `users:write` | Replace a person's custom attributes |
+| `GET /custom-attributes` | `users:read` | List the tenant's custom attributes, its schema, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
+| `GET /custom-attributes/{name}` | `users:read` | Read one custom attribute |
+| `PUT /custom-attributes/{name}` | `users:write` | Add a custom attribute to the schema, or replace it |
+| `DELETE /custom-attributes/{name}` | `users:write` | Remove a custom attribute, with every person's value of it |
 | `GET /users/{user_id}/sessions` | `sessions:read` | List a user's active sessions |
 | `GET /users/{user_id}/factors` | `credentials:read` | List a user's second factors and how many recovery codes are left |
 | `DELETE /users/{user_id}/factors/authenticator-application` | `credentials:write` | Remove a user's authenticator application |
@@ -293,12 +298,13 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
     "phone_number_verified": false,
     "address": { "locality": "São Paulo", "country": "BR" }
   },
+  "attributes": { "department": "Sales", "badge_number": 4512 },
   "created_at": "2026-11-20T14:03:11Z",
   "updated_at": "2026-11-20T14:03:11Z"
 }
 ```
 
-`claims` holds the person's [standard claims](../architecture/contexts/identity.md#standard-claims) that have a value, and `phone_number_verified` always; `address` only the parts there are. A service account or an agent has `{}`.
+`claims` holds the person's [standard claims](../architecture/contexts/identity.md#standard-claims) that have a value, and `phone_number_verified` always; `address` only the parts there are. `attributes` holds the person's [custom attributes](../architecture/contexts/identity.md#custom-attributes) that have a value, each as its type writes it. A service account or an agent has `{}` for both.
 
 ### Creating a user
 
@@ -340,6 +346,74 @@ Every member is optional, and one left out, `null` or empty removes the claim; `
 | Someone else changed the user at the same moment | `409` | `identity.user_modified_concurrently` |
 
 The audit log records `identity.profile_changed`, with the user and never a value.
+
+### A user's custom attributes
+
+`PUT /users/{user_id}/attributes` replaces the person's [custom attributes](../architecture/contexts/identity.md#custom-attributes) with those of the body, written as an answer writes `attributes`:
+
+```json
+{ "department": "Sales", "badge_number": 4512, "contractor": false, "start_date": "2026-03-02" }
+```
+
+Each value is in its type's own JSON form: a text or a date a string, an integer a number, a boolean `true` or `false`. One left out, `null` or an empty text is removed. Every attribute may be set here, whoever the schema lets edit it. The answer is `200` with the user. It takes the user's tag in `If-Match`.
+
+| Situation | Status | Code |
+|---|---|---|
+| A value breaks its attribute, or is not of its type; the message names the attribute, never the value | `422` | `identity.attribute_invalid` |
+| A name the schema does not have | `422` | `identity.attribute_unknown` |
+| A required attribute is left without a value | `422` | `identity.attribute_required` |
+| The user is a service account or an agent | `422` | `identity.workload_attributes_refused` |
+| The user is marked Deleted | `409` | `identity.invalid_transition` |
+| No such user | `404` | `identity.user_not_found` |
+| Someone else changed the user at the same moment | `409` | `identity.user_modified_concurrently` |
+
+The audit log records `identity.attributes_changed`, with the user and never a name or a value.
+
+### Custom attributes
+
+The tenant's schema: the attributes it defines for its people, specified in [custom attributes](../architecture/contexts/identity.md#the-schema).
+
+```json
+{
+  "name": "department",
+  "display_name": "Department",
+  "type": "text",
+  "max_length": 100,
+  "allowed_values": ["Sales", "Support", "Engineering"],
+  "minimum": null,
+  "maximum": null,
+  "required": true,
+  "editable_by": "administrators",
+  "scim_attribute": "department",
+  "created_at": "2026-12-03T14:03:11Z",
+  "updated_at": "2026-12-03T14:03:11Z"
+}
+```
+
+`PUT /custom-attributes/{name}` takes the whole definition but its name, and adds it to the schema or replaces it:
+
+```json
+{ "type": "integer", "display_name": "Badge number", "minimum": 1, "maximum": 99999, "editable_by": "person" }
+```
+
+`type` is required, and is `text`, `integer`, `boolean` or `date`. `display_name` is the name unless given; `max_length` is 200 for a `text` unless given; `allowed_values`, `minimum`, `maximum` and `scim_attribute` are absent unless given, and are refused for a type that does not take them; `required` is `false` and `editable_by` `administrators` unless given. The answer is `201` with the attribute when it is new, `200` when it replaced one. Replacing one takes its tag in `If-Match`; adding one has no version to match.
+
+`DELETE /custom-attributes/{name}` removes the attribute and every person's value of it, and answers `204`.
+
+`GET /custom-attributes` answers a page of the schema, in the order it was made unless `sort` says otherwise, with [the list's filters](admin-conventions.md#the-fields-of-each-list): `type`, `editable_by` and `required`. A tenant has at most 50.
+
+| Situation | Status | Code |
+|---|---|---|
+| A name, display name, bound or SCIM attribute that breaks its rule, or a bound the type does not take | `422` | `identity.attribute_definition_invalid` |
+| A name Hodor resolves of a subject itself: `status`, `kind`, `groups`, `organizations` | `422` | `identity.attribute_name_reserved` |
+| A replacement that gives another type | `409` | `identity.attribute_type_fixed` |
+| A bound narrowed below a value some person holds; the message says the attribute and how many people | `409` | `identity.attribute_values_out_of_bounds` |
+| Another attribute names the same SCIM attribute | `409` | `identity.attribute_scim_attribute_taken` |
+| The tenant already has 50 | `409` | `identity.too_many_attributes` |
+| No such attribute | `404` | `identity.attribute_not_found` |
+| Someone else changed the attribute at the same moment | `409` | `identity.attribute_modified_concurrently` |
+
+The audit log records `identity.attribute_defined`, `identity.attribute_changed` and `identity.attribute_removed`, with the name.
 
 ### Listing users
 
@@ -600,6 +674,7 @@ An identity provider:
   "scopes": ["openid", "email", "profile"],
   "creates_users": true,
   "trusts_email": false,
+  "custom_attributes": { "department": "dept" },
   "status": "enabled",
   "callback_address": "https://auth.example.com/t/acme/account/providers/google/callback",
   "created_at": "2026-11-21T14:03:11Z",
@@ -655,11 +730,11 @@ For a SAML provider, `issuer` is the identity provider's entity identifier, `cli
 }
 ```
 
-`kind` is `openid_connect` unless given; the others are `github`, for which `issuer` may be left out, `ldap`, which needs `directory` with at least `base` and `filter`, and `saml`, which needs `saml` with at least `single_sign_on_address` and `certificate` and takes neither `client_id` nor `client_secret`. The attribute names are `entryUUID`, `mail` and `cn` for a directory, `email` and `name` for a SAML provider, unless given. `claim_attributes` names which attribute gives which [standard claim](../architecture/contexts/federation.md#claim-attributes) of a person the provider creates, and is `{}` unless given; a `PATCH` that gives it replaces it whole. A certificate that cannot be used is refused with `422` and `federation.saml_invalid`; the problem's `detail` names the reason, such as `key_too_short`. A directory whose host and port are not on the installation's list is refused with `403` and `federation.directory_not_allowed`. `scopes`, `creates_users` and `trusts_email` are optional. The answer is `201` with the provider, enabled.
+`kind` is `openid_connect` unless given; the others are `github`, for which `issuer` may be left out, `ldap`, which needs `directory` with at least `base` and `filter`, and `saml`, which needs `saml` with at least `single_sign_on_address` and `certificate` and takes neither `client_id` nor `client_secret`. The attribute names are `entryUUID`, `mail` and `cn` for a directory, `email` and `name` for a SAML provider, unless given. `claim_attributes` names which attribute gives which [standard claim](../architecture/contexts/federation.md#claim-attributes) of a person the provider creates, and is `{}` unless given; a `PATCH` that gives it replaces it whole. `custom_attributes`, of a provider of any kind, names which claim or attribute of the provider gives which of the tenant's [custom attributes](../architecture/contexts/federation.md#custom-attributes-from-a-provider), and is `{}` unless given; a `PATCH` that gives it replaces it whole, and one that breaks its rules is refused with `422` and `federation.custom_attributes_invalid`. A certificate that cannot be used is refused with `422` and `federation.saml_invalid`; the problem's `detail` names the reason, such as `key_too_short`. A directory whose host and port are not on the installation's list is refused with `403` and `federation.directory_not_allowed`. `scopes`, `creates_users` and `trusts_email` are optional. The answer is `201` with the provider, enabled.
 
 `trusts_email` is a statement about the provider that is easy to get wrong; read [what it means](../architecture/contexts/federation.md#when-a-provider-does-not-say-whether-it-vouches) before setting it.
 
-`PATCH /identity-providers/{provider_id}` takes any of `display_name`, `issuer`, `client_id`, `scopes`, `creates_users`, `trusts_email`, for a directory `directory` with any of its fields, and for a SAML provider `saml` with any of its fields, such as a new `certificate` when the identity provider changes its keys; what is left out stays as it is. Neither the alias nor the kind can be changed: the alias is part of the callback address, and another kind is another provider. The answer is `200` with the provider.
+`PATCH /identity-providers/{provider_id}` takes any of `display_name`, `issuer`, `client_id`, `scopes`, `creates_users`, `trusts_email`, `custom_attributes`, for a directory `directory` with any of its fields, and for a SAML provider `saml` with any of its fields, such as a new `certificate` when the identity provider changes its keys; what is left out stays as it is. Neither the alias nor the kind can be changed: the alias is part of the callback address, and another kind is another provider. The answer is `200` with the provider.
 
 `PUT /identity-providers/{provider_id}/client-secret` with `{ "client_secret": "…" }` answers `204`. A SAML provider has no secret: `422` with `federation.client_secret_invalid`.
 
@@ -1092,6 +1167,7 @@ A claim mapper adds one claim to the tokens of one client. What it may read, the
 | `kind` | Other members |
 |---|---|
 | `attribute` | `attribute`: `display_name`, `username`, `email`, `email_verified` or `locale` |
+| `custom_attribute` | `attribute`: the name of one of the tenant's [custom attributes](../architecture/contexts/identity.md#custom-attributes) |
 | `groups` | None |
 | `group_member` | `group_id`: a group of the tenant |
 | `organization` | `attribute`: `id` or `name` |
