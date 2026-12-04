@@ -207,6 +207,9 @@ jobs:
       - name: Run the demonstration of Milestone 17
         working-directory: .
         run: python3 deploy/demo/security_profile.py
+      - name: Run the demonstration of Milestone 18
+        working-directory: .
+        run: python3 deploy/demo/message_signing_and_advanced.py
       - name: Run the demonstration of Milestone 19
         working-directory: .
         run: python3 deploy/demo/backchannel_authentication.py
