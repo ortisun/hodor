@@ -104,7 +104,7 @@ parameters of each list to its shape.
 `/posture/changes` and `/posture/acceptances` with `audit:read`, `POST
 /posture/acceptances` and `DELETE /posture/acceptances/{acceptance_id}`
 with `posture:write`, the `POST` needing a recent sign-in through the
-console. The fourteen checks are computed when asked from the services of
+console. The fifteen checks are computed when asked from the services of
 this state: the people who hold a role and their factors, the break-glass
 accounts, the bindings and resource servers, every client of every
 application, the signing key set and `key_rotation`, the identity

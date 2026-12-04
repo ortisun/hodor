@@ -1035,22 +1035,24 @@ fn posture(database: &Database) -> PostureService {
     )
 }
 
-/// How often the server computes the posture of the active tenants that
-/// have no score for the day yet (Decision 0116, "The trend").
+/// How often the server computes the posture of the active tenants not
+/// computed in the last hour (Decision 0116, "The trend", and Decision
+/// 0121).
 const POSTURE_PASS: Duration = Duration::from_secs(3600);
 
-/// Once an hour, computes and keeps the posture of every active tenant
-/// that has no score for the day, so that a day nobody looked at still has
-/// its score. A failure is logged and the next pass tries again.
+/// Once an hour, computes and keeps the posture of every active tenant not
+/// computed in the last hour, so that a day nobody looked at still has its
+/// score and a posture that gets worse raises its alert within the hour. A
+/// failure is logged and the next pass tries again.
 async fn record_postures(state: AdminState) {
     let mut passes = tokio::time::interval(POSTURE_PASS);
     passes.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         passes.tick().await;
-        let tenants = match state.posture.tenants_without_a_day().await {
+        let tenants = match state.posture.tenants_due().await {
             Ok(tenants) => tenants,
             Err(error) => {
-                tracing::warn!(%error, "the tenants without a posture today could not be listed");
+                tracing::warn!(%error, "the tenants whose posture is due could not be listed");
                 continue;
             }
         };

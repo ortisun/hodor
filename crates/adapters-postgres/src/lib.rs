@@ -9,6 +9,7 @@ mod access_list;
 mod api_key;
 mod attribute;
 mod audit;
+mod audit_streams;
 mod authentication;
 mod authorization;
 mod break_glass;
@@ -67,6 +68,9 @@ pub use access_list::PgAccessListStore;
 pub use api_key::PgApiKeyStore;
 pub use attribute::PgAttributeSchemaRepository;
 pub use audit::{AuditChainHeads, AuditRetention, PgAuditLog, RetentionReport};
+pub use audit_streams::{
+    PgAlertMailbox, PgAlertSettingsStore, PgAuditStreamStore, PgDueAuditStreams, PgStreamRecords,
+};
 pub use authentication::{
     PgAttemptStore, PgEmailSignInStore, PgTransactionStore, PgVerificationTokenStore,
 };

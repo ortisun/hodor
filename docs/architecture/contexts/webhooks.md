@@ -256,13 +256,16 @@ Each security contact receives one message of the template [`security_alert`](no
 ```text
 Subject: Security alert for Acme: a break-glass account was used
 
-A break-glass account was used in Acme.
+Hello,
+
+Hodor raised a security alert in Acme: a break-glass account was used.
 
 Severity: high
 When: 2026-12-04 14:03 UTC
 Alert: 0193f3b1-…
 
-Open the audit log of the console to see who and how.
+Open the audit log of the console to see who and how. You receive this
+message because this address is a security contact of Acme.
 ```
 
 The email names the alert and nothing of its data: no person, no session, no reason an administrator typed. An email leaves the tenant's control and cannot be called back; the console and the audit log tell the rest to whoever may read them. It expires after 24 hours unsent.

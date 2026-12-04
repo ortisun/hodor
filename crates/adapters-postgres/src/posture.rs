@@ -218,6 +218,41 @@ impl PostureStore for PgPostureStore {
         .rows_affected())
     }
 
+    async fn lock_posture(&self, uow: &mut dyn UnitOfWork) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        // Two computations of one tenant compare and keep one after the
+        // other: the second sees what the first kept.
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended('tenant.posture:' || $1::text, 0))",
+        )
+        .bind(tenant.as_uuid())
+        .execute(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(())
+    }
+
+    async fn latest_day(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        day: Date,
+    ) -> Result<Option<PostureDay>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let row: Option<DayRow> = sqlx::query_as(
+            "SELECT day, score, high, medium, low, accepted, failing, computed_at
+             FROM tenant.posture_score
+             WHERE tenant_id = $1 AND day <= $2
+             ORDER BY day DESC
+             LIMIT 1",
+        )
+        .bind(tenant.as_uuid())
+        .bind(day)
+        .fetch_optional(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        row.map(to_day).transpose()
+    }
+
     async fn keep_day(
         &self,
         uow: &mut dyn UnitOfWork,

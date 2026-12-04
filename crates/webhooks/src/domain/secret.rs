@@ -52,6 +52,36 @@ impl SigningSecret {
     }
 }
 
+/// A secret that signs for a time and is replaced by a rotation: an
+/// endpoint's or an audit stream's.
+pub(crate) trait Rotating {
+    /// What identifies it.
+    type Id: Copy + Ord;
+    /// Its identifier.
+    fn id(&self) -> Self::Id;
+    /// When it was made.
+    fn created_at(&self) -> Timestamp;
+    /// When it stops signing; `None` for the current secret.
+    fn expires_at(&self) -> Option<Timestamp>;
+    /// Whether it signs at `now`.
+    fn is_in_force(&self, now: Timestamp) -> bool {
+        self.expires_at().is_none_or(|end| end > now)
+    }
+}
+
+impl Rotating for SigningSecret {
+    type Id = SigningSecretId;
+    fn id(&self) -> SigningSecretId {
+        self.id
+    }
+    fn created_at(&self) -> Timestamp {
+        self.created_at
+    }
+    fn expires_at(&self) -> Option<Timestamp> {
+        self.expires_at
+    }
+}
+
 /// The secret as a person is given it: `whsec_` and the Base64 of its
 /// bytes.
 #[must_use]
@@ -80,24 +110,24 @@ pub(crate) fn overlap(hours: Option<u32>) -> Result<Duration, DomainError> {
 /// the overlap; any older one still in force ends at once, so that no more
 /// than two secrets ever sign.
 #[must_use]
-pub(crate) fn rotation(
-    secrets: &[SigningSecret],
+pub(crate) fn rotation<S: Rotating>(
+    secrets: &[S],
     now: Timestamp,
     overlap: Duration,
-) -> Vec<(SigningSecretId, Timestamp)> {
-    let mut in_force: Vec<&SigningSecret> = secrets
+) -> Vec<(S::Id, Timestamp)> {
+    let mut in_force: Vec<&S> = secrets
         .iter()
-        .filter(|secret| secret.is_in_force(now))
+        .filter(|secret| Rotating::is_in_force(*secret, now))
         .collect();
-    in_force.sort_by_key(|secret| std::cmp::Reverse((secret.created_at, secret.id)));
+    in_force.sort_by_key(|secret| std::cmp::Reverse((secret.created_at(), secret.id())));
     in_force
         .iter()
         .enumerate()
         .map(|(position, secret)| {
             let end = if position == 0 { now + overlap } else { now };
             // A secret already ending sooner keeps its end.
-            let end = secret.expires_at.map_or(end, |current| current.min(end));
-            (secret.id, end)
+            let end = secret.expires_at().map_or(end, |current| current.min(end));
+            (secret.id(), end)
         })
         .collect()
 }
@@ -153,7 +183,7 @@ mod tests {
             ends,
             [(current.id, now + Duration::hours(24)), (older.id, now)]
         );
-        assert!(rotation(&[], now, Duration::hours(1)).is_empty());
+        assert!(rotation::<SigningSecret>(&[], now, Duration::hours(1)).is_empty());
     }
 
     #[test]

@@ -4,7 +4,8 @@
 //! type is here because something outside Hodor may need to react to it,
 //! and because its event carries identifiers, kinds and states, never a
 //! secret. The events of this context are not here, so that a webhook
-//! never announces a change to webhooks. See
+//! never announces a change to webhooks, but `webhooks.alert_raised`: an
+//! alert is meant to be heard (Decision 0121). See
 //! `docs/architecture/contexts/webhooks.md`, "Which events are published".
 
 use hodor_kernel::DomainError;
@@ -57,6 +58,7 @@ pub const CATALOG: &[&str] = &[
     "oauth.consent_withdrawn",
     "oauth.grant_revoked",
     "oauth.backchannel_authentication_requested",
+    "webhooks.alert_raised",
 ];
 
 /// Whether events of this type are published.
@@ -120,9 +122,12 @@ mod tests {
 
     #[test]
     fn the_contexts_own_events_and_configuration_changes_are_not_published() {
+        assert!(is_published("webhooks.alert_raised"));
         for name in [
             "webhooks.endpoint_registered",
             "webhooks.delivery_set_aside",
+            "webhooks.alert_settings_changed",
+            "webhooks.audit_stream_failing",
             "federation.provider_created",
             "keys.version_created",
             "oauth.access_token_issued",

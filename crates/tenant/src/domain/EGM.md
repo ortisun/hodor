@@ -177,9 +177,10 @@ the score of each day, and the acceptance of a finding as a known risk.
 
 - `PostureSeverity` (`High`, `Medium`, `Low`, ordered so; `as_str()`,
   `points()`: 20, 10 and 5).
-- `PostureCheck`, the fourteen checks in the order of the interface's
-  table, `ALL`, `name()`, `severity()` and `from_name(name)`. A check's
-  name and severity never change once released.
+- `PostureCheck`, the fifteen checks in the order of the interface's
+  table (the fifteenth, `audit_stream_failing`, high, from Decision 0121),
+  `ALL`, `name()`, `severity()` and `from_name(name)`. A check's name and
+  severity never change once released.
 - `posture_score(failing)`: 100 less the points of each failing check,
   counted once, never below 0.
 - `PostureSummary::of(findings)` from `(check, accepted)` pairs: the score,
@@ -187,6 +188,11 @@ the score of each day, and the acceptance of a finding as a known risk.
   `CheckCount { check, findings, accepted }` for every check;
   `failing()`; `day(at) -> PostureDay { day, score, high, medium, low,
   accepted, failing, computed_at }`, its day the UTC date of `at`.
+- `PostureDay::worsened_since(previous)`: `PostureEvent::PostureWorsened`
+  (`tenant.posture_worsened`, with the day, the score, the previous day and
+  score, and `newly_failing`, the checks failing now that did not then),
+  or nothing when there was no day before or no check started failing
+  (Decision 0121).
 - `PostureAcceptanceId` (`define_id!`). Bounds: a reason of 1 to
   `LONGEST_ACCEPTANCE_REASON` = 500 characters once trimmed, an object
   identifier of 1 to `LONGEST_FINDING_OBJECT` = 200, `FEWEST_ACCEPTANCE_DAYS`

@@ -310,6 +310,25 @@ pub trait PostureStore: Send + Sync {
         before: Timestamp,
     ) -> Result<u64, DomainError>;
 
+    /// Holds the tenant's posture until the unit of work ends, so that two
+    /// computations that keep a day compare and keep one after the other.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn lock_posture(&self, uow: &mut dyn UnitOfWork) -> Result<(), DomainError>;
+
+    /// The row of the latest day on or before `day`, if any.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn latest_day(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        day: time::Date,
+    ) -> Result<Option<PostureDay>, DomainError>;
+
     /// Keeps the score of a day, replacing the row of that day, and
     /// removes the rows of the days before `oldest`.
     ///

@@ -3,7 +3,8 @@
 //! of each day.
 //!
 //! Specified in `docs/architecture/contexts/tenant.md`, "The security
-//! posture", and Decision 0116.
+//! posture", Decision 0116, and, for the posture getting worse, Decision
+//! 0121.
 
 use crate::application::ports::{PostureStore, TenantDirectory};
 use crate::domain::posture::{
@@ -17,6 +18,9 @@ use hodor_kernel::{
 };
 use std::sync::Arc;
 use time::{Date, Duration};
+
+/// How often the server computes each active tenant's posture.
+pub(crate) const COMPUTED_EVERY: Duration = Duration::hours(1);
 
 /// Accepts findings, withdraws acceptances, and keeps the score of each
 /// day of a tenant's posture.
@@ -157,7 +161,11 @@ impl PostureService {
     }
 
     /// Keeps `summary`, computed at `at`, as the score of its day, and
-    /// removes the days older than the trend.
+    /// removes the days older than the trend. When a check fails that did
+    /// not in the latest day kept before, records `tenant.posture_worsened`
+    /// in the same transaction. The tenant's posture is held meanwhile, so
+    /// two computations at once compare one after the other and record the
+    /// event once.
     ///
     /// # Errors
     ///
@@ -171,7 +179,13 @@ impl PostureService {
         let day = summary.day(at);
         let oldest = day.day - Duration::days(TREND_DAYS);
         let mut uow = self.units_of_work.begin(tenant).await?;
+        self.store.lock_posture(uow.as_mut()).await?;
+        let previous = self.store.latest_day(uow.as_mut(), day.day).await?;
+        let worsened = day.worsened_since(previous.as_ref());
         self.store.keep_day(uow.as_mut(), &day, oldest).await?;
+        if let Some(event) = worsened {
+            self.record(uow.as_mut(), Caller::system(), &event)?;
+        }
         uow.commit().await?;
         Ok(day)
     }
@@ -193,16 +207,16 @@ impl PostureService {
             .await
     }
 
-    /// The active tenants that have no score for the day of now, which the
-    /// server computes once an hour.
+    /// The active tenants whose posture was not computed in the last hour,
+    /// which the server computes once an hour, so that a posture that gets
+    /// worse is noticed within the hour.
     ///
     /// # Errors
     ///
     /// Returns an error if the directory or storage fails.
-    pub async fn tenants_without_a_day(&self) -> Result<Vec<TenantContext>, DomainError> {
-        let today = self.clock.now().date();
-        let tomorrow = today + Duration::days(1);
-        let mut missing = Vec::new();
+    pub async fn tenants_due(&self) -> Result<Vec<TenantContext>, DomainError> {
+        let now = self.clock.now();
+        let mut due = Vec::new();
         for entry in self.directory.list().await? {
             if entry.status != TenantStatus::Active {
                 continue;
@@ -212,16 +226,12 @@ impl PostureService {
             // unit of work.
             let tenant = TenantContext::assume(entry.tenant_id);
             let mut uow = self.units_of_work.begin(&tenant).await?;
-            if self
-                .store
-                .days(uow.as_mut(), today, tomorrow)
-                .await?
-                .is_empty()
-            {
-                missing.push(tenant);
+            let latest = self.store.latest_day(uow.as_mut(), now.date()).await?;
+            if latest.is_none_or(|day| day.computed_at <= now - COMPUTED_EVERY) {
+                due.push(tenant);
             }
         }
-        Ok(missing)
+        Ok(due)
     }
 
     fn record(
