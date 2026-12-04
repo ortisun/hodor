@@ -5,10 +5,19 @@ An audit stream sends your tenant's audit log, as it is written, to your securit
 ## Before you begin
 
 - A receiver your security event management system listens on: a syslog collector that accepts TLS on a port such as 6514, or an HTTPS address that takes `POST` requests.
-- `hodor-cli` on a machine that reaches the tenant's database, or a token whose role holds `webhooks:write`. Through the console's interface, making a stream needs a sign-in of the last five minutes.
+- The permission `webhooks:write`, which the role `tenant_administrator` holds, for the console and the administration interface; or `hodor-cli` on a machine that reaches the tenant's database. In the console, making, rotating and removing a stream need a sign-in of the last five minutes.
 - The worker runs with `HODOR_SECRET_KEYS`, and may reach your receiver's address and port.
 
 ## To stream to a syslog receiver
+
+#### With the administration console
+
+1. Under **Audit**, choose **Audit streams**, then **Make a stream**.
+2. Choose **Syslog over TLS**, and type the **Address** of your collector, such as `siem.acme.example:6514`.
+3. Type a **Description**, if you want one. When your collector's certificate is signed by your own certificate authority, paste it in **Certificate authority**.
+4. Type the tenant's slug to confirm, and choose **Make stream**.
+
+#### With hodor-cli
 
 ```bash
 hodor-cli webhook add-stream --tenant acme --format syslog --address siem.acme.example:6514 \
@@ -24,6 +33,15 @@ The last number is the stream's place: the sequence of the last record before it
 Each record is one RFC 5424 message, of facility "log audit" and severity "informational", whose message is the record as a line of JSON: its tenant, sequence, action, actor, address, details and hashes. The tenant and the sequence are also in the message's structured data, `[hodor@32473 tenant_id="…" sequence="4211"]`, for a collector that indexes structured data without reading the message.
 
 ## To stream to an HTTPS address
+
+#### With the administration console
+
+1. Under **Audit**, choose **Audit streams**, then **Make a stream**.
+2. Choose **JSON lines over HTTPS**, and type the **Address**, such as `https://siem.acme.example/hodor`.
+3. Type the tenant's slug to confirm, and choose **Make stream**.
+4. Copy the secret the console shows, and keep it with your receiver: the console never shows it again.
+
+#### With hodor-cli
 
 ```bash
 hodor-cli webhook add-stream --tenant acme --format json_lines --address https://siem.acme.example/hodor
@@ -42,6 +60,8 @@ Delivery is at least once: after a failure, your receiver may get some records t
 
 ## To see how a stream is doing
 
+In the console, **Audit**, **Audit streams** lists each stream with its status, a failing one marked in red, its place and when it last delivered. Choose one to see its failed attempts in a row, when it is tried next, and its last error. With `hodor-cli`:
+
 ```bash
 hodor-cli webhook streams --tenant acme
 ```
@@ -57,7 +77,7 @@ The columns are the stream, its format, its status, its place and its failed att
 1. The stream sends its records again from the first one the receiver refused, after 30 seconds, then after a minute, two, and so on up to an hour.
 2. After eight failures in a row it is `failing`, and the security posture reports `audit_stream_failing`, of severity high. The alert `posture_worsened` tells your security contacts within the hour.
 3. Fix the receiver. Read why it failed in the stream's `last_error`.
-4. Ask for an attempt at once, or wait for the next hourly one:
+4. Ask for an attempt at once, or wait for the next hourly one. In the console, choose the stream, then **Try now**. With `hodor-cli`:
 
    ```bash
    hodor-cli webhook retry-stream --tenant acme --id 0193f4a0-1b2c-7d3e-8f4a-5b6c7d8e9f0a
@@ -67,7 +87,13 @@ The columns are the stream, its format, its status, its place and its failed att
 
 A stream that fails longer than your [retention](keep-records-for-a-time.md) misses the records the retention removed; it never misses one younger than 30 days.
 
+## To rotate the secret of a stream of JSON lines
+
+In the console, choose the stream, then **Rotate the secret**. Say how many hours the previous secret keeps signing, 24 unless you change it, so that your receiver has time to take the new one; type the stream's address to confirm. Copy the new secret: it is shown once.
+
 ## To remove a stream
+
+In the console, choose the stream, then **Remove**, and type its address to confirm. With `hodor-cli`:
 
 ```bash
 hodor-cli webhook remove-stream --tenant acme --id 0193f4a0-1b2c-7d3e-8f4a-5b6c7d8e9f0a
