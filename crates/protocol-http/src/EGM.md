@@ -371,7 +371,7 @@ Administration and console handlers, shared by both routers
 | GET | `/users/{user}/export` | `people::export_user` (`users:export`; `PersonalData::export`, answered as `hodor-{slug}-{user_id}.json`) |
 | DELETE | `/sessions/{session}` | `revoke_session` |
 | GET | `/audit-records` | `audit::search` (`admin/audit.rs`): the query read by `AuditQuery::read` from the decoded pairs, then `AuditService::search` |
-| GET | `/audit-records/export` | `audit::export`: `from` and `to` only, `AuditService::export`, answered as `application/x-ndjson` with `Content-Disposition: attachment` |
+| GET | `/audit-records/export` | `audit::export`: `from` and `to` only, `AuditService::export` with the caller, which records `audit.exported`, answered as `application/x-ndjson` with `Content-Disposition: attachment` |
 | GET | `/audit-chain` | `audit::chain`: `AuditService::chain`, the head and the anchor in hexadecimal |
 | GET, PUT | `/retention` | `retention::read`, `retention::replace` (`admin/retention.rs`): the tenant's `RetentionPolicy`: `audit_records_days` and `sessions_days` required in a `PUT`, even as `null`, and `account_deletion_grace_days` optional, kept when left out; through `TenantService::change_settings` |
 | GET, POST | `/identity-providers` | `list_providers`, `create_provider` |

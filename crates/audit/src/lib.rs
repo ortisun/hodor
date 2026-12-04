@@ -18,7 +18,9 @@ pub mod testing;
 /// What other crates may use from this context.
 pub mod api {
     pub use crate::application::ports::AuditLog;
-    pub use crate::application::service::{AuditExport, AuditHandler, AuditService, CHAIN_CUT};
+    pub use crate::application::service::{
+        AuditExport, AuditHandler, AuditService, CHAIN_CUT, EXPORTED,
+    };
     pub use crate::domain::about::{
         MOST_RECORDS_ABOUT_A_PERSON, RecordAboutPerson, RecordsAbout, about_person,
     };

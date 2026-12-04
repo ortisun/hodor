@@ -32,6 +32,12 @@ import { SettingsForm, wholeIn } from "../parts/SettingsForm";
 import { SettingCard, within, yesOrNo } from "./OAuthSettingsScreen";
 import { Page, type ScreenProps } from "./shared";
 
+/**
+ * The permissions that read a card of the screen: any one of them opens
+ * it, and it shows the cards the person may read.
+ */
+export const SETTINGS_READS: readonly Permission[] = ["users:read", "assurance-levels:read", "applications:read", "audit:read"];
+
 /** The limited endpoints that have no bound per client. */
 const WITHOUT_CLIENT_BOUND = new Set(["authorization_api", "interaction", "identity_provider"]);
 

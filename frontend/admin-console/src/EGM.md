@@ -45,7 +45,8 @@ component. `App.tsx` decides what a person sees from who they are
   `roles:read`, `policies:read`, `decisions:read`, `keys:read`,
   `certificate-authority:read`, which `/me` lists only when the installation
   turns the authority on, `support-grants:read`, `audit:read`,
-  `webhooks:read`). An entry is selected when the shown screen's
+  `webhooks:read`; tenant settings with any one of the permissions its
+  cards read). An entry is selected when the shown screen's
   `screens/registry.tsx:underOf` is its screen. The frame gives every screen
   `ScreenProps` with the tenant's slug.
 - `address.ts` - `ADDRESSES`, a table of each screen's name and the parts of
@@ -412,8 +413,9 @@ component. `App.tsx` decides what a person sees from who they are
   does not render the frame again), checked every 15 seconds; nothing is
   sent while nobody uses the console.
 - `App.tsx:Frame` renders a screen through `screens/registry.tsx:show` only
-  when `me.permissions` holds `screens/registry.tsx:needsOf(screen)` (`home`
-  needs nothing); a forbidden screen shows the same not-found page as an
+  when `screens/registry.tsx:mayOpen(me.permissions, needsOf(screen))`
+  (`home` needs nothing; the tenant's settings open with any one of
+  `SETTINGS_READS`); a forbidden screen shows the same not-found page as an
   unknown address. `home` goes to the first allowed entry in the order of
   `SECTIONS`: the posture, users, groups, organizations, service accounts,
   agents, custom attributes, identity providers, applications, OAuth

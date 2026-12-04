@@ -3223,7 +3223,13 @@ async fn export_audit(
             DomainError::not_found("tenant.not_found", "there is no tenant with this slug")
         })?;
     let export = audit_service(database)
-        .export(&TenantContext::assume(entry.tenant_id), slug, from, to)
+        .export(
+            &TenantContext::assume(entry.tenant_id),
+            slug,
+            from,
+            to,
+            caller(),
+        )
         .await?;
     Ok(export.to_ndjson())
 }

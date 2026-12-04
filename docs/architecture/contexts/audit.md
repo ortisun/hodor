@@ -218,6 +218,8 @@ An export is never a search. A search leaves records out, and a run with gaps ca
 | Each record | Every field of the record, the hashes in hexadecimal and the times in RFC 3339 to the microsecond |
 | Last | `end`; how many records; the last record's sequence and hash; and `next`, the sequence the next part starts at when the run asked for was longer than one export holds, or `null` |
 
+**Every export is recorded.** In the transaction that reads the run, the audit context records `audit.exported` with who asked, an administrator through the administration interface or the console, or the system for `hodor-cli audit export`; the first and last sequence of the run, `null` for an export of no record; how many records it holds; and where the next part starts. It records nothing of what the records hold. The record joins the tenant's chain after the run, so an export never holds its own record, and the next export does. An export whose record cannot be written is not answered. Personal data that leaves Hodor in a file is thus in the log, where a security event management system reads it through a [stream](webhooks.md#audit-streams), as every other record.
+
 One export holds at most 100,000 records. An [audit stream](webhooks.md#audit-streams) writes each record as this line, with the tenant's identifier first, so that a security event management system can recompute the hashes of what it received. Verifying it checks that the first record follows `after`, every record follows the one before it and gives its own hash, and the last line agrees with the last record, so a file cut short is found.
 
 A file that is not an export is refused with `audit.export_unreadable`, and the message says why, after `the export cannot be read:`. A file of [hashes kept outside](#hashes-kept-outside) given to `--anchors` that does not read is refused the same way, with `audit.kept_hashes_unreadable` and `the file of hashes kept outside cannot be read:`. Either names the line and the field, never what a record or a hash holds, so it can be pasted into a ticket.
@@ -283,7 +285,7 @@ Two functions owned by the schema's owner remove records, each for one tenant an
 | Records about a person | Returns the [records about a person](#records-about-a-person), newest first, at most a number, and whether there are more; a rule of the domain writes each for an export |
 | Count signals | Counts the records of each [signal](#counting-signals) of a tenant, hour by hour, between two moments |
 | Read the chain | Returns the chain head and the latest anchor |
-| Export | Returns a run of the chain without gaps, with what precedes it and what follows it |
+| Export | Returns a run of the chain without gaps, with what precedes it and what follows it, and records `audit.exported` in the same transaction |
 | Verify chain | Checks a tenant's chain from its latest anchor, and against hashes kept outside when given, and reports the first break |
 | Apply retention | Cuts the oldest records past the tenant's retention, through the cut function, and records `audit.chain_cut` |
 
@@ -298,6 +300,7 @@ Two functions owned by the schema's owner remove records, each for one tenant an
 | Event | When | Data |
 |---|---|---|
 | `audit.chain_cut` | Retention removed records from the start of the tenant's chain | `through_sequence` and `through_hash`, the anchor; `removed`, how many records |
+| `audit.exported` | A run of the chain was exported; the actor is who asked | `first_sequence` and `last_sequence`, the run, both `null` when it holds no record; `records`, how many; `next_sequence`, where the next part starts, or `null`. Never a record's content |
 
 ## Storage
 

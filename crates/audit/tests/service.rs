@@ -8,7 +8,8 @@ use hodor_kernel::clock::testing::FixedClock;
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::uow::testing::InMemoryUnitOfWorkFactory;
 use hodor_kernel::{
-    Actor, EventHandler, TenantContext, TenantId, Timestamp, UnitOfWorkFactory, UserId,
+    Actor, Caller, CorrelationId, EventHandler, TenantContext, TenantId, Timestamp,
+    UnitOfWorkFactory, UserId,
 };
 use std::sync::Arc;
 use time::Duration;
@@ -52,6 +53,17 @@ impl World {
                 .expect("recorded");
             uow.commit().await.expect("commit");
         }
+    }
+
+    /// Hands one event to the handler, as the dispatcher does.
+    async fn happen_event(&self, event: &hodor_kernel::EventEnvelope) {
+        let tenant = TenantContext::assume(event.metadata.tenant_id);
+        let mut uow = self.units_of_work.begin(&tenant).await.expect("begin");
+        self.handler
+            .handle(uow.as_mut(), event)
+            .await
+            .expect("recorded");
+        uow.commit().await.expect("commit");
     }
 
     async fn verify(&self) -> Verification {
@@ -432,7 +444,7 @@ async fn an_export_is_a_run_without_gaps_that_verifies_on_its_own() {
 
     let whole = world
         .service
-        .export(&world.tenant, "acme", None, None)
+        .export(&world.tenant, "acme", None, None, Caller::system())
         .await
         .expect("export");
     assert_eq!(whole.records.len(), 12);
@@ -441,7 +453,7 @@ async fn an_export_is_a_run_without_gaps_that_verifies_on_its_own() {
 
     let part = world
         .service
-        .export(&world.tenant, "acme", Some(5), Some(8))
+        .export(&world.tenant, "acme", Some(5), Some(8), Caller::system())
         .await
         .expect("export");
     assert_eq!(
@@ -462,13 +474,13 @@ async fn an_export_is_a_run_without_gaps_that_verifies_on_its_own() {
     // Past the end is kept within the chain; from after to is refused.
     let clamped = world
         .service
-        .export(&world.tenant, "acme", Some(10), Some(500))
+        .export(&world.tenant, "acme", Some(10), Some(500), Caller::system())
         .await
         .expect("export");
     assert_eq!(clamped.records.len(), 3);
     let error = world
         .service
-        .export(&world.tenant, "acme", Some(9), Some(3))
+        .export(&world.tenant, "acme", Some(9), Some(3), Caller::system())
         .await
         .expect_err("refused");
     assert_eq!(error.code(), "request.query_invalid");
@@ -477,11 +489,95 @@ async fn an_export_is_a_run_without_gaps_that_verifies_on_its_own() {
     let other = TenantContext::assume(TenantId::generate());
     let theirs = world
         .service
-        .export(&other, "other", None, None)
+        .export(&other, "other", None, None, Caller::system())
         .await
         .expect("export");
     assert!(theirs.records.is_empty());
     assert_eq!(theirs.start.tenant_id, other.tenant_id());
+}
+
+#[tokio::test]
+async fn every_export_records_who_asked_which_run_and_how_many_in_its_own_tenant() {
+    let world = world();
+    world.happen(&world.tenant, 6).await;
+    let administrator = UserId::generate();
+    let caller = Caller {
+        actor: Actor::User(administrator),
+        correlation_id: CorrelationId::generate(),
+    };
+    let part = world
+        .service
+        .export(&world.tenant, "acme", Some(2), Some(4), caller)
+        .await
+        .expect("export");
+    let events = world.units_of_work.committed_events();
+    let exported: Vec<_> = events
+        .iter()
+        .filter(|event| event.event_type == "audit.exported")
+        .collect();
+    assert_eq!(exported.len(), 1);
+    let event = exported[0];
+    assert_eq!(event.metadata.tenant_id, world.tenant.tenant_id());
+    assert_eq!(event.metadata.actor, Actor::User(administrator));
+    assert_eq!(event.metadata.correlation_id, caller.correlation_id);
+    assert_eq!(
+        event.payload,
+        serde_json::json!({
+            "first_sequence": 2,
+            "last_sequence": 4,
+            "records": 3,
+            "next_sequence": null,
+        })
+    );
+    assert_eq!(part.records.len(), 3);
+
+    // Recorded, the export joins the chain after the run, and the next
+    // export holds it; the chain still verifies.
+    world.happen_event(event).await;
+    let next = world
+        .service
+        .export(&world.tenant, "acme", None, None, Caller::system())
+        .await
+        .expect("export");
+    assert_eq!(next.records.len(), 7);
+    assert_eq!(next.records[6].action, "audit.exported");
+    assert!(world.verify().await.is_intact());
+
+    // An export of another tenant records nothing here; an empty run says
+    // so with no sequences.
+    let other = TenantContext::assume(TenantId::generate());
+    world
+        .service
+        .export(&other, "other", None, None, Caller::system())
+        .await
+        .expect("export");
+    let theirs: Vec<_> = world
+        .units_of_work
+        .committed_events()
+        .into_iter()
+        .filter(|event| event.event_type == "audit.exported")
+        .collect();
+    assert_eq!(theirs.len(), 3);
+    assert_eq!(
+        theirs
+            .iter()
+            .filter(|event| event.metadata.tenant_id == world.tenant.tenant_id())
+            .count(),
+        2
+    );
+    let empty = &theirs[2];
+    assert_eq!(empty.metadata.tenant_id, other.tenant_id());
+    assert_eq!(empty.payload["first_sequence"], serde_json::Value::Null);
+    assert_eq!(empty.payload["records"], 0);
+    assert_eq!(
+        world
+            .service
+            .list(&world.tenant, 0, 50)
+            .await
+            .expect("list")
+            .len(),
+        7
+    );
 }
 
 #[tokio::test]

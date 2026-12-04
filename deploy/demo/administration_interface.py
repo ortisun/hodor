@@ -12,7 +12,7 @@ sign-in, and is removed. The tenant gets a schema with a `department`
 attribute, which a person's ID token carries through a claim mapper. The
 audit log is searched by actor and event type, exported, and verified
 offline with `hodor-cli audit verify`, which finds a record changed in a
-copy. Last, a tenant is deleted, the worker purges it, and its signed report
+copy; the export is itself a record of the log. Last, a tenant is deleted, the worker purges it, and its signed report
 is read and checked. Every answer is checked; the first one that is not what
 it should be stops the demonstration with a non-zero exit status.
 
@@ -284,12 +284,26 @@ def the_audit_log(admin, admin_id, ivo, ana):
             if os.path.exists(path):
                 os.remove(path)
         os.rmdir(folder)
-    chain = admin.call("GET", "/audit-chain")
     # The export opens with a line naming its format and closes with a last
-    # line, so its records are the lines that carry a sequence. Records written
-    # after the export may move the head further, never back.
-    last_exported = max(record["sequence"] for record in map(json.loads, lines) if "sequence" in record)
-    check(chain["anchor"] is None and chain["head"]["sequence"] >= last_exported,
+    # line, so its records are the lines that carry a sequence.
+    records = [record for record in map(json.loads, lines) if "sequence" in record]
+    last_exported = records[-1]["sequence"]
+
+    # The export is itself a record of the log, by the administrator, after
+    # the run it holds: which run, how many records, nothing of what they say.
+    def export_recorded():
+        return admin.call("GET", f"/audit-records?filter[actor]={actor}&filter[action]=audit.exported")["items"]
+
+    recorded = until("the record of the export", export_recorded)
+    check(len(recorded) == 1 and recorded[0]["details"] == {
+        "first_sequence": records[0]["sequence"], "last_sequence": last_exported,
+        "records": len(records), "next_sequence": None,
+    }, f"the export is recorded: records {records[0]['sequence']} to {last_exported}, {len(records)} of them")
+    check(recorded[0]["sequence"] > last_exported,
+          f"its record, {recorded[0]['sequence']}, follows the run it exported")
+    chain = admin.call("GET", "/audit-chain")
+    # Records written after the export may move the head further, never back.
+    check(chain["anchor"] is None and chain["head"]["sequence"] >= recorded[0]["sequence"],
           f"the chain ends at record {chain['head']['sequence']}, never cut")
 
 
