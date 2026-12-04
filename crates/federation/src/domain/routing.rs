@@ -159,13 +159,23 @@ pub fn domain_of_address(typed: &str) -> Option<String> {
     domain_given(domain)
 }
 
+/// The domain of the addresses Apple's private relay gives (Decision
+/// 0124): Apple's, never an organization's.
+const APPLE_RELAY_DOMAIN: &str = "privaterelay.appleid.com";
+
 /// A domain given alone, as `domain_hint` gives it: trimmed, lowercased
-/// and without a final dot. `None` when nothing is left.
+/// and without a final dot. `None` when nothing is left, and for Apple's
+/// private relay and the names under it, which no rule matches: a relay
+/// address is never matched against a domain the tenant verified.
 #[must_use]
 pub fn domain_given(given: &str) -> Option<String> {
     let trimmed = given.trim();
     let name = trimmed.strip_suffix('.').unwrap_or(trimmed).to_lowercase();
-    (!name.is_empty()).then_some(name)
+    let relay = name == APPLE_RELAY_DOMAIN
+        || name
+            .strip_suffix(APPLE_RELAY_DOMAIN)
+            .is_some_and(|rest| rest.ends_with('.'));
+    (!name.is_empty() && !relay).then_some(name)
 }
 
 /// A range of IP addresses, IPv4 or IPv6: an address and how many of its
@@ -768,6 +778,18 @@ mod tests {
             Some("example.com")
         );
         assert_eq!(domain_given("  "), None);
+    }
+
+    #[test]
+    fn an_address_of_apples_private_relay_has_no_domain_a_rule_can_match() {
+        assert_eq!(domain_of_address("abc123@privaterelay.appleid.com"), None);
+        assert_eq!(domain_of_address("abc123@PrivateRelay.AppleID.com."), None);
+        assert_eq!(domain_given("privaterelay.appleid.com"), None);
+        assert_eq!(domain_given("mail.privaterelay.appleid.com"), None);
+        assert_eq!(
+            domain_given("notprivaterelay.appleid.com").as_deref(),
+            Some("notprivaterelay.appleid.com")
+        );
     }
 
     #[test]

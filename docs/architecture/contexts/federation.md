@@ -282,7 +282,7 @@ A person may choose to hide their address from the tenant. Apple then gives an a
 - **It is the person's address.** Apple vouches for it, and a person is created with it as with any address. It is not marked.
 - **It reaches the person only from senders the developer registered** with Apple's private email relay service. The tenant's administrator registers the installation's sender address, or its domain, at Apple, or the messages Hodor sends, such as a code by email, never arrive. [Add Sign in with Apple](../../guide/identity-providers/add-sign-in-with-apple.md) says how.
 - **It is one per person and per team at Apple**, and differs from the person's own address. A person who registered with their own address and then signs in with Apple hiding it is a new person to the tenant; they link Apple from the account page instead.
-- **It is never an organization's address.** `privaterelay.appleid.com` is Apple's, and a relay address is never matched against a domain the tenant verified (Issue-182).
+- **It is never an organization's address.** `privaterelay.appleid.com` is Apple's, and a relay address is never matched against a domain the tenant verified: no [routing rule](#which-rule-decides) matches it (Issue-182).
 
 ## Microsoft accounts of any organization
 
@@ -623,7 +623,7 @@ A rule **matches** a sign-in when each of its criteria holds. A criterion it lea
 | Criterion | Holds when |
 |---|---|
 | Application | The sign-in is made for that application |
-| Domains | An address was given, the domain after its last `@`, lowercased and without a final dot, is one of the rule's, and this tenant holds that domain verified: `verified` or `failing` ([the states of a domain](tenant.md#the-states-of-a-domain)). A domain that is unverified, claimed by this tenant and not proved, or held by another tenant, matches nothing |
+| Domains | An address was given, the domain after its last `@`, lowercased and without a final dot, is one of the rule's, and this tenant holds that domain verified: `verified` or `failing` ([the states of a domain](tenant.md#the-states-of-a-domain)). A domain that is unverified, claimed by this tenant and not proved, or held by another tenant, matches nothing. Never for an address of Apple's private relay, under `privaterelay.appleid.com`, which is Apple's and not an organization's ([the private relay](#the-private-relay)) |
 | Networks | The [client address](../../api/api-spec.md#the-client-address) the sign-in comes from is in one of the ranges |
 
 **The first rule that matches decides.** The rules of the sign-in's application are tried first, then the tenant's; within each, by priority, lowest first, then oldest first. A rule of one application is never tried for a sign-in of another.
