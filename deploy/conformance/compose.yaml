@@ -217,6 +217,28 @@ services:
       hodor:
         condition: service_healthy
 
+  # The protected resource of the FAPI 2.0 plans of client credentials
+  # whose tokens are bound to the certificate, which the suite calls with no
+  # body: a resource server of the harness, not of Hodor (Decision 0114), at
+  # https://mtls.hodor.localhost:8454/fapi-resource/accounts through the web
+  # server, which forwards the certificate. It introspects each token with a
+  # client `run.mjs` makes, so it starts only when `run.mjs` starts it, with
+  # that client's credentials.
+  fapi-resource:
+    image: node:24-alpine
+    profiles: ["fapi-resource"]
+    command: ["node", "/resource/fapi-resource.mjs"]
+    volumes:
+      - ./fapi-resource.mjs:/resource/fapi-resource.mjs:ro
+    environment:
+      HODOR_INTROSPECTION_URL: http://hodor:8080/t/conformance-fapi/oauth2/introspect
+      FAPI_RESOURCE_CLIENT_ID: ${FAPI_RESOURCE_CLIENT_ID:-}
+      FAPI_RESOURCE_CLIENT_SECRET: ${FAPI_RESOURCE_CLIENT_SECRET:-}
+      FAPI_RESOURCE_PORT: "8091"
+    depends_on:
+      hodor:
+        condition: service_healthy
+
   # The sector identifier address of the second pairwise client: the JSON
   # array of the suite's redirect address, whatever the path. Its host,
   # `sector-document`, is that client's sector. `hodor-cli` fetches it once,

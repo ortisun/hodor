@@ -156,7 +156,7 @@
   },
   "fapi2-security-profile-final-happy-flow": {
     "WARNING": {
-      "why": "The client credentials plans ask for `authz:evaluate`, the scope of the Authorization API, their protected resource. A tenant's discovery names the scopes of OpenID Connect in `scopes_supported`, never those of its resource servers, which the suite allows and warns of. The flow passes.",
+      "why": "The client credentials plans ask for the scope of their protected resource, `authz:evaluate` of the Authorization API with DPoP and `accounts:read` of the stack's resource server with mutual TLS. A tenant's discovery names the scopes of OpenID Connect in `scopes_supported`, never those of its resource servers, which the suite allows and warns of. The flow passes.",
       "plans": ["fapi2-client-credentials-private-key-dpop", "fapi2-client-credentials-private-key-mtls", "fapi2-client-credentials-mtls-dpop", "fapi2-client-credentials-mtls-mtls"]
     }
   },

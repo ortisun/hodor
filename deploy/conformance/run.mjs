@@ -346,7 +346,16 @@ const FAPI_EVALUATE_RESOURCE = {
     action: "read",
   },
 };
+// The resource of the plans of client credentials whose tokens are bound
+// to the certificate, which the suite calls with no body: the stack's own
+// resource server, `fapi-resource` of compose.yaml, at the address for
+// mutual TLS, where the certificate is forwarded to it. It introspects the
+// token with a client of the clients' application, whose resource server
+// `Accounts` the scope `accounts:read` is of (Decision 0114).
+const FAPI_ACCOUNTS = `${MTLS}/fapi-resource/accounts`;
+const ACCOUNTS_SCOPE = "accounts:read";
 let fapiSeeded = null;
+let fapiResourceStarted = false;
 
 /** Runs `openssl`, which makes the authority and the clients' certificates. */
 function openssl(...args) {
@@ -476,7 +485,7 @@ async function seedFapi(browser) {
       // The suite's second client of a FAPI plan comes back with a query
       // in its redirect address, which Hodor compares exactly.
       name, type: "confidential", redirect_uris: [CALLBACK, `${CALLBACK}?dummy1=lorem&dummy2=ipsum`],
-      allowed_scopes: [...FAPI_SCOPES, EVALUATE_SCOPE],
+      allowed_scopes: [...FAPI_SCOPES, EVALUATE_SCOPE, ACCOUNTS_SCOPE],
       ...settings,
     });
     if (key !== undefined) {
@@ -499,8 +508,15 @@ async function seedFapi(browser) {
         `/users/${person}/consents/${encodeURIComponent(consent.client_id)}`);
     }
   };
+  // The client with which the stack's resource server introspects the
+  // tokens of client credentials meant for `Accounts`.
+  const introspecting = await admin(token, FAPI_TENANT, "POST", `/applications/${application}/clients`, {
+    name: "FAPI resource server", type: "confidential", grant_types: ["client_credentials"],
+    authentication_method: "client_secret_basic", allowed_scopes: [],
+  });
   fapiSeeded = {
     client, withdrawConsents, certificates: [made["client-one"], made["client-two"]], pairs: new Map(),
+    resourceClient: { id: introspecting.id, secret: introspecting.client_secret },
   };
   return fapiSeeded;
 }
@@ -575,6 +591,27 @@ async function fapi1Clients(browser, auth) {
     seeded.pairs.set(name, pair);
   }
   return seeded.pairs.get(name);
+}
+
+/**
+ * Starts the stack's resource server, `fapi-resource`, with the credentials
+ * of the client it introspects with. Once a run.
+ */
+async function startFapiResource(browser) {
+  if (fapiResourceStarted) {
+    return;
+  }
+  const { resourceClient } = await seedFapi(browser);
+  step("The resource server of the plans of client credentials: fapi-resource");
+  execFileSync("docker", ["compose", "-f", COMPOSE_FILE, "--profile", "fapi-resource", "up", "-d", "--wait", "fapi-resource"], {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      FAPI_RESOURCE_CLIENT_ID: resourceClient.id,
+      FAPI_RESOURCE_CLIENT_SECRET: resourceClient.secret,
+    },
+  });
+  fapiResourceStarted = true;
 }
 
 /** The suite's configuration of a FAPI plan, for a pair of clients. */
@@ -1197,11 +1234,19 @@ function fapiPlans(browser) {
           `fapi2-security-profile-final-test-plan (${clientAuthType}, ${binding}, OpenID Connect)`);
       };
       runners[`fapi2-client-credentials-${auth}-${binding}`] = async () => {
+        // With DPoP the suite posts its question to `evaluate`; with tokens
+        // bound to the certificate it sends no body, and calls the stack's
+        // resource server instead (Decision 0114).
+        const bound = binding === "mtls";
+        if (bound) {
+          await startFapiResource(browser);
+        }
+        const scope = bound ? ACCOUNTS_SCOPE : EVALUATE_SCOPE;
         const clients = (await fapi2Clients(browser, auth, binding))
-          .map((made) => ({ ...made, client: { ...made.client, scope: EVALUATE_SCOPE } }));
+          .map((made) => ({ ...made, client: { ...made.client, scope } }));
         return runPlan("fapi2-security-profile-final-test-plan",
           fapiConfig("Hodor, FAPI 2.0 Security Profile, client credentials", clients,
-            FAPI_EVALUATE_RESOURCE),
+            bound ? { resourceUrl: FAPI_ACCOUNTS } : FAPI_EVALUATE_RESOURCE),
           { ...common, openid: "plain_oauth", fapi_profile: "fapi_client_credentials_grant" }, browser,
           `fapi2-security-profile-final-test-plan (${clientAuthType}, ${binding}, client credentials)`);
       };
