@@ -305,6 +305,7 @@ async fn world() -> World {
         clock: clock.clone(),
         front_channel: None,
         attributes: None,
+        consents: None,
     };
     let router = public_router(
         Arc::new(Tenants { acme, globex }),

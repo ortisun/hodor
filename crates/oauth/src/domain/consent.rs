@@ -282,6 +282,20 @@ impl ConsentAction {
             Self::Withdrawn => "withdrawn",
         }
     }
+
+    /// From what was stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.stored_data_invalid` for an unknown value.
+    pub fn from_stored(value: &str) -> Result<Self, DomainError> {
+        match value {
+            "given" => Ok(Self::Given),
+            "refused" => Ok(Self::Refused),
+            "withdrawn" => Ok(Self::Withdrawn),
+            _ => Err(stored_invalid()),
+        }
+    }
 }
 
 /// One entry of the history of a person's consents. Never changed.

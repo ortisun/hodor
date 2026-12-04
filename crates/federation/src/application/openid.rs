@@ -382,10 +382,26 @@ impl OpenIdClient {
         provider: &IdentityProvider,
         redirect_uri: &str,
     ) -> Result<AuthorizationRequest, DomainError> {
+        self.begin_marked(provider, redirect_uri, "").await
+    }
+
+    /// As [`Self::begin`], with a state that starts with `mark`, such as
+    /// `link-` for a link begun from the account page.
+    ///
+    /// # Errors
+    ///
+    /// Returns `federation.provider_unavailable` if the provider's
+    /// description cannot be had or cannot be used.
+    pub async fn begin_marked(
+        &self,
+        provider: &IdentityProvider,
+        redirect_uri: &str,
+        mark: &str,
+    ) -> Result<AuthorizationRequest, DomainError> {
         let settings = &provider.snapshot().settings;
         let known = self.known(&settings.issuer).await?;
 
-        let state = self.random_hex();
+        let state = format!("{mark}{}", self.random_hex());
         let nonce = self.random_hex();
         let mut verifier_bytes = [0_u8; 32];
         self.random.fill(&mut verifier_bytes);

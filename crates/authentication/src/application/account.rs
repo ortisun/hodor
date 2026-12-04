@@ -360,6 +360,20 @@ impl AccountService {
         self.identity.get(tenant, user).await
     }
 
+    /// Whether the signed-in person has a password, as the account pages
+    /// ask before unlinking their last identity of a provider.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn has_password(
+        &self,
+        tenant: &TenantContext,
+        user: UserId,
+    ) -> Result<bool, DomainError> {
+        self.credentials.has_password(tenant, user).await
+    }
+
     /// Replaces the signed-in person's display name and standard claims,
     /// as the person gives them on the account page. See
     /// `docs/api/interaction-api.md`, "The person's profile".

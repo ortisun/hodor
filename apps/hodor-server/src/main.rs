@@ -919,6 +919,7 @@ fn interaction(
             clock,
             front_channel: None,
             attributes: Some(attributes),
+            consents: Some(consents(database)),
         },
         invitations,
     ))
@@ -2010,7 +2011,8 @@ fn secret_box(setting: &str, database: &Database) -> Result<Arc<dyn SecretBox>, 
 }
 
 /// People's own factors, with authenticator applications when the
-/// installation can keep secrets.
+/// installation can keep secrets. A second factor a person adds is told to
+/// them by email.
 fn factor_service(
     config: &Config,
     database: &Database,
@@ -2029,6 +2031,11 @@ fn factor_service(
             Arc::new(OsRandom),
             Arc::new(SystemClock),
         ),
+    )
+    .with_notices(
+        Notifier::new(Arc::new(PgMessageQueue), Arc::new(SystemClock)),
+        Arc::new(database.clone()),
+        Arc::new(SystemClock),
     );
     Ok(match totp_service(config, database, Arc::new(OsRandom))? {
         Some(totp) => factors.with_totp(totp),

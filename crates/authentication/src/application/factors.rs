@@ -5,6 +5,7 @@
 //! person's own factors". The credential context does each thing; this
 //! service decides the rules that span several kinds of factor.
 
+use crate::application::account::locale_of;
 use crate::domain::enrollment::EnrollmentKind;
 use hodor_credential::api::{
     BegunRegistration, RecoveryCodeService, RecoveryCodes, RegistrationResponse, TotpEnrollment,
@@ -12,8 +13,18 @@ use hodor_credential::api::{
     WebAuthnService,
 };
 use hodor_identity::api::{IdentifierKind, IdentityService, User};
-use hodor_kernel::{Caller, DomainError, ErrorKind, Secret, TenantContext, Timestamp, UserId};
+use hodor_kernel::{
+    Caller, Clock, DomainError, ErrorKind, Secret, TenantContext, Timestamp, UnitOfWorkFactory,
+    UserId,
+};
+use hodor_notification::api::{EnqueueMessage, Notifier, Template};
 use hodor_tenant::api::{SecondFactorPolicy, TenantService};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+/// How long the message that tells a person of a new second factor is
+/// worth sending.
+const NOTICE_LIFETIME: time::Duration = time::Duration::hours(24);
 
 /// How long after signing in a person may change their factors.
 pub const RECENT_SIGN_IN: time::Duration = time::Duration::minutes(5);
@@ -93,6 +104,21 @@ pub struct FactorService {
     webauthn: WebAuthnService,
     recovery_codes: RecoveryCodeService,
     totp: Option<TotpService>,
+    notices: Option<Notices>,
+}
+
+/// What telling a person of a new second factor needs.
+#[derive(Clone)]
+struct Notices {
+    notifier: Notifier,
+    units_of_work: Arc<dyn UnitOfWorkFactory>,
+    clock: Arc<dyn Clock>,
+}
+
+impl std::fmt::Debug for Notices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Notices").finish_non_exhaustive()
+    }
 }
 
 /// How a person is named to an authenticator: their primary login
@@ -138,7 +164,65 @@ impl FactorService {
             webauthn,
             recovery_codes,
             totp: None,
+            notices: None,
         }
+    }
+
+    /// Tells the person by email, `second_factor_added`, whenever a
+    /// second factor is put in use for them. Without it nobody is told.
+    #[must_use]
+    pub fn with_notices(
+        mut self,
+        notifier: Notifier,
+        units_of_work: Arc<dyn UnitOfWorkFactory>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        self.notices = Some(Notices {
+            notifier,
+            units_of_work,
+            clock,
+        });
+        self
+    }
+
+    /// Puts `second_factor_added` in the queue for the person's primary
+    /// address, in their language. A person without an address is told
+    /// nothing.
+    async fn tell_second_factor_added(
+        &self,
+        tenant: &TenantContext,
+        user_id: UserId,
+    ) -> Result<(), DomainError> {
+        let Some(notices) = &self.notices else {
+            return Ok(());
+        };
+        let user = self.identity.get(tenant, user_id).await?;
+        let Some(address) = user.primary_identifier(IdentifierKind::Email) else {
+            return Ok(());
+        };
+        let tenant_name = self
+            .tenants
+            .get(tenant)
+            .await?
+            .snapshot()
+            .display_name
+            .clone();
+        let variables = BTreeMap::from([("tenant_name".to_owned(), tenant_name)]);
+        let mut uow = notices.units_of_work.begin(tenant).await?;
+        notices
+            .notifier
+            .enqueue(
+                uow.as_mut(),
+                EnqueueMessage {
+                    recipient: address.value.display().to_owned(),
+                    template: Template::SecondFactorAdded,
+                    locale: locale_of(&[user.snapshot().profile.locale.as_deref()]),
+                    variables,
+                    expires_at: notices.clock.now() + NOTICE_LIFETIME,
+                },
+            )
+            .await?;
+        uow.commit().await
     }
 
     /// Offers authenticator applications.
@@ -243,6 +327,7 @@ impl FactorService {
         self.totp()?
             .confirm_enrollment(tenant, user_id, code, caller)
             .await?;
+        self.tell_second_factor_added(tenant, user_id).await?;
         self.recovery_codes
             .generate_if_none(tenant, user_id, caller)
             .await
@@ -267,6 +352,7 @@ impl FactorService {
         self.totp()?
             .confirm_enrollment_of(tenant, user_id, id, code, caller)
             .await?;
+        self.tell_second_factor_added(tenant, user_id).await?;
         self.recovery_codes
             .generate_if_none(tenant, user_id, caller)
             .await
@@ -340,6 +426,7 @@ impl FactorService {
             .webauthn
             .finish_registration(tenant, user_id, id, response, caller)
             .await?;
+        self.tell_second_factor_added(tenant, user_id).await?;
         let recovery_codes = self
             .recovery_codes
             .generate_if_none(tenant, user_id, caller)

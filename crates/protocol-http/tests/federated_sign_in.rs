@@ -375,6 +375,7 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         clock: clock.clone(),
         front_channel: None,
         attributes: None,
+        consents: None,
     };
     let router = public_router(
         Arc::new(Tenants {
@@ -2620,4 +2621,341 @@ fn webauthn_service(
         Arc::new(hodor_adapters_crypto::OsRandom),
         clock,
     )
+}
+
+// Linking from the account page: Issue-176, Decision 0119.
+
+impl Browser {
+    /// Signs Ana in with her password, and reads the session for its
+    /// CSRF token, as the pages do.
+    async fn ana_signs_in(&mut self, world: &World) {
+        self.send(world, Method::POST, "/t/acme/interaction/sign-in", None)
+            .await;
+        self.send(
+            world,
+            Method::POST,
+            "/t/acme/interaction/sign-in/steps/identifier",
+            Some(json!({ "identifier": "ana@example.com" })),
+        )
+        .await;
+        let signed = self
+            .send(
+                world,
+                Method::POST,
+                "/t/acme/interaction/sign-in/steps/password",
+                Some(json!({ "password": PASSWORD })),
+            )
+            .await;
+        assert_eq!(signed.sign_in_status(), "completed", "{:?}", signed.body);
+        assert_eq!(self.who(world, "acme").await.status, StatusCode::OK);
+    }
+
+    /// Begins linking the provider `example`, and answers what is carried
+    /// to it.
+    async fn begin_link(&mut self, world: &World) -> Departure {
+        let begun = self
+            .send(
+                world,
+                Method::POST,
+                "/t/acme/interaction/links/example",
+                None,
+            )
+            .await;
+        assert_eq!(begun.status, StatusCode::OK, "{:?}", begun.body);
+        let redirect = begun.body["redirect"].as_str().expect("an address");
+        let (_, query) = redirect.split_once('?').expect("a query");
+        let sent: HashMap<String, String> = form_urlencoded::parse(query.as_bytes())
+            .into_owned()
+            .collect();
+        assert_eq!(
+            sent["redirect_uri"],
+            format!("{PUBLIC}/t/acme/account/providers/example/callback"),
+            "the provider's one callback page"
+        );
+        assert!(sent["state"].starts_with("link-"), "{}", sent["state"]);
+        Departure {
+            state: sent["state"].clone(),
+            nonce: sent["nonce"].clone(),
+        }
+    }
+
+    async fn finish_link(&mut self, world: &World, code: &str, state: &str) -> Reply {
+        self.send(
+            world,
+            Method::POST,
+            "/t/acme/interaction/links/example/callback",
+            Some(json!({ "code": code, "state": state })),
+        )
+        .await
+    }
+
+    async fn links(&mut self, world: &World) -> Value {
+        let listed = self
+            .send(world, Method::GET, "/t/acme/interaction/links", None)
+            .await;
+        assert_eq!(listed.status, StatusCode::OK, "{:?}", listed.body);
+        listed.body
+    }
+}
+
+impl World {
+    fn link_refusals(&self) -> Vec<String> {
+        self.units_of_work
+            .committed_events()
+            .iter()
+            .filter(|event| event.event_type == "federation.link_refused")
+            .map(|event| {
+                event.payload["reason"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn a_person_links_an_identity_after_proving_both_and_signs_in_through_it() {
+    let world = world().await;
+    let ana = world.ana_with_a_password().await;
+    let mut browser = Browser::default();
+    browser.ana_signs_in(&world).await;
+    let listed = browser.links(&world).await;
+    assert_eq!(listed["links"], json!([]));
+    assert_eq!(
+        listed["providers"],
+        json!([{ "alias": "example", "display_name": "Example", "kind": "openid_connect" }])
+    );
+
+    let leaving = browser.begin_link(&world).await;
+    // The provider says nothing of an address: the subject is enough.
+    world.provider_vouches("code", &leaving, "subject-of-ana", None);
+    let linked = browser.finish_link(&world, "code", &leaving.state).await;
+    assert_eq!(linked.status, StatusCode::OK, "{:?}", linked.body);
+    assert_eq!(linked.body, json!({ "status": "linked" }));
+
+    let listed = browser.links(&world).await;
+    let links = listed["links"].as_array().expect("links");
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0]["provider"], "example");
+    assert_eq!(links[0]["display_name"], "Example");
+    assert!(links[0]["id"].is_string());
+    assert!(
+        !listed.to_string().contains("subject-of-ana"),
+        "the subject never leaves the server"
+    );
+    let recorded: Vec<Value> = world
+        .units_of_work
+        .committed_events()
+        .into_iter()
+        .filter(|event| event.event_type == "federation.identity_linked")
+        .map(|event| event.payload)
+        .collect();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0]["through"], "account_page");
+    assert_eq!(recorded[0]["user_id"], ana.to_string());
+
+    // From then on, the provider signs Ana in.
+    let (mut theirs, reply) = world.sign_in("subject-of-ana", None).await;
+    assert_eq!(reply.sign_in_status(), "completed", "{:?}", reply.body);
+    assert_eq!(
+        theirs.who(&world, "acme").await.body["user_id"],
+        ana.to_string()
+    );
+    assert_eq!(world.count("identity.user_created"), 1, "only Ana exists");
+}
+
+#[tokio::test]
+async fn an_identity_linked_to_anyone_is_refused_and_an_address_links_nothing() {
+    let world = world().await;
+    world.ana_with_a_password().await;
+    // Bia, created by the provider on her first visit.
+    let (_, reply) = world
+        .sign_in("subject-of-bia", Some(("bia@example.com", true)))
+        .await;
+    assert_eq!(reply.sign_in_status(), "completed");
+
+    let mut browser = Browser::default();
+    browser.ana_signs_in(&world).await;
+    let leaving = browser.begin_link(&world).await;
+    world.provider_vouches(
+        "code",
+        &leaving,
+        "subject-of-bia",
+        Some(("ana@example.com", true)),
+    );
+    let refused = browser.finish_link(&world, "code", &leaving.state).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{:?}", refused.body);
+    assert_eq!(refused.code(), "federation.identity_already_linked");
+    assert_eq!(browser.links(&world).await["links"], json!([]));
+    assert_eq!(world.link_refusals(), ["already_linked"]);
+
+    // An identity whose address is Ana's, at a sign-in, opens nothing: an
+    // address is never a link.
+    let (_, reply) = world
+        .sign_in("subject-with-anas-address", Some(("ana@example.com", true)))
+        .await;
+    rejected(&reply);
+}
+
+#[tokio::test]
+async fn a_link_is_finished_only_by_the_session_that_began_it_with_the_providers_answer() {
+    let world = world().await;
+    world.ana_with_a_password().await;
+    let mut laptop = Browser::default();
+    laptop.ana_signs_in(&world).await;
+    let leaving = laptop.begin_link(&world).await;
+    world.provider_vouches("code", &leaving, "subject-of-ana", None);
+
+    // Another session of Ana's, another browser: nothing is waiting there.
+    let mut phone = Browser::default();
+    phone.ana_signs_in(&world).await;
+    let elsewhere = phone.finish_link(&world, "code", &leaving.state).await;
+    assert_eq!(elsewhere.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(elsewhere.code(), "federation.link_refused");
+
+    // A sign-in that presents the state of a link finds nothing either.
+    let mut stranger = Browser::default();
+    stranger
+        .send(&world, Method::POST, "/t/acme/interaction/sign-in", None)
+        .await;
+    let taken = stranger
+        .come_back(&world, "acme", "example", "code", &leaving.state)
+        .await;
+    rejected(&taken);
+
+    // Another state in the right session: refused, and the link begun is
+    // gone with it.
+    let forged = laptop
+        .finish_link(&world, "code", "link-0000000000000000")
+        .await;
+    assert_eq!(forged.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(forged.code(), "federation.link_refused");
+    let late = laptop.finish_link(&world, "code", &leaving.state).await;
+    assert_eq!(late.code(), "federation.link_refused");
+    assert_eq!(laptop.links(&world).await["links"], json!([]));
+    assert_eq!(
+        world.link_refusals(),
+        [
+            "no_pending_authorization",
+            "state_mismatch",
+            "no_pending_authorization"
+        ]
+    );
+
+    // Without the session's token, nothing is taken.
+    let leaving = laptop.begin_link(&world).await;
+    world.provider_vouches("code-2", &leaving, "subject-of-ana", None);
+    let mut no_token = laptop.clone();
+    no_token.csrf_token = None;
+    let refused = no_token.finish_link(&world, "code-2", &leaving.state).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    let linked = laptop.finish_link(&world, "code-2", &leaving.state).await;
+    assert_eq!(linked.status, StatusCode::OK, "{:?}", linked.body);
+}
+
+#[tokio::test]
+async fn linking_and_unlinking_need_a_recent_sign_in() {
+    let world = world().await;
+    world.ana_with_a_password().await;
+    let mut browser = Browser::default();
+    browser.ana_signs_in(&world).await;
+    world.clock.advance(Duration::minutes(6));
+    for (method, path) in [
+        (Method::POST, "/t/acme/interaction/links/example".to_owned()),
+        (
+            Method::DELETE,
+            format!("/t/acme/interaction/links/{}", UserId::generate()),
+        ),
+    ] {
+        let reply = browser.send(&world, method.clone(), &path, None).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {path}");
+        assert_eq!(reply.code(), "authentication.recent_sign_in_required");
+    }
+    // A provider that does not exist is not offered.
+    browser.ana_signs_in(&world).await;
+    let reply = browser
+        .send(
+            &world,
+            Method::POST,
+            "/t/acme/interaction/links/nowhere",
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    assert_eq!(reply.code(), "federation.provider_not_found");
+}
+
+#[tokio::test]
+async fn a_person_unlinks_an_identity_but_never_their_last_way_in() {
+    let world = world().await;
+    world.ana_with_a_password().await;
+    let mut ana = Browser::default();
+    ana.ana_signs_in(&world).await;
+    let leaving = ana.begin_link(&world).await;
+    world.provider_vouches("code", &leaving, "subject-of-ana", None);
+    ana.finish_link(&world, "code", &leaving.state).await;
+    let ana_link = ana.links(&world).await["links"][0]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+
+    // Bia, created by the provider, has no password: her one link is her
+    // last way in.
+    let (mut bia, reply) = world
+        .sign_in("subject-of-bia", Some(("bia@example.com", true)))
+        .await;
+    assert_eq!(reply.sign_in_status(), "completed");
+    bia.who(&world, "acme").await;
+    let bia_link = bia.links(&world).await["links"][0]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let last = bia
+        .send(
+            &world,
+            Method::DELETE,
+            &format!("/t/acme/interaction/links/{bia_link}"),
+            None,
+        )
+        .await;
+    assert_eq!(last.status, StatusCode::CONFLICT, "{:?}", last.body);
+    assert_eq!(last.code(), "federation.last_way_in");
+
+    // Nobody unlinks another's link: it is answered as none.
+    for target in [ana_link.as_str(), "not-an-identifier"] {
+        let reply = bia
+            .send(
+                &world,
+                Method::DELETE,
+                &format!("/t/acme/interaction/links/{target}"),
+                None,
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{target}");
+        assert_eq!(reply.code(), "federation.link_not_found");
+    }
+
+    // Ana has a password: her link goes.
+    let removed = ana
+        .send(
+            &world,
+            Method::DELETE,
+            &format!("/t/acme/interaction/links/{ana_link}"),
+            None,
+        )
+        .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{:?}", removed.body);
+    assert_eq!(ana.links(&world).await["links"], json!([]));
+    let recorded: Vec<Value> = world
+        .units_of_work
+        .committed_events()
+        .into_iter()
+        .filter(|event| event.event_type == "federation.identity_unlinked")
+        .map(|event| event.payload)
+        .collect();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0]["through"], "account_page");
+    let (_, reply) = world.sign_in("subject-of-ana", None).await;
+    rejected(&reply);
 }

@@ -307,6 +307,7 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         clock: clock.clone(),
         front_channel: None,
         attributes: Some(attributes.clone()),
+        consents: None,
     };
     let router = public_router_behind(
         Arc::new(Tenants {
@@ -911,9 +912,15 @@ async fn a_person_registers_through_their_mailbox_and_then_signs_in() {
             }),
         )
         .await;
-    assert_eq!(finished.status, StatusCode::NO_CONTENT);
-    // Finishing does not sign the person in.
-    assert!(finished.set_cookies().is_empty());
+    // Finishing signs the person in, with the password just set.
+    assert_eq!(finished.status, StatusCode::OK);
+    assert_eq!(finished.body, serde_json::json!({ "status": "completed" }));
+    assert!(finished.set_cookies().iter().any(
+        |cookie| cookie.starts_with("__Secure-hodor_session=") && !cookie.contains("Max-Age=0")
+    ));
+    let session = browser.session(&world, "acme").await;
+    assert_eq!(session.status, StatusCode::OK);
+    assert_eq!(session.body["methods"], serde_json::json!(["password"]));
 
     assert!(
         browser
@@ -996,8 +1003,10 @@ async fn a_person_recovers_a_password_and_every_session_ends() {
             serde_json::json!({ "token": token, "password": "a different long passphrase" }),
         )
         .await;
-    assert_eq!(reset.status, StatusCode::NO_CONTENT);
-    assert!(reset.set_cookies().is_empty());
+    assert_eq!(reset.status, StatusCode::OK);
+    assert_eq!(reset.body, serde_json::json!({ "status": "completed" }));
+    // This browser is signed in anew, after every session ended.
+    assert_eq!(browser.session(&world, "acme").await.status, StatusCode::OK);
 
     // The browser that was signed in no longer is.
     assert_eq!(
@@ -1026,6 +1035,67 @@ async fn a_person_recovers_a_password_and_every_session_ends() {
         .await;
     assert_eq!(again.status, StatusCode::NOT_FOUND);
     assert_eq!(again.code(), "authentication.verification_token_invalid");
+}
+
+#[tokio::test]
+async fn a_recovery_never_passes_the_second_factor() {
+    use hodor_kernel::Clock as _;
+    let world = world().await;
+    let enrollment = world
+        .totp
+        .begin_enrollment(&world.acme, world.ana, "Acme", "ana@example.com")
+        .await
+        .expect("begin");
+    let secret = base32_secret(enrollment.secret());
+    let phone = || totp_code_at(&FakeHmacSha1, &secret, world.clock.now());
+    world
+        .totp
+        .confirm_enrollment(
+            &world.acme,
+            world.ana,
+            &Secret::from(phone()),
+            Caller::system(),
+        )
+        .await
+        .expect("confirm");
+    world.clock.advance(Duration::seconds(STEP_SECONDS));
+
+    let mut browser = Browser::default();
+    browser
+        .post(
+            &world,
+            "recovery",
+            serde_json::json!({ "email": "ana@example.com" }),
+        )
+        .await;
+    let reset = browser
+        .post(
+            &world,
+            "recovery/complete",
+            serde_json::json!({
+                "token": world.newest_token(),
+                "password": "a different long passphrase"
+            }),
+        )
+        .await;
+    assert_eq!(reset.status, StatusCode::OK);
+    assert_eq!(reset.body["status"], "pending", "{}", reset.body);
+    assert_eq!(reset.body["step"], "totp");
+    assert!(reset.body["csrf_token"].is_string());
+    assert_eq!(
+        browser.session(&world, "acme").await.status,
+        StatusCode::UNAUTHORIZED,
+        "the mailbox alone signs nobody in"
+    );
+    let wrong = browser.code(&world, "000000").await;
+    assert_eq!(wrong.body["status"], "rejected");
+    let done = browser.code(&world, &phone()).await;
+    assert_eq!(done.body, serde_json::json!({ "status": "completed" }));
+    let session = browser.session(&world, "acme").await;
+    assert_eq!(
+        session.body["methods"],
+        serde_json::json!(["password", "totp"])
+    );
 }
 
 #[tokio::test]
@@ -1357,9 +1427,14 @@ async fn one_person_cannot_end_or_see_the_sessions_of_another() {
     );
     bia.whoami(&world).await;
 
+    // Hers: the one registering started, and this one.
     let listed = bia.listed(&world).await;
-    assert_eq!(listed.len(), 1);
-    assert_ne!(listed[0]["session_id"], ana_session.as_str());
+    assert_eq!(listed.len(), 2);
+    assert!(
+        listed
+            .iter()
+            .all(|session| session["session_id"] != ana_session.as_str())
+    );
 
     let reply = bia.delete(&world, &format!("sessions/{ana_session}")).await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);

@@ -4,6 +4,19 @@ use crate::domain::provider::ProviderId;
 use hodor_kernel::{DomainError, Timestamp, UserId};
 use std::fmt;
 
+hodor_kernel::define_id!(
+    /// Identifies a link: what the account pages name it by, so that the
+    /// subject never leaves the server.
+    LinkId
+);
+
+hodor_kernel::define_id!(
+    /// The session a link is begun and finished in, by the session's own
+    /// identifier. The federation context keeps a link's pending
+    /// authorization under it and knows nothing else of sessions.
+    LinkingSession
+);
+
 /// A provider's own, unchanging identifier for a person. Compared
 /// exactly: no trimming, no change of case.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -47,6 +60,8 @@ impl fmt::Debug for Subject {
 /// The record that one external identity belongs to one user.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExternalIdentity {
+    /// The link's identifier, given when it is made.
+    pub id: LinkId,
     /// The identity provider.
     pub provider_id: ProviderId,
     /// The provider's identifier for the person.

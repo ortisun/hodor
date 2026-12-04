@@ -212,6 +212,16 @@ pub enum OauthEvent {
         /// `person` or `administrator`.
         by: &'static str,
     },
+    /// A person signed an application out of one of their sessions: its
+    /// grants made in the session were revoked, and it is to be told.
+    ApplicationSignedOut {
+        /// The client.
+        client_id: ClientId,
+        /// The person.
+        user_id: UserId,
+        /// The session it was signed out of.
+        session_id: SessionId,
+    },
     /// An access token was issued. Never carries the token.
     AccessTokenIssued {
         /// The client it was issued to.
@@ -543,6 +553,7 @@ impl DomainEvent for OauthEvent {
             Self::ConsentGiven { .. } => "oauth.consent_given",
             Self::ConsentRefused { .. } => "oauth.consent_refused",
             Self::ConsentWithdrawn { .. } => "oauth.consent_withdrawn",
+            Self::ApplicationSignedOut { .. } => "oauth.application_signed_out",
             Self::AccessTokenIssued { .. } => "oauth.access_token_issued",
             Self::BrowserAccessTokenIssued { .. } => "oauth.browser_access_token_issued",
             Self::ClientAccessTokenIssued { .. } => "oauth.client_access_token_issued",

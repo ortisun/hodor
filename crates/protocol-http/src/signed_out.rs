@@ -15,7 +15,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, http::StatusCode};
 use hodor_kernel::TenantContext;
 use hodor_oauth::api::{
-    FRAMES_LIFETIME, FrontChannelLogoutService, SignedOutHandle, frame_sources,
+    ClientId, FRAMES_LIFETIME, FrontChannelLogoutService, SignedOutHandle, frame_sources,
 };
 use hodor_session::api::SessionId;
 use serde::Serialize;
@@ -103,6 +103,43 @@ pub(crate) async fn keep_frames(
         return;
     }
     let handle = sign_out_frames(front_channel, tenant, slug, session).await;
+    set_cookie(response, &frames_cookie(slug, handle.as_ref()));
+}
+
+/// Makes the one frame of `client`, which the person just signed out of
+/// `session` in this browser, and gives the browser its cookie; tells it to
+/// forget an older one when there is no frame. Without front-channel logout
+/// no cookie is set at all. A failure is logged and counts as no frame: the
+/// application is signed out all the same.
+pub(crate) async fn keep_application_frame(
+    front_channel: Option<&FrontChannel>,
+    tenant: &TenantContext,
+    slug: &str,
+    session: SessionId,
+    client: ClientId,
+    response: &mut Response,
+) {
+    let Some(front_channel) = front_channel else {
+        return;
+    };
+    let issuer = format!(
+        "{}/t/{slug}",
+        front_channel.public_url.trim_end_matches('/')
+    );
+    let handle = match front_channel
+        .service
+        .sign_out_application(tenant, &issuer, session, client)
+        .await
+    {
+        Ok(handle) => handle,
+        Err(error) => {
+            tracing::warn!(
+                code = error.code(),
+                "the frame of front-channel logout could not be made"
+            );
+            None
+        }
+    };
     set_cookie(response, &frames_cookie(slug, handle.as_ref()));
 }
 

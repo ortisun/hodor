@@ -207,6 +207,34 @@ impl AuthTransaction {
         transaction
     }
 
+    /// A sign-in for `user` whose first `satisfied_steps` steps of the flow
+    /// were satisfied outside it, at the end of a registration or a
+    /// recovery, by the `proven` methods, proven now. It starts a new
+    /// session and raises none. See
+    /// `docs/architecture/contexts/authentication.md`, "Signed in at the
+    /// end".
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_proven(
+        flow: &AuthFlow,
+        client: ClientInfo,
+        binding: [u8; 32],
+        now: Timestamp,
+        user: UserId,
+        identifier_key: [u8; 32],
+        proven: Vec<String>,
+        satisfied_steps: usize,
+    ) -> Self {
+        let mut transaction = Self::start(flow, client, binding, now);
+        let state = &mut transaction.state;
+        state.current_step = satisfied_steps;
+        state.identified = true;
+        state.candidate = Some(user);
+        state.identifier_key = Some(identifier_key);
+        state.satisfied_methods = proven;
+        transaction
+    }
+
     /// The methods that count for the assurance of the sign-in: those
     /// carried from the session and those satisfied in this transaction.
     #[must_use]

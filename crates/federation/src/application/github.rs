@@ -80,10 +80,24 @@ impl GitHubClient {
     /// no code verifier is sent.
     #[must_use]
     pub fn begin(&self, provider: &IdentityProvider, redirect_uri: &str) -> AuthorizationRequest {
+        self.begin_marked(provider, redirect_uri, "")
+    }
+
+    /// As [`Self::begin`], with a state that starts with `mark`, such as
+    /// `link-` for a link begun from the account page.
+    #[must_use]
+    pub fn begin_marked(
+        &self,
+        provider: &IdentityProvider,
+        redirect_uri: &str,
+        mark: &str,
+    ) -> AuthorizationRequest {
         let settings = &provider.snapshot().settings;
         let mut bytes = [0_u8; 32];
         self.random.fill(&mut bytes);
-        let state: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let state: String = std::iter::once(mark.to_owned())
+            .chain(bytes.iter().map(|byte| format!("{byte:02x}")))
+            .collect();
         let query = form_urlencoded::Serializer::new(String::new())
             .append_pair("client_id", &settings.client_id)
             .append_pair("redirect_uri", redirect_uri)

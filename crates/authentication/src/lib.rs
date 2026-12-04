@@ -33,7 +33,8 @@ pub mod api {
         AttemptStore, EmailSignInStore, TransactionStore, VerificationTokenStore,
     };
     pub use crate::application::service::{
-        AuthenticationService, NEW_PASSWORD, SignIn, StartedSignIn, StepUp, StepUpRequest,
+        AuthenticationService, NEW_PASSWORD, ProvenSignIn, SignIn, StartedSignIn, StepUp,
+        StepUpRequest,
     };
     pub use crate::domain::attempt::{AttemptCounter, AttemptSubject, LockoutRules};
     pub use crate::domain::authenticator::{

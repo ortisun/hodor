@@ -25,6 +25,8 @@ use hodor_kernel::{
     Caller, Clock as _, PublicKey, Secret, SignatureAlgorithm, SignatureVerifier, TenantContext,
     Timestamp, UnitOfWorkFactory as _, UserId,
 };
+use hodor_notification::api::{Notifier, Template};
+use hodor_notification::testing::InMemoryMessages;
 use hodor_tenant::api::{CreateTenant, SecondFactorPolicy, TenantService};
 use hodor_tenant::testing::InMemoryTenants;
 use std::sync::Arc;
@@ -42,6 +44,7 @@ impl SignatureVerifier for RefusingVerifier {
 
 struct World {
     factors: FactorService,
+    messages: InMemoryMessages,
     without_totp: FactorService,
     tenants: TenantService,
     keys: InMemoryWebAuthn,
@@ -99,7 +102,12 @@ async fn world() -> World {
         webauthn.clone(),
         recovery_codes.clone(),
     );
-    let factors = without_totp.clone().with_totp(totp);
+    let messages = InMemoryMessages::default();
+    let factors = without_totp.clone().with_totp(totp).with_notices(
+        Notifier::new(Arc::new(messages.clone()), clock.clone()),
+        factory(),
+        clock.clone(),
+    );
 
     let mut contexts = Vec::new();
     for slug in ["acme", "globex"] {
@@ -139,6 +147,7 @@ async fn world() -> World {
     }
     World {
         factors,
+        messages,
         without_totp,
         tenants,
         keys,
@@ -541,4 +550,26 @@ async fn recovery_codes_are_generated_again_only_with_a_second_factor() {
         .await
         .expect_err("nobody");
     assert_eq!(error.code(), "identity.user_not_found");
+}
+
+#[tokio::test]
+async fn a_second_factor_added_is_told_to_the_person_by_email() {
+    let world = world().await;
+    world.enroll_ana().await;
+    let told = world.messages.of_tenant(world.tenant.tenant_id());
+    assert_eq!(told.len(), 1, "one message for one factor");
+    let message = told[0].snapshot();
+    assert_eq!(message.template, Template::SecondFactorAdded);
+    assert_eq!(message.recipient, "ana@example.com");
+    assert_eq!(
+        message.variables.get("tenant_name").map(String::as_str),
+        Some("ACME")
+    );
+    assert!(
+        world
+            .messages
+            .of_tenant(world.other_tenant.tenant_id())
+            .is_empty(),
+        "nothing in another tenant"
+    );
 }

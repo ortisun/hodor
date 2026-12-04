@@ -101,6 +101,25 @@ pub enum StepUp {
     NotNeeded,
 }
 
+/// What a sign-in begun with a password just set led to, at the end of a
+/// registration or a recovery.
+#[derive(Debug)]
+pub enum ProvenSignIn {
+    /// Nothing more was asked: a session started.
+    Completed {
+        /// The session that started.
+        session: Box<Session>,
+        /// Its token, to be handed to the browser. Not available again.
+        token: SessionToken,
+    },
+    /// A step remains, such as the second factor: the sign-in waits for it.
+    Started(StartedSignIn),
+    /// No sign-in could be started, or it could not complete: the person
+    /// may not sign in, or what they proved does not reach what the
+    /// tenant requires.
+    Unreachable,
+}
+
 /// The use cases of the authentication context.
 #[derive(Clone)]
 pub struct AuthenticationService {
@@ -123,6 +142,24 @@ impl std::fmt::Debug for AuthenticationService {
             .field("flow", &self.flow.name)
             .finish_non_exhaustive()
     }
+}
+
+/// The person's primary login identifier as the identifier step counts
+/// what is typed, so that a sign-in started for them shares the counts of
+/// their own identifier.
+fn counted_identifier(user: &hodor_identity::api::User) -> String {
+    user.primary_identifier(IdentifierKind::Email)
+        .or_else(|| user.primary_identifier(IdentifierKind::Username))
+        .map_or_else(
+            || format!("user:{}", user.id()),
+            |identifier| {
+                format!(
+                    "{}:{}",
+                    identifier.value.kind().as_str(),
+                    identifier.value.normalized()
+                )
+            },
+        )
 }
 
 fn not_found() -> DomainError {
@@ -224,19 +261,7 @@ impl AuthenticationService {
         };
         // Counted as the identifier step counts what is typed, so that a
         // step-up shares the counts of the person's own identifier.
-        let counted = user
-            .primary_identifier(IdentifierKind::Email)
-            .or_else(|| user.primary_identifier(IdentifierKind::Username))
-            .map_or_else(
-                || format!("user:{}", user.id()),
-                |identifier| {
-                    format!(
-                        "{}:{}",
-                        identifier.value.kind().as_str(),
-                        identifier.value.normalized()
-                    )
-                },
-            );
+        let counted = counted_identifier(&user);
         let mut bytes = [0_u8; 32];
         self.random.fill(&mut bytes);
         let secret: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -277,6 +302,74 @@ impl AuthenticationService {
             secret: Secret::from(secret),
             step: self.pending_step(&transaction)?,
         }))
+    }
+
+    /// Starts a sign-in for `user_id` with `proven`, the methods the
+    /// person just proved outside a sign-in, such as the password set at
+    /// the end of a registration or a recovery: the steps they satisfy are
+    /// passed over, and every later step of the flow is asked as at any
+    /// sign-in, its attempts counted with those of the person's own
+    /// identifier. Completes at once when nothing more is asked. See
+    /// `docs/architecture/contexts/authentication.md`, "Signed in at the
+    /// end".
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage or an authenticator fails.
+    pub async fn start_proven(
+        &self,
+        tenant: &TenantContext,
+        client: ClientInfo,
+        user_id: UserId,
+        proven: Vec<String>,
+    ) -> Result<ProvenSignIn, DomainError> {
+        let user = match self.identity.get(tenant, user_id).await {
+            Ok(user) if user.may_sign_in() => user,
+            Ok(_) => return Ok(ProvenSignIn::Unreachable),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Ok(ProvenSignIn::Unreachable);
+            }
+            Err(error) => return Err(error),
+        };
+        let counted = counted_identifier(&user);
+        let mut bytes = [0_u8; 32];
+        self.random.fill(&mut bytes);
+        let secret: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let binding = self.digest.sha256(secret.as_bytes());
+        let satisfied = self.engine.satisfied_by(&self.flow, &proven);
+        let mut transaction = AuthTransaction::start_proven(
+            &self.flow,
+            client,
+            binding,
+            self.clock.now(),
+            user_id,
+            self.digest.sha256(counted.as_bytes()),
+            proven,
+            satisfied,
+        );
+        // The later steps are asked as at any sign-in, whether or not the
+        // person has the means for them: one who cannot give them fails as
+        // any sign-in does.
+        let demanded = self.demanded(tenant, &transaction).await?;
+        self.engine
+            .settle(tenant, &self.flow, &mut transaction, demanded)
+            .await?;
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.transactions.insert(uow.as_mut(), &transaction).await?;
+        uow.commit().await?;
+        if !transaction.all_steps_satisfied(&self.flow) {
+            return Ok(ProvenSignIn::Started(StartedSignIn {
+                transaction_id: transaction.id(),
+                secret: Secret::from(secret),
+                step: self.pending_step(&transaction)?,
+            }));
+        }
+        match self.complete(tenant, transaction, "password").await? {
+            SignIn::Completed { session, token, .. } => {
+                Ok(ProvenSignIn::Completed { session, token })
+            }
+            _ => Ok(ProvenSignIn::Unreachable),
+        }
     }
 
     /// The assurance a list of methods amounts to, or `None` when none of

@@ -472,3 +472,75 @@ async fn the_frames_are_kept_for_their_handle_in_their_tenant_for_two_minutes() 
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn an_application_signed_out_gets_its_one_frame_and_the_others_none() {
+    let world = world();
+    let tenant = a_tenant();
+    let application = world.application(&tenant, "Payroll").await;
+    let payroll = world
+        .client(
+            &tenant,
+            application,
+            "payroll.example.com",
+            Some("https://payroll.example.com/fc"),
+            SubjectType::Public,
+        )
+        .await;
+    let billing = world
+        .client(
+            &tenant,
+            application,
+            "billing.example.com",
+            Some("https://billing.example.com/fc"),
+            SubjectType::Public,
+        )
+        .await;
+    let quiet = world
+        .client(
+            &tenant,
+            application,
+            "quiet.example.com",
+            None,
+            SubjectType::Public,
+        )
+        .await;
+    let session = SessionId::generate();
+    world
+        .signed_in(&tenant, &billing, session, &["openid"])
+        .await;
+
+    // Its grants were revoked already: the client is named, not found.
+    let handle = world
+        .service
+        .sign_out_application(&tenant, ISSUER, session, payroll.id())
+        .await
+        .expect("signed out")
+        .expect("a handle");
+    let frames = world
+        .service
+        .frames(&tenant, handle.expose())
+        .await
+        .expect("frames");
+    assert_eq!(frames.len(), 1, "Billing, still signed in, is not told");
+    assert!(frames[0].starts_with("https://payroll.example.com/fc?iss="));
+    assert_eq!(query_of(&frames[0])["sid"], session.to_string());
+
+    // A client without an address, or of another tenant: nothing kept.
+    assert!(
+        world
+            .service
+            .sign_out_application(&tenant, ISSUER, session, quiet.id())
+            .await
+            .expect("signed out")
+            .is_none()
+    );
+    assert!(
+        world
+            .service
+            .sign_out_application(&a_tenant(), ISSUER, session, payroll.id())
+            .await
+            .expect("signed out")
+            .is_none()
+    );
+}

@@ -5,6 +5,7 @@ const NOW: Timestamp = Timestamp::UNIX_EPOCH;
 
 fn delivery() -> LogoutDelivery {
     LogoutDelivery::make(
+        EventId::generate(),
         ClientId::generate(),
         SessionId::generate(),
         UserId::generate(),

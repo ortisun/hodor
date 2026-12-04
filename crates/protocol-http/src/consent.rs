@@ -55,6 +55,7 @@ pub fn consent_routes(state: ConsentState) -> Router {
     Router::new()
         .route("/consent", get(describe).post(answer))
         .route("/consents", get(list))
+        .route("/consents/history", get(history))
         .route("/consents/{client_id}", delete(withdraw))
         .layer(middleware::from_fn(refuse_other_origins))
         .with_state(state)
@@ -370,6 +371,56 @@ async fn list(
                         .initiate_login_uri
                         .as_deref()
                         .map(|address| sign_in_uri(address, &issuer)),
+                })
+                .collect(),
+        })
+        .into_response(),
+        Err(error) => Problem::from(error).into_response(),
+    }
+}
+
+/// An entry of the history of a person's consents.
+#[derive(Debug, Serialize)]
+struct HistoryEntryBody {
+    client_id: String,
+    application: String,
+    action: &'static str,
+    scopes: Vec<String>,
+    by: &'static str,
+    at: String,
+}
+
+#[derive(Debug, Serialize)]
+struct HistoryBody {
+    entries: Vec<HistoryEntryBody>,
+}
+
+/// The person's latest entries of the history of their consents, newest
+/// first. See `docs/api/interaction-api.md`, "The person's consents".
+async fn history(
+    State(state): State<ConsentState>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    let person = match signed_in(&state, &tenant, &headers).await {
+        Ok(person) => person,
+        Err(response) => return *response,
+    };
+    match state
+        .consents
+        .history(&tenant, person.session.user_id())
+        .await
+    {
+        Ok(entries) => Json(HistoryBody {
+            entries: entries
+                .into_iter()
+                .map(|read| HistoryEntryBody {
+                    client_id: read.entry.client_id.to_string(),
+                    application: read.application,
+                    action: read.entry.action.as_str(),
+                    scopes: read.entry.scopes,
+                    by: read.entry.by.as_str(),
+                    at: written(read.entry.at),
                 })
                 .collect(),
         })

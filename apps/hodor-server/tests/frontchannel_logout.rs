@@ -588,3 +588,142 @@ async fn signing_out_on_the_account_page_frames_the_clients_and_a_session_ended_
     assert!(frames.is_empty());
     assert_eq!(directive(&policy, "frame-src"), None);
 }
+
+#[tokio::test]
+async fn signing_one_application_out_of_this_session_frames_it_alone_and_keeps_the_others() {
+    let database = TestDatabase::start().await;
+    let (_, clients) = tenant(&database, "acme").await;
+    let pages = Built::new();
+    let server = server(&database, &pages).await;
+    let mut browser = Browser::not_following(&server);
+    let (payroll, _, _) = signed_in_everywhere(&mut browser, &server, &clients).await;
+    let (_, current) = browser
+        .send(Method::GET, "/t/acme/interaction/session", None)
+        .await;
+    let session = current["session_id"].as_str().expect("session").to_owned();
+    let applications_of = async |browser: &mut Browser| -> Vec<String> {
+        let (status, body) = browser
+            .send(Method::GET, "/t/acme/interaction/sessions", None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let mine = body["sessions"]
+            .as_array()
+            .expect("sessions")
+            .iter()
+            .find(|listed| listed["current"] == true)
+            .expect("this browser's session")
+            .clone();
+        let mut ids: Vec<String> = mine["applications"]
+            .as_array()
+            .expect("applications")
+            .iter()
+            .map(|application| {
+                assert!(application["application"].is_string());
+                application["client_id"].as_str().expect("id").to_owned()
+            })
+            .collect();
+        ids.sort();
+        ids
+    };
+    let mut all = vec![
+        clients.payroll.to_string(),
+        clients.reports.to_string(),
+        clients.billing.to_string(),
+    ];
+    all.sort();
+    assert_eq!(applications_of(&mut browser).await, all);
+
+    let path = format!(
+        "/t/acme/interaction/sessions/{session}/applications/{}",
+        clients.payroll
+    );
+    let (status, body) = browser.send(Method::DELETE, &path, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(
+        browser.cookies.contains_key("__Secure-hodor_session"),
+        "the person stays signed in"
+    );
+    let (frames, policy) = signed_out_page(&mut browser, &server).await;
+    assert_eq!(
+        frames,
+        [format!(
+            "{PAYROLL_FRAME}?{}",
+            query(&[
+                ("iss", payroll["iss"].as_str().expect("iss")),
+                ("sid", payroll["sid"].as_str().expect("sid")),
+            ])
+        )],
+        "Payroll alone is told"
+    );
+    assert_eq!(
+        directive(&policy, "frame-src"),
+        Some("https://payroll.example.com")
+    );
+    let mut left = vec![clients.reports.to_string(), clients.billing.to_string()];
+    left.sort();
+    assert_eq!(applications_of(&mut browser).await, left);
+    let (status, _) = browser
+        .send(Method::GET, "/t/acme/interaction/session", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let recorded: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM platform.outbox WHERE event_type = 'oauth.application_signed_out'",
+    )
+    .fetch_one(database.owner())
+    .await
+    .expect("count");
+    assert_eq!(recorded, 1);
+
+    // Once only; a client that is not signed in, a session that is not
+    // the person's, and no CSRF token are refused.
+    let (status, body) = browser.send(Method::DELETE, &path, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["code"], "oauth.application_not_signed_in");
+    let (status, body) = browser
+        .send(
+            Method::DELETE,
+            &format!(
+                "/t/acme/interaction/sessions/{}/applications/{}",
+                TenantId::generate(),
+                clients.reports
+            ),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["code"], "session.not_found");
+    let cookie = format!(
+        "__Secure-hodor_session={}",
+        browser.cookies["__Secure-hodor_session"]
+    );
+    let forged = reqwest::Client::new()
+        .delete(format!(
+            "{}/t/acme/interaction/sessions/{session}/applications/{}",
+            server.base, clients.reports
+        ))
+        .header("cookie", cookie)
+        .send()
+        .await
+        .expect("response");
+    assert_eq!(forged.status(), StatusCode::FORBIDDEN);
+    assert_eq!(applications_of(&mut browser).await, left);
+
+    // An application without a front-channel address: signed out, nothing
+    // framed, and an older frame forgotten.
+    let (status, _) = browser
+        .send(
+            Method::DELETE,
+            &format!(
+                "/t/acme/interaction/sessions/{session}/applications/{}",
+                clients.billing
+            ),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(!browser.cookies.contains_key("__Secure-hodor_signed_out"));
+    assert_eq!(
+        applications_of(&mut browser).await,
+        [clients.reports.to_string()]
+    );
+}

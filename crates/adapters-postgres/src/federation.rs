@@ -7,9 +7,9 @@ use crate::uow::{connection, database_error};
 use hodor_authentication::api::TransactionId;
 use hodor_federation::api::{
     Alias, ClaimAttributes, CustomAttributes, DirectorySettings, ExternalIdentity,
-    IdentityProvider, LinkStore, PendingAuthorization, PendingAuthorizationStore, ProviderId,
-    ProviderKind, ProviderSettings, ProviderSnapshot, ProviderStatus, ProviderStore, SamlAnswer,
-    SamlSettings, Subject,
+    IdentityProvider, LinkId, LinkStore, PendingAuthorization, PendingAuthorizationStore,
+    ProviderId, ProviderKind, ProviderSettings, ProviderSnapshot, ProviderStatus, ProviderStore,
+    SamlAnswer, SamlSettings, Subject,
 };
 use hodor_kernel::Page;
 use hodor_kernel::list::ListQuery;
@@ -142,6 +142,10 @@ fn pending_from(row: &PgRow) -> Result<PendingAuthorization, DomainError> {
     };
     Ok(PendingAuthorization {
         transaction_id: TransactionId::from_uuid(row.try_get("transaction_id").map_err(get)?),
+        link_user_id: row
+            .try_get::<Option<sqlx::types::Uuid>, _>("link_user_id")
+            .map_err(get)?
+            .map(UserId::from_uuid),
         provider_id: ProviderId::from_uuid(row.try_get("provider_id").map_err(get)?),
         state_hash: state_hash.try_into().map_err(|_| corrupted("state hash"))?,
         nonce: row.try_get("nonce").map_err(get)?,
@@ -161,6 +165,7 @@ fn link_from(row: &PgRow) -> Result<ExternalIdentity, DomainError> {
     let get = |error: sqlx::Error| database_error(&error);
     let subject: String = row.try_get("subject").map_err(get)?;
     Ok(ExternalIdentity {
+        id: LinkId::from_uuid(row.try_get("id").map_err(get)?),
         provider_id: ProviderId::from_uuid(row.try_get("provider_id").map_err(get)?),
         subject: Subject::parse(&subject).map_err(|_| corrupted("subject"))?,
         user_id: UserId::from_uuid(row.try_get("user_id").map_err(get)?),
@@ -434,8 +439,8 @@ impl LinkStore for PgLinkStore {
         // refused here like one that does not exist.
         let inserted = sqlx::query(
             "INSERT INTO federation.external_identity
-                 (tenant_id, provider_id, subject, user_id, linked_at, last_used_at)
-             VALUES ($1, $2, $3, $4, $5, $6)
+                 (tenant_id, provider_id, subject, user_id, linked_at, last_used_at, id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
              ON CONFLICT (tenant_id, provider_id, subject) DO NOTHING",
         )
         .bind(tenant.as_uuid())
@@ -444,6 +449,7 @@ impl LinkStore for PgLinkStore {
         .bind(link.user_id.as_uuid())
         .bind(link.linked_at)
         .bind(link.last_used_at)
+        .bind(link.id.as_uuid())
         .execute(connection(uow)?)
         .await;
         match inserted {
@@ -468,7 +474,7 @@ impl LinkStore for PgLinkStore {
     ) -> Result<Option<ExternalIdentity>, DomainError> {
         let tenant = uow.tenant().tenant_id();
         sqlx::query(
-            "SELECT provider_id, subject, user_id, linked_at, last_used_at
+            "SELECT id, provider_id, subject, user_id, linked_at, last_used_at
              FROM federation.external_identity
              WHERE tenant_id = $1 AND provider_id = $2 AND subject = $3",
         )
@@ -505,6 +511,27 @@ impl LinkStore for PgLinkStore {
         Ok(updated.rows_affected() == 1)
     }
 
+    async fn get(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: LinkId,
+    ) -> Result<Option<ExternalIdentity>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        sqlx::query(
+            "SELECT id, provider_id, subject, user_id, linked_at, last_used_at
+             FROM federation.external_identity
+             WHERE tenant_id = $1 AND id = $2",
+        )
+        .bind(tenant.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_optional(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?
+        .as_ref()
+        .map(link_from)
+        .transpose()
+    }
+
     async fn list_for_user(
         &self,
         uow: &mut dyn UnitOfWork,
@@ -512,7 +539,7 @@ impl LinkStore for PgLinkStore {
     ) -> Result<Vec<ExternalIdentity>, DomainError> {
         let tenant = uow.tenant().tenant_id();
         sqlx::query(
-            "SELECT provider_id, subject, user_id, linked_at, last_used_at
+            "SELECT id, provider_id, subject, user_id, linked_at, last_used_at
              FROM federation.external_identity
              WHERE tenant_id = $1 AND user_id = $2
              ORDER BY linked_at, provider_id, subject",
@@ -564,10 +591,11 @@ impl PendingAuthorizationStore for PgPendingAuthorizationStore {
         let stored = sqlx::query(
             "INSERT INTO federation.pending_authorization
                  (tenant_id, transaction_id, provider_id, state_hash, nonce, code_verifier,
-                  redirect_uri, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                  redirect_uri, expires_at, link_user_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
              ON CONFLICT (tenant_id, transaction_id) DO UPDATE
              SET provider_id = EXCLUDED.provider_id, state_hash = EXCLUDED.state_hash,
+                 link_user_id = EXCLUDED.link_user_id,
                  nonce = EXCLUDED.nonce, code_verifier = EXCLUDED.code_verifier,
                  redirect_uri = EXCLUDED.redirect_uri, expires_at = EXCLUDED.expires_at,
                  saml_subject = NULL, saml_email = NULL, saml_name = NULL,
@@ -581,6 +609,7 @@ impl PendingAuthorizationStore for PgPendingAuthorizationStore {
         .bind(pending.code_verifier.as_bytes())
         .bind(&pending.redirect_uri)
         .bind(pending.expires_at)
+        .bind(pending.link_user_id.map(|user| user.as_uuid()))
         .execute(connection(uow)?)
         .await;
         match stored {
@@ -610,7 +639,7 @@ impl PendingAuthorizationStore for PgPendingAuthorizationStore {
              WHERE tenant_id = $1 AND transaction_id = $2
              RETURNING transaction_id, provider_id, state_hash, nonce, code_verifier,
                        redirect_uri, expires_at, saml_subject, saml_email, saml_name,
-                       saml_refusal, saml_receipt_hash, saml_claims",
+                       saml_refusal, saml_receipt_hash, saml_claims, link_user_id",
         )
         .bind(tenant.as_uuid())
         .bind(transaction_id.as_uuid())
@@ -638,7 +667,7 @@ impl PendingAuthorizationStore for PgPendingAuthorizationStore {
                AND expires_at > $4 AND saml_receipt_hash IS NULL
              RETURNING transaction_id, provider_id, state_hash, nonce, code_verifier,
                        redirect_uri, expires_at, saml_subject, saml_email, saml_name,
-                       saml_refusal, saml_receipt_hash, saml_claims",
+                       saml_refusal, saml_receipt_hash, saml_claims, link_user_id",
         )
         .bind(tenant.as_uuid())
         .bind(provider_id.as_uuid())

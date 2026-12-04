@@ -8,7 +8,7 @@
 use crate::check_session::forget_browser_state;
 use crate::problem::Problem;
 use crate::request::ClientAddress;
-use crate::signed_out::{FrontChannel, keep_frames, signed_out_frames};
+use crate::signed_out::{FrontChannel, keep_application_frame, keep_frames, signed_out_frames};
 use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::{RawPathParams, Request, State};
@@ -21,13 +21,14 @@ use axum::{Extension, Json, Router};
 use hodor_authentication::api::{
     AccountRequest, AccountService, AuthenticationService, EmailAuthenticator,
     EnrollmentAuthenticator, EnrollmentKind, ExternalInput, FactorService, PasskeyAuthenticator,
-    SignIn, StepInput, TransactionId, WebAuthnAuthenticator,
+    ProvenSignIn, SignIn, StepInput, TransactionId, WebAuthnAuthenticator,
 };
 use hodor_credential::api::{RegistrationResponse, WebAuthnRegistrationId};
 use hodor_federation::api::{Alias, EXTERNAL_STEP, ExternalSignIn};
 use hodor_kernel::{
-    Actor, Caller, Clock, CorrelationId, Digest, DomainError, Secret, TenantContext,
+    Actor, Caller, Clock, CorrelationId, Digest, DomainError, Secret, TenantContext, UserId,
 };
+use hodor_oauth::api::{ClientId, ConsentService, SignedInApplication};
 use hodor_session::api::{ClientInfo, Session, SessionId, SessionService, SessionToken};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -36,6 +37,7 @@ use time::format_description::well_known::Rfc3339;
 mod account;
 mod attributes;
 pub(crate) mod factors;
+mod links;
 mod profile;
 
 const SIGN_IN_COOKIE: &str = "__Secure-hodor_signin";
@@ -69,6 +71,10 @@ pub struct InteractionState {
     /// The tenant's custom attributes, which a person reads and changes on
     /// the account page. `None` when this installation keeps none.
     pub attributes: Option<hodor_identity::api::AttributeService>,
+    /// The applications signed in with a person's sessions, and signing one
+    /// out of a session. `None` when this installation has no consent use
+    /// cases: no session lists an application then.
+    pub consents: Option<ConsentService>,
 }
 
 impl std::fmt::Debug for InteractionState {
@@ -121,6 +127,18 @@ pub fn interaction_routes(state: InteractionState) -> Router {
         .route("/signed-out", get(frames_of_sign_out))
         .route("/sessions", get(list_sessions).delete(end_other_sessions))
         .route("/sessions/{session_id}", delete(end_session))
+        .route(
+            "/sessions/{session_id}/applications/{client_id}",
+            delete(sign_application_out),
+        )
+        .route("/links", get(links::list_links))
+        // A provider's alias to link one, or a link's identifier to unlink
+        // it: one place in the path, one name.
+        .route(
+            "/links/{link}",
+            post(links::begin_link).delete(links::unlink),
+        )
+        .route("/links/{link}/callback", post(links::finish_link))
         .route("/webauthn/registrations", post(begin_webauthn_registration))
         .route("/factors", get(factors::list_factors))
         .route(
@@ -322,6 +340,14 @@ struct ListedSession {
     expires_at: String,
     address: Option<String>,
     description: Option<String>,
+    applications: Vec<ListedApplication>,
+}
+
+/// An application signed in with a session.
+#[derive(Debug, Serialize)]
+struct ListedApplication {
+    client_id: String,
+    application: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -1583,10 +1609,23 @@ async fn list_sessions(
         .await;
     match listed {
         Ok(sessions) => {
+            let ids: Vec<SessionId> = sessions.iter().map(Session::id).collect();
+            let mut applications = match &state.consents {
+                Some(consents) => match consents
+                    .applications_of_sessions(&tenant, person.session.user_id(), &ids)
+                    .await
+                {
+                    Ok(applications) => applications,
+                    Err(error) => return Problem::from(error).into_response(),
+                },
+                None => std::collections::BTreeMap::new(),
+            };
             let sessions = sessions
                 .iter()
                 .map(|session| {
                     let stored = session.snapshot();
+                    let of_session: Vec<SignedInApplication> =
+                        applications.remove(&stored.id).unwrap_or_default();
                     ListedSession {
                         session_id: stored.id.to_string(),
                         current: stored.id == person.session.id(),
@@ -1595,6 +1634,13 @@ async fn list_sessions(
                         expires_at: written(session.expires_at()),
                         address: stored.client.address.clone(),
                         description: stored.client.description.clone(),
+                        applications: of_session
+                            .into_iter()
+                            .map(|signed_in| ListedApplication {
+                                client_id: signed_in.client_id.to_string(),
+                                application: signed_in.application,
+                            })
+                            .collect(),
                     }
                 })
                 .collect();
@@ -1662,6 +1708,85 @@ async fn end_session(
     }
 }
 
+/// The value of a parameter of the path, by its name.
+fn parameter<'a>(parameters: &'a RawPathParams, name: &str) -> Option<&'a str> {
+    parameters
+        .iter()
+        .find(|(given, _)| *given == name)
+        .map(|(_, value)| value)
+}
+
+/// Signs one application out of one of the person's sessions. See
+/// `docs/api/interaction-api.md`, "Signing an application out".
+async fn sign_application_out(
+    State(state): State<InteractionState>,
+    Extension(tenant): Extension<TenantContext>,
+    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    parameters: RawPathParams,
+    headers: HeaderMap,
+) -> Response {
+    let person = match signed_in_to_change(&state, &tenant, &headers).await {
+        Ok(person) => person,
+        Err(response) => return *response,
+    };
+    let user = person.session.user_id();
+    // The session must be the person's own and active; any other is
+    // answered as one that does not exist.
+    let session = match parameter(&parameters, "session_id")
+        .and_then(|value| value.parse::<SessionId>().ok())
+    {
+        Some(id) => match state.sessions.list_for_user(&tenant, user).await {
+            Ok(sessions) => sessions
+                .iter()
+                .any(|session| session.id() == id)
+                .then_some(id),
+            Err(error) => return Problem::from(error).into_response(),
+        },
+        None => None,
+    };
+    let Some(session) = session else {
+        return Problem::from(DomainError::not_found(
+            "session.not_found",
+            "the session does not exist",
+        ))
+        .into_response();
+    };
+    let not_signed_in = || {
+        Problem::from(DomainError::not_found(
+            "oauth.application_not_signed_in",
+            "this application is not signed in with this session",
+        ))
+        .into_response()
+    };
+    let (Some(consents), Some(client)) = (
+        &state.consents,
+        parameter(&parameters, "client_id").and_then(|value| value.parse::<ClientId>().ok()),
+    ) else {
+        return not_signed_in();
+    };
+    match consents
+        .sign_out_application(&tenant, user, session, client, person.caller())
+        .await
+    {
+        Ok(()) => {
+            let mut response = StatusCode::NO_CONTENT.into_response();
+            if session == person.session.id() {
+                keep_application_frame(
+                    state.front_channel.as_ref(),
+                    &tenant,
+                    &slug,
+                    session,
+                    client,
+                    &mut response,
+                )
+                .await;
+            }
+            response
+        }
+        Err(error) => Problem::from(error).into_response(),
+    }
+}
+
 async fn end_other_sessions(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
@@ -1708,13 +1833,6 @@ fn accepted(result: Result<(), DomainError>) -> Response {
     }
 }
 
-fn done<T>(result: Result<T, DomainError>) -> Response {
-    match result {
-        Ok(_) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => Problem::from(error).into_response(),
-    }
-}
-
 async fn request_registration(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
@@ -1735,23 +1853,114 @@ async fn request_registration(
     )
 }
 
+/// Where a request comes from, as a sign-in records it for its session.
+fn client_of(address: Option<std::net::IpAddr>, headers: &HeaderMap) -> ClientInfo {
+    ClientInfo {
+        address: address.map(|a| a.to_string()),
+        description: headers
+            .get(header::USER_AGENT)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned),
+    }
+}
+
+/// Signs in the person who just set a password at the end of a
+/// registration or a recovery, through what the sign-in still asks, and
+/// answers as every sign-in answers. See `docs/api/interaction-api.md`,
+/// "Signed in at the end".
+async fn signed_in_at_the_end(
+    state: &InteractionState,
+    tenant: &TenantContext,
+    slug: &str,
+    headers: &HeaderMap,
+    client: ClientInfo,
+    user: Result<UserId, DomainError>,
+) -> Response {
+    let user = match user {
+        Ok(user) => user,
+        Err(error) => return Problem::from(error).into_response(),
+    };
+    let started = state
+        .authentication
+        .start_proven(tenant, client, user, vec!["password".to_owned()])
+        .await;
+    match started {
+        Ok(ProvenSignIn::Completed { session, token }) => respond(
+            state,
+            slug,
+            headers,
+            "",
+            StatusCode::OK,
+            SignIn::Completed {
+                session,
+                token,
+                recovery_codes: Vec::new(),
+            },
+        ),
+        Ok(ProvenSignIn::Started(started)) => {
+            let secret = started.secret.expose().clone();
+            let mut response = respond(
+                state,
+                slug,
+                headers,
+                &secret,
+                StatusCode::OK,
+                SignIn::Pending {
+                    transaction_id: started.transaction_id,
+                    step: started.step,
+                    recovery_codes: Vec::new(),
+                },
+            );
+            let value = format!("{}.{secret}", started.transaction_id);
+            set_cookie(
+                &mut response,
+                &sign_in_cookie(slug, &value, SIGN_IN_COOKIE_SECONDS),
+            );
+            response
+        }
+        // The password is set all the same: the person signs in as before.
+        Ok(ProvenSignIn::Unreachable) => (
+            StatusCode::OK,
+            Json(SignInBody {
+                status: "failed",
+                step: None,
+                attempts_left: None,
+                csrf_token: None,
+                continue_to: None,
+                recovery_codes: None,
+            }),
+        )
+            .into_response(),
+        Err(error) => {
+            tracing::warn!(
+                code = error.code(),
+                "no sign-in could be started after a password was set"
+            );
+            Problem::from(error).into_response()
+        }
+    }
+}
+
 async fn complete_registration(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
+    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(ClientAddress(address)): Extension<ClientAddress>,
+    headers: HeaderMap,
     Json(body): Json<CompleteRegistrationBody>,
 ) -> Response {
-    done(
-        state
-            .accounts
-            .complete_registration(
-                &tenant,
-                &body.token,
-                &Secret::from(body.password),
-                body.display_name,
-                anonymous(),
-            )
-            .await,
-    )
+    let user = state
+        .accounts
+        .complete_registration(
+            &tenant,
+            &body.token,
+            &Secret::from(body.password),
+            body.display_name,
+            anonymous(),
+        )
+        .await;
+    let client = client_of(address, &headers);
+    signed_in_at_the_end(&state, &tenant, &slug, &headers, client, user).await
 }
 
 async fn request_recovery(
@@ -1777,17 +1986,20 @@ async fn request_recovery(
 async fn reset_password(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
+    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(ClientAddress(address)): Extension<ClientAddress>,
+    headers: HeaderMap,
     Json(body): Json<ResetPasswordBody>,
 ) -> Response {
-    done(
-        state
-            .accounts
-            .reset_password(
-                &tenant,
-                &body.token,
-                &Secret::from(body.password),
-                anonymous(),
-            )
-            .await,
-    )
+    let user = state
+        .accounts
+        .reset_password(
+            &tenant,
+            &body.token,
+            &Secret::from(body.password),
+            anonymous(),
+        )
+        .await;
+    let client = client_of(address, &headers);
+    signed_in_at_the_end(&state, &tenant, &slug, &headers, client, user).await
 }

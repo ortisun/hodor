@@ -27,6 +27,9 @@ use hodor_kernel::{
 use hodor_session::api::SessionId;
 use std::sync::Arc;
 
+mod account;
+pub use account::{HISTORY_READ, ReadHistoryEntry, SIGNED_OUT, SignedInApplication};
+
 /// The ports [`ConsentService`] works through.
 #[derive(Clone)]
 pub struct ConsentPorts {

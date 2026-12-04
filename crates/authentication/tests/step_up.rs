@@ -6,7 +6,8 @@
 
 use hodor_authentication::api::{
     AttemptGuard, AuthFlow, AuthenticationService, Condition, FlowEngine, IdentifierAuthenticator,
-    PasswordAuthenticator, Requirement, SignIn, StepInput, StepUp, StepUpRequest, TransactionId,
+    PasswordAuthenticator, ProvenSignIn, Requirement, SignIn, StepInput, StepUp, StepUpRequest,
+    TransactionId,
 };
 use hodor_authentication::testing::{
     InMemoryAttempts, InMemoryTransactions, TestSecondFactor, TestSecurityKey,
@@ -742,4 +743,116 @@ async fn a_break_glass_sign_in_whose_use_cannot_be_recorded_fails() {
     world.accounts_failing.store(true, Ordering::SeqCst);
     let outcome = world.sign_in().await.expect("signed in");
     assert!(matches!(outcome, SignIn::Completed { .. }), "{outcome:?}");
+}
+
+// Signed in at the end of a registration or a recovery: a sign-in begun
+// with the password just set, which asks every later step of the flow.
+
+#[tokio::test]
+async fn a_password_just_set_signs_in_at_once_a_person_with_no_second_factor() {
+    let world = world().await;
+    let outcome = world
+        .service
+        .start_proven(
+            &world.acme,
+            ClientInfo::default(),
+            world.ana,
+            methods(&["password"]),
+        )
+        .await
+        .expect("start");
+    let ProvenSignIn::Completed { session, token } = outcome else {
+        panic!("expected completion, got {outcome:?}");
+    };
+    assert_eq!(session.user_id(), world.ana);
+    assert_eq!(session.snapshot().assurance, Assurance::SingleFactor);
+    assert_eq!(session.snapshot().methods, methods(&["password"]));
+    assert!(
+        world
+            .sessions
+            .find_by_token(&world.acme, token.expose())
+            .await
+            .expect("lookup")
+            .is_some(),
+        "a new session, whose token works"
+    );
+}
+
+#[tokio::test]
+async fn a_password_just_set_never_passes_the_second_factor() {
+    let world = world().await;
+    world.code.enroll(world.ana);
+    let outcome = world
+        .service
+        .start_proven(
+            &world.acme,
+            ClientInfo::default(),
+            world.ana,
+            methods(&["password"]),
+        )
+        .await
+        .expect("start");
+    let ProvenSignIn::Started(started) = outcome else {
+        panic!("expected the sign-in to wait, got {outcome:?}");
+    };
+    assert_eq!(
+        started.step,
+        TestSecondFactor::KIND,
+        "the identifier and the password are not asked again; the second factor is"
+    );
+    let wrong = world
+        .submit(
+            started.transaction_id,
+            started.secret.expose(),
+            answer(TestSecondFactor::KIND, "000000"),
+        )
+        .await
+        .expect("submit");
+    assert!(matches!(wrong, SignIn::Rejected { .. }), "{wrong:?}");
+    let outcome = world
+        .submit(
+            started.transaction_id,
+            started.secret.expose(),
+            answer(TestSecondFactor::KIND, TestSecondFactor::CODE),
+        )
+        .await
+        .expect("submit");
+    let SignIn::Completed { session, .. } = outcome else {
+        panic!("expected completion, got {outcome:?}");
+    };
+    assert_eq!(session.snapshot().assurance, Assurance::MultiFactor);
+    assert_eq!(
+        session.snapshot().methods,
+        methods(&["password", TestSecondFactor::METHOD])
+    );
+}
+
+#[tokio::test]
+async fn no_sign_in_starts_for_someone_who_may_not_sign_in_or_of_another_tenant() {
+    let world = world().await;
+    let elsewhere = world
+        .service
+        .start_proven(
+            &world.globex,
+            ClientInfo::default(),
+            world.ana,
+            methods(&["password"]),
+        )
+        .await
+        .expect("start");
+    assert!(
+        matches!(elsewhere, ProvenSignIn::Unreachable),
+        "Ana is nobody in another tenant: {elsewhere:?}"
+    );
+    let nobody = world
+        .service
+        .start_proven(
+            &world.acme,
+            ClientInfo::default(),
+            UserId::generate(),
+            methods(&["password"]),
+        )
+        .await
+        .expect("start");
+    assert!(matches!(nobody, ProvenSignIn::Unreachable), "{nobody:?}");
 }

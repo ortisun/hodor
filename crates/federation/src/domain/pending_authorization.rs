@@ -3,14 +3,18 @@
 use crate::domain::link::Subject;
 use crate::domain::provider::ProviderId;
 use hodor_authentication::api::TransactionId;
-use hodor_kernel::{SealedSecret, Timestamp};
+use hodor_kernel::{SealedSecret, Timestamp, UserId};
 
 /// What Hodor remembers while a person is away at a provider. It belongs
-/// to one sign-in in progress and is used once.
+/// to one sign-in in progress, or to one session for a link begun from the
+/// account page, and is used once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingAuthorization {
-    /// The sign-in the pending authorization belongs to.
+    /// The sign-in the pending authorization belongs to; for a link, the
+    /// session's identifier in its place.
     pub transaction_id: TransactionId,
+    /// For a link, the person it is for; `None` for a sign-in.
+    pub link_user_id: Option<UserId>,
     /// The provider the answer will be checked against.
     pub provider_id: ProviderId,
     /// The SHA-256 hash of the state sent to the provider.
