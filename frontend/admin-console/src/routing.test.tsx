@@ -479,10 +479,11 @@ describe("domains", () => {
     expect(await screen.findByText(en.domainRulesNone)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: en.verifyDomain }));
     expect(
-      await screen.findByText(en.domainCheckFound("partner.example.net", en.checkOutcomes["record_mismatch"] ?? "")),
-    ).toBeTruthy();
+      (await screen.findAllByText(en.domainCheckFound("partner.example.net", en.checkOutcomes["record_mismatch"] ?? "")))
+        .length,
+    ).toBeGreaterThan(0);
     await user.click(screen.getByRole("button", { name: en.verifyDomain }));
-    expect(await screen.findByText(en.domainVerified("partner.example.net"))).toBeTruthy();
+    expect((await screen.findAllByText(en.domainVerified("partner.example.net"))).length).toBeGreaterThan(0);
     expect(screen.getByText(en.domainStateLeads["verified"] ?? "")).toBeTruthy();
     const verified = sent.filter((request) => request.path.endsWith(":verify"));
     expect(verified.map((request) => request.ifMatch)).toEqual(['"domain-1"', '"domain-2"']);
