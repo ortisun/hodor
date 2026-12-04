@@ -21,8 +21,10 @@ Rotating gives a confidential client a new secret while its previous one keeps w
 
 1. Under **Access**, choose **Applications**, then the application, then the client.
 2. Under **Secrets**, choose **Give a new secret**.
-3. Type the client's name to confirm. The newest previous secret keeps working for 7 days.
-4. Copy the secret from **Keep this secret now**. It is shown this once.
+3. Type **New secret lives, in days**, 1 to 730; 365 unless you change it.
+4. Type **Previous secret keeps working, in days**, 0 to 30; 7 unless you change it. 0 ends it at once.
+5. Type the client's name to confirm, and choose **Give a new secret**. If you have not signed in during the last five minutes, the console asks you to prove who you are first.
+6. Copy the secret from **Keep this secret now**. It is shown this once.
 
 #### With hodor-cli
 

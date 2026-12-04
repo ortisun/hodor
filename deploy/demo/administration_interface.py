@@ -285,7 +285,11 @@ def the_audit_log(admin, admin_id, ivo, ana):
                 os.remove(path)
         os.rmdir(folder)
     chain = admin.call("GET", "/audit-chain")
-    check(chain["anchor"] is None and chain["head"]["sequence"] >= len(lines) - 1,
+    # The export opens with a line naming its format and closes with a last
+    # line, so its records are the lines that carry a sequence. Records written
+    # after the export may move the head further, never back.
+    last_exported = max(record["sequence"] for record in map(json.loads, lines) if "sequence" in record)
+    check(chain["anchor"] is None and chain["head"]["sequence"] >= last_exported,
           f"the chain ends at record {chain['head']['sequence']}, never cut")
 
 

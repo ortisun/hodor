@@ -1,0 +1,172 @@
+// The screens of the console: for each address of `address.ts`, the
+// permission a person needs to open it, the entry of the navigation it
+// belongs to, and the component that shows it. A screen a person may not
+// open is, to them, not there. See docs/architecture/admin-console.md,
+// "How a screen is built".
+
+import type { ReactNode } from "react";
+import type { Screen } from "../address";
+import type { Permission } from "../client";
+import { ApplicationScreen } from "./ApplicationScreen";
+import { ApplicationsScreen } from "./ApplicationsScreen";
+import { AuditScreen } from "./AuditScreen";
+import { AuthorizationScreen } from "./AuthorizationScreen";
+import { ClientRegistrationScreen } from "./ClientRegistrationScreen";
+import { ClientScreen } from "./ClientScreen";
+import { DecisionsScreen } from "./DecisionsScreen";
+import { GroupScreen } from "./GroupScreen";
+import { GroupsScreen } from "./GroupsScreen";
+import { OAuthSettingsScreen } from "./OAuthSettingsScreen";
+import { OrganizationScreen } from "./OrganizationScreen";
+import { OrganizationsScreen } from "./OrganizationsScreen";
+import { PoliciesScreen } from "./PoliciesScreen";
+import { PolicyVersionScreen } from "./PolicyVersionScreen";
+import { ProviderScreen } from "./ProviderScreen";
+import { ProvidersScreen } from "./ProvidersScreen";
+import { ResourceServerScreen } from "./ResourceServerScreen";
+import type { ScreenProps } from "./shared";
+import { TrustDomainScreen } from "./TrustDomainScreen";
+import { TrustDomainsScreen } from "./TrustDomainsScreen";
+import { UserScreen } from "./UserScreen";
+import { UsersScreen } from "./UsersScreen";
+import { WebhookScreen } from "./WebhookScreen";
+import { WebhooksScreen } from "./WebhooksScreen";
+import { WorkloadScreen } from "./WorkloadScreen";
+import { WorkloadsScreen } from "./WorkloadsScreen";
+
+type Of<Name extends Screen["name"]> = Extract<Screen, { name: Name }>;
+
+interface Registered<Name extends Screen["name"]> {
+  /** What a person needs to open it; `null` for the start, which opens the first screen they may. */
+  needs: Permission | null;
+  /** The screen of the navigation it is selected under: a list for the page of one of its items. */
+  under: Screen["name"];
+  show: (screen: Of<Name>, props: ScreenProps) => ReactNode;
+}
+
+export const SCREENS: { [Name in Screen["name"]]: Registered<Name> } = {
+  home: { needs: null, under: "home", show: () => null },
+  users: { needs: "users:read", under: "users", show: (_, props) => <UsersScreen {...props} /> },
+  user: {
+    needs: "users:read",
+    under: "users",
+    show: (screen, props) => <UserScreen key={screen.id} id={screen.id} {...props} />,
+  },
+  audit: { needs: "audit:read", under: "audit", show: (_, props) => <AuditScreen {...props} /> },
+  providers: {
+    needs: "identity-providers:read",
+    under: "providers",
+    show: (_, props) => <ProvidersScreen {...props} />,
+  },
+  provider: {
+    needs: "identity-providers:read",
+    under: "providers",
+    show: (screen, props) => <ProviderScreen key={screen.id} id={screen.id} {...props} />,
+  },
+  applications: {
+    needs: "applications:read",
+    under: "applications",
+    show: (_, props) => <ApplicationsScreen {...props} />,
+  },
+  application: {
+    needs: "applications:read",
+    under: "applications",
+    show: (screen, props) => <ApplicationScreen key={screen.id} id={screen.id} {...props} />,
+  },
+  client: {
+    needs: "applications:read",
+    under: "applications",
+    show: (screen, props) => <ClientScreen key={screen.id} id={screen.id} {...props} />,
+  },
+  oauthSettings: {
+    needs: "applications:read",
+    under: "oauthSettings",
+    show: (_, props) => <OAuthSettingsScreen {...props} />,
+  },
+  clientRegistration: {
+    needs: "applications:read",
+    under: "clientRegistration",
+    show: (_, props) => <ClientRegistrationScreen {...props} />,
+  },
+  authorization: {
+    needs: "roles:read",
+    under: "authorization",
+    show: (_, props) => <AuthorizationScreen {...props} />,
+  },
+  resourceServer: {
+    needs: "roles:read",
+    under: "authorization",
+    show: (screen, props) => <ResourceServerScreen key={screen.id} id={screen.id} {...props} />,
+  },
+  policies: { needs: "policies:read", under: "policies", show: (_, props) => <PoliciesScreen {...props} /> },
+  policyVersion: {
+    needs: "policies:read",
+    under: "policies",
+    show: (screen, props) => <PolicyVersionScreen key={screen.number} number={screen.number} {...props} />,
+  },
+  decisions: { needs: "decisions:read", under: "decisions", show: (_, props) => <DecisionsScreen {...props} /> },
+  groups: { needs: "groups:read", under: "groups", show: (_, props) => <GroupsScreen {...props} /> },
+  group: {
+    needs: "groups:read",
+    under: "groups",
+    show: (screen, props) => <GroupScreen key={screen.id} id={screen.id} {...props} />,
+  },
+  organizations: {
+    needs: "organizations:read",
+    under: "organizations",
+    show: (_, props) => <OrganizationsScreen {...props} />,
+  },
+  organization: {
+    needs: "organizations:read",
+    under: "organizations",
+    show: (screen, props) => <OrganizationScreen key={screen.id} id={screen.id} {...props} />,
+  },
+  serviceAccounts: {
+    needs: "workloads:read",
+    under: "serviceAccounts",
+    show: (_, props) => <WorkloadsScreen key="service_account" kind="service_account" {...props} />,
+  },
+  serviceAccount: {
+    needs: "workloads:read",
+    under: "serviceAccounts",
+    show: (screen, props) => <WorkloadScreen key={screen.id} kind="service_account" id={screen.id} {...props} />,
+  },
+  agents: {
+    needs: "workloads:read",
+    under: "agents",
+    show: (_, props) => <WorkloadsScreen key="agent" kind="agent" {...props} />,
+  },
+  agent: {
+    needs: "workloads:read",
+    under: "agents",
+    show: (screen, props) => <WorkloadScreen key={screen.id} kind="agent" id={screen.id} {...props} />,
+  },
+  webhooks: { needs: "webhooks:read", under: "webhooks", show: (_, props) => <WebhooksScreen {...props} /> },
+  webhook: {
+    needs: "webhooks:read",
+    under: "webhooks",
+    show: (screen, props) => <WebhookScreen key={screen.id} id={screen.id} {...props} />,
+  },
+  trustDomains: { needs: "keys:read", under: "trustDomains", show: (_, props) => <TrustDomainsScreen {...props} /> },
+  trustDomain: {
+    needs: "keys:read",
+    under: "trustDomains",
+    show: (screen, props) => <TrustDomainScreen key={screen.id} id={screen.id} {...props} />,
+  },
+};
+
+/** What a screen needs; `null` for the start. */
+export function needsOf(screen: Screen): Permission | null {
+  return SCREENS[screen.name].needs;
+}
+
+/** The screen of the navigation a screen is selected under. */
+export function underOf(screen: Screen): Screen["name"] {
+  return SCREENS[screen.name].under;
+}
+
+/** Shows a screen. */
+export function show(screen: Screen, props: ScreenProps): ReactNode {
+  const registered = SCREENS[screen.name] as Registered<Screen["name"]>;
+  return registered.show(screen as never, props);
+}

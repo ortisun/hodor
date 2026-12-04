@@ -1,56 +1,27 @@
 import { Badge } from "@astryxdesign/core/Badge";
-import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
-import { HStack } from "@astryxdesign/core/HStack";
-import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Link } from "@astryxdesign/core/Link";
 import { Table } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
-import { TextArea } from "@astryxdesign/core/TextArea";
-import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
-import { type FormEvent, useCallback, useState } from "react";
+import { useCallback, useState } from "react";
 import { may } from "../actions";
-import type { Binding, DecisionRecord, Failure, PolicyStatus, ResourceServer, RoleDefinition } from "../client";
-import { describe, type Messages, moment } from "../messages";
-import { Confirm, Consequence, Ladder } from "../parts/Confirm";
+import type { Binding, Failure, ResourceServer, RoleDefinition } from "../client";
+import { named } from "../messages";
+import { Confirm, Consequence } from "../parts/Confirm";
 import { asFailure, Failed, useLoaded, Waiting } from "../parts/Loaded";
-import { Page, type ScreenProps } from "./shared";
-
-/** A role's permissions as the editor writes them: one a line, `name` or `name if condition`. */
-export function permissionLines(role: RoleDefinition): string {
-  return role.permissions
-    .map((held) => (held.condition === null ? held.name : `${held.name} if ${held.condition}`))
-    .join("\n");
-}
-
-/** Reads the editor's lines back. The server checks every name and condition. */
-export function readPermissionLines(lines: string): RoleDefinition["permissions"] {
-  return lines
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "")
-    .map((line) => {
-      const at = line.indexOf(" if ");
-      return at < 0
-        ? { name: line, condition: null }
-        : { name: line.slice(0, at).trim(), condition: line.slice(at + 4).trim() };
-    });
-}
-
-function reference(role: { namespace: string; name: string }): string {
-  return `${role.namespace}#${role.name}`;
-}
+import { GiveRoleForm } from "./GiveRoleForm";
+import { reference, RoleForm } from "./RoleForm";
+import { follow, Page, type ScreenProps } from "./shared";
 
 /**
- * The tenant's authorization: its roles, the engine of each resource
- * server, what is published for Open Policy Agent, and recent decisions.
- * Publishing and rolling back are not here: only the command line holds
- * the key that signs bundles.
+ * Roles and permissions: the tenant's resource servers, each a link to its
+ * page, their roles and the engine of each, and giving a role. Policies and
+ * the record of decisions have screens of their own.
  */
-export function AuthorizationScreen({ client, me, text, say }: ScreenProps) {
+export function AuthorizationScreen({ client, me, text, go, path, say }: ScreenProps) {
   const loadRoles = useCallback(
     () => Promise.all([client.listRoles(), client.listResourceServers()]),
     [client],
@@ -62,32 +33,65 @@ export function AuthorizationScreen({ client, me, text, say }: ScreenProps) {
     [client, mayBindings],
   );
   const [bindings, againBindings] = useLoaded<Binding[]>(loadBindings);
-  const mayPolicies = me.permissions.includes("policies:read");
-  const loadStatus = useCallback(
-    () => (mayPolicies ? client.policyStatus().catch(() => null) : Promise.resolve(null)),
-    [client, mayPolicies],
-  );
-  const [status] = useLoaded<PolicyStatus | null>(loadStatus);
-  const mayDecisions = me.permissions.includes("decisions:read");
-  const [effect, setEffect] = useState<string>("all");
-  const loadDecisions = useCallback(
-    () => (mayDecisions ? client.listDecisions(effect === "all" ? null : effect) : Promise.resolve<DecisionRecord[]>([])),
-    [client, mayDecisions, effect],
-  );
-  const [decisions, againDecisions] = useLoaded<DecisionRecord[]>(loadDecisions);
   const [editing, setEditing] = useState<{ role: RoleDefinition; server: ResourceServer } | null>(null);
+  const [opening, setOpening] = useState<{ role: string | null; failure: Failure | null }>({ role: null, failure: null });
   const [unbinding, setUnbinding] = useState<Binding | null>(null);
+  const [giving, setGiving] = useState(false);
 
   const servers = roles.state === "loaded" ? roles.value[1] : [];
   const serverOf = (namespace: string) => servers.find((server) => server.audience === namespace) ?? null;
 
+  async function change(role: RoleDefinition, server: ResourceServer) {
+    setOpening({ role: reference(role), failure: null });
+    try {
+      // The form shows the role as it is now, and its change carries this read's tag.
+      setEditing({ role: await client.getRole(server.id, role.name), server });
+      setOpening({ role: null, failure: null });
+    } catch (thrown) {
+      setOpening({ role: null, failure: asFailure(thrown) });
+    }
+  }
+
   return (
-    <Page title={text.authorization} lead={text.authorizationLead}>
+    <Page
+      title={text.authorization}
+      lead={text.authorizationLead}
+      actions={may(me.permissions, "giveRole") ? <Button label={text.giveRole} onClick={() => setGiving(true)} /> : null}
+    >
       <VStack gap={6}>
         <VStack gap={3}>
-          <Heading level={2}>{text.rolesTitle}</Heading>
+          <Heading level={2}>{text.resourceServersTitle}</Heading>
           {roles.state === "loading" ? <Waiting text={text} /> : null}
           {roles.state === "failed" ? <Failed failure={roles.failure} again={againRoles} text={text} /> : null}
+          {roles.state === "loaded" ? (
+            <Table<{ id: string; server: ResourceServer }>
+              data={servers.map((server) => ({ id: server.id, server }))}
+              idKey="id"
+              emptyState={
+                <EmptyState title={text.noResourceServers} description={text.noResourceServersHint} isCompact />
+              }
+              columns={[
+                {
+                  key: "audience",
+                  header: text.columnAudience,
+                  renderCell: ({ server }) => (
+                    <Link
+                      href={path({ name: "resourceServer", id: server.id })}
+                      onClick={(event) => follow(event, go, { name: "resourceServer", id: server.id })}
+                    >
+                      <span className="console-mono">{server.audience}</span>
+                    </Link>
+                  ),
+                },
+                { key: "name", header: text.columnName, renderCell: ({ server }) => server.name },
+              ]}
+            />
+          ) : null}
+        </VStack>
+
+        <VStack gap={3}>
+          <Heading level={2}>{text.rolesTitle}</Heading>
+          {opening.failure !== null ? <Failed failure={opening.failure} text={text} /> : null}
           {roles.state === "loaded" ? (
             <Table<{ id: string; role: RoleDefinition }>
               data={roles.value[0].map((role) => ({ id: reference(role), role }))}
@@ -129,7 +133,11 @@ export function AuthorizationScreen({ client, me, text, say }: ScreenProps) {
                   renderCell: ({ role }) => {
                     const server = serverOf(role.namespace);
                     return server !== null && may(me.permissions, "defineRole") ? (
-                      <Button label={text.editRole} onClick={() => setEditing({ role, server })} />
+                      <Button
+                        label={text.editRole}
+                        isLoading={opening.role === reference(role)}
+                        onClick={() => void change(role, server)}
+                      />
                     ) : null;
                   },
                 },
@@ -154,7 +162,11 @@ export function AuthorizationScreen({ client, me, text, say }: ScreenProps) {
                     header: text.columnResourceServer,
                     renderCell: ({ binding }) => <span className="console-mono">{binding.namespace}</span>,
                   },
-                  { key: "engine", header: text.columnEngine, renderCell: ({ binding }) => binding.engine },
+                  {
+                    key: "engine",
+                    header: text.columnEngine,
+                    renderCell: ({ binding }) => named(text.engines, binding.engine),
+                  },
                   {
                     key: "limit",
                     header: text.columnTimeLimit,
@@ -174,83 +186,9 @@ export function AuthorizationScreen({ client, me, text, say }: ScreenProps) {
                     key: "remove",
                     header: "",
                     renderCell: ({ binding }) =>
-                      may(me.permissions, "unbind") ? (
+                      may(me.permissions, "unbind") && serverOf(binding.namespace) !== null ? (
                         <Button label={text.unbind} onClick={() => setUnbinding(binding)} />
                       ) : null,
-                  },
-                ]}
-              />
-            ) : null}
-          </VStack>
-        ) : null}
-
-        {mayPolicies && status.state === "loaded" && status.value !== null ? (
-          <VStack gap={3}>
-            <Heading level={2}>{text.policiesTitle}</Heading>
-            <Text color="secondary">{text.policiesPublishedWithCli}</Text>
-            {status.value.latest === null ? (
-              <Text>{text.nothingPublished}</Text>
-            ) : (
-              <Text>
-                {text.latestRevision(status.value.latest.revision, moment(status.value.latest.publishedAt, text))}
-              </Text>
-            )}
-            {status.value.pendingActivation ? <Banner status="warning" title={text.activationPending} /> : null}
-            <ul className="console-facts">
-              {status.value.instances.map((instance) => (
-                <Consequence
-                  key={instance.instance}
-                  what={instance.instance}
-                  value={
-                    instance.current
-                      ? text.instanceCurrent
-                      : text.instanceBehind(instance.activeRevision ?? "—")
-                  }
-                />
-              ))}
-            </ul>
-          </VStack>
-        ) : null}
-
-        {mayDecisions ? (
-          <VStack gap={3}>
-            <HStack gap={3} vAlign="center" justify="between">
-              <Heading level={2}>{text.decisionsTitle}</Heading>
-              <SegmentedControl label={text.effectFilter} value={effect} onChange={setEffect}>
-                <SegmentedControlItem value="all" label={text.effectAll} />
-                <SegmentedControlItem value="allow" label={text.effectAllow} />
-                <SegmentedControlItem value="deny" label={text.effectDeny} />
-                <SegmentedControlItem value="indeterminate" label={text.effectIndeterminate} />
-              </SegmentedControl>
-            </HStack>
-            {decisions.state === "loading" ? <Waiting text={text} /> : null}
-            {decisions.state === "failed" ? (
-              <Failed failure={decisions.failure} again={againDecisions} text={text} />
-            ) : null}
-            {decisions.state === "loaded" ? (
-              <Table<{ id: string; record: DecisionRecord }>
-                data={decisions.value.map((record) => ({ id: record.id, record }))}
-                idKey="id"
-                emptyState={<EmptyState title={text.noDecisions} isCompact />}
-                columns={[
-                  { key: "when", header: text.columnWhen, renderCell: ({ record }) => moment(record.decidedAt, text) },
-                  {
-                    key: "effect",
-                    header: text.columnEffect,
-                    renderCell: ({ record }) => (
-                      <Badge
-                        variant={record.effect === "allow" ? "green" : record.effect === "deny" ? "red" : "orange"}
-                        label={record.effect}
-                      />
-                    ),
-                  },
-                  { key: "reason", header: text.columnReason, renderCell: ({ record }) => record.reason },
-                  {
-                    key: "asked",
-                    header: text.columnAsked,
-                    renderCell: ({ record }) => (
-                      <span className="console-mono">{`${record.subject} ${record.action} · ${record.namespace}`}</span>
-                    ),
                   },
                 ]}
               />
@@ -260,17 +198,34 @@ export function AuthorizationScreen({ client, me, text, say }: ScreenProps) {
       </VStack>
 
       {editing !== null ? (
-        <RoleEditor
-          role={editing.role}
+        <RoleForm
+          client={client}
+          server={editing.server}
+          current={editing.role}
           text={text}
           onClose={() => setEditing(null)}
-          submit={async (role) => {
-            await client.defineRole(editing.server.id, role);
+          onLatest={() => {
+            setEditing(null);
+            againRoles();
           }}
           onDone={(role) => {
             setEditing(null);
             say(text.roleSaved(reference(role)));
             againRoles();
+          }}
+        />
+      ) : null}
+
+      {giving ? (
+        <GiveRoleForm
+          client={client}
+          me={me}
+          principal={null}
+          text={text}
+          onClose={() => setGiving(false)}
+          onDone={(given) => {
+            setGiving(false);
+            say(text.roleGiven(reference(given.role)));
           }}
         />
       ) : null}
@@ -286,7 +241,7 @@ export function AuthorizationScreen({ client, me, text, say }: ScreenProps) {
           onConfirm={async () => {
             const server = serverOf(unbinding.namespace);
             if (server === null) {
-              throw new Error("no resource server");
+              return;
             }
             await client.unbind(server.id);
             setUnbinding(null);
@@ -300,66 +255,5 @@ export function AuthorizationScreen({ client, me, text, say }: ScreenProps) {
         </Confirm>
       ) : null}
     </Page>
-  );
-}
-
-/** The form of a role: its description and permissions, conditions included, as text. */
-function RoleEditor({
-  role,
-  text,
-  submit,
-  onDone,
-  onClose,
-}: {
-  role: RoleDefinition;
-  text: Messages;
-  submit: (role: RoleDefinition) => Promise<void>;
-  onDone: (role: RoleDefinition) => void;
-  onClose: () => void;
-}) {
-  const [description, setDescription] = useState(role.description);
-  const [lines, setLines] = useState(permissionLines(role));
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<Failure | null>(null);
-
-  async function send(event: FormEvent) {
-    event.preventDefault();
-    if (busy) {
-      return;
-    }
-    setBusy(true);
-    setFailure(null);
-    const changed = { ...role, description, permissions: readPermissionLines(lines) };
-    try {
-      await submit(changed);
-      onDone(changed);
-    } catch (thrown) {
-      setFailure(asFailure(thrown));
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog isOpen onOpenChange={onClose} width={640} purpose="form">
-      <DialogHeader title={text.editRoleTitle(reference(role))} subtitle={<Ladder action="defineRole" text={text} />} />
-      <form noValidate onSubmit={(event) => void send(event)}>
-        <VStack gap={4} padding={4}>
-          {failure !== null ? <Banner status="error" title={describe(failure, text)} role="alert" /> : null}
-          <TextInput label={text.roleDescriptionLabel} value={description} onChange={setDescription} width="100%" />
-          <TextArea
-            label={text.rolePermissionsLabel}
-            description={text.rolePermissionsHint}
-            value={lines}
-            onChange={setLines}
-            rows={6}
-            width="100%"
-          />
-          <HStack gap={2} justify="end">
-            <Button label={text.cancel} onClick={onClose} />
-            <Button type="submit" variant="primary" label={text.saveRole} isLoading={busy} />
-          </HStack>
-        </VStack>
-      </form>
-    </Dialog>
   );
 }

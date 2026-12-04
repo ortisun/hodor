@@ -3,11 +3,13 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { HStack } from "@astryxdesign/core/HStack";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
+import { Selector } from "@astryxdesign/core/Selector";
 import { Table } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
+import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
-import { useCallback, useState } from "react";
-import type { AuditRecord, Failure, Page as Paged } from "../client";
+import { type FormEvent, useCallback, useState } from "react";
+import { type AuditFilter, type AuditRecord, type Failure, NO_AUDIT_FILTER, type Page as Paged } from "../client";
 import { moment, type Messages } from "../messages";
 import { Identifier } from "../parts/Identifier";
 import { asFailure, Failed, useLoaded, Waiting } from "../parts/Loaded";
@@ -24,8 +26,86 @@ function Actor({ record, text }: { record: AuditRecord; text: Messages }) {
   );
 }
 
+/** The text fields of the filter, each sent when something is typed in it. */
+const TYPED = ["actor", "action", "target", "client", "address", "since", "until"] as const;
+type Typed = Record<(typeof TYPED)[number], string> & { order: "newest" | "oldest" };
+
+const NOTHING_TYPED: Typed = {
+  actor: "",
+  action: "",
+  target: "",
+  client: "",
+  address: "",
+  since: "",
+  until: "",
+  order: "oldest",
+};
+
+function filterOf(typed: Typed): AuditFilter {
+  const given = (value: string) => (value.trim() === "" ? null : value.trim());
+  return {
+    actor: given(typed.actor),
+    action: given(typed.action),
+    target: given(typed.target),
+    client: given(typed.client),
+    address: given(typed.address),
+    since: given(typed.since),
+    until: given(typed.until),
+    newestFirst: typed.order === "newest",
+  };
+}
+
+/** The filters of the audit log: who, what, about whom, through which client, from where and when, in either order. */
+function Filters({ apply, text }: { apply: (filter: AuditFilter) => void; text: Messages }) {
+  const [typed, setTyped] = useState<Typed>(NOTHING_TYPED);
+  const labels: Record<(typeof TYPED)[number], { label: string; hint?: string }> = {
+    actor: { label: text.auditActor, hint: text.auditActorHint },
+    action: { label: text.auditAction, hint: text.auditActionHint },
+    target: { label: text.auditTarget },
+    client: { label: text.auditClient },
+    address: { label: text.auditAddress, hint: text.auditAddressHint },
+    since: { label: text.auditSince, hint: text.momentHint },
+    until: { label: text.auditUntil, hint: text.momentHint },
+  };
+
+  function send(event: FormEvent) {
+    event.preventDefault();
+    apply(filterOf(typed));
+  }
+
+  return (
+    <form noValidate onSubmit={send}>
+      <HStack gap={3} wrap="wrap" vAlign="end">
+        {TYPED.map((name) => (
+          <TextInput
+            key={name}
+            label={labels[name].label}
+            placeholder={labels[name].hint}
+            value={typed[name]}
+            onChange={(value) => setTyped((current) => ({ ...current, [name]: value }))}
+            autoComplete="off"
+            autoCapitalize="none"
+            hasSpellCheck={false}
+          />
+        ))}
+        <Selector
+          label={text.auditOrder}
+          value={typed.order}
+          onChange={(order) => setTyped((current) => ({ ...current, order: order === "newest" ? "newest" : "oldest" }))}
+          options={[
+            { value: "newest", label: text.newestFirst },
+            { value: "oldest", label: text.oldestFirst },
+          ]}
+        />
+        <Button type="submit" label={text.filter} />
+      </HStack>
+    </form>
+  );
+}
+
 export function AuditScreen({ client, text }: ScreenProps) {
-  const first = useCallback(() => client.listAuditRecords(), [client]);
+  const [filter, setFilter] = useState<AuditFilter>(NO_AUDIT_FILTER);
+  const first = useCallback(() => client.listAuditRecords(filter), [client, filter]);
   const [loading, again, replace] = useLoaded<Paged<AuditRecord>>(first);
   const [more, setMore] = useState<{ busy: boolean; failure: Failure | null }>({ busy: false, failure: null });
   const [viewing, setViewing] = useState<AuditRecord | null>(null);
@@ -36,7 +116,7 @@ export function AuditScreen({ client, text }: ScreenProps) {
     }
     setMore({ busy: true, failure: null });
     try {
-      const next = await client.listAuditRecords(shown.nextCursor);
+      const next = await client.listAuditRecords(filter, shown.nextCursor);
       replace({ items: [...shown.items, ...next.items], nextCursor: next.nextCursor });
       setMore({ busy: false, failure: null });
     } catch (thrown) {
@@ -46,6 +126,7 @@ export function AuditScreen({ client, text }: ScreenProps) {
 
   return (
     <Page title={text.auditRecords} lead={text.auditLead}>
+      <Filters apply={setFilter} text={text} />
       {loading.state === "loading" ? <Waiting text={text} /> : null}
       {loading.state === "failed" ? <Failed failure={loading.failure} again={again} text={text} /> : null}
       {loading.state === "loaded" ? (
@@ -107,6 +188,16 @@ export function AuditScreen({ client, text }: ScreenProps) {
               </MetadataListItem>
               <MetadataListItem label={text.columnOccurred}>{moment(viewing.occurredAt, text)}</MetadataListItem>
               <MetadataListItem label={text.recorded}>{moment(viewing.recordedAt, text)}</MetadataListItem>
+              {viewing.client === null ? null : (
+                <MetadataListItem label={text.recordClient}>
+                  <span className="console-mono">{viewing.client}</span>
+                </MetadataListItem>
+              )}
+              {viewing.address === null ? null : (
+                <MetadataListItem label={text.recordAddress}>
+                  <span className="console-mono">{viewing.address}</span>
+                </MetadataListItem>
+              )}
               <MetadataListItem label={text.correlation}>
                 <Identifier value={viewing.correlationId} text={text} />
               </MetadataListItem>

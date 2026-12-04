@@ -87,7 +87,9 @@ These operations are refused with `console.step_up_required` unless the person p
 | `POST /support-grants/{grant_id}:approve` | Let a platform administrator read the tenant through a [support grant](../architecture/admin-console.md#support-grants) |
 | `POST /identity-providers/{provider_id}:disable` | Stop sign-ins through a provider |
 | `POST /applications/{application_id}:disable`, `POST /clients/{client_id}:disable`, `POST /clients/{client_id}/secrets`, `DELETE /clients/{client_id}/secrets/{secret_id}`, `DELETE /client-certificate-authorities/{authority_id}` | Cut an application or a client off |
-| `POST /role-assignments`, `POST /role-assignments:revoke`, `DELETE /resource-servers/{resource_server_id}/binding` | Give or take a role, or deny every decision about a resource server |
+| `POST /role-assignments`, `POST /role-assignments:revoke`, `DELETE /resource-servers/{resource_server_id}/binding`, `DELETE /resource-servers/{resource_server_id}/roles/{role}`, `DELETE /resource-servers/{resource_server_id}/permissions/{permission}` | Give or take a role, remove a role or a permission people hold, or deny every decision about a resource server |
+| `PUT /client-registration`, `PUT /pushed-authorization-requests`, `PUT /dpop`, `PUT /backchannel-authentication` | Let clients register themselves, or weaken what the tenant asks of its clients' requests |
+| `PUT /decision-log` | Change what the record of decisions keeps |
 | `DELETE /groups/{group_id}`, `DELETE /organizations/{organization_id}`, `DELETE /organizations/{organization_id}/units/{unit_id}` | Delete a group, an organization or a unit |
 | `POST /service-accounts/{service_account_id}:disable`, `DELETE /service-accounts/{service_account_id}`, `DELETE /service-accounts/{service_account_id}/api-keys/{api_key_id}`, and the same three of `/agents/{agent_id}` | Stop a workload or one of its keys |
 | `POST /webhook-endpoints/{endpoint_id}:rotate-secret`, `DELETE /webhook-endpoints/{endpoint_id}` | Change or remove what signs a tenant's events |
@@ -232,6 +234,100 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `GET /tenants/{slug}/support-grants` | `support-grants:read` |
 | `GET /tenants/{slug}/support-grants/{grant_id}` | `support-grants:read` |
 | `POST /tenants/{slug}/support-grants/{grant_id}:withdraw` | `support-grants:write` |
+| `PATCH /users/{user_id}` | `users:write` |
+| `DELETE /users/{user_id}` | `users:write` |
+| `POST /users/{user_id}:reactivate` | `users:write` |
+| `POST /users/{user_id}:change-email` | `users:write` |
+| `PUT /users/{user_id}/password` | `credentials:write` |
+| `PUT /users/{user_id}/claims` | `users:write` |
+| `PUT /users/{user_id}/attributes` | `users:write` |
+| `GET /custom-attributes` | `users:read` |
+| `GET /custom-attributes/{name}` | `users:read` |
+| `PUT /custom-attributes/{name}` | `users:write` |
+| `DELETE /custom-attributes/{name}` | `users:write` |
+| `GET /users/{user_id}/consents` | `users:read` |
+| `DELETE /users/{user_id}/consents/{client_id}` | `users:write` |
+| `GET /users/{user_id}/factors` | `credentials:read` |
+| `DELETE /users/{user_id}/factors/authenticator-application` | `credentials:write` |
+| `DELETE /users/{user_id}/factors/keys/{key_id}` | `credentials:write` |
+| `DELETE /users/{user_id}/factors/recovery-codes` | `credentials:write` |
+| `GET /audit-records/export` | `audit:read` |
+| `GET /audit-chain` | `audit:read` |
+| `GET /posture/findings` | `audit:read` |
+| `GET /keys/{key_set}` | `keys:read` |
+| `POST /keys/{key_set}:rotate` | `keys:write` |
+| `POST /keys/{key_set}/versions/{version_id}:revoke` | `keys:write` |
+| `GET /password-policy` | `users:read` |
+| `PUT /password-policy` | `users:write` |
+| `GET /session-policy` | `users:read` |
+| `PUT /session-policy` | `users:write` |
+| `GET /second-factor-policy` | `users:read` |
+| `PUT /second-factor-policy` | `users:write` |
+| `GET /registration-policy` | `users:read` |
+| `PUT /registration-policy` | `users:write` |
+| `GET /breached-passwords` | `users:read` |
+| `PUT /breached-passwords` | `users:write` |
+| `GET /dpop` | `applications:read` |
+| `PUT /dpop` | `applications:write` |
+| `GET /session-management` | `applications:read` |
+| `PUT /session-management` | `applications:write` |
+| `GET /request-limits` | `applications:read` |
+| `PUT /request-limits` | `applications:write` |
+| `GET /decision-log` | `decisions:read` |
+| `PUT /decision-log` | `decision-log:write` |
+| `GET /retention` | `audit:read` |
+| `PUT /retention` | `audit:write` |
+| `GET /decisions` | `decisions:read` |
+| `GET /resource-servers/{resource_server_id}/permissions` | `roles:read` |
+| `PUT /resource-servers/{resource_server_id}/permissions/{permission}` | `roles:write` |
+| `DELETE /resource-servers/{resource_server_id}/permissions/{permission}` | `roles:write` |
+| `GET /roles` | `roles:read` |
+| `GET /resource-servers/{resource_server_id}/roles/{role}` | `roles:read` |
+| `PUT /resource-servers/{resource_server_id}/roles/{role}` | `roles:write` |
+| `DELETE /resource-servers/{resource_server_id}/roles/{role}` | `roles:write` |
+| `GET /users/{user_id}/role-assignments` | `roles:read` |
+| `GET /clients/{client_id}/role-assignments` | `roles:read` |
+| `POST /role-assignments` | `roles:write` |
+| `POST /role-assignments:revoke` | `roles:write` |
+| `GET /resource-servers/{resource_server_id}/access-entries` | `access-entries:read` |
+| `POST /resource-servers/{resource_server_id}/access-entries` | `access-entries:write` |
+| `GET /access-entries/{entry_id}` | `access-entries:read` |
+| `DELETE /access-entries/{entry_id}` | `access-entries:write` |
+| `GET /bindings` | `bindings:read` |
+| `GET /resource-servers/{resource_server_id}/binding` | `bindings:read` |
+| `PUT /resource-servers/{resource_server_id}/binding` | `bindings:write` |
+| `DELETE /resource-servers/{resource_server_id}/binding` | `bindings:write` |
+| `GET /policy-versions` | `policies:read` |
+| `POST /policy-versions` | `policies:write` |
+| `GET /policy-versions/{number}` | `policies:read` |
+| `POST /policy-versions/{number}:validate` | `policies:write` |
+| `POST /policy-versions/{number}:test` | `policies:write` |
+| `POST /policy-versions/{number}/simulations` | `policies:write` |
+| `GET /policy-simulations/{simulation_id}` | `policies:read` |
+| `GET /policy-status` | `policies:read` |
+| `GET /groups/{group_id}/role-assignments` | `roles:read` |
+| `GET /certificate-authority` | `certificate-authority:read` |
+| `POST /certificate-authority` | `certificate-authority:write` |
+| `DELETE /certificate-authority` | `certificate-authority:write` |
+| `POST /certificate-authority:install` | `certificate-authority:write` |
+| `GET /certificate-authority/intermediates` | `certificate-authority:read` |
+| `POST /certificate-authority/intermediates` | `certificate-authority:sign` |
+| `GET /certificate-authority/intermediates/{intermediate_id}` | `certificate-authority:read` |
+| `POST /certificate-authority/intermediates/{intermediate_id}:withdraw` | `certificate-authority:write` |
+| `GET /client-registration` | `applications:read` |
+| `PUT /client-registration` | `applications:write` |
+| `GET /client-registration/initial-access-tokens` | `applications:read` |
+| `POST /client-registration/initial-access-tokens` | `applications:write` |
+| `GET /client-registration/initial-access-tokens/{token_id}` | `applications:read` |
+| `DELETE /client-registration/initial-access-tokens/{token_id}` | `applications:write` |
+| `GET /client-registration/software-statement-issuers` | `applications:read` |
+| `POST /client-registration/software-statement-issuers` | `applications:write` |
+| `GET /client-registration/software-statement-issuers/{issuer_id}` | `applications:read` |
+| `DELETE /client-registration/software-statement-issuers/{issuer_id}` | `applications:write` |
+| `GET /client-certificate-authorities` | `applications:read` |
+| `POST /client-certificate-authorities` | `applications:write` |
+| `GET /client-certificate-authorities/{authority_id}` | `applications:read` |
+| `DELETE /client-certificate-authorities/{authority_id}` | `applications:write` |
 
 The two interfaces are answered by the same handlers and the same table of permissions; a route added to one is added to the other. The one difference is [reading through a support grant](admin-api.md#reading-through-a-support-grant): the console interface recognizes only the sessions of its own tenant, and ignores `Hodor-Support-Grant`. The OpenAPI document is not served here: this interface has one client, which ships with the server.
 

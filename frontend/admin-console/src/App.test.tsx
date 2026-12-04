@@ -1,10 +1,7 @@
-import { LayerProvider } from "@astryxdesign/core/Layer";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { placeOf, type Screen } from "./address";
-import { App } from "./App";
 import { en } from "./messages/en";
+import { show, UNPROTECTED } from "./showing";
 import {
   bundleBody,
   CLUSTER,
@@ -46,24 +43,13 @@ import {
   providerBody,
   SALES,
   scripted,
+  tagged,
   unitBody,
   userBody,
   WEB,
 } from "./testing";
 
 afterEach(cleanup);
-
-/** What the client's form sends for a client bound to no key, held to no profile and encrypted nothing. */
-const UNPROTECTED = {
-  dpop_bound_access_tokens: false,
-  require_pushed_authorization_requests: false,
-  security_profile: null,
-  id_token_encrypted_response_alg: null,
-  userinfo_encrypted_response_alg: null,
-  authorization_encrypted_response_alg: null,
-  introspection_encrypted_response_alg: null,
-  request_object_encryption_alg: null,
-};
 
 const USERS = "GET /console/api/users?limit=50";
 const twoUsers = () =>
@@ -76,22 +62,6 @@ const session = {
   address: "203.0.113.9",
   description: "Example Browser",
 };
-
-function show(path: string, script: Parameters<typeof scripted>[0]) {
-  const { client, sent } = scripted(script);
-  const go = vi.fn<(screen: Screen) => void>();
-  const leave = vi.fn<(path: string) => void>();
-  const place = placeOf(path);
-  if (place === null) {
-    throw new Error(`${path} is not an address of the console`);
-  }
-  render(
-    <LayerProvider>
-      <App place={place} client={client} text={en} mode="dark" changeMode={() => undefined} go={go} leave={leave} />
-    </LayerProvider>,
-  );
-  return { sent, go, leave, user: userEvent.setup() };
-}
 
 describe("who may use the console", () => {
   it("sends a person who is not signed in to the sign-in page", async () => {
@@ -752,6 +722,7 @@ describe("the page of a client", () => {
   it("shows its settings and secrets by expiry, never a secret", async () => {
     show(`/t/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
+      [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [json(200, clientBody())],
     });
     expect(await screen.findByRole("heading", { name: "Billing web site" })).toBeTruthy();
@@ -765,6 +736,7 @@ describe("the page of a client", () => {
   it("gives a new secret only with the name typed in full, and shows it once", async () => {
     const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
+      [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [json(200, clientBody()), json(200, clientBody())],
       [`POST /console/api/clients/${WEB}/secrets`]: [
         json(201, {
@@ -795,6 +767,7 @@ describe("the page of a client", () => {
     });
     const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
+      [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [json(200, keyed), json(200, clientBody({ ...keyed, keys: [] }))],
       [`DELETE /console/api/clients/${WEB}/keys/2026%2F11`]: [new Response(null, { status: 204 })],
     });
@@ -815,6 +788,7 @@ describe("the page of a client", () => {
   it("shows the identity it is bound to, and whether its access tokens are bound to a certificate", async () => {
     show(`/t/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
+      [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [
         json(
           200,
@@ -908,6 +882,7 @@ describe("the page of a client", () => {
   it("shows whether its tokens are bound to a key, whether it pushes, its security profile and its encryption", async () => {
     show(`/t/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
+      [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [
         json(
           200,
@@ -935,6 +910,7 @@ describe("the page of a client", () => {
     const RULE = "a client held to the FAPI 2.0 Security Profile requires pushed authorization requests";
     const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
+      [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [json(200, clientBody({ authentication_method: "private_key_jwt", secrets: [] }))],
       [`PATCH /console/api/clients/${WEB}`]: [
         json(422, { code: "oauth.client_security_profile_unkept", detail: RULE, request_id: "request-1" }),
@@ -1003,6 +979,7 @@ describe("the page of a client", () => {
     const LINKERD = "web.shop.serviceaccount.identity.linkerd.cluster.local";
     const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
+      [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [json(200, clientBody())],
       [`PATCH /console/api/clients/${WEB}`]: [
         problem(422, "oauth.client_principal_invalid"),
@@ -1101,51 +1078,29 @@ describe("authorization", () => {
         ],
       }),
     ],
-    "GET /console/api/policy-status": [
-      json(200, {
-        latest: { revision: 3, written_by: "operator", published_at: "2026-11-22T14:03:11Z", version: 1 },
-        publications: [],
-        instances: [{ instance: "shared", own: false, active_revision: "2", current: false }],
-        pending_activation: true,
-      }),
-    ],
-    "GET /console/api/decisions?limit=50": [
-      json(200, {
-        items: [
-          {
-            decision_id: "decision-1",
-            namespace: PAYROLL,
-            subject: { kind: "user", id: ANA },
-            action: "approve",
-            resource: { type: "invoice", id: "42" },
-            effect: "deny",
-            reason: "condition_not_met",
-            decided_at: "2026-11-22T14:03:11Z",
-            duration_microseconds: 10,
-            input: {},
-            masked: [],
-          },
-        ],
-      }),
-    ],
   });
 
-  it("shows roles with their conditions, engines, what is published and the latest decisions, and an auditor changes nothing", async () => {
+  it("shows resource servers, roles with their conditions and engines, and an auditor changes nothing", async () => {
     show("/t/acme/console/authorization", answers(READS));
     expect(await screen.findByText(`${PAYROLL}#approver`)).toBeTruthy();
     expect(screen.getByText(en.conditionShown("resource.attributes.amount <= 1000"), { exact: false })).toBeTruthy();
-    expect(await screen.findByText("open_policy_agent")).toBeTruthy();
+    expect(screen.getByRole("link", { name: PAYROLL }).getAttribute("href")).toBe(
+      `/t/acme/console/resource-servers/${PAYROLL_SERVER}`,
+    );
+    expect(await screen.findByText(en.engines["open_policy_agent"] ?? "")).toBeTruthy();
     expect(screen.getByText("read")).toBeTruthy();
-    expect(await screen.findByText(en.activationPending)).toBeTruthy();
-    expect(screen.getByText(en.instanceBehind("2"))).toBeTruthy();
-    expect(await screen.findByText("condition_not_met")).toBeTruthy();
+    // Policies and decisions have screens of their own, in the navigation.
+    expect(screen.getByRole("link", { name: en.policies }).getAttribute("href")).toBe("/t/acme/console/policies");
+    expect(screen.getByRole("link", { name: en.decisions }).getAttribute("href")).toBe("/t/acme/console/decisions");
     expect(screen.queryByRole("button", { name: en.editRole })).toBeNull();
     expect(screen.queryByRole("button", { name: en.unbind })).toBeNull();
+    expect(screen.queryByRole("button", { name: en.giveRole })).toBeNull();
   });
 
-  it("changes a role with its conditions written as text, and says what the server refused", async () => {
+  it("changes a role, read when its form opens, with its conditions written as text, and says what the server refused", async () => {
     const script = {
       ...answers([...READS, "roles:write"]),
+      [`GET /console/api/resource-servers/${PAYROLL_SERVER}/roles/approver`]: [tagged(200, roleBody, "approver-1")],
       [`PUT /console/api/resource-servers/${PAYROLL_SERVER}/roles/approver`]: [
         problem(422, "authorization.condition_invalid"),
         json(200, roleBody),
@@ -1164,7 +1119,9 @@ describe("authorization", () => {
     await user.type(lines, "invoice:approve if resource.attributes.amount <= 5000");
     await user.click(within(dialog).getByRole("button", { name: en.saveRole }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(sent.filter((request) => request.method === "PUT").at(-1)?.body).toEqual({
+    const put = sent.filter((request) => request.method === "PUT").at(-1);
+    expect(put?.ifMatch).toBe('"approver-1"');
+    expect(put?.body).toEqual({
       description: "Approves invoices",
       permissions: [{ name: "invoice:approve", condition: "resource.attributes.amount <= 5000" }],
       includes: [{ namespace: PAYROLL, name: "clerk" }],
@@ -1837,6 +1794,7 @@ describe("service accounts and agents", () => {
   it("are named on the page of a client that acts as one", async () => {
     show(`/t/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody([...WORKLOADS, "applications:read"]))],
+      [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [
         json(200, clientBody({ grant_types: ["client_credentials"], redirect_uris: [], principal: ASSISTANT })),
       ],

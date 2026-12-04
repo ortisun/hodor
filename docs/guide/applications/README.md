@@ -15,6 +15,10 @@ An application is a web site, a single-page application, a mobile application or
 - [Getting started: register a web application and sign a person in](getting-started.md)
 - [Register a client](register-a-client.md)
 - [Rotate a client's secret](rotate-a-client-secret.md)
+- [Configure a client](configure-a-client.md)
+- [Add claims to a client's tokens](add-claims-to-tokens.md)
+- [Let clients register themselves](let-clients-register-themselves.md)
+- [Set the tenant's OAuth settings](set-the-oauth-settings.md)
 - [Security of applications](security.md)
 - [Quotas and limits](quotas.md)
 - [Troubleshooting](troubleshooting.md)
@@ -48,7 +52,7 @@ This guide has no monitoring page yet: the audit events of applications are list
 :   An application ends a token before it expires, and a resource server asks whether a token is still good. [Checking a token](how-it-works.md#a-service-calling-another-service)
 
 **Three ways to register**
-:   The administration console, the administration interface and `hodor-cli` register applications and clients, and a tenant may let clients register themselves. [Register a client](register-a-client.md)
+:   The administration console, the administration interface and `hodor-cli` register applications and clients, and a tenant may let clients register themselves. [Register a client](register-a-client.md), [let clients register themselves](let-clients-register-themselves.md)
 
 **Encrypted answers and request objects**
 :   A client that holds an encryption key may ask for its ID tokens, UserInfo answers, authorization answers and introspection answers encrypted to that key, and may encrypt its request objects to the tenant. [Encrypted answers](../../architecture/contexts/oauth.md#encrypted-answers)
@@ -63,7 +67,6 @@ This guide has no monitoring page yet: the audit events of applications are list
 
 ## What is not built yet
 
-- Every setting of a client in the administration console comes with Issue-174 ([Milestone 23](../../product/epics.md#milestone-23-the-consoles-completed)); until then, some settings are made through the administration interface or `hodor-cli`.
 - The device authorization grant, for devices without a browser, comes with Issue-195 ([Milestone 27](../../product/epics.md#milestone-27-devices-assertions-and-detailed-requests)).
 - Removing a client: an administrator disables it; only a client that registered itself removes itself. Not scheduled.
 

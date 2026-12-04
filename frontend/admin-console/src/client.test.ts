@@ -32,6 +32,7 @@ import {
   problem,
   providerBody,
   scripted,
+  tagged,
   unitBody,
   userBody,
 } from "./testing";
@@ -94,6 +95,94 @@ describe("the client of the console interface", () => {
       "GET /console/api/me null",
       `DELETE /console/api/users/${ANA}/factors/recovery-codes token-after-the-step-up`,
     ]);
+  });
+
+  it("sends a change with the tag of the read the screen showed, and keeps the tag the change answers", async () => {
+    const { client, sent } = scripted({
+      [`GET /console/api/clients/${WEB}`]: [tagged(200, clientBody(), "read-1")],
+      [`PATCH /console/api/clients/${WEB}`]: [tagged(200, clientBody({ name: "Renamed" }), "after-1")],
+      [`POST /console/api/clients/${WEB}/secrets`]: [
+        tagged(201, { id: "s2", client_secret: "hodor_cs_new", expires_at: "2027-11-22T14:03:11Z" }, "after-2"),
+      ],
+    });
+    await client.getClient(WEB);
+    await client.changeClientSection(WEB, { requirePkce: true });
+    await client.rotateSecret(WEB);
+    expect(sent.map((request) => request.ifMatch)).toEqual([null, '"read-1"', '"after-1"']);
+  });
+
+  it("sends no tag for a resource it never read, nor with a creation", async () => {
+    const { client, sent } = scripted({
+      [`PATCH /console/api/clients/${WEB}`]: [json(200, clientBody())],
+      "POST /console/api/applications": [json(201, { id: BILLING, name: "Billing", first_party: true, status: "enabled", created_at: "2026-11-22T14:03:11Z", updated_at: "2026-11-22T14:03:11Z" })],
+    });
+    await client.changeClientSection(WEB, { requirePkce: true });
+    await client.addApplication({ name: "Billing", firstParty: true });
+    expect(sent.map((request) => request.ifMatch)).toEqual([null, null]);
+  });
+
+  it("sends every POST with a key of its own, and the same key and tag again after a step-up", async () => {
+    const { client, sent } = scripted({
+      "GET /console/api/me": [json(200, meBody()), json(200, meBody())],
+      [`GET /console/api/clients/${WEB}`]: [tagged(200, clientBody(), "read-1")],
+      [`POST /console/api/clients/${WEB}:disable`]: [
+        problem(401, "console.step_up_required"),
+        tagged(200, clientBody({ status: "disabled" }), "after-1"),
+      ],
+      [`POST /console/api/clients/${WEB}:enable`]: [tagged(200, clientBody(), "after-2")],
+    });
+    client.handleStepUps(async () => true);
+    await client.me();
+    await client.getClient(WEB);
+    await client.disableClient(WEB);
+    await client.enableClient(WEB);
+    const posts = sent.filter((request) => request.method === "POST");
+    expect(posts.map((request) => request.ifMatch)).toEqual(['"read-1"', '"read-1"', '"after-1"']);
+    const [first, again, other] = posts.map((request) => request.idempotencyKey);
+    expect(first).toMatch(/^[0-9a-f-]{36}$/);
+    expect(again).toBe(first);
+    expect(other).not.toBe(first);
+    expect(sent.filter((request) => request.method !== "POST").every((request) => request.idempotencyKey === null)).toBe(true);
+  });
+
+  it("removes the principal a client acts as when it is given empty, and leaves it when not given", async () => {
+    const { client, sent } = scripted({
+      [`GET /console/api/clients/${WEB}`]: [json(200, clientBody({ principal: EXPORT }))],
+      [`PATCH /console/api/clients/${WEB}`]: [json(200, clientBody()), json(200, clientBody())],
+    });
+    const settings = await client.getClient(WEB);
+    const base = {
+      ...settings,
+      introspectionAlgorithm: null,
+      encryption: null,
+      tlsSubject: null,
+      secretLifetimeDays: null,
+    };
+    await client.changeClient(WEB, { ...base, principal: " " });
+    expect((sent.at(-1)?.body as Record<string, unknown>)["principal"]).toBeNull();
+    await client.changeClient(WEB, { ...base, principal: null });
+    expect(sent.at(-1)?.body).not.toHaveProperty("principal");
+  });
+
+  it("says a change refused as stale, and does not send it again", async () => {
+    const { client, sent } = scripted({
+      [`GET /console/api/clients/${WEB}`]: [tagged(200, clientBody(), "read-1")],
+      [`PATCH /console/api/clients/${WEB}`]: [problem(412, "request.precondition_failed")],
+    });
+    await client.getClient(WEB);
+    const refused = await client.changeClientSection(WEB, { requirePkce: true }).catch((thrown: unknown) => thrown);
+    expect(refused).toBeInstanceOf(Failure);
+    expect((refused as Failure).stale).toBe(true);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("refuses to send a request the catalog does not name", async () => {
+    const { client, sent } = scripted({});
+    // Publishing is not an operation of the interface, so not of the catalog (Decision 0118).
+    await expect(client.checkPolicyVersion(3, "publish" as "test")).rejects.toThrow(
+      "not an operation of the console's catalog",
+    );
+    expect(sent).toHaveLength(0);
   });
 
   it("asks once for requests refused together, and lets the refusal through when the person gives up", async () => {
@@ -199,7 +288,7 @@ describe("the client of the console interface", () => {
     });
     const first = await client.listAuditRecords();
     expect(first.nextCursor).toBe("42");
-    expect((await client.listAuditRecords(first.nextCursor)).nextCursor).toBeNull();
+    expect((await client.listAuditRecords(undefined, first.nextCursor)).nextCursor).toBeNull();
   });
 
   it("turns a refusal into a failure with its code and request", async () => {
@@ -493,6 +582,8 @@ describe("the client of the console interface", () => {
       requirePushedRequests: false,
       securityProfile: null,
       encryption: null,
+      tlsSubject: null,
+      secretLifetimeDays: null,
     };
     await client.changeClient(WEB, settings);
     // A client of a secret sends no principal nor identity, which leaves its principal as it is.
@@ -593,6 +684,8 @@ describe("the client of the console interface", () => {
       requirePushedRequests: true,
       securityProfile: "fapi2_security",
       encryption: { ...found.encryption, userinfo: null },
+      tlsSubject: null,
+      secretLifetimeDays: null,
     });
     expect(sent.at(-1)?.body).toMatchObject({
       dpop_bound_access_tokens: true,

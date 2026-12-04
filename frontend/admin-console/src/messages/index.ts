@@ -59,6 +59,10 @@ export function describe(failure: Failure, text: Messages): string {
       return text.providersNotConfigured;
     case "federation.provider_modified_concurrently":
       return text.modifiedConcurrently;
+    case "request.precondition_failed":
+      return text.changedSinceOpened;
+    case "request.change_in_progress":
+      return text.changeInProgress;
     case "oauth.application_modified_concurrently":
     case "oauth.client_modified_concurrently":
     case "oauth.resource_server_modified_concurrently":

@@ -21,8 +21,9 @@ use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::uow::testing::InMemoryUnitOfWorkFactory;
 use hodor_kernel::{Caller, DomainError, TenantContext, Timestamp, UserId};
 use hodor_protocol_http::{
-    ADMIN_OPERATIONS, ADMIN_RECENT_AUTHENTICATION, AdminState, ConsoleState, Limits,
-    ResolvedTenant, TenantResolver, TenantStatus, admin_routes, console_routes, public_router,
+    ADMIN_CONDITIONAL_CHANGES, ADMIN_OPERATIONS, ADMIN_RECENT_AUTHENTICATION, AdminState,
+    ConsoleState, Limits, ResolvedTenant, TenantResolver, TenantStatus, admin_routes,
+    console_routes, public_router,
 };
 use hodor_session::api::{
     AdministratorSessionService, Assurance, ClientInfo, SessionService, SessionTimeouts,
@@ -1488,7 +1489,8 @@ async fn under_the_rule_an_administrator_without_a_key_reaches_only_enrollment()
 }
 
 #[tokio::test]
-async fn the_catalog_of_the_console_names_the_operations_of_its_dangerous_actions() {
+async fn the_catalog_of_the_console_names_its_operations_and_only_dangerous_ones_need_a_recent_sign_in()
+ {
     let catalog = include_str!("../../../frontend/admin-console/src/actions.ts");
     let start = catalog.find("export const ACTIONS").expect("the catalog");
     let end = catalog[start..].find("} as const").expect("its end") + start;
@@ -1534,32 +1536,74 @@ async fn the_catalog_of_the_console_names_the_operations_of_its_dangerous_action
                     .collect()
             })
             .unwrap_or_default();
-        if level < 2 {
-            assert!(
-                operations.is_empty(),
-                "{name} is below level 2 and names operations"
-            );
-            continue;
-        }
         assert!(!operations.is_empty(), "{name} names no operation");
         for operation in operations {
             let (method, path) = operation
                 .split_once(' ')
                 .unwrap_or_else(|| panic!("{operation} is a method and a path"));
             assert!(
-                ADMIN_RECENT_AUTHENTICATION.contains(&(method, path)),
-                "{name}: {operation} is not in the table of operations that need a recent sign-in"
+                ADMIN_OPERATIONS
+                    .iter()
+                    .any(|(m, p, _)| *m == method && *p == path),
+                "{name}: {operation} is not an operation of the interface"
             );
+            // Decision 0118: an action of level 2 and above needs a recent
+            // sign-in, and one below does not.
+            if level >= 2 {
+                assert!(
+                    ADMIN_RECENT_AUTHENTICATION.contains(&(method, path)),
+                    "{name}: {operation} is not in the table of operations that need a recent sign-in"
+                );
+            } else {
+                assert!(
+                    !ADMIN_RECENT_AUTHENTICATION.contains(&(method, path)),
+                    "{name} is below level 2, and {operation} needs a recent sign-in"
+                );
+            }
             checked += 1;
         }
     }
-    assert!(checked >= 18, "only {checked} operations were read");
+    assert!(checked >= 90, "only {checked} operations were read");
     for (method, path) in ADMIN_RECENT_AUTHENTICATION {
         assert!(
             ADMIN_OPERATIONS
                 .iter()
                 .any(|(m, p, _)| m == method && p == path),
             "{method} {path} is not an operation of the interface"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_console_sends_each_change_with_the_tag_of_the_read_the_server_checks() {
+    // `READ_OF` in the console's `src/operations.ts` names, for each change
+    // that takes `If-Match`, the read whose tag it sends: the server's
+    // table of conditional changes, written again (Decision 0118).
+    let operations = include_str!("../../../frontend/admin-console/src/operations.ts");
+    let start = operations.find("export const READ_OF").expect("the table");
+    let body = &operations[start..];
+    let body = &body[body.find("= {").expect("its start") + 3..body.find("\n};").expect("its end")];
+    let mut console: Vec<(String, String, String)> = Vec::new();
+    let mut quoted: Vec<&str> = body.split('"').skip(1).step_by(2).collect();
+    while quoted.len() >= 2 {
+        let read = quoted.remove(1);
+        let change = quoted.remove(0);
+        let (method, path) = change
+            .split_once(' ')
+            .unwrap_or_else(|| panic!("{change} is a method and a path"));
+        console.push((method.to_owned(), path.to_owned(), read.to_owned()));
+    }
+    assert!(
+        console.len() >= 40,
+        "only {} changes were read",
+        console.len()
+    );
+    for (method, path, read) in &console {
+        assert!(
+            ADMIN_CONDITIONAL_CHANGES
+                .iter()
+                .any(|(m, p, r, _)| m == method && p == path && r == read),
+            "{method} {path} sends the tag of {read}, which the server does not check it against"
         );
     }
 }

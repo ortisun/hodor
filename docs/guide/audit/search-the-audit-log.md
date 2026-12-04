@@ -11,7 +11,17 @@ Find the records of one person, one client, one address or one kind of event, ov
 
 #### With the administration console
 
-The console lists the audit log a page at a time and shows one record whole with its hashes. Its filters come with the console's screens of Milestone 23 (Issue-174); until then, search with the administration interface.
+1. Under **Audit**, choose **Audit records**.
+2. Type what you look for, each optional:
+    - **Actor**: `user:<identifier>`, `client:<identifier>`, `system` for what Hodor did on its own, or `anonymous` for someone not signed in.
+    - **Action**: an event type, such as `authentication.failed`, or every event of a context, such as `identity.*`.
+    - **Target**: an identifier the record's details name, such as a user's or a session's.
+    - **Client**: the `client_id` the request came through.
+    - **Address**: an address, or a network such as `203.0.113.0/24`.
+    - **Since** and **Until**: the span of time, since included and until excluded.
+3. Choose the **Order**: **Newest first** or **Oldest first**.
+4. Choose **Filter**. Each record shows its **Number**, **Action**, **Actor** and when it **Happened**; choose **Load more** for the next page.
+5. Choose **View record** to read one record whole, with its details, its correlation and the hashes that chain it to the record before.
 
 #### With the administration interface
 

@@ -1191,7 +1191,7 @@ A claim mapper adds one claim to the tokens of one client. What it may read, the
 
 | `kind` | Other members |
 |---|---|
-| `attribute` | `attribute`: `display_name`, `username`, `email`, `email_verified` or `locale` |
+| `attribute` | `attribute`: `display_name`, `username`, `email`, `email_verified`, `locale`, or a standard claim of the person: `given_name`, `family_name`, `middle_name`, `nickname`, `profile`, `picture`, `website`, `gender`, `birthdate`, `zoneinfo`, `phone_number`, `phone_number_verified` or `address` |
 | `custom_attribute` | `attribute`: the name of one of the tenant's [custom attributes](../architecture/contexts/identity.md#custom-attributes) |
 | `groups` | None |
 | `group_member` | `group_id`: a group of the tenant |
@@ -1787,7 +1787,7 @@ Specified in [the policy lifecycle](../architecture/contexts/authorization.md#th
 
 `:validate` and `:test` answer at once with the version waiting; the worker checks it, and the version's `state` and `report` say how it went. `POST /policy-versions/{number}/simulations` takes `{ "resource_server_id": "…", "inputs": [ … ] }`, at most 100 inputs, and answers the simulation waiting; `GET /policy-simulations/{simulation_id}` answers its results once the worker has run it.
 
-**Publishing and rolling back are not routes.** A published bundle is signed with the installation's bundle signing key, which only `hodor-cli policy publish` and `hodor-cli policy rollback` hold: the server never holds it ([Decision 0026](../decisions/0026-policy-checks-in-a-sandbox.md)). `GET /policy-status` shows what was published and, per instance that should run it, whether it does.
+**Publishing and rolling back are not routes.** A published bundle is signed with the installation's bundle signing key, which only `hodor-cli policy publish` and `hodor-cli policy rollback` hold: the server never holds it ([the bundles](../architecture/contexts/authorization.md#bundles), [Decision 0118](../decisions/0118-the-console-catalog-of-operations.md)). `GET /policy-status` shows what was published and, per instance that should run it, whether it does.
 
 Registering and disabling Open Policy Agent instances is likewise the operator's, with `hodor-cli policy-agent instance`: an instance may serve every tenant.
 

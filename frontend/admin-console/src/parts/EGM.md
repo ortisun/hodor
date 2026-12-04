@@ -3,9 +3,9 @@
 ## Overview
 
 The pieces the screens of the administration console share: the confirmation
-dialog that follows the dangerous action ladder, the display of a long
-identifier, and the loading state of anything fetched from the console
-interface. They are built on `@astryxdesign/core` components.
+dialog that follows the dangerous action ladder, the form of a set of
+settings, why a change was refused, the display of a long identifier, and the
+loading state of anything fetched from the console interface. They are built on `@astryxdesign/core` components.
 
 ## Interface
 
@@ -15,6 +15,22 @@ interface. They are built on `@astryxdesign/core` components.
   `isDestructive` (default `true`, chooses the `destructive` or `primary`
   button), `onConfirm` (returns a promise), `onClose`, `text`, `children`. The
   header shows a `Ladder`; a failure shows as an error banner.
+- `SettingsForm.tsx:SettingsForm` - a form dialog (width 600 unless given)
+  for a set of settings or one entry of a list, for an action of
+  `../actions.ts:ACTIONS`. Props: `action`, `title`, optional `lead`,
+  `submitLabel`, `typed` (the name typed before saving at level 2 and above,
+  such as the tenant's slug), `ready` (default `true`), `onSubmit` (returns a
+  promise), `onLatest`, `onClose`, `text`, `children` (the fields), `width`.
+  The header shows a `Ladder`; a failure shows through `FormFailure`. Every
+  form of the console that changes settings uses it (docs/architecture/
+  admin-console.md, "How a screen is built").
+- `SettingsForm.tsx:linesIn(typed)` - the lines of a text area, trimmed,
+  without the empty ones. `SettingsForm.tsx:wholeIn(typed)` - a whole number
+  typed, or `null`.
+- `FormFailure.tsx:FormFailure` - an error banner titled
+  `describe(failure, text)`, nothing when `failure` is `null`; for a stale
+  failure (`412`) with `onLatest` given, a "Show the latest" button that
+  calls it.
 - `Confirm.tsx:Ladder` - four step marks filled up to the action's level, with
   `text.level(level)` and `text.levelFriction[level]`.
 - `Confirm.tsx:Consequence` - one list item, `what` beside a strong `value`.
@@ -60,6 +76,11 @@ interface. They are built on `@astryxdesign/core` components.
 - `Confirm.tsx:Confirm` keeps the dialog open and shows the failure when
   `onConfirm` throws; when it succeeds the dialog does not close itself, the
   caller closes it.
+- `SettingsForm.tsx:SettingsForm` saves on submit only when `ready` and, if
+  typing is asked for, the trimmed input equals `typed`; the button is
+  disabled otherwise and while busy. A failure keeps the form open with what
+  was typed; busy ends after every submit, succeeded or not. The caller
+  closes it.
 - `StepUp.tsx:StepUp` calls `onDone(true)` only on a completed step-up;
   cancelling or closing calls `client.cancelStepUp()` and `onDone(false)`.
 - `Loaded.tsx:useLoaded` starts in `loading`, settles to `loaded` or `failed`
@@ -75,9 +96,12 @@ interface. They are built on `@astryxdesign/core` components.
   reload; the request itself is whatever `load` does (a `Client` method from
   `../client.ts`).
 - `Confirm.tsx:Confirm` calls `onConfirm()` on the allowed confirm button and
-  `onClose()` on cancel or when the dialog closes.
+  `onClose()` on cancel or when the dialog closes; `SettingsForm` calls
+  `onSubmit()` and `onClose()` the same way, and `onLatest()` from its
+  failure banner.
 
 ## Verification
 
 - Run from `frontend/admin-console`: `npm test` (Vitest; these parts are
-  exercised through `App.test.tsx`).
+  exercised through `App.test.tsx`, `clients.test.tsx`, `oauth.test.tsx`,
+  `authorization.test.tsx` and `policies.test.tsx`).

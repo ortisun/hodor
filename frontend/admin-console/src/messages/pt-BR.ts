@@ -1,8 +1,17 @@
-// The copy of the console in Brazilian Portuguese.
+// The copy of the console in Brazilian Portuguese. The copy of an area of
+// screens is in a file of its own, `pt-BR-<area>.ts`, spread here.
 
 import type { Messages } from "./en";
+import { ptBRAuthorization, ptBRAuthorizationInvalid } from "./pt-BR-authorization";
+import { ptBRClients, ptBRClientsInvalid } from "./pt-BR-clients";
+import { ptBROAuth, ptBROAuthInvalid } from "./pt-BR-oauth";
+import { ptBRPolicies, ptBRPoliciesInvalid } from "./pt-BR-policies";
 
 export const ptBR: Messages = {
+  ...ptBRClients,
+  ...ptBROAuth,
+  ...ptBRAuthorization,
+  ...ptBRPolicies,
   locale: "pt-BR",
 
   product: "Hodor",
@@ -23,7 +32,7 @@ export const ptBR: Messages = {
   // Autorização
   authorization: "Autorização",
   authorizationLead:
-    "Os papéis dos resource servers do tenant, o engine que responde por cada um, o que está publicado para o Open Policy Agent e as últimas decisões.",
+    "Os servidores de recursos do tenant, seus papéis e o engine que responde por cada um. Dê um papel a um usuário, um cliente ou um grupo.",
   rolesTitle: "Papéis",
   noRoles: "Nenhum papel ainda",
   noRolesHint: "Defina um papel pela interface de administração ou com hodor-cli authorization role define.",
@@ -53,25 +62,8 @@ export const ptBR: Messages = {
   unbound: (namespace: string) => `${namespace} não está mais ligado.`,
   unbindConsequence: "Toda decisão sobre ele",
   unbindConsequenceValue: "Negada até ser ligado de novo",
-  policiesTitle: "Políticas do Open Policy Agent",
-  policiesPublishedWithCli:
-    "As versões são publicadas e revertidas com hodor-cli policy publish e rollback: só a linha de comando tem a chave que assina os bundles.",
-  nothingPublished: "Nada está publicado.",
-  latestRevision: (revision: number, when: string) => `Revisão ${revision}, publicada ${when}.`,
-  activationPending: "Uma instância ainda não roda a revisão mais recente.",
-  instanceCurrent: "Roda a revisão mais recente",
-  instanceBehind: (revision: string) => `Roda a revisão ${revision}`,
-  decisionsTitle: "Últimas decisões",
-  effectFilter: "Efeito",
   effectAll: "Todas",
-  effectAllow: "Permitidas",
-  effectDeny: "Negadas",
-  effectIndeterminate: "Indeterminadas",
-  noDecisions: "Nenhuma decisão registrada",
   columnWhen: "Quando",
-  columnEffect: "Efeito",
-  columnReason: "Motivo",
-  columnAsked: "Pedido",
   heldRolesTitle: "Papéis",
   noHeldRoles: "Nenhum papel",
   columnWhere: "Onde",
@@ -146,6 +138,12 @@ export const ptBR: Messages = {
   agents: "Agentes",
   webhooks: "Webhooks",
   security: "Segurança",
+  oauthSettings: "Configurações de OAuth",
+  clientRegistration: "Registro de clientes",
+  rolesAndPermissions: "Papéis e permissões",
+  policies: "Políticas",
+  decisions: "Decisões",
+  openResourceServer: "Suas permissões, papéis, engine e lista de controle de acesso",
   trustDomains: "Domínios de confiança",
 
   unreachable: "Não foi possível falar com o servidor. Verifique sua conexão e tente de novo.",
@@ -283,7 +281,7 @@ export const ptBR: Messages = {
   levelFriction: ["sem confirmação", "confirme a consequência", "digite para confirmar"],
   typeToConfirm: (name) => `Digite ${name} para confirmar`,
 
-  auditLead: "Tudo o que aconteceu neste tenant, na ordem em que foi registrado, do mais antigo ao mais novo.",
+  auditLead: "Tudo o que aconteceu neste tenant, como foi registrado: filtre e leia dos mais antigos ou dos mais novos primeiro.",
   noRecords: "Ainda não há registros de auditoria",
   noRecordsHint: "Os registros aparecem um instante depois de algo acontecer.",
   columnSequence: "Número",
@@ -419,6 +417,7 @@ export const ptBR: Messages = {
     client_secret_basic: "Segredo, no cabeçalho Authorization",
     client_secret_post: "Segredo, no formulário",
     private_key_jwt: "Sua própria chave",
+    self_signed_tls_client_auth: "Sua própria chave, em um certificado",
     spiffe_jwt: "Um JWT-SVID da sua carga de trabalho",
     spiffe_x509: "Um X509-SVID repassado pelo proxy",
     tls_client_auth: "Um certificado repassado pelo proxy",
@@ -429,18 +428,21 @@ export const ptBR: Messages = {
     client_secret_basic: "Um segredo que o Hodor lhe dá, enviado no cabeçalho Authorization.",
     client_secret_post: "Um segredo que o Hodor lhe dá, enviado no formulário da requisição.",
     private_key_jwt: "Uma asserção assinada com sua própria chave privada, cuja chave pública é adicionada aqui.",
+    self_signed_tls_client_auth:
+      "Um certificado próprio, repassado pelo proxy na frente do Hodor, cuja chave pública é adicionada aqui.",
     spiffe_jwt:
       "O JWT-SVID que a malha de serviços ou o SPIRE dá à carga de trabalho, conferido com o bundle de um domínio de confiança deste tenant.",
     spiffe_x509:
       "O X509-SVID que o proxy na frente do Hodor repassa, conferido com o bundle de um domínio de confiança deste tenant.",
     tls_client_auth:
-      "O certificado que o proxy na frente do Hodor repassa, que traz o seu identificador SPIFFE ou a sua identidade do Linkerd.",
+      "O certificado que o proxy na frente do Hodor repassa, que traz o seu identificador SPIFFE ou a sua identidade do Linkerd, ou o valor com que foi registrado.",
     linkerd_identity: "A identidade que o proxy do Linkerd repassa, de um domínio de confiança conferido pela malha.",
   },
   grants: {
     authorization_code: "Código de autorização: uma pessoa entra",
     refresh_token: "Token de renovação: continua conectado",
     client_credentials: "Credenciais do cliente: age por si",
+    "urn:ietf:params:oauth:grant-type:token-exchange": "Troca de tokens: age por outra pessoa",
     "urn:openid:params:grant-type:ciba": "Autenticação pelo canal de retorno: a pessoa aprova no próprio dispositivo",
   },
 
@@ -498,7 +500,8 @@ export const ptBR: Messages = {
   secretCreated: (time) => `Criado ${time}`,
   rotateSecret: "Dar um novo segredo",
   rotateSecretTitle: (name) => `Dar um novo segredo a ${name}`,
-  rotateSecretLead: "O novo segredo vale na hora. O anterior mais recente continua valendo por 7 dias; todos os mais antigos param agora.",
+  rotateSecretLead:
+    "O novo segredo vale na hora. O anterior mais recente continua valendo pelos dias escolhidos abaixo; todos os mais antigos param agora.",
   revokeSecret: "Encerrar segredo",
   revokeSecretTitle: (name) => `Encerrar um segredo de ${name}`,
   revokeSecretLead: "O que ainda usa este segredo para de receber tokens na hora.",
@@ -523,10 +526,10 @@ export const ptBR: Messages = {
   clientDisabled: (name) => `${name} desativado.`,
   clientEnabled: (name) => `${name} ativado.`,
   workloadMethodLead:
-    "Um cliente que prova quem é com a identidade da sua carga de trabalho age como uma conta de serviço, pede só credenciais do cliente e não tem segredo.",
-  principalServiceAccountLabel: "Conta de serviço como a qual age",
-  principalServiceAccountHint: "O identificador da conta de serviço. Copie-o da página da conta de serviço.",
-  principalNotAnIdentifier: "Isto não é um identificador de conta de serviço. Copie-o da página da conta de serviço.",
+    "Um cliente que prova quem é com a identidade da sua carga de trabalho age como uma conta de serviço ou um agente, pede credenciais do cliente ou, para um agente, troca de tokens, e não tem segredo.",
+  principalServiceAccountLabel: "Age como",
+  principalServiceAccountHint: "O identificador da conta de serviço ou do agente. Copie-o da página dele.",
+  principalNotAnIdentifier: "Isto não é o identificador de uma conta de serviço ou de um agente. Copie-o da página dele.",
   identityKindLabel: "Identidade que o certificado traz",
   spiffeIdLabel: "Identificador SPIFFE",
   spiffeIdHint:
@@ -543,7 +546,7 @@ export const ptBR: Messages = {
   introspectionAlgorithmLabel: "Respostas de introspecção assinadas",
   introspectionAlgorithmHint:
     "O algoritmo com que o Hodor assina as respostas de introspecção quando o cliente as pede assinadas. ES256 se nenhum for escolhido; um cliente sujeito ao FAPI 2.0 Security Profile não usa RS256.",
-  dpopBoundLabel: "Vincular seus tokens a uma chave com DPoP",
+  dpopBoundLabel: "Tokens presos a uma chave com DPoP",
   dpopBoundHint:
     "Cada requisição de token deve vir com uma prova DPoP da chave do cliente, e seus tokens só valem com uma prova nova da mesma chave.",
   dpopBoundTitle: "Tokens vinculados a uma chave",
@@ -743,6 +746,9 @@ export const ptBR: Messages = {
   secretCopied: "Segredo copiado.",
   secretKept: "Já guardei",
   changedConcurrently: "Outra pessoa mudou isto há um instante. Abra de novo para ver a mudança.",
+  changedSinceOpened: "Alguém mudou isto desde que você abriu. Nada foi mudado: veja a versão mais recente e faça sua mudança de novo.",
+  showLatest: "Mostrar a mais recente",
+  changeInProgress: "Outra mudança disto ainda está sendo feita. Espere um instante e tente de novo.",
   applicationNotFound: "Esta aplicação não existe neste tenant.",
   clientNotFound: "Este cliente não existe neste tenant.",
   tooManyApplications: "Este tenant já tem 100 aplicações, o máximo que pode ter.",
@@ -1103,5 +1109,9 @@ export const ptBR: Messages = {
     "keys.bundle_endpoint_unresolvable": "O nome do endereço não leva a nenhum endereço.",
     "keys.bundle_endpoint_unreachable":
       "O endpoint de bundle não respondeu um bundle: nenhuma resposta em 10 segundos, uma resposta que não é de sucesso, um redirecionamento ou mais de 64 kibibytes.",
+    ...ptBRClientsInvalid,
+    ...ptBROAuthInvalid,
+    ...ptBRAuthorizationInvalid,
+    ...ptBRPoliciesInvalid,
   },
 };

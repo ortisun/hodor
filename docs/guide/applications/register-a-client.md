@@ -62,11 +62,17 @@ curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/applications -H "Autho
 3. Type the **Name, for administrators**.
 4. Choose the **Type**: **Confidential** or **Public**. It never changes afterwards.
 5. Choose **How it proves who it is**, and **What it may ask for**, such as **Authorization code: a person signs in**.
+    - For a client with a secret, type **First secret lives, in days**, 1 to 730; 365 unless you change it.
+    - For **Its own key, in a certificate** (`self_signed_tls_client_auth`), add the key on the client's page once it is created, as for **Its own key**.
+    - For **A certificate forwarded by the proxy** (`tls_client_auth`), choose under **Identity the certificate names**: a **SPIFFE identifier** or a **Linkerd identity**, for the client of a workload, or **A subject value**, for any other client, with its **Subject member** and **Subject value**. A subject value is checked against the tenant's [authorities for client certificates](../../api/admin-api.md#authorities-for-client-certificates).
+    - For a client that acts as a service account or an agent, with the client credentials grant alone, type the workload's identifier in **Acts as** ([clients that act as a workload](../../architecture/contexts/oauth.md#clients-that-act-as-a-workload)).
 6. Type the **Redirect addresses**, one a line, and the **Scopes it may ask for**, separated by spaces, such as `openid email`.
    For an application that runs in a browser and calls the token endpoint or UserInfo itself, type its **Allowed origins**, one a line, such as `https://billing.example.com`.
 7. For a client that needs more protection, such as one of a bank, choose whether its **Tokens are bound to a key with DPoP**, whether it **Requires pushed requests**, and its **Security profile**. A client of a profile must keep every [rule of the profile](../../architecture/contexts/oauth.md#security-profiles); one that does not is refused, and the console says which rule. A client is not held to a profile while the tenant's client registration is on and open to anyone: limit registration to initial access tokens or software statements first.
 8. Choose **Save client**.
 9. For a client with a secret, copy the secret from **Keep this secret now**. It is shown this once.
+
+The form creates the client with the settings of **General**. Every other setting, such as its response types, how its tokens are signed, its back-channel logout address, its token lifetimes and its claims, is changed afterwards in its section of the client's page ([configure a client](configure-a-client.md)).
 
 To have the client's answers encrypted, add a key of `use` `enc` on the client's page first, then choose **Change settings** and, under **Encryption**, an algorithm for its ID tokens, its UserInfo answers, its signed authorization answers or its signed introspection answers. Hodor encrypts each to the client's key ([encrypted answers](../../architecture/contexts/oauth.md#encrypted-answers)).
 
@@ -145,6 +151,8 @@ Hodor records `oauth.application_created` and `oauth.client_created` in the tena
 ## Related
 
 - [Getting started](getting-started.md), which registers a client and signs a person in with it
+- [Configure a client](configure-a-client.md): every other setting of a client
+- [Add claims to a client's tokens](add-claims-to-tokens.md)
 - [Concepts: client](concepts.md#client)
 - [What a client may be](../../architecture/contexts/oauth.md#what-a-client-may-be): every rule a client is checked against
 - [Troubleshooting](troubleshooting.md)
