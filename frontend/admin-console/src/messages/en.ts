@@ -8,6 +8,9 @@ import { enClients, enClientsInvalid } from "./en-clients";
 import { enOAuth, enOAuthInvalid } from "./en-oauth";
 import { enPolicies, enPoliciesInvalid } from "./en-policies";
 import { enPosture, enPostureInvalid } from "./en-posture";
+import { enDirectory, enDirectoryInvalid } from "./en-directory";
+import { enSecurity, enSecurityInvalid } from "./en-security";
+import { enTenant, enTenantInvalid } from "./en-tenant";
 
 export const en = {
   ...enClients,
@@ -15,6 +18,9 @@ export const en = {
   ...enAuthorization,
   ...enPolicies,
   ...enPosture,
+  ...enDirectory,
+  ...enSecurity,
+  ...enTenant,
   locale: "en",
 
   product: "Hodor",
@@ -611,6 +617,11 @@ export const en = {
   notEncrypted: "Not encrypted",
   encryptionLabel: (kind: string) => `Encryption of ${kind}`,
   contentEncryptionLabel: (kind: string) => `Content encryption of ${kind}`,
+  chooseUserHint: "Type two letters or more of the person's name, address or username, or paste their identifier.",
+  chooseGroupHint: "Type two letters or more of the group's name, or paste its identifier.",
+  chooseNothingFound: "Nobody of that name. Type the start of a name, an address or a username.",
+  /** A refusal whose reason the server names, after what the console says of the refusal. */
+  serverReason: (said: string, reason: string) => `${said} The server says: ${reason}`,
   securityProfileUnkept: (rule: string) => `This change breaks a rule of the client's security profile: ${rule}.`,
 
   // Groups and organizations alike
@@ -1123,6 +1134,9 @@ export const en = {
     ...enAuthorizationInvalid,
     ...enPoliciesInvalid,
     ...enPostureInvalid,
+    ...enDirectoryInvalid,
+    ...enSecurityInvalid,
+    ...enTenantInvalid,
   } as Record<string, string>,
 };
 

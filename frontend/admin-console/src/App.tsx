@@ -19,6 +19,8 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { useHotkeys } from "@astryxdesign/core/hooks";
 import {
   AppWindow,
+  Award,
+  BadgeCheck,
   BookCheck,
   Bot,
   Building2,
@@ -27,8 +29,11 @@ import {
   DoorOpen,
   FileCode,
   FileText,
+  Fingerprint,
   Gauge,
+  Handshake,
   KeyRound,
+  LifeBuoy,
   Link2,
   LogOut,
   type LucideIcon,
@@ -37,7 +42,9 @@ import {
   Search,
   ServerCog,
   ShieldCheck,
+  SlidersHorizontal,
   Sun,
+  Tags,
   Users,
   UsersRound,
   Webhook,
@@ -101,6 +108,12 @@ const SECTIONS: { title: (text: Messages) => string; entries: Entry[] }[] = [
         needs: "workloads:read",
       },
       { screen: { name: "agents" }, label: (text) => text.agents, icon: Bot, needs: "workloads:read" },
+      {
+        screen: { name: "customAttributes" },
+        label: (text) => text.customAttributes,
+        icon: Tags,
+        needs: "users:read",
+      },
     ],
   },
   {
@@ -130,6 +143,12 @@ const SECTIONS: { title: (text: Messages) => string; entries: Entry[] }[] = [
         icon: KeyRound,
         needs: "applications:read",
       },
+      {
+        screen: { name: "clientCertificateAuthorities" },
+        label: (text) => text.clientCertificateAuthorities,
+        icon: BadgeCheck,
+        needs: "applications:read",
+      },
     ],
   },
   {
@@ -148,11 +167,30 @@ const SECTIONS: { title: (text: Messages) => string; entries: Entry[] }[] = [
   {
     title: (text) => text.security,
     entries: [
+      { screen: { name: "keys" }, label: (text) => text.signingKeys, icon: Fingerprint, needs: "keys:read" },
+      {
+        screen: { name: "certificateAuthority" },
+        label: (text) => text.certificateAuthority,
+        icon: Award,
+        needs: "certificate-authority:read",
+      },
       {
         screen: { name: "trustDomains" },
         label: (text) => text.trustDomains,
         icon: Network,
         needs: "keys:read",
+      },
+      {
+        screen: { name: "breakGlassAccounts" },
+        label: (text) => text.breakGlassAccounts,
+        icon: LifeBuoy,
+        needs: "users:read",
+      },
+      {
+        screen: { name: "supportGrants" },
+        label: (text) => text.supportGrants,
+        icon: Handshake,
+        needs: "support-grants:read",
       },
     ],
   },
@@ -161,6 +199,17 @@ const SECTIONS: { title: (text: Messages) => string; entries: Entry[] }[] = [
     entries: [
       { screen: { name: "audit" }, label: (text) => text.auditRecords, icon: FileText, needs: "audit:read" },
       { screen: { name: "webhooks" }, label: (text) => text.webhooks, icon: Webhook, needs: "webhooks:read" },
+    ],
+  },
+  {
+    title: (text) => text.settings,
+    entries: [
+      {
+        screen: { name: "settings" },
+        label: (text) => text.tenantSettings,
+        icon: SlidersHorizontal,
+        needs: "users:read",
+      },
     ],
   },
 ];

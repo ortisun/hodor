@@ -390,6 +390,216 @@ export const ACTIONS = {
     permission: "posture:write",
     operations: ["DELETE /posture/acceptances/{acceptance_id}"],
   },
+  /** Changes a person's display name, language or username. */
+  changeUser: { level: 1, permission: "users:write", operations: ["PATCH /users/{user_id}"] },
+  /** A link goes to the new address; nothing changes until the person follows it. */
+  changeEmail: {
+    level: 2,
+    permission: "users:write",
+    operations: [
+      "POST /users/{user_id}:change-email",
+    ],
+  },
+  /** Every session of the person ends, and they choose their own password at their next sign-in. */
+  givePassword: {
+    level: 2,
+    permission: "credentials:write",
+    operations: [
+      "PUT /users/{user_id}/password",
+    ],
+  },
+  /** The person may sign in again; what the suspension ended stays ended. */
+  reactivateUser: { level: 1, permission: "users:write", operations: ["POST /users/{user_id}:reactivate"] },
+  /** The person's identifiers, name and claims are erased, for good. */
+  removeUser: {
+    level: 2,
+    permission: "users:write",
+    operations: [
+      "DELETE /users/{user_id}",
+    ],
+  },
+  /** Replaces the person's standard claims. */
+  changeClaims: { level: 1, permission: "users:write", operations: ["PUT /users/{user_id}/claims"] },
+  /** Replaces the person's custom attributes. */
+  changeAttributes: { level: 1, permission: "users:write", operations: ["PUT /users/{user_id}/attributes"] },
+  /** Every active grant of the person for that client is revoked. */
+  withdrawConsent: { level: 1, permission: "users:write", operations: ["DELETE /users/{user_id}/consents/{client_id}"] },
+  /** Adds an attribute to the schema, or changes one. */
+  defineAttribute: { level: 1, permission: "users:write", operations: ["PUT /custom-attributes/{name}"] },
+  /** Every person's value of the attribute goes with it. */
+  removeAttribute: {
+    level: 2,
+    permission: "users:write",
+    operations: [
+      "DELETE /custom-attributes/{name}",
+    ],
+  },
+  /** Every use of the account is recorded and reported; marking again puts the count back to zero. */
+  markBreakGlass: {
+    level: 2,
+    permission: "users:write",
+    operations: [
+      "PUT /users/{user_id}/break-glass",
+    ],
+  },
+  /** The next use of the account is no longer reported. */
+  unmarkBreakGlass: {
+    level: 2,
+    permission: "users:write",
+    operations: [
+      "DELETE /users/{user_id}/break-glass",
+    ],
+  },
+  /** A platform administrator reads the tenant, as asked, for the grant's minutes. */
+  approveSupportGrant: {
+    level: 2,
+    permission: "support-grants:write",
+    operations: [
+      "POST /support-grants/{grant_id}:approve",
+    ],
+  },
+  /** The grant is never in force. */
+  denySupportGrant: { level: 1, permission: "support-grants:write", operations: ["POST /support-grants/{grant_id}:deny"] },
+  /** The next read through the grant is refused. */
+  endSupportGrant: { level: 1, permission: "support-grants:write", operations: ["POST /support-grants/{grant_id}:end"] },
+  /**
+   * A new key signs or decrypts from now on. Of level 3 by the design,
+   * confirmed as level 2 until the step-up prefers a passkey (Decision 0120).
+   */
+  rotateKeySet: {
+    level: 3,
+    permission: "keys:write",
+    operations: [
+      "POST /keys/{key_set}:rotate",
+    ],
+  },
+  /** A signing version leaves the published key set at once, and the tokens it signed stop verifying. */
+  revokeKeyVersion: {
+    level: 3,
+    permission: "keys:write",
+    operations: [
+      "POST /keys/{key_set}/versions/{version_id}:revoke",
+    ],
+  },
+  /** A root is in force at once and its trust domains become the tenant's; an intermediate waits for its certificate. */
+  createCertificateAuthority: { level: 1, permission: "certificate-authority:write", operations: ["POST /certificate-authority"] },
+  /** The intermediate authority is in force, and its trust domains become the tenant's. */
+  installAuthorityCertificate: {
+    level: 2,
+    permission: "certificate-authority:write",
+    operations: [
+      "POST /certificate-authority:install",
+    ],
+  },
+  /** Its trust domains go with it, and every workload its intermediates vouch for is refused. */
+  removeCertificateAuthority: {
+    level: 2,
+    permission: "certificate-authority:write",
+    operations: [
+      "DELETE /certificate-authority",
+    ],
+  },
+  /** A mesh's intermediate, signed by the tenant's authority. */
+  signIntermediate: { level: 1, permission: "certificate-authority:sign", operations: ["POST /certificate-authority/intermediates"] },
+  /** Every intermediate of the same key is withdrawn, and the workloads they vouch for are refused. */
+  withdrawIntermediate: {
+    level: 2,
+    permission: "certificate-authority:write",
+    operations: [
+      "POST /certificate-authority/intermediates/{intermediate_id}:withdraw",
+    ],
+  },
+  /** Every certificate it issued may authenticate a client whose subject value it holds. */
+  addClientCertificateAuthority: { level: 1, permission: "applications:write", operations: ["POST /client-certificate-authorities"] },
+  /** No certificate it issued authenticates a client from the next request. */
+  removeClientCertificateAuthority: {
+    level: 2,
+    permission: "applications:write",
+    operations: [
+      "DELETE /client-certificate-authorities/{authority_id}",
+    ],
+  },
+  /** Passwords given after it follow it. */
+  changePasswordPolicy: {
+    level: 2,
+    permission: "users:write",
+    operations: [
+      "PUT /password-policy",
+    ],
+  },
+  /** Whether a new password found in breach lists is refused. */
+  changeBreachedPasswords: {
+    level: 2,
+    permission: "users:write",
+    operations: [
+      "PUT /breached-passwords",
+    ],
+  },
+  /** Sessions that start after it last as it says. */
+  changeSessionPolicy: {
+    level: 2,
+    permission: "users:write",
+    operations: [
+      "PUT /session-policy",
+    ],
+  },
+  /** Every sign-in, those in progress included, proves a second factor or not. */
+  changeSecondFactorPolicy: {
+    level: 2,
+    permission: "users:write",
+    operations: [
+      "PUT /second-factor-policy",
+    ],
+  },
+  /** Whether anyone may register. */
+  changeRegistrationPolicy: {
+    level: 2,
+    permission: "users:write",
+    operations: [
+      "PUT /registration-policy",
+    ],
+  },
+  /** Whether people may sign in with a code or a link sent to their address. */
+  changeEmailSignIn: { level: 1, permission: "users:write", operations: ["PUT /email-sign-in"] },
+  /** Applies from the next request of the console, to administrators already working too. */
+  changeAdministratorSessions: {
+    level: 2,
+    permission: "users:write",
+    operations: [
+      "PUT /administrator-sessions",
+    ],
+  },
+  /** The levels applications name in `acr_values`, and which tokens name in `acr`. */
+  changeAssuranceLevels: {
+    level: 2,
+    permission: "assurance-levels:write",
+    operations: [
+      "PUT /assurance-levels",
+    ],
+  },
+  /** What a SCIM client's removal does to a person. */
+  changeScimDeprovisioning: { level: 1, permission: "users:write", operations: ["PUT /scim-deprovisioning"] },
+  /** The tenant's own bounds on its limited endpoints. */
+  changeRequestLimits: { level: 1, permission: "applications:write", operations: ["PUT /request-limits"] },
+  /** Records and sessions past it are removed at the worker's next pass, and cannot be read again. */
+  changeRetention: {
+    level: 2,
+    permission: "audit:write",
+    operations: [
+      "PUT /retention",
+    ],
+  },
+  /**
+   * Personal data leaves Hodor in a file. The one action that reads
+   * (Decision 0120): the server asks a sign-in of the last five minutes.
+   */
+  exportAuditLog: {
+    level: 2,
+    permission: "audit:read",
+    operations: [
+      "GET /audit-records/export",
+    ],
+  },
 } as const satisfies Record<string, Action>;
 
 export type ActionName = keyof typeof ACTIONS;

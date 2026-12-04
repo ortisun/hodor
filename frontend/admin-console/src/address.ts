@@ -43,6 +43,13 @@ const ADDRESSES = {
   webhook: "webhooks/{id}",
   trustDomains: "trust-domains",
   trustDomain: "trust-domains/{id}",
+  customAttributes: "custom-attributes",
+  breakGlassAccounts: "break-glass-accounts",
+  clientCertificateAuthorities: "client-certificate-authorities",
+  keys: "keys",
+  certificateAuthority: "certificate-authority",
+  supportGrants: "support-grants",
+  settings: "settings",
 } as const;
 
 type Addresses = typeof ADDRESSES;

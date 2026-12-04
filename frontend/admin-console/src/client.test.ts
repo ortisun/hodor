@@ -35,6 +35,19 @@ import {
   tagged,
   unitBody,
   userBody,
+  attributeBody,
+  authorityBody,
+  CLIENT_AUTHORITY,
+  clientAuthorityBody,
+  EMERGENCY,
+  GRANT,
+  grantBody,
+  INTERMEDIATE,
+  intermediateBody,
+  KEY_VERSION,
+  keyVersionBody,
+  markBody,
+  OLD_KEY_VERSION,
 } from "./testing";
 
 describe("the client of the console interface", () => {
@@ -816,5 +829,356 @@ describe("an audit record's sequence", () => {
     expect((await client.getAuditRecord("1"))?.sequence).toBe("1");
     // The log no longer has 42: the next record is another.
     expect(await client.getAuditRecord("42")).toBeNull();
+  });
+});
+
+describe("security, directory and the tenant (Issue-175)", () => {
+  it("changes a person with the tag of their read, sending only what was given and null for what is removed", async () => {
+    const { client, sent } = scripted({
+      [`GET /console/api/users/${ANA}`]: [tagged(200, userBody(ANA, "ana@example.com"), "v1")],
+      [`PATCH /console/api/users/${ANA}`]: [tagged(200, userBody(ANA, "ana@example.com", { display_name: "Ana Souza" }), "v2")],
+      [`PUT /console/api/users/${ANA}/claims`]: [tagged(200, userBody(ANA, "ana@example.com"), "v3")],
+      [`PUT /console/api/users/${ANA}/attributes`]: [
+        tagged(200, userBody(ANA, "ana@example.com", { attributes: { department: "Sales", badge_number: 4512 } }), "v4"),
+      ],
+    });
+    await client.getUser(ANA);
+    const changed = await client.changeUser(ANA, { displayName: " Ana Souza ", username: "" });
+    expect(changed.displayName).toBe("Ana Souza");
+    expect(sent[1]?.body).toEqual({ display_name: "Ana Souza", username: null });
+    expect(sent[1]?.ifMatch).toBe('"v1"');
+
+    await client.changeClaims(ANA, {
+      claims: { given_name: "Ana", family_name: " ", "address.locality": "São Paulo", "address.country": "BR" },
+      phoneNumberVerified: false,
+    });
+    expect(sent[2]?.body).toEqual({
+      given_name: "Ana",
+      address: { locality: "São Paulo", country: "BR" },
+      phone_number_verified: false,
+    });
+    expect(sent[2]?.ifMatch).toBe('"v2"');
+
+    const attributed = await client.changeAttributes(ANA, { department: "Sales", badge_number: 4512, nickname: " " });
+    expect(sent[3]?.body).toEqual({ department: "Sales", badge_number: 4512 });
+    expect(sent[3]?.ifMatch).toBe('"v3"');
+    expect(attributed.attributes).toEqual({ department: "Sales", badge_number: 4512 });
+  });
+
+  it("sends a temporary password once, without a tag, and keeps nothing of it", async () => {
+    const { client, sent } = scripted({ [`PUT /console/api/users/${ANA}/password`]: [empty(204)] });
+    await client.givePassword(ANA, "correct horse battery staple");
+    expect(sent[0]?.body).toEqual({ password: "correct horse battery staple" });
+    expect(sent[0]?.ifMatch).toBeNull();
+  });
+
+  it("asks for a new address with an idempotency key and reads when the link expires", async () => {
+    const { client, sent } = scripted({
+      [`POST /console/api/users/${ANA}:change-email`]: [
+        json(202, { email: "ana.souza@example.com", expires_at: "2026-12-05T10:00:00Z" }),
+      ],
+    });
+    expect(await client.changeEmail(ANA, " ana.souza@example.com ")).toEqual({
+      email: "ana.souza@example.com",
+      expiresAt: "2026-12-05T10:00:00Z",
+    });
+    expect(sent[0]?.idempotencyKey).not.toBeNull();
+  });
+
+  it("searches users and groups by what was typed, ten at most", async () => {
+    const { client, sent } = scripted({
+      "GET /console/api/users?search=ana&limit=10": [
+        json(200, { items: [userBody(ANA, "ana@example.com", { display_name: "Ana Silva" }), userBody(EMERGENCY, "e@example.com")] }),
+      ],
+      "GET /console/api/groups?search=fin%20ance&limit=10": [json(200, { items: [namedBody(FINANCE, "Finance")] })],
+    });
+    expect(await client.searchUsers(" ana ")).toEqual([
+      { id: ANA, name: "Ana Silva", detail: "ana@example.com" },
+      { id: EMERGENCY, name: "e@example.com", detail: null },
+    ]);
+    expect(await client.searchGroups("fin ance")).toEqual([{ id: FINANCE, name: "Finance", detail: null }]);
+    expect(sent[1]?.path).toBe("/console/api/groups?search=fin%20ance&limit=10");
+  });
+
+  it("defines an attribute with only what its type takes, and replaces it with the tag of its read", async () => {
+    const { client, sent } = scripted({
+      "PUT /console/api/custom-attributes/badge_number": [
+        json(201, attributeBody("badge_number", { type: "integer", max_length: null })),
+        tagged(200, attributeBody("badge_number", { type: "integer", max_length: null, maximum: 9999 }), "a2"),
+      ],
+      "GET /console/api/custom-attributes/badge_number": [tagged(200, attributeBody("badge_number", { type: "integer" }), "a1")],
+    });
+    const settings = {
+      displayName: "",
+      type: "integer" as const,
+      maxLength: null,
+      allowedValues: null,
+      minimum: 1,
+      maximum: 99999,
+      required: false,
+      editableBy: "person" as const,
+      scimAttribute: null,
+    };
+    await client.defineAttribute("badge_number", settings);
+    expect(sent[0]?.body).toEqual({
+      type: "integer",
+      display_name: "badge_number",
+      required: false,
+      editable_by: "person",
+      minimum: 1,
+      maximum: 99999,
+    });
+    expect(sent[0]?.ifMatch).toBeNull();
+    await client.getAttributeDefinition("badge_number");
+    const replaced = await client.defineAttribute("badge_number", { ...settings, maximum: 9999 });
+    expect(sent[2]?.ifMatch).toBe('"a1"');
+    expect(replaced.maximum).toBe(9999);
+  });
+
+  it("reads a person who is not marked as no mark, and marks them with the tag of the mark", async () => {
+    const { client, sent } = scripted({
+      [`GET /console/api/users/${EMERGENCY}/break-glass`]: [
+        problem(404, "identity.break_glass_account_not_found"),
+        tagged(200, markBody({ uses: 2, last_used_at: "2026-12-04T11:00:00Z" }), "m1"),
+      ],
+      [`PUT /console/api/users/${EMERGENCY}/break-glass`]: [tagged(200, markBody(), "m2")],
+    });
+    expect(await client.getBreakGlass(EMERGENCY)).toBeNull();
+    expect((await client.getBreakGlass(EMERGENCY))?.uses).toBe(2);
+    const marked = await client.markBreakGlass(EMERGENCY, " Sealed again ");
+    expect(sent[2]?.body).toEqual({ reason: "Sealed again" });
+    expect(sent[2]?.ifMatch).toBe('"m1"');
+    expect(marked.uses).toBe(0);
+  });
+
+  it("approves a support grant with its tag and an idempotency key", async () => {
+    const { client, sent } = scripted({
+      [`GET /console/api/support-grants/${GRANT}`]: [tagged(200, grantBody(), "g1")],
+      [`POST /console/api/support-grants/${GRANT}:approve`]: [
+        tagged(200, grantBody({ state: "active", answered_by: { kind: "user", id: ANA } }), "g2"),
+      ],
+    });
+    await client.getSupportGrant(GRANT);
+    const approved = await client.approveSupportGrant(GRANT);
+    expect(approved.state).toBe("active");
+    expect(approved.answeredBy).toEqual({ kind: "user", id: ANA });
+    expect(sent[1]?.ifMatch).toBe('"g1"');
+    expect(sent[1]?.idempotencyKey).not.toBeNull();
+  });
+
+  it("rotates and revokes keys with the tag of the key set", async () => {
+    const { client, sent } = scripted({
+      "GET /console/api/keys/sig": [tagged(200, { items: [keyVersionBody(KEY_VERSION)] }, "k1")],
+      "POST /console/api/keys/sig:rotate": [json(200, keyVersionBody(KEY_VERSION, { algorithm: "RS256" }))],
+      [`POST /console/api/keys/sig/versions/${OLD_KEY_VERSION}:revoke`]: [
+        json(200, keyVersionBody(OLD_KEY_VERSION, { state: "revoked", revocation_reason: "leaked" })),
+      ],
+    });
+    expect((await client.listKeyVersions("sig"))[0]?.provider).toBe("local");
+    await client.rotateKeySet("sig", "RS256");
+    expect(sent[1]?.body).toEqual({ algorithm: "RS256" });
+    expect(sent[1]?.ifMatch).toBe('"k1"');
+    const revoked = await client.revokeKeyVersion("sig", OLD_KEY_VERSION, " leaked ");
+    expect(sent[2]?.body).toEqual({ reason: "leaked" });
+    expect(revoked.revocationReason).toBe("leaked");
+  });
+
+  it("reads no authority as none, and creates one with only what was given", async () => {
+    const { client, sent } = scripted({
+      "GET /console/api/certificate-authority": [problem(404, "keys.authority_not_found")],
+      "POST /console/api/certificate-authority": [
+        json(201, authorityBody({ kind: "intermediate", state: "awaiting_certificate", certificate: null, certificate_signing_request: "CSR" })),
+      ],
+    });
+    expect(await client.getCertificateAuthority()).toBeNull();
+    const created = await client.createCertificateAuthority({
+      kind: "intermediate",
+      trustDomains: ["prod.example.com"],
+      commonName: " ",
+      lifetimeDays: 1826,
+      intermediateLifetimeDays: null,
+      uriConstraints: true,
+      additionalDnsNames: [],
+    });
+    expect(sent[1]?.body).toEqual({ kind: "intermediate", trust_domains: ["prod.example.com"], uri_constraints: true });
+    expect(created.certificateSigningRequest).toBe("CSR");
+    expect(created.certificate).toBeNull();
+  });
+
+  it("withdraws an intermediate with the tag of its read", async () => {
+    const { client, sent } = scripted({
+      [`GET /console/api/certificate-authority/intermediates/${INTERMEDIATE}`]: [tagged(200, intermediateBody(), "i1")],
+      [`POST /console/api/certificate-authority/intermediates/${INTERMEDIATE}:withdraw`]: [
+        json(200, intermediateBody({ state: "withdrawn", withdrawal_reason: "rebuilt" })),
+      ],
+    });
+    await client.getIntermediate(INTERMEDIATE);
+    expect((await client.withdrawIntermediate(INTERMEDIATE, "rebuilt")).withdrawalReason).toBe("rebuilt");
+    expect(sent[1]?.ifMatch).toBe('"i1"');
+  });
+
+  it("removes an authority for client certificates with the tag of its read", async () => {
+    const { client, sent } = scripted({
+      [`GET /console/api/client-certificate-authorities/${CLIENT_AUTHORITY}`]: [tagged(200, clientAuthorityBody(), "c1")],
+      [`DELETE /console/api/client-certificate-authorities/${CLIENT_AUTHORITY}`]: [empty(204)],
+    });
+    expect((await client.getClientCertificateAuthority(CLIENT_AUTHORITY)).fingerprint).toBe("5f1c");
+    await client.removeClientCertificateAuthority(CLIENT_AUTHORITY);
+    expect(sent[1]?.ifMatch).toBe('"c1"');
+  });
+
+  it("reads and replaces the tenant's settings, each with the tag of its own read", async () => {
+    const { client, sent } = scripted({
+      "GET /console/api/session-policy": [tagged(200, { idle_timeout_seconds: 1800, absolute_timeout_seconds: 43200 }, "s1")],
+      "PUT /console/api/session-policy": [json(200, { idle_timeout_seconds: 600, absolute_timeout_seconds: 43200 })],
+      "GET /console/api/assurance-levels": [
+        tagged(200, { levels: [{ acr: "urn:hodor:acr:mfa", requirement: "multi_factor" }] }, "l1"),
+      ],
+      "PUT /console/api/assurance-levels": [json(200, { levels: [{ acr: "urn:x", requirement: "phishing_resistant" }] })],
+      "GET /console/api/request-limits": [
+        tagged(
+          200,
+          { limits: [], in_force: [{ endpoint: "token", bound: "tenant", per_minute: 30000, ceiling: 30000 }] },
+          "r1",
+        ),
+      ],
+      "PUT /console/api/request-limits": [json(200, { limits: [{ endpoint: "token", bound: "address", per_minute: 100 }], in_force: [] })],
+      "GET /console/api/retention": [tagged(200, { audit_records_days: null, sessions_days: null }, "t1")],
+      "PUT /console/api/retention": [json(200, { audit_records_days: 365, sessions_days: null })],
+    });
+    expect(await client.getSessionPolicy()).toEqual({ idleSeconds: 1800, absoluteSeconds: 43200 });
+    await client.changeSessionPolicy({ idleSeconds: 600, absoluteSeconds: 43200 });
+    expect(sent[1]?.body).toEqual({ idle_timeout_seconds: 600, absolute_timeout_seconds: 43200 });
+    expect(sent[1]?.ifMatch).toBe('"s1"');
+
+    await client.getAssuranceLevels();
+    expect(await client.changeAssuranceLevels([{ acr: " urn:x ", requirement: "phishing_resistant" }])).toEqual([
+      { acr: "urn:x", requirement: "phishing_resistant" },
+    ]);
+    expect(sent[3]?.body).toEqual({ levels: [{ acr: "urn:x", requirement: "phishing_resistant" }] });
+    expect(sent[3]?.ifMatch).toBe('"l1"');
+
+    expect((await client.getRequestLimits()).inForce[0]).toEqual({
+      endpoint: "token",
+      bound: "tenant",
+      perMinute: 30000,
+      ceiling: 30000,
+    });
+    await client.changeRequestLimits([{ endpoint: "token", bound: "address", perMinute: 100 }]);
+    expect(sent[5]?.body).toEqual({ limits: [{ endpoint: "token", bound: "address", per_minute: 100 }] });
+    expect(sent[5]?.ifMatch).toBe('"r1"');
+
+    expect(await client.getRetention()).toEqual({ auditRecordsDays: null, sessionsDays: null });
+    await client.changeRetention({ auditRecordsDays: 365, sessionsDays: null });
+    expect(sent[7]?.body).toEqual({ audit_records_days: 365, sessions_days: null });
+    expect(sent[7]?.ifMatch).toBe('"t1"');
+  });
+
+  it("downloads an export as the text the server wrote, with its file name and where the next part starts", async () => {
+    const lines = [
+      `{"tenant":"acme","after":{"sequence":99,"hash":"5d1c"}}`,
+      `{"sequence":100,"hash":"aa"}`,
+      `{"end":true,"records":1,"last":{"sequence":100,"hash":"aa"},"next":9223372036854775807}`,
+    ].join("\n");
+    const { client, sent } = scripted({
+      "GET /console/api/audit-records/export?from=100&to=200": [
+        new Response(`${lines}\n`, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/x-ndjson",
+            "Content-Disposition": 'attachment; filename="audit-acme-100-100.ndjson"',
+          },
+        }),
+      ],
+      "GET /console/api/audit-records/export": [problem(401, "console.step_up_required")],
+    });
+    const exported = await client.exportAuditLog("100", "200");
+    expect(exported).toEqual({
+      fileName: "audit-acme-100-100.ndjson",
+      contents: `${lines}\n`,
+      records: 1,
+      next: "9223372036854775807",
+    });
+    expect(sent[0]?.ifMatch).toBeNull();
+    await expect(client.exportAuditLog(null, null)).rejects.toMatchObject({ code: "console.step_up_required" });
+  });
+
+  it("reads the head of the chain and its anchor, sequences as text", async () => {
+    const { client } = scripted({
+      "GET /console/api/audit-chain": [
+        new Response(
+          `{"head":{"sequence":9007199254740993,"hash":"9a41"},"anchor":{"sequence":99,"hash":"5d1c","removed":99,"cut_at":"2026-12-01T03:00:00Z"}}`,
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      ],
+    });
+    expect(await client.getAuditChain()).toEqual({
+      head: { sequence: "9007199254740993", hash: "9a41" },
+      anchor: { sequence: "99", hash: "5d1c", removed: 99, cutAt: "2026-12-01T03:00:00Z" },
+    });
+  });
+
+  it("adds a provider of each kind with only the fields its kind takes", async () => {
+    const { client, sent } = scripted({
+      "POST /console/api/identity-providers": [
+        json(201, providerBody({ kind: "github" })),
+        json(201, providerBody({ kind: "saml", saml: { single_sign_on_address: "https://login", certificate: "PEM" } })),
+      ],
+    });
+    await client.addProvider({
+      kind: "github",
+      alias: "github",
+      displayName: "GitHub",
+      issuer: "",
+      clientId: "Iv1.abc",
+      clientSecret: "secret",
+      scopes: ["read:user"],
+      createsUsers: true,
+    });
+    expect(sent[0]?.body).toEqual({
+      kind: "github",
+      alias: "github",
+      display_name: "GitHub",
+      scopes: ["read:user"],
+      creates_users: true,
+      client_id: "Iv1.abc",
+      client_secret: "secret",
+    });
+    const saml = await client.addProvider({
+      kind: "saml",
+      alias: "corp",
+      displayName: "Corp",
+      issuer: "https://idp.example.com",
+      clientId: "",
+      clientSecret: "",
+      scopes: [],
+      createsUsers: false,
+      saml: { singleSignOnAddress: "https://login", certificate: "PEM", emailAttribute: "", nameAttribute: "", claimAttributes: {} },
+      customAttributes: { department: "dept" },
+    });
+    expect(sent[1]?.body).toEqual({
+      kind: "saml",
+      alias: "corp",
+      display_name: "Corp",
+      scopes: [],
+      creates_users: false,
+      issuer: "https://idp.example.com",
+      saml: { single_sign_on_address: "https://login", certificate: "PEM", claim_attributes: {} },
+      custom_attributes: { department: "dept" },
+    });
+    expect(saml.saml?.singleSignOnAddress).toBe("https://login");
+  });
+
+  it("rotates an API key with a lifetime and an overlap, and an endpoint's secret with an overlap", async () => {
+    const { client, sent } = scripted({
+      [`POST /console/api/service-accounts/${EXPORT}/api-keys/${REPORTS_KEY}:rotate`]: [
+        json(201, { ...apiKeyBody(ROTATED_KEY, "Nightly"), api_key: "hodor_sk_new" }),
+      ],
+      [`POST /console/api/webhook-endpoints/${HOOK}:rotate-secret`]: [json(200, { endpoint: endpointBody(), secret: "whsec_new" })],
+    });
+    await client.rotateApiKey("service_account", EXPORT, REPORTS_KEY, { lifetimeDays: 30, keepPreviousDays: 7 });
+    expect(sent[0]?.body).toEqual({ lifetime_days: 30, keep_previous_days: 7 });
+    await client.rotateEndpointSecret(HOOK, 48);
+    expect(sent[1]?.body).toEqual({ overlap_hours: 48 });
   });
 });

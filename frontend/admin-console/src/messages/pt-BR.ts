@@ -7,6 +7,9 @@ import { ptBRClients, ptBRClientsInvalid } from "./pt-BR-clients";
 import { ptBROAuth, ptBROAuthInvalid } from "./pt-BR-oauth";
 import { ptBRPolicies, ptBRPoliciesInvalid } from "./pt-BR-policies";
 import { ptBRPosture, ptBRPostureInvalid } from "./pt-BR-posture";
+import { ptBRDirectory, ptBRDirectoryInvalid } from "./pt-BR-directory";
+import { ptBRSecurity, ptBRSecurityInvalid } from "./pt-BR-security";
+import { ptBRTenant, ptBRTenantInvalid } from "./pt-BR-tenant";
 
 export const ptBR: Messages = {
   ...ptBRClients,
@@ -14,6 +17,9 @@ export const ptBR: Messages = {
   ...ptBRAuthorization,
   ...ptBRPolicies,
   ...ptBRPosture,
+  ...ptBRDirectory,
+  ...ptBRSecurity,
+  ...ptBRTenant,
   locale: "pt-BR",
 
   product: "Hodor",
@@ -599,6 +605,10 @@ export const ptBR: Messages = {
   notEncrypted: "Sem criptografia",
   encryptionLabel: (kind) => `Criptografia de ${kind}`,
   contentEncryptionLabel: (kind) => `Criptografia do conteúdo de ${kind}`,
+  chooseUserHint: "Digite duas letras ou mais do nome, do endereço ou do nome de usuário da pessoa, ou cole o identificador.",
+  chooseGroupHint: "Digite duas letras ou mais do nome do grupo, ou cole o identificador.",
+  chooseNothingFound: "Ninguém com esse nome. Digite o começo de um nome, de um endereço ou de um nome de usuário.",
+  serverReason: (said, reason) => `${said} O servidor diz: ${reason}`,
   securityProfileUnkept: (rule) =>
     `Esta mudança quebra uma regra do perfil de segurança do cliente. O servidor a descreve em inglês: ${rule}.`,
 
@@ -1123,5 +1133,8 @@ export const ptBR: Messages = {
     ...ptBRAuthorizationInvalid,
     ...ptBRPoliciesInvalid,
     ...ptBRPostureInvalid,
+    ...ptBRDirectoryInvalid,
+    ...ptBRSecurityInvalid,
+    ...ptBRTenantInvalid,
   },
 };

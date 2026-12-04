@@ -25,6 +25,9 @@ function documented(): Map<string, { parameters: string[] }> {
   return found;
 }
 
+/** The one read that is an action: it needs a recent sign-in, as a change of level 2 does. */
+const EXPORT = "GET /audit-records/export";
+
 const CHANGES: string[] = Object.values(ACTIONS).flatMap((action) => [...action.operations]);
 
 describe("the catalog of the console", () => {
@@ -33,6 +36,12 @@ describe("the catalog of the console", () => {
   it("names only operations of the interface", () => {
     for (const operation of [...CHANGES, ...READS, ...Object.keys(NOT_IN_THE_CONSOLE)]) {
       expect(document.has(operation), operation).toBe(true);
+    }
+  });
+
+  it("leaves out only the operations that are not a tenant console's, or that a later issue brings", () => {
+    for (const reason of Object.values(NOT_IN_THE_CONSOLE)) {
+      expect(reason.startsWith("Not a tenant console's") || /^Issue-[0-9]+: /.test(reason), reason).toBe(true);
     }
   });
 
@@ -50,7 +59,8 @@ describe("the catalog of the console", () => {
   it("names each change of an action once", () => {
     expect(new Set(CHANGES).size).toBe(CHANGES.length);
     for (const operation of CHANGES) {
-      expect(operation.startsWith("GET "), operation).toBe(false);
+      // Exporting the audit log is the one action that reads (Decision 0120).
+      expect(operation.startsWith("GET ") && operation !== EXPORT, operation).toBe(false);
     }
     for (const operation of READS) {
       expect(operation.startsWith("GET "), operation).toBe(true);
@@ -92,7 +102,8 @@ describe("operationOf", () => {
     });
     expect(operationOf("POST", "/role-assignments:revoke")?.operation.template).toBe("/role-assignments:revoke");
     expect(operationOf("GET", "/users?limit=50")?.operation.template).toBe("/users");
-    expect(operationOf("DELETE", "/users/abc")).toBeNull();
+    expect(operationOf("DELETE", "/users/abc/consents/c1")?.values).toEqual({ user_id: "abc", client_id: "c1" });
+    expect(operationOf("DELETE", "/tenants/acme")).toBeNull();
   });
 
   it("fills a read with the values of the change", () => {

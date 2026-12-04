@@ -2052,9 +2052,12 @@ describe("trust domains", () => {
   it("are under Security for whoever may read them, a page at a time, and an auditor may not add one", async () => {
     const { go } = show("/t/acme/console", {
       "GET /console/api/me": [json(200, meBody(["keys:read"], ["tenant_auditor"]))],
-      "GET /console/api/trust-domains?limit=50": [json(200, { items: [] })],
+      "GET /console/api/keys/sig": [json(200, { items: [] })],
+      "GET /console/api/keys/enc": [json(200, { items: [] })],
+      "GET /console/api/keys/data": [json(200, { items: [] })],
     });
-    await waitFor(() => expect(go).toHaveBeenCalledWith({ name: "trustDomains" }));
+    // The signing keys come first under Security.
+    await waitFor(() => expect(go).toHaveBeenCalledWith({ name: "keys" }));
     expect(screen.getByText(en.security)).toBeTruthy();
     expect(screen.getByRole("link", { name: en.trustDomains }).getAttribute("href")).toBe("/t/acme/console/trust-domains");
     cleanup();

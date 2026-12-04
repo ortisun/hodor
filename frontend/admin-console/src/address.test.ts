@@ -46,7 +46,7 @@ describe("placeOf", () => {
   });
 
   it("names no screen for an address of the console that has none", () => {
-    expect(placeOf("/t/acme/console/keys")).toEqual({ tenant: "acme", screen: null });
+    expect(placeOf("/t/acme/console/no-such-screen")).toEqual({ tenant: "acme", screen: null });
     expect(placeOf("/t/acme/console/users/not-an-identifier")).toEqual({ tenant: "acme", screen: null });
     expect(placeOf(`/t/acme/console/users/${ID}/more`)).toEqual({ tenant: "acme", screen: null });
     expect(placeOf("/t/acme/console/groups/finance")).toEqual({ tenant: "acme", screen: null });

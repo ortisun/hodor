@@ -26,6 +26,30 @@ export function chooseMessages(preferred: readonly string[]): Messages {
   return en;
 }
 
+/**
+ * The refusals whose `detail` names the reason in what the caller sent,
+ * such as the trust domain that is not a DNS name or the rule a setting
+ * breaks: the console says the refusal in words, then the reason.
+ */
+const NAMES_ITS_REASON = new Set([
+  "keys.authority_request_invalid",
+  "keys.authority_trust_domain_invalid",
+  "keys.authority_certificate_unsuitable",
+  "keys.intermediate_request_invalid",
+  "keys.intermediate_not_an_authority",
+  "keys.intermediate_path_length_invalid",
+  "keys.intermediate_name_outside_trust_domains",
+  "keys.intermediate_constraints_widened",
+  "keys.intermediate_constraints_unsupported",
+  "keys.intermediate_key_unsuitable",
+  "keys.intermediate_lifetime_invalid",
+  "federation.saml_invalid",
+  "tenant.settings_invalid",
+  "identity.claim_invalid",
+  "identity.attribute_invalid",
+  "identity.attribute_values_out_of_bounds",
+]);
+
 /** What to tell a person about a failure, in their language. */
 export function describe(failure: Failure, text: Messages): string {
   if (failure.status === 0) {
@@ -155,6 +179,9 @@ export function describe(failure: Failure, text: Messages): string {
         ? (text.valueInvalid[failure.code] ?? text.somethingWrong)
         : text.securityProfileUnkept(failure.detail);
     default:
+      if (failure.code !== null && failure.detail !== null && NAMES_ITS_REASON.has(failure.code)) {
+        return text.serverReason(text.valueInvalid[failure.code] ?? text.somethingWrong, failure.detail);
+      }
       if (failure.code !== null && text.valueInvalid[failure.code] !== undefined) {
         return text.valueInvalid[failure.code] ?? text.somethingWrong;
       }
