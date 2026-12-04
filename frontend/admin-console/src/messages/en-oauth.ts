@@ -1,6 +1,160 @@
 // The copy of the screens of the tenant's OAuth settings and client registration in English, spread into `en.ts`.
 
-export const enOAuth = {};
+export const enOAuth = {
+  // Shared by both screens
+  oauthChange: "Change",
+  oauthYes: "Yes",
+  oauthNo: "No",
+  oauthSeconds: (seconds: number) => (seconds === 1 ? "1 second" : `${seconds} seconds`),
+  oauthBetween: (least: number, most: number) => `From ${least} to ${most}.`,
+
+  // The tenant's OAuth settings
+  oauthSettingsLead:
+    "How the tenant's authorization server treats every client: pushed requests, DPoP proofs, session management and backchannel authentication. A change applies from the next request.",
+  oauthPushedTitle: "Pushed authorization requests",
+  oauthPushedLead: "How long a pushed request waits for its browser, and whether every client must push its requests.",
+  oauthPushedLifetimeLabel: "Life of a pushed request, in seconds",
+  oauthPushedRequiredLabel: "Every client must push its requests",
+  oauthPushedOffWarning:
+    "Turned off, clients that are not held to it by their own setting may send their requests through the browser again.",
+  oauthSavePushed: "Save pushed requests",
+  oauthDpopTitle: "DPoP",
+  oauthDpopLead: "Whether every DPoP proof sent to the tenant must carry a nonce Hodor gave.",
+  oauthDpopNoncesLabel: "Every proof must carry a nonce Hodor gave",
+  oauthDpopOffWarning: "Turned off, a proof made earlier may be used again until it expires.",
+  oauthSaveDpop: "Save DPoP",
+  oauthSessionManagementTitle: "Session management",
+  oauthSessionManagementLead:
+    "Whether clients' pages are given session_state and the frame that checks the session, as OpenID Connect Session Management describes.",
+  oauthSessionManagementLabel: "Offer session management to clients' pages",
+  oauthSaveSessionManagement: "Save session management",
+  oauthBackchannelTitle: "Backchannel authentication",
+  oauthBackchannelLead:
+    "Whether clients may ask a person to approve a sign-in on their own device, how long a request lives, and the least an approval must reach.",
+  oauthBackchannelEnabledLabel: "Offer backchannel authentication",
+  oauthBackchannelLifetimeLabel: "Life of a request, in seconds",
+  oauthBackchannelIntervalLabel: "Interval between two polls, in seconds",
+  oauthApprovalAssuranceLabel: "Least an approval must reach",
+  oauthAssurances: {
+    single_factor: "One factor",
+    multi_factor: "Two kinds of factor",
+    phishing_resistant: "Two kinds of factor, one of them a passkey or security key",
+  } as Record<string, string>,
+  oauthEmailLabel: "Send the person a message by email",
+  oauthDeviceServiceLabel: "Most an authentication device service may vouch for",
+  oauthNoDeviceService: "No service may approve",
+  oauthSaveBackchannel: "Save backchannel authentication",
+  oauthSaved: "The settings are saved.",
+
+  // Client registration
+  registrationLead:
+    "Whether clients may register themselves at the registration endpoint, how, and what they may name; the tokens handed to developers, and the issuers of software statements the tenant trusts.",
+  registrationSettingsTitle: "Settings",
+  registrationOn: "Clients may register themselves",
+  registrationOff: "Off: no client may register itself",
+  registrationEnabledLabel: "Clients may register themselves",
+  registrationApplicationLabel: "Application of registered clients",
+  registrationApplicationHint: "Only the tenant's applications that are not first party are offered.",
+  registrationNoApplication: "None chosen",
+  registrationWaysLabel: "Ways a registration is allowed",
+  registrationWays: {
+    initial_access_token: "With an initial access token",
+    software_statement: "With a software statement",
+    open: "Open to anyone",
+  } as Record<string, string>,
+  registrationOpenWarning:
+    "Open to anyone lets anyone who can reach the tenant register a client, within the policy. Prefer initial access tokens or software statements for a tenant that serves real people.",
+  registrationMaxClientsLabel: "Most clients",
+  registrationPolicyTitle: "What a registration may name",
+  registrationGrantsLabel: "Grants",
+  registrationResponseTypesLabel: "Response types",
+  registrationScopesLabel: "Scopes",
+  registrationScopesHint: "Separated by spaces.",
+  registrationMethodsLabel: "Authentication methods",
+  registrationSubjectTypesLabel: "Subject types",
+  registrationSubjectTypes: { public: "Public", pairwise: "Pairwise" } as Record<string, string>,
+  registrationHostsLabel: "Hosts",
+  registrationHostsHint: "One per line; empty for any host.",
+  registrationAnyHost: "Any host",
+  registrationWithoutPkceLabel: "Confidential clients may go without PKCE",
+  registrationSave: "Save client registration",
+  registrationChanged: "Never changed",
+
+  registrationTokensTitle: "Initial access tokens",
+  registrationTokensLead: "Each lets a developer register clients, as many as it allows, until it expires or is revoked.",
+  registrationNoTokens: "No initial access token",
+  registrationMakeToken: "Make initial access token",
+  registrationTokenNameLabel: "Name, for administrators",
+  registrationTokenNameHint: "Whom it is handed to.",
+  registrationTokenLifetimeLabel: "Lifetime, in hours",
+  registrationTokenRegistrationsLabel: "Registrations it allows",
+  registrationMakeTokenButton: "Make token",
+  registrationKeepToken: "Keep this token now",
+  registrationTokenOnceLead:
+    "It is shown this once. Hodor keeps only a hash of it and cannot show it again: hand it to the developer now.",
+  registrationTokenLabel: "Initial access token",
+  registrationTokenStatus: {
+    active: "Active",
+    expired: "Expired",
+    used_up: "Used up",
+    revoked: "Revoked",
+  } as Record<string, string>,
+  registrationColumnHint: "Ends with",
+  registrationColumnRegistrations: "Registrations",
+  registrationColumnExpires: "Expires",
+  registrationCount: (made: number, most: number) => `${made} of ${most}`,
+  registrationRevoke: "Revoke",
+  registrationRevokeTitle: "Revoke the initial access token",
+  registrationRevokeButton: "Revoke token",
+  registrationRevokeLead: "No registration is allowed with it from then on; the clients it registered stay.",
+  registrationRevoked: "The token is revoked.",
+
+  registrationIssuersTitle: "Issuers of software statements",
+  registrationIssuersLead: "Software statements signed by their keys are trusted when a client registers with one.",
+  registrationNoIssuers: "No issuer of software statements",
+  registrationNameIssuer: "Name issuer",
+  registrationIssuerLabel: "Issuer",
+  registrationIssuerHint: "Exactly as its statements write iss.",
+  registrationIssuerNameLabel: "Name, for administrators",
+  registrationKeysLabel: "Its keys",
+  registrationPublicKeys: "Public keys",
+  registrationKeySetAddress: "Key set address",
+  registrationPublicKeysLabel: "Public keys, as a JSON array",
+  registrationPublicKeysHint: "A JSON array of JSON Web Keys, each with a kid.",
+  registrationKeySetAddressLabel: "Key set address, an HTTPS address",
+  registrationKeysUnreadable: "The keys must be a JSON array of JSON Web Keys.",
+  registrationKeysCount: (count: number) => (count === 1 ? "1 public key" : `${count} public keys`),
+  registrationRemoveIssuer: "Remove",
+  registrationRemoveIssuerTitle: "Remove the issuer of software statements",
+  registrationRemoveIssuerButton: "Remove issuer",
+  registrationRemoveIssuerLead: "Its statements are refused from then on; the clients registered with them stay.",
+  registrationIssuerRemoved: "The issuer is removed.",
+};
 
 /** Why the server refused a value of these screens, by the code it answered. */
-export const enOAuthInvalid: Record<string, string> = {};
+export const enOAuthInvalid: Record<string, string> = {
+  "tenant.settings_invalid": "A value is outside what it may be. Check the bounds under each field.",
+  "oauth.client_registration_application_invalid":
+    "Choose an application of this tenant that is not first party: registered clients belong to it.",
+  "oauth.client_registration_ways_invalid": "Choose at least one way a registration is allowed.",
+  "oauth.client_registration_most_clients_invalid": "Most clients must be from 1 to 1000.",
+  "oauth.client_registration_policy_invalid":
+    "What a registration may name breaks a rule: from 1 to 50 scopes and hosts, and never a response type that returns an access token.",
+  "oauth.client_registration_modified_concurrently":
+    "Someone else changed client registration a moment ago. Show the latest, then make your change again.",
+  "oauth.initial_access_token_name_invalid": "The name must be 1 to 100 characters.",
+  "oauth.initial_access_token_lifetime_invalid": "The lifetime must be from 1 to 2160 hours.",
+  "oauth.initial_access_token_registrations_invalid": "The registrations it allows must be from 1 to 1000.",
+  "oauth.client_registration_off": "Client registration is off: turn it on before making a token.",
+  "oauth.initial_access_tokens_not_allowed":
+    "Client registration does not allow initial access tokens: add that way to its settings first.",
+  "oauth.too_many_initial_access_tokens": "This tenant already has 100 active initial access tokens, the most it may have.",
+  "oauth.initial_access_token_not_found": "This token does not exist in this tenant.",
+  "oauth.software_statement_issuer_invalid":
+    "The issuer must be at most 2000 characters, the name 1 to 100, with its public keys or its key set address, never both.",
+  "oauth.software_statement_issuer_taken": "This tenant already names this issuer.",
+  "oauth.too_many_software_statement_issuers": "This tenant already names 20 issuers, the most it may.",
+  "oauth.software_statement_issuer_not_found": "This issuer does not exist in this tenant.",
+  // Not an answer of the server: the console refuses keys it cannot read before sending them.
+  "console.software_statement_keys_unreadable": enOAuth.registrationKeysUnreadable,
+};

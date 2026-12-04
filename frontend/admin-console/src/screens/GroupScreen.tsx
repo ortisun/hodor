@@ -22,12 +22,13 @@ import { Identifier } from "../parts/Identifier";
 import { asFailure, Failed, useLoaded, Waiting } from "../parts/Loaded";
 import { NamedForm } from "./NamedForm";
 import { NameOf, useNames } from "./names";
+import { RoleAssignments } from "./RoleAssignments";
 import { follow, Page, type ScreenProps } from "./shared";
 
 type Open = { kind: "change" } | { kind: "delete" } | { kind: "add" } | { kind: "remove"; member: GroupMember } | null;
 type Row = { id: string; member: GroupMember };
 
-/** One group: its name and description, and its direct members, users first. */
+/** One group: its name and description, its direct members, users first, and the roles it holds. */
 export function GroupScreen({ id, client, me, text, go, path, say }: ScreenProps & { id: string }) {
   const loadGroup = useCallback(() => client.getGroup(id), [client, id]);
   const [group, againGroup, replaceGroup] = useLoaded<Group>(loadGroup);
@@ -160,6 +161,12 @@ export function GroupScreen({ id, client, me, text, go, path, say }: ScreenProps
           ) : null}
         </VStack>
       </Card>
+
+      {me.permissions.includes("roles:read") ? (
+        <Card>
+          <RoleAssignments kind="group" id={shown.id} client={client} me={me} text={text} say={say} />
+        </Card>
+      ) : null}
 
       {open?.kind === "change" ? (
         <NamedForm

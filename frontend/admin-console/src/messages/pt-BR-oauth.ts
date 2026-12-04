@@ -2,6 +2,159 @@
 
 import type { enOAuth } from "./en-oauth";
 
-export const ptBROAuth: typeof enOAuth = {};
+export const ptBROAuth: typeof enOAuth = {
+  oauthChange: "Mudar",
+  oauthYes: "Sim",
+  oauthNo: "Não",
+  oauthSeconds: (seconds: number) => (seconds === 1 ? "1 segundo" : `${seconds} segundos`),
+  oauthBetween: (least: number, most: number) => `De ${least} a ${most}.`,
 
-export const ptBROAuthInvalid: Record<string, string> = {};
+  oauthSettingsLead:
+    "Como o servidor de autorização do tenant trata todo cliente: pedidos enviados antes, provas de DPoP, gerenciamento de sessão e autenticação pelo canal de retorno. Uma mudança vale a partir do próximo pedido.",
+  oauthPushedTitle: "Pedidos de autorização enviados antes",
+  oauthPushedLead: "Quanto tempo um pedido enviado antes espera pelo navegador, e se todo cliente deve enviar seus pedidos antes.",
+  oauthPushedLifetimeLabel: "Vida de um pedido enviado antes, em segundos",
+  oauthPushedRequiredLabel: "Todo cliente deve enviar seus pedidos antes",
+  oauthPushedOffWarning:
+    "Desligado, clientes que não são obrigados pela própria configuração podem voltar a enviar seus pedidos pelo navegador.",
+  oauthSavePushed: "Salvar pedidos enviados antes",
+  oauthDpopTitle: "DPoP",
+  oauthDpopLead: "Se toda prova de DPoP enviada ao tenant deve trazer um nonce dado pelo Hodor.",
+  oauthDpopNoncesLabel: "Toda prova deve trazer um nonce dado pelo Hodor",
+  oauthDpopOffWarning: "Desligado, uma prova feita antes pode ser usada de novo até expirar.",
+  oauthSaveDpop: "Salvar DPoP",
+  oauthSessionManagementTitle: "Gerenciamento de sessão",
+  oauthSessionManagementLead:
+    "Se as páginas dos clientes recebem session_state e o quadro que verifica a sessão, como descreve o OpenID Connect Session Management.",
+  oauthSessionManagementLabel: "Oferecer gerenciamento de sessão às páginas dos clientes",
+  oauthSaveSessionManagement: "Salvar gerenciamento de sessão",
+  oauthBackchannelTitle: "Autenticação pelo canal de retorno",
+  oauthBackchannelLead:
+    "Se os clientes podem pedir que uma pessoa aprove uma entrada no próprio dispositivo, quanto tempo um pedido vive e o mínimo que uma aprovação deve alcançar.",
+  oauthBackchannelEnabledLabel: "Oferecer autenticação pelo canal de retorno",
+  oauthBackchannelLifetimeLabel: "Vida de um pedido, em segundos",
+  oauthBackchannelIntervalLabel: "Intervalo entre duas consultas, em segundos",
+  oauthApprovalAssuranceLabel: "Mínimo que uma aprovação deve alcançar",
+  oauthAssurances: {
+    single_factor: "Um fator",
+    multi_factor: "Dois tipos de fator",
+    phishing_resistant: "Dois tipos de fator, um deles uma chave de acesso ou chave de segurança",
+  } as Record<string, string>,
+  oauthEmailLabel: "Enviar à pessoa uma mensagem por email",
+  oauthDeviceServiceLabel: "Máximo que um serviço de dispositivo de autenticação pode garantir",
+  oauthNoDeviceService: "Nenhum serviço pode aprovar",
+  oauthSaveBackchannel: "Salvar autenticação pelo canal de retorno",
+  oauthSaved: "As configurações foram salvas.",
+
+  registrationLead:
+    "Se os clientes podem se registrar sozinhos no endpoint de registro, como, e o que podem informar; os tokens entregues a desenvolvedores, e os emissores de declarações de software em que o tenant confia.",
+  registrationSettingsTitle: "Configurações",
+  registrationOn: "Clientes podem se registrar sozinhos",
+  registrationOff: "Desligado: nenhum cliente pode se registrar sozinho",
+  registrationEnabledLabel: "Clientes podem se registrar sozinhos",
+  registrationApplicationLabel: "Aplicação dos clientes registrados",
+  registrationApplicationHint: "Só são oferecidas as aplicações do tenant que não são próprias.",
+  registrationNoApplication: "Nenhuma escolhida",
+  registrationWaysLabel: "Formas de permitir um registro",
+  registrationWays: {
+    initial_access_token: "Com um token de acesso inicial",
+    software_statement: "Com uma declaração de software",
+    open: "Aberto a qualquer um",
+  } as Record<string, string>,
+  registrationOpenWarning:
+    "Aberto a qualquer um permite que qualquer pessoa que alcance o tenant registre um cliente, dentro da política. Prefira tokens de acesso inicial ou declarações de software para um tenant que atende pessoas reais.",
+  registrationMaxClientsLabel: "Máximo de clientes",
+  registrationPolicyTitle: "O que um registro pode informar",
+  registrationGrantsLabel: "Concessões",
+  registrationResponseTypesLabel: "Tipos de resposta",
+  registrationScopesLabel: "Escopos",
+  registrationScopesHint: "Separados por espaços.",
+  registrationMethodsLabel: "Métodos de autenticação",
+  registrationSubjectTypesLabel: "Tipos de sujeito",
+  registrationSubjectTypes: { public: "Público", pairwise: "Por setor" } as Record<string, string>,
+  registrationHostsLabel: "Hosts",
+  registrationHostsHint: "Um por linha; vazio para qualquer host.",
+  registrationAnyHost: "Qualquer host",
+  registrationWithoutPkceLabel: "Clientes confidenciais podem dispensar o PKCE",
+  registrationSave: "Salvar registro de clientes",
+  registrationChanged: "Nunca mudado",
+
+  registrationTokensTitle: "Tokens de acesso inicial",
+  registrationTokensLead:
+    "Cada um permite que um desenvolvedor registre clientes, quantos ele permitir, até expirar ou ser revogado.",
+  registrationNoTokens: "Nenhum token de acesso inicial",
+  registrationMakeToken: "Criar token de acesso inicial",
+  registrationTokenNameLabel: "Nome, para administradores",
+  registrationTokenNameHint: "A quem ele é entregue.",
+  registrationTokenLifetimeLabel: "Duração, em horas",
+  registrationTokenRegistrationsLabel: "Registros que permite",
+  registrationMakeTokenButton: "Criar token",
+  registrationKeepToken: "Guarde este token agora",
+  registrationTokenOnceLead:
+    "Ele aparece só desta vez. O Hodor guarda apenas um hash dele e não consegue mostrá-lo de novo: entregue-o ao desenvolvedor agora.",
+  registrationTokenLabel: "Token de acesso inicial",
+  registrationTokenStatus: {
+    active: "Ativo",
+    expired: "Expirado",
+    used_up: "Esgotado",
+    revoked: "Revogado",
+  } as Record<string, string>,
+  registrationColumnHint: "Termina com",
+  registrationColumnRegistrations: "Registros",
+  registrationColumnExpires: "Expira",
+  registrationCount: (made: number, most: number) => `${made} de ${most}`,
+  registrationRevoke: "Revogar",
+  registrationRevokeTitle: "Revogar o token de acesso inicial",
+  registrationRevokeButton: "Revogar token",
+  registrationRevokeLead: "Nenhum registro é permitido com ele a partir de agora; os clientes que ele registrou continuam.",
+  registrationRevoked: "O token foi revogado.",
+
+  registrationIssuersTitle: "Emissores de declarações de software",
+  registrationIssuersLead:
+    "Declarações de software assinadas pelas chaves deles são aceitas quando um cliente se registra com uma.",
+  registrationNoIssuers: "Nenhum emissor de declarações de software",
+  registrationNameIssuer: "Nomear emissor",
+  registrationIssuerLabel: "Emissor",
+  registrationIssuerHint: "Exatamente como as declarações dele escrevem iss.",
+  registrationIssuerNameLabel: "Nome, para administradores",
+  registrationKeysLabel: "Suas chaves",
+  registrationPublicKeys: "Chaves públicas",
+  registrationKeySetAddress: "Endereço do conjunto de chaves",
+  registrationPublicKeysLabel: "Chaves públicas, como um array JSON",
+  registrationPublicKeysHint: "Um array JSON de JSON Web Keys, cada uma com um kid.",
+  registrationKeySetAddressLabel: "Endereço do conjunto de chaves, um endereço HTTPS",
+  registrationKeysUnreadable: "As chaves devem ser um array JSON de JSON Web Keys.",
+  registrationKeysCount: (count: number) => (count === 1 ? "1 chave pública" : `${count} chaves públicas`),
+  registrationRemoveIssuer: "Remover",
+  registrationRemoveIssuerTitle: "Remover o emissor de declarações de software",
+  registrationRemoveIssuerButton: "Remover emissor",
+  registrationRemoveIssuerLead:
+    "As declarações dele são recusadas a partir de agora; os clientes registrados com elas continuam.",
+  registrationIssuerRemoved: "O emissor foi removido.",
+};
+
+export const ptBROAuthInvalid: Record<string, string> = {
+  "tenant.settings_invalid": "Um valor está fora do que pode ser. Confira os limites abaixo de cada campo.",
+  "oauth.client_registration_application_invalid":
+    "Escolha uma aplicação deste tenant que não seja própria: os clientes registrados pertencem a ela.",
+  "oauth.client_registration_ways_invalid": "Escolha ao menos uma forma de permitir um registro.",
+  "oauth.client_registration_most_clients_invalid": "O máximo de clientes deve ser de 1 a 1000.",
+  "oauth.client_registration_policy_invalid":
+    "O que um registro pode informar quebra uma regra: de 1 a 50 escopos e hosts, e nunca um tipo de resposta que devolve um token de acesso.",
+  "oauth.client_registration_modified_concurrently":
+    "Outra pessoa mudou o registro de clientes há um instante. Mostre a versão mais recente e faça sua mudança de novo.",
+  "oauth.initial_access_token_name_invalid": "O nome deve ter de 1 a 100 caracteres.",
+  "oauth.initial_access_token_lifetime_invalid": "A duração deve ser de 1 a 2160 horas.",
+  "oauth.initial_access_token_registrations_invalid": "Os registros que ele permite devem ser de 1 a 1000.",
+  "oauth.client_registration_off": "O registro de clientes está desligado: ligue-o antes de criar um token.",
+  "oauth.initial_access_tokens_not_allowed":
+    "O registro de clientes não permite tokens de acesso inicial: adicione essa forma às configurações antes.",
+  "oauth.too_many_initial_access_tokens": "Este tenant já tem 100 tokens de acesso inicial ativos, o máximo permitido.",
+  "oauth.initial_access_token_not_found": "Este token não existe neste tenant.",
+  "oauth.software_statement_issuer_invalid":
+    "O emissor deve ter até 2000 caracteres, o nome de 1 a 100, com suas chaves públicas ou o endereço do conjunto de chaves, nunca os dois.",
+  "oauth.software_statement_issuer_taken": "Este tenant já nomeia este emissor.",
+  "oauth.too_many_software_statement_issuers": "Este tenant já nomeia 20 emissores, o máximo permitido.",
+  "oauth.software_statement_issuer_not_found": "Este emissor não existe neste tenant.",
+  "console.software_statement_keys_unreadable": ptBROAuth.registrationKeysUnreadable,
+};

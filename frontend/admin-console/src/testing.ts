@@ -342,3 +342,20 @@ export function meshTrustDomainBody(more: Record<string, unknown> = {}) {
 
 /** What an administrator of trust domains holds. */
 export const KEYS = ["keys:read", "keys:write"];
+
+export const MAPPER = "0193f2e0-0000-7000-8000-000000000071";
+
+/** A claim mapper of the Billing web site, a constant in its ID tokens. */
+export function claimMapperBody(more: Record<string, unknown> = {}) {
+  return {
+    id: MAPPER,
+    client_id: WEB,
+    claim: "tier",
+    targets: ["id_token"],
+    scope: null,
+    source: { kind: "constant", value: "gold" },
+    created_at: "2026-11-22T14:03:11Z",
+    updated_at: "2026-11-22T14:03:11Z",
+    ...more,
+  };
+}

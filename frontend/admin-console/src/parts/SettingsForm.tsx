@@ -73,6 +73,8 @@ export function SettingsForm({
       await onSubmit();
     } catch (thrown) {
       setFailure(asFailure(thrown));
+    } finally {
+      // A form that stays open after saving, or that refused before sending, may be used again.
       setBusy(false);
     }
   }

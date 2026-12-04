@@ -853,8 +853,8 @@ export interface ClientSettings {
   allowedOrigins: string[];
   allowedScopes: string[];
   /**
-   * The service account a client of a workload's identity acts as; `null`
-   * to send none, which leaves a changed client's principal as it is.
+   * The service account or agent the client acts as; `null` to send none,
+   * which leaves a changed client's principal as it is, and empty to remove it.
    */
   principal: string | null;
   /** The SPIFFE identifier to bind it to; `null` to send none. */
@@ -1478,7 +1478,9 @@ function clientBody(settings: ClientSettings): Fields {
       settings.frontchannelLogoutUri !== null && settings.frontchannelLogoutSessionRequired,
     allowed_origins: settings.allowedOrigins,
     allowed_scopes: settings.allowedScopes,
-    ...(settings.principal === null ? {} : { principal: settings.principal.trim() }),
+    ...(settings.principal === null
+      ? {}
+      : { principal: settings.principal.trim() === "" ? null : settings.principal.trim() }),
     ...(settings.spiffeId === null ? {} : { spiffe_id: settings.spiffeId.trim() }),
     ...(settings.linkerdIdentity === null ? {} : { linkerd_identity: settings.linkerdIdentity.trim() }),
     tls_client_certificate_bound_access_tokens: settings.certificateBoundAccessTokens,

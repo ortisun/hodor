@@ -34,7 +34,7 @@ export const en = {
   // Authorization
   authorization: "Authorization",
   authorizationLead:
-    "The roles of the tenant's resource servers, the engine that answers for each, what is published for Open Policy Agent, and the latest decisions.",
+    "The tenant's resource servers, their roles, and the engine that answers for each. Give a role to a user, a client or a group.",
   rolesTitle: "Roles",
   noRoles: "No role yet",
   noRolesHint: "Define a role with the administration interface or hodor-cli authorization role define.",
@@ -64,25 +64,8 @@ export const en = {
   unbound: (namespace: string) => `${namespace} is no longer bound.`,
   unbindConsequence: "Every decision about it",
   unbindConsequenceValue: "Denied until it is bound again",
-  policiesTitle: "Policies for Open Policy Agent",
-  policiesPublishedWithCli:
-    "Versions are published and rolled back with hodor-cli policy publish and rollback: only the command line holds the key that signs bundles.",
-  nothingPublished: "Nothing is published.",
-  latestRevision: (revision: number, when: string) => `Revision ${revision}, published ${when}.`,
-  activationPending: "An instance does not run the latest revision yet.",
-  instanceCurrent: "Runs the latest revision",
-  instanceBehind: (revision: string) => `Runs revision ${revision}`,
-  decisionsTitle: "Latest decisions",
-  effectFilter: "Effect",
   effectAll: "All",
-  effectAllow: "Allowed",
-  effectDeny: "Denied",
-  effectIndeterminate: "Indeterminate",
-  noDecisions: "No decision recorded",
   columnWhen: "When",
-  columnEffect: "Effect",
-  columnReason: "Reason",
-  columnAsked: "Asked",
   heldRolesTitle: "Roles",
   noHeldRoles: "No role",
   columnWhere: "Where",
@@ -166,6 +149,7 @@ export const en = {
   rolesAndPermissions: "Roles and permissions",
   policies: "Policies",
   decisions: "Decisions",
+  openResourceServer: "Its permissions, roles, engine and access control list",
 
   // Failures
   unreachable: "The server could not be reached. Check your connection and try again.",
@@ -307,7 +291,7 @@ export const en = {
   typeToConfirm: (name: string) => `Type ${name} to confirm`,
 
   // Audit
-  auditLead: "Everything that happened in this tenant, in the order it was recorded, oldest first.",
+  auditLead: "Everything that happened in this tenant, as it was recorded: filter it, and read it oldest or newest first.",
   noRecords: "No audit records yet",
   noRecordsHint: "Records appear a moment after something happens.",
   columnSequence: "Number",
@@ -446,6 +430,7 @@ export const en = {
     client_secret_basic: "Secret, in the Authorization header",
     client_secret_post: "Secret, in the form",
     private_key_jwt: "Its own key",
+    self_signed_tls_client_auth: "Its own key, in a certificate",
     spiffe_jwt: "A JWT-SVID of its workload",
     spiffe_x509: "An X509-SVID forwarded by the proxy",
     tls_client_auth: "A certificate forwarded by the proxy",
@@ -456,18 +441,21 @@ export const en = {
     client_secret_basic: "A secret Hodor gives it, sent in the Authorization header.",
     client_secret_post: "A secret Hodor gives it, sent in the form of the request.",
     private_key_jwt: "An assertion signed with its own private key, whose public key is added here.",
+    self_signed_tls_client_auth:
+      "A certificate of its own, forwarded by the proxy in front of Hodor, whose public key is added here.",
     spiffe_jwt:
       "The JWT-SVID its mesh or SPIRE gives the workload, checked against the bundle of a trust domain this tenant trusts.",
     spiffe_x509:
       "The X509-SVID the proxy in front of Hodor forwards, checked against the bundle of a trust domain this tenant trusts.",
     tls_client_auth:
-      "The certificate the proxy in front of Hodor forwards, which names its SPIFFE identifier or its Linkerd identity.",
+      "The certificate the proxy in front of Hodor forwards, which names its SPIFFE identifier or its Linkerd identity, or holds the subject value it is registered with.",
     linkerd_identity: "The identity Linkerd's proxy forwards, for a trust domain checked by the mesh.",
   } as Record<string, string>,
   grants: {
     authorization_code: "Authorization code: a person signs in",
     refresh_token: "Refresh token: stays signed in",
     client_credentials: "Client credentials: acts as itself",
+    "urn:ietf:params:oauth:grant-type:token-exchange": "Token exchange: acts for someone else",
     "urn:openid:params:grant-type:ciba": "Backchannel authentication: a person approves on their own device",
   } as Record<string, string>,
 
@@ -525,7 +513,8 @@ export const en = {
   secretCreated: (time: string) => `Made ${time}`,
   rotateSecret: "Give a new secret",
   rotateSecretTitle: (name: string) => `Give ${name} a new secret`,
-  rotateSecretLead: "The new secret works at once. The newest previous one keeps working for 7 days; every older one stops now.",
+  rotateSecretLead:
+    "The new secret works at once. The newest previous one keeps working for the days chosen below; every older one stops now.",
   revokeSecret: "End secret",
   revokeSecretTitle: (name: string) => `End a secret of ${name}`,
   revokeSecretLead: "Whatever still uses this secret stops getting tokens at once.",
@@ -550,10 +539,10 @@ export const en = {
   clientDisabled: (name: string) => `${name} disabled.`,
   clientEnabled: (name: string) => `${name} enabled.`,
   workloadMethodLead:
-    "A client that proves who it is with its workload's identity acts as a service account, asks only for client credentials, and has no secret.",
-  principalServiceAccountLabel: "Service account it acts as",
-  principalServiceAccountHint: "The identifier of the service account. Copy it from the service account's page.",
-  principalNotAnIdentifier: "This is not a service account identifier. Copy it from the service account's page.",
+    "A client that proves who it is with its workload's identity acts as a service account or an agent, asks for client credentials or, for an agent, token exchange, and has no secret.",
+  principalServiceAccountLabel: "Acts as",
+  principalServiceAccountHint: "The identifier of the service account or the agent. Copy it from its page.",
+  principalNotAnIdentifier: "This is not the identifier of a service account or an agent. Copy it from its page.",
   identityKindLabel: "Identity the certificate names",
   spiffeIdLabel: "SPIFFE identifier",
   spiffeIdHint:
@@ -569,7 +558,7 @@ export const en = {
   introspectionAlgorithmLabel: "Signed introspection answers",
   introspectionAlgorithmHint:
     "The algorithm Hodor signs its introspection answers with when it asks for them signed. ES256 unless chosen; a client held to the FAPI 2.0 Security Profile does not use RS256.",
-  dpopBoundLabel: "Bind its tokens to a key with DPoP",
+  dpopBoundLabel: "Tokens are bound to a key with DPoP",
   dpopBoundHint:
     "Every token request must come with a DPoP proof of the client's key, and its tokens are good only with a fresh proof of the same key.",
   dpopBoundTitle: "Tokens bound to a key",

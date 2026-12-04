@@ -21,16 +21,26 @@ import {
   type Encrypted,
   type Encryption,
   type Failure,
+  TLS_SUBJECT_MEMBERS,
+  type TlsSubjectMember,
 } from "../client";
 import { describe, named, type Messages } from "../messages";
 import { Ladder } from "../parts/Confirm";
 import { asFailure } from "../parts/Loaded";
 import { scopesOf } from "./ProviderForm";
 
-const BACKCHANNEL_GRANT = "urn:openid:params:grant-type:ciba";
-const GRANTS = ["authorization_code", "refresh_token", "client_credentials", BACKCHANNEL_GRANT] as const;
+import { wholeIn } from "../parts/SettingsForm";
+import { BACKCHANNEL_GRANT, EXCHANGE_GRANT } from "./ClientSections";
+
+const GRANTS = ["authorization_code", "refresh_token", "client_credentials", EXCHANGE_GRANT, BACKCHANNEL_GRANT] as const;
 /** The grants a public client is never offered: it proves nothing of itself. */
-const CONFIDENTIAL_GRANTS: readonly string[] = ["client_credentials", BACKCHANNEL_GRANT];
+const CONFIDENTIAL_GRANTS: readonly string[] = ["client_credentials", EXCHANGE_GRANT, BACKCHANNEL_GRANT];
+/** The grants of a client of a workload's identity: it acts as itself, or, for an agent, for someone else. */
+const WORKLOAD_GRANTS: readonly string[] = ["client_credentials", EXCHANGE_GRANT];
+/** The methods of a secret, which give a new client its first secret. */
+const SECRET_METHODS: readonly string[] = ["client_secret_basic", "client_secret_post"];
+/** How long a first secret lives unless changed, in days. */
+const SECRET_DAYS = 365;
 /** How Hodor may sign a client's introspection answers; the first unless chosen. */
 const INTROSPECTION_ALGORITHMS = ["ES256", "RS256", "PS256", "EdDSA"] as const;
 /** The security profiles a confidential client may be held to, after none. */
@@ -53,6 +63,7 @@ const CONFIDENTIAL_METHODS = [
   "client_secret_basic",
   "client_secret_post",
   "private_key_jwt",
+  "self_signed_tls_client_auth",
   "spiffe_jwt",
   "spiffe_x509",
   "tls_client_auth",
@@ -66,8 +77,12 @@ const CONFIDENTIAL_METHODS = [
  */
 const WORKLOAD_METHODS: readonly string[] = ["spiffe_jwt", "spiffe_x509", "tls_client_auth", "linkerd_identity"];
 
-/** Which identity a method binds the client to; `tls_client_auth` takes either. */
-type IdentityKind = "spiffe" | "linkerd";
+/**
+ * Which identity a method binds the client to; `tls_client_auth` takes
+ * any: a workload's, or a subject value of a certificate, for a client
+ * that is no workload.
+ */
+type IdentityKind = "spiffe" | "linkerd" | "subject";
 
 function identityOf(method: string, chosen: IdentityKind): IdentityKind | null {
   switch (method) {
@@ -127,8 +142,15 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
   const [scopes, setScopes] = useState((current?.allowedScopes ?? ["openid"]).join(" "));
   const [principal, setPrincipal] = useState(current?.principal ?? "");
   const [chosenIdentity, setChosenIdentity] = useState<IdentityKind>(
-    current !== null && current.spiffeId === null && current.linkerdIdentity !== null ? "linkerd" : "spiffe",
+    current?.tlsSubject != null
+      ? "subject"
+      : current !== null && current.spiffeId === null && current.linkerdIdentity !== null
+        ? "linkerd"
+        : "spiffe",
   );
+  const [member, setMember] = useState<TlsSubjectMember>(current?.tlsSubject?.member ?? "subject_dn");
+  const [subjectValue, setSubjectValue] = useState(current?.tlsSubject?.value ?? "");
+  const [secretDays, setSecretDays] = useState(String(SECRET_DAYS));
   const [spiffeId, setSpiffeId] = useState(current?.spiffeId ?? "");
   const [linkerdIdentity, setLinkerdIdentity] = useState(current?.linkerdIdentity ?? "");
   const [bound, setBound] = useState(current?.certificateBoundAccessTokens ?? false);
@@ -144,12 +166,18 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
   const [notPrincipal, setNotPrincipal] = useState(false);
   const isPublic = type === "public";
   const chosenMethod = isPublic ? "none" : method;
-  const ofWorkload = WORKLOAD_METHODS.includes(chosenMethod);
   const identity = identityOf(chosenMethod, chosenIdentity);
+  // A client of a certificate's subject value is no workload.
+  const ofWorkload = WORKLOAD_METHODS.includes(chosenMethod) && identity !== "subject";
+  // Any other confidential client may act as a service account or an agent, if given one.
+  const mayActAs = !isPublic && !ofWorkload;
+  const firstSecret = current === null && SECRET_METHODS.includes(chosenMethod);
+  const days = wholeIn(secretDays);
+  const daysRight = !firstSecret || (days !== null && days >= 1 && days <= 730);
   // A client of a Linkerd identity has no certificate to bind its tokens to.
   const mayBind = chosenMethod !== "linkerd_identity";
   const offered = GRANTS.filter((grant) =>
-    ofWorkload ? grant === "client_credentials" : !(isPublic && CONFIDENTIAL_GRANTS.includes(grant)),
+    ofWorkload ? WORKLOAD_GRANTS.includes(grant) : !(isPublic && CONFIDENTIAL_GRANTS.includes(grant)),
   );
   const chosenGrants = offered.filter((grant) => grants.includes(grant));
   // Only a request for a code may be pushed.
@@ -159,7 +187,9 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
     chosenGrants.length > 0 &&
     (!ofWorkload || principal.trim() !== "") &&
     (identity !== "spiffe" || spiffeId.trim() !== "") &&
-    (identity !== "linkerd" || linkerdIdentity.trim() !== "");
+    (identity !== "linkerd" || linkerdIdentity.trim() !== "") &&
+    (identity !== "subject" || subjectValue.trim() !== "") &&
+    daysRight;
 
   function chooseEncryption(what: Encrypted, algorithm: string) {
     setEncryption((before) => ({
@@ -180,8 +210,8 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
 
   function chooseMethod(chosen: string) {
     setMethod(chosen);
-    if (WORKLOAD_METHODS.includes(chosen)) {
-      // A workload's client asks only for client credentials.
+    if (WORKLOAD_METHODS.includes(chosen) && !(chosen === "tls_client_auth" && chosenIdentity === "subject")) {
+      // A workload's client asks for client credentials.
       setGrants(["client_credentials"]);
     }
   }
@@ -191,7 +221,7 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
     if (busy || !filled) {
       return;
     }
-    if (ofWorkload && !isIdentifier(principal.trim())) {
+    if ((ofWorkload || principal.trim() !== "") && !isIdentifier(principal.trim())) {
       setNotPrincipal(true);
       return;
     }
@@ -210,11 +240,19 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
         frontchannelLogoutSessionRequired: frontchannelSession,
         allowedOrigins: linesOf(origins),
         allowedScopes: scopesOf(scopes),
-        principal: ofWorkload ? principal : null,
+        // Emptied, a client that acted as someone and is no workload sends an empty one, which
+        // removes it; left empty, it sends none, which leaves its principal as it is.
+        principal:
+          ofWorkload || (mayActAs && principal.trim() !== "")
+            ? principal
+            : mayActAs && (current?.principal ?? null) !== null
+              ? ""
+              : null,
         spiffeId: identity === "spiffe" ? spiffeId : null,
         linkerdIdentity: identity === "linkerd" ? linkerdIdentity : null,
-        tlsSubject: null,
-        secretLifetimeDays: null,
+        tlsSubject: identity === "subject" ? { member, value: subjectValue } : null,
+        // 365 days unless changed: then none is sent, and the server gives the same.
+        secretLifetimeDays: firstSecret && days !== null && days !== SECRET_DAYS ? days : null,
         certificateBoundAccessTokens: mayBind && bound,
         // A public client may not introspect: it sends none.
         introspectionAlgorithm: isPublic ? null : introspection,
@@ -298,12 +336,63 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
               <SegmentedControl
                 label={text.identityKindLabel}
                 value={chosenIdentity}
-                onChange={(value) => setChosenIdentity(value === "linkerd" ? "linkerd" : "spiffe")}
+                onChange={(value) => setChosenIdentity(value === "linkerd" || value === "subject" ? value : "spiffe")}
               >
                 <SegmentedControlItem value="spiffe" label={text.spiffeIdLabel} />
                 <SegmentedControlItem value="linkerd" label={text.linkerdIdentityLabel} />
+                <SegmentedControlItem value="subject" label={text.subjectValueChoice} />
               </SegmentedControl>
             </VStack>
+          ) : null}
+          {identity === "subject" ? (
+            <>
+              <Selector
+                label={text.subjectMemberLabel}
+                value={member}
+                onChange={(value) =>
+                  setMember(TLS_SUBJECT_MEMBERS.find((each) => each === value) ?? "subject_dn")
+                }
+                options={TLS_SUBJECT_MEMBERS.map((each) => ({ value: each, label: named(text.subjectMembers, each) }))}
+                width="100%"
+              />
+              <TextInput
+                label={text.subjectValueLabel}
+                description={text.subjectValueHint}
+                value={subjectValue}
+                onChange={setSubjectValue}
+                autoComplete="off"
+                autoCapitalize="none"
+                hasSpellCheck={false}
+                width="100%"
+              />
+            </>
+          ) : null}
+          {mayActAs ? (
+            <TextInput
+              label={text.principalServiceAccountLabel}
+              description={text.principalOptionalHint}
+              value={principal}
+              onChange={(typed) => {
+                setPrincipal(typed);
+                setNotPrincipal(false);
+              }}
+              status={notPrincipal ? { type: "error", message: text.principalNotAnIdentifier } : undefined}
+              autoComplete="off"
+              autoCapitalize="none"
+              hasSpellCheck={false}
+              width="100%"
+            />
+          ) : null}
+          {firstSecret ? (
+            <TextInput
+              label={text.firstSecretLifetimeLabel}
+              description={text.secretLifetimeHint}
+              value={secretDays}
+              onChange={setSecretDays}
+              status={daysRight ? undefined : { type: "error", message: text.secretLifetimeHint }}
+              autoComplete="off"
+              width="100%"
+            />
           ) : null}
           {identity === "spiffe" ? (
             <TextInput

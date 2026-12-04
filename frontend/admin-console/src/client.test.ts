@@ -145,6 +145,25 @@ describe("the client of the console interface", () => {
     expect(sent.filter((request) => request.method !== "POST").every((request) => request.idempotencyKey === null)).toBe(true);
   });
 
+  it("removes the principal a client acts as when it is given empty, and leaves it when not given", async () => {
+    const { client, sent } = scripted({
+      [`GET /console/api/clients/${WEB}`]: [json(200, clientBody({ principal: EXPORT }))],
+      [`PATCH /console/api/clients/${WEB}`]: [json(200, clientBody()), json(200, clientBody())],
+    });
+    const settings = await client.getClient(WEB);
+    const base = {
+      ...settings,
+      introspectionAlgorithm: null,
+      encryption: null,
+      tlsSubject: null,
+      secretLifetimeDays: null,
+    };
+    await client.changeClient(WEB, { ...base, principal: " " });
+    expect((sent.at(-1)?.body as Record<string, unknown>)["principal"]).toBeNull();
+    await client.changeClient(WEB, { ...base, principal: null });
+    expect(sent.at(-1)?.body).not.toHaveProperty("principal");
+  });
+
   it("says a change refused as stale, and does not send it again", async () => {
     const { client, sent } = scripted({
       [`GET /console/api/clients/${WEB}`]: [tagged(200, clientBody(), "read-1")],
