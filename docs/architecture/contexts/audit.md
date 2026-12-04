@@ -175,6 +175,23 @@ An export is never a search. A search leaves records out, and a run with gaps ca
 
 One export holds at most 100,000 records. Verifying it checks that the first record follows `after`, every record follows the one before it and gives its own hash, and the last line agrees with the last record, so a file cut short is found.
 
+A file that is not an export is refused with `audit.export_unreadable`, and the message says why, after `the export cannot be read:`. A file of [hashes kept outside](#hashes-kept-outside) given to `--anchors` that does not read is refused the same way, with `audit.kept_hashes_unreadable` and `the file of hashes kept outside cannot be read:`. Either names the line and the field, never what a record or a hash holds, so it can be pasted into a ticket.
+
+| Reason | Means | Export | Kept hashes |
+|---|---|---|---|
+| `the file was not found` | No file at the path given to `--file` or `--anchors`; in a container, the path inside it | Yes | Yes |
+| `permission to read the file was denied` | The user `hodor-cli` runs as cannot read the file or a folder above it; in a container, that user is the image's, not yours | Yes | Yes |
+| `the file is not UTF-8 text` | The bytes are not text, such as a compressed file | Yes | Yes |
+| `the file is empty` | No line other than blank ones. A file of kept hashes with no line holds no hashes, and is not refused | Yes | No |
+| `line N is not JSON` | The line does not parse, such as a line cut in two | Yes | Yes |
+| `line N is not a JSON object` | The line parses but is a list, a string or a number | Yes | Yes |
+| `line N does not name the format hodor.audit.v1` | The first line is not the first line of an export | Yes | No |
+| `line N lacks the field x` | A field the format requires is missing | Yes | Yes |
+| `line N has a field x that is not …` | A field holds the wrong kind of value, such as a hash that is not 32 bytes in hexadecimal | Yes | Yes |
+| `line N follows the last line` | Something was added after the line with `end` | Yes | No |
+
+A file that reads but whose records do not chain is not refused: the command answers where the chain breaks, as in [Verifying](#verifying).
+
 ## Hashes kept outside
 
 ![How the latest hash of each chain leaves the database and is checked: inside Hodor, the audit log, hodor-worker and hodor-server; outside the database, the hashes kept outside, an export and hodor-cli audit verify](../../images/diagrams/audit-kept-hashes.svg)

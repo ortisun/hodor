@@ -425,7 +425,7 @@ Planned in [the epics](epics.md#milestone-13-requests-that-say-what-they-need); 
 
 Planned in [the epics](epics.md#milestone-20-limits-origins-and-breached-passwords); [Decision 0097](../decisions/0097-what-0.7.0-to-1.0.0-hold.md) says what each version holds, what stays out of 1.0.0, what only the owner can do, and when 1.0.0 is released.
 
-What Milestones 20 and 21 had built by 2026-12-04 shipped in 0.6.0, ahead of 0.7.0; their acceptances, Issue-162 and Issue-168, are not done.
+What Milestones 20 and 21 had built by 2026-12-04 shipped in 0.6.0, ahead of 0.7.0. Their acceptances, Issue-162 and Issue-168, came after 0.6.0 and are Done, so both milestones are complete; the acceptances ship in 0.7.0.
 
 | Version | Milestone | Slices | Done | Total |
 |---|---|---|---|---|
