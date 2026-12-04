@@ -102,7 +102,7 @@ its header); the pages see plain values.
   - `tokenOf(hash)` - the `token` of the fragment if it matches
     `^[0-9a-f]{16,128}$`.
   - `ProviderAnswer` / `providerAnswerOf(search)` - `code`, `state`, `error`,
-    `binding` (`"saml"` or `null`) and `receipt` from the query string.
+    `binding` (`"saml"`, `"form_post"` or `null`) and `receipt` from the query string.
   - `LINK_MARK` - `"link-"`, what the state of a link begun on the linked
     identities page starts with, so that the provider's one callback page
     tells it from a sign-in's.
