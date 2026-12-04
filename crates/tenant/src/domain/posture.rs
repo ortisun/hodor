@@ -86,6 +86,9 @@ pub enum PostureCheck {
     /// A resource server whose binding lets an action be allowed when its
     /// engine fails.
     BindingFailsOpen,
+    /// An audit stream whose receiver refused as many attempts in a row as
+    /// it may (Decision 0121).
+    AuditStreamFailing,
     /// A client marked for access tokens through the browser
     /// (Decision 0083).
     ClientMarkedForBrowserAccessTokens,
@@ -114,11 +117,12 @@ pub enum PostureCheck {
 
 impl PostureCheck {
     /// Every check, in the order the posture lists them.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::AdministratorWithoutPhishingResistantFactor,
         Self::BreakGlassAccountUsed,
         Self::FewerThanTwoBreakGlassAccounts,
         Self::BindingFailsOpen,
+        Self::AuditStreamFailing,
         Self::ClientMarkedForBrowserAccessTokens,
         Self::AdministratorRoleUnused,
         Self::SigningKeyPastRotation,
@@ -141,6 +145,7 @@ impl PostureCheck {
             Self::BreakGlassAccountUsed => "break_glass_account_used",
             Self::FewerThanTwoBreakGlassAccounts => "fewer_than_two_break_glass_accounts",
             Self::BindingFailsOpen => "binding_fails_open",
+            Self::AuditStreamFailing => "audit_stream_failing",
             Self::ClientMarkedForBrowserAccessTokens => "client_marked_for_browser_access_tokens",
             Self::AdministratorRoleUnused => "administrator_role_unused",
             Self::SigningKeyPastRotation => "signing_key_past_rotation",
@@ -161,7 +166,8 @@ impl PostureCheck {
             Self::AdministratorWithoutPhishingResistantFactor
             | Self::BreakGlassAccountUsed
             | Self::FewerThanTwoBreakGlassAccounts
-            | Self::BindingFailsOpen => PostureSeverity::High,
+            | Self::BindingFailsOpen
+            | Self::AuditStreamFailing => PostureSeverity::High,
             Self::ClientMarkedForBrowserAccessTokens
             | Self::AdministratorRoleUnused
             | Self::SigningKeyPastRotation
@@ -480,7 +486,34 @@ impl PostureAcceptance {
     }
 }
 
-/// What happens to the acceptances of a tenant's posture.
+impl PostureDay {
+    /// What keeping this day says when the latest day kept before was
+    /// `previous`: the posture got worse when a check fails now that did
+    /// not then. Nothing when there was no day before.
+    #[must_use]
+    pub fn worsened_since(&self, previous: Option<&Self>) -> Option<PostureEvent> {
+        let previous = previous?;
+        let newly_failing: Vec<&'static str> = self
+            .failing
+            .iter()
+            .filter(|check| !previous.failing.contains(check))
+            .map(|check| check.name())
+            .collect();
+        if newly_failing.is_empty() {
+            return None;
+        }
+        Some(PostureEvent::PostureWorsened {
+            day: self.day.to_string(),
+            score: self.score,
+            previous_day: previous.day.to_string(),
+            previous_score: previous.score,
+            newly_failing,
+        })
+    }
+}
+
+/// What happens to the acceptances of a tenant's posture, and to its
+/// score.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum PostureEvent {
@@ -507,6 +540,19 @@ pub enum PostureEvent {
         /// The identifier of the finding's object.
         object_id: String,
     },
+    /// A check failed that did not in the latest score kept.
+    PostureWorsened {
+        /// The day kept, in UTC.
+        day: String,
+        /// Its score.
+        score: u8,
+        /// The day of the latest score kept before.
+        previous_day: String,
+        /// That score.
+        previous_score: u8,
+        /// The checks that fail now and did not then, by name.
+        newly_failing: Vec<&'static str>,
+    },
 }
 
 impl DomainEvent for PostureEvent {
@@ -514,6 +560,7 @@ impl DomainEvent for PostureEvent {
         match self {
             Self::FindingAccepted { .. } => "tenant.posture_finding_accepted",
             Self::AcceptanceWithdrawn { .. } => "tenant.posture_acceptance_withdrawn",
+            Self::PostureWorsened { .. } => "tenant.posture_worsened",
         }
     }
 }
@@ -565,6 +612,7 @@ mod tests {
                 "break_glass_account_used",
                 "fewer_than_two_break_glass_accounts",
                 "binding_fails_open",
+                "audit_stream_failing",
             ]
         );
         assert_eq!(
@@ -628,7 +676,7 @@ mod tests {
         );
         assert_eq!(summary.checks.len(), PostureCheck::ALL.len());
         assert_eq!(
-            summary.checks[4],
+            summary.checks[5],
             CheckCount {
                 check: PostureCheck::ClientMarkedForBrowserAccessTokens,
                 findings: 0,
@@ -640,6 +688,38 @@ mod tests {
         assert_eq!(day.day, at.date());
         assert_eq!((day.score, day.computed_at), (75, at));
         assert_eq!(day.failing, summary.failing());
+    }
+
+    #[test]
+    fn the_posture_got_worse_when_a_check_fails_that_did_not_in_the_latest_day_kept() {
+        let at = NOW + Duration::hours(30);
+        let yesterday = PostureSummary::of([(PostureCheck::BindingFailsOpen, false)])
+            .day(at - Duration::days(1));
+        let today = PostureSummary::of([
+            (PostureCheck::BindingFailsOpen, false),
+            (PostureCheck::AuditStreamFailing, false),
+            (PostureCheck::ClientSecretExpiring, false),
+        ])
+        .day(at);
+        let event = today.worsened_since(Some(&yesterday)).expect("worse");
+        assert_eq!(event.event_type(), "tenant.posture_worsened");
+        assert_eq!(
+            serde_json::to_value(&event).expect("JSON"),
+            serde_json::json!({
+                "day": "1970-01-02",
+                "score": 55,
+                "previous_day": "1970-01-01",
+                "previous_score": 80,
+                "newly_failing": ["audit_stream_failing", "client_secret_expiring"],
+            })
+        );
+        // The first day ever, the same checks, or fewer, are not worse.
+        assert_eq!(today.worsened_since(None), None);
+        assert_eq!(today.worsened_since(Some(&today)), None);
+        assert_eq!(yesterday.worsened_since(Some(&today)), None);
+        // A check failing again after a day without it is worse again.
+        let fixed = PostureSummary::of([]).day(at);
+        assert!(yesterday.worsened_since(Some(&fixed)).is_some());
     }
 
     #[test]

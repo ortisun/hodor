@@ -82,7 +82,7 @@ The adapters and the apps use the crates of the lower layers. This table is the 
 | `adapters-redis` | `session`, `authentication`, `oauth`, `authorization` |
 | `adapters-crypto` | `credential`, `keys`, `oauth`, `authorization-opa`, `webhooks` |
 | `adapters-kms` | `keys` |
-| `adapters-http` | `kernel` only |
+| `adapters-http` | `webhooks`, whose port `SyslogSender` it implements ([Decision 0121](../decisions/0121-alerts-and-audit-streams.md)) |
 | `adapters-ldap` | `federation` |
 | `adapters-smtp` | `notification` |
 | `adapters-policy-check` | `authorization-opa` |

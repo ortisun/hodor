@@ -22,7 +22,7 @@ use clap::{Parser, ValueEnum};
 use hodor_adapters_crypto::{
     AwsLcHmacSha256, AwsLcVerifier, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest,
 };
-use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient};
+use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient, TlsSyslogSender};
 use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_policy_check::{OpaProcessChecker, RunLimits};
 use hodor_adapters_postgres::{
@@ -48,6 +48,9 @@ use hodor_adapters_postgres::{
     PgOrganizationRepository, PgRefreshTokenStore, PgResourceServerStore, PgSessionStore,
     PgUserRepository,
 };
+use hodor_adapters_postgres::{
+    PgAlertMailbox, PgAlertSettingsStore, PgAuditStreamStore, PgDueAuditStreams, PgStreamRecords,
+};
 use hodor_adapters_smtp::SmtpSender;
 use hodor_audit::api::{AuditHandler, AuditService};
 use hodor_authorization_opa::api::{BundleService, PolicyService};
@@ -72,7 +75,8 @@ use hodor_protocol_http::{Health, ReadinessCheck, ops_router, serve};
 use hodor_session::api::SessionService;
 use hodor_tenant::api::{PurgePorts, TenantPurgeService, TenantService};
 use hodor_webhooks::api::{
-    DeliverySettings, RetryPolicy, SenderPorts, WebhookFanOut, WebhookSender,
+    AlertRaiser, AuditStreamSender, DeliverySettings, RetryPolicy, SenderPorts, StreamSenderPorts,
+    StreamSettings, WebhookFanOut, WebhookSender,
 };
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::Counter;
@@ -255,9 +259,35 @@ struct Config {
     #[arg(long, env = "HODOR_WEBHOOK_CONCURRENCY", default_value_t = 32)]
     webhook_concurrency: u32,
 
-    /// Pause between passes when no delivery is due.
+    /// Pause between passes when no delivery is due; audit streams wait
+    /// the same between their passes.
     #[arg(long, env = "HODOR_WEBHOOK_POLL_INTERVAL_MS", default_value_t = 1000)]
     webhook_poll_interval_ms: u64,
+
+    /// Failed attempts in a row before an audit stream is failing, 1 to 20.
+    #[arg(long, env = "HODOR_AUDIT_STREAM_MAX_ATTEMPTS", default_value_t = 8)]
+    audit_stream_max_attempts: u32,
+
+    /// The wait after a stream's first failed attempt; each next wait is
+    /// twice as long, up to an hour.
+    #[arg(
+        long,
+        env = "HODOR_AUDIT_STREAM_FIRST_RETRY_MS",
+        default_value_t = 30_000
+    )]
+    audit_stream_first_retry_ms: u64,
+
+    /// The longest one attempt of a stream may take, 1 to 30 seconds.
+    #[arg(
+        long,
+        env = "HODOR_AUDIT_STREAM_TIME_LIMIT_SECONDS",
+        default_value_t = 10
+    )]
+    audit_stream_time_limit_seconds: u64,
+
+    /// Records a stream sends at a time, 1 to 1000.
+    #[arg(long, env = "HODOR_AUDIT_STREAM_BATCH_SIZE", default_value_t = 100)]
+    audit_stream_batch_size: u32,
 
     /// The address people reach this installation at, without a path, as
     /// the server has it: the issuer of a logout token starts with it.
@@ -385,6 +415,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     // Checked before anything is connected, so that a mistake in the mail
     // or rotation settings is reported at once.
     let delivery_settings = webhook_settings(&config)?;
+    let stream_settings = audit_stream_settings(&config)?;
     let logout_settings = backchannel_logout_settings(&config)?;
     let development_hosts: Vec<String> = config
         .outbound_development_hosts
@@ -511,6 +542,22 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         )?)),
         None => None,
     };
+    // Streams of JSON lines are signed with secrets the root keys open.
+    let stream_sender = match &root_keys {
+        Some(root) => Some(Arc::new(audit_stream_sender(
+            development_hosts.clone(),
+            &database,
+            &platform,
+            root,
+            stream_settings,
+        )?)),
+        None => {
+            tracing::warn!(
+                "HODOR_SECRET_KEYS is not set: no audit stream is sent, and the streams wait"
+            );
+            None
+        }
+    };
     // Notifications open what their requests sealed, and push tokens
     // signed with the tenant's key, naming its issuer.
     let notification_sender = match (&root_keys, &config.public_url) {
@@ -604,6 +651,13 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         Arc::new(PgDeliveryStore),
         Arc::new(SystemClock),
     );
+    // Nor does raising alerts: an event that raises one records it and
+    // enqueues its emails in the dispatcher's transaction.
+    let alerts = AlertRaiser::new(
+        Arc::new(PgAlertSettingsStore),
+        Arc::new(PgAlertMailbox),
+        Arc::new(SystemClock),
+    );
     // Nor does the fan-out of back-channel logout.
     let logout_fan_out = BackChannelLogoutFanOut::new(
         Arc::new(PgSessionClients),
@@ -627,6 +681,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             Arc::new(fan_out),
             Arc::new(logout_fan_out),
             Arc::new(notification_fan_out),
+            Arc::new(alerts),
         ],
     );
 
@@ -665,6 +720,13 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             webhook_sender,
             &WEBHOOKS,
             config.webhook_concurrency as usize,
+            Duration::from_millis(config.webhook_poll_interval_ms),
+            stopped.clone(),
+        ),
+        sending_loop(
+            stream_sender,
+            &AUDIT_STREAMS,
+            AUDIT_STREAM_CONCURRENCY,
             Duration::from_millis(config.webhook_poll_interval_ms),
             stopped.clone(),
         ),
@@ -1334,6 +1396,72 @@ fn webhook_sender(
     ))
 }
 
+/// Reads the settings of the audit streams. A value out of its bounds
+/// stops the worker from starting.
+fn audit_stream_settings(config: &Config) -> Result<StreamSettings, Box<dyn Error>> {
+    let first_wait = i64::try_from(config.audit_stream_first_retry_ms)
+        .map(time::Duration::milliseconds)
+        .map_err(|_| "HODOR_AUDIT_STREAM_FIRST_RETRY_MS is too large")?;
+    let retry = RetryPolicy::new(config.audit_stream_max_attempts, first_wait).map_err(|_| {
+        "HODOR_AUDIT_STREAM_MAX_ATTEMPTS is 1 to 20, and HODOR_AUDIT_STREAM_FIRST_RETRY_MS more than 0 and at most an hour"
+    })?;
+    if !(1..=30).contains(&config.audit_stream_time_limit_seconds) {
+        return Err("HODOR_AUDIT_STREAM_TIME_LIMIT_SECONDS is 1 to 30".into());
+    }
+    if !(1..=StreamSettings::MAX_BATCH_SIZE).contains(&config.audit_stream_batch_size) {
+        return Err("HODOR_AUDIT_STREAM_BATCH_SIZE is 1 to 1000".into());
+    }
+    Ok(StreamSettings {
+        retry,
+        time_limit: Duration::from_secs(config.audit_stream_time_limit_seconds),
+        batch_size: config.audit_stream_batch_size,
+    })
+}
+
+/// Audit streams sent at once by one worker. Each stream sends one batch
+/// at a time, so that its records stay in order.
+const AUDIT_STREAM_CONCURRENCY: usize = 8;
+
+/// What sends audit streams: syslog over TLS and JSON lines through the
+/// guarded outbound client, each with the time limit of an attempt, and
+/// the secret box that opens the streams' secrets.
+fn audit_stream_sender(
+    development_hosts: Vec<String>,
+    database: &Database,
+    platform: &PgPool,
+    root: &Arc<SecretKeys>,
+    settings: StreamSettings,
+) -> Result<AuditStreamSender, Box<dyn Error>> {
+    let policy = OutboundPolicy {
+        timeout: settings.time_limit,
+        connect_timeout: settings.time_limit.min(Duration::from_secs(5)),
+        max_response_bytes: 64 * 1024,
+        development_hosts,
+    };
+    let secrets = TenantSecretBox::new(
+        Arc::new(database.clone()),
+        Arc::new(PgKeyStore),
+        Arc::new(LocalKeyProvider::new(root.clone())),
+        Arc::new(PgSealingStateStore),
+        Some(root.clone()),
+        Arc::new(SystemClock),
+    );
+    Ok(AuditStreamSender::new(
+        StreamSenderPorts {
+            units_of_work: Arc::new(database.clone()),
+            streams: Arc::new(PgAuditStreamStore),
+            due: Arc::new(PgDueAuditStreams::new(platform.clone())),
+            records: Arc::new(PgStreamRecords),
+            secrets: Arc::new(secrets),
+            http: Arc::new(GuardedHttpClient::new(policy.clone())?),
+            syslog: Arc::new(TlsSyslogSender::new(policy)),
+            hmac: Arc::new(AwsLcHmacSha256),
+            clock: Arc::new(SystemClock),
+        },
+        settings,
+    ))
+}
+
 /// What fetches the bundles of trust domains from their endpoints: the
 /// guarded outbound client, with the time limit of a fetch and the size of
 /// a bundle.
@@ -1381,6 +1509,19 @@ trait LeasedSends: Send + Sync + 'static {
 #[async_trait::async_trait]
 impl LeasedSends for WebhookSender {
     type Lease = hodor_webhooks::api::Lease;
+
+    async fn lease_due(&self, limit: u32) -> Result<Vec<Self::Lease>, DomainError> {
+        Self::lease_due(self, limit).await
+    }
+
+    async fn send_one(&self, lease: Self::Lease) -> Result<&'static str, DomainError> {
+        self.send(lease).await.map(|outcome| outcome.as_str())
+    }
+}
+
+#[async_trait::async_trait]
+impl LeasedSends for AuditStreamSender {
+    type Lease = hodor_webhooks::api::StreamLease;
 
     async fn lease_due(&self, limit: u32) -> Result<Vec<Self::Lease>, DomainError> {
         Self::lease_due(self, limit).await
@@ -1444,6 +1585,12 @@ const WEBHOOKS: LoopNames = LoopNames {
     attempts: "hodor.webhooks.attempts",
     passes: "hodor.webhooks.passes",
     what: "webhook",
+};
+
+const AUDIT_STREAMS: LoopNames = LoopNames {
+    attempts: "hodor.audit_streams.attempts",
+    passes: "hodor.audit_streams.passes",
+    what: "audit stream",
 };
 
 const TRUST_BUNDLES: LoopNames = LoopNames {

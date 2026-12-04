@@ -77,6 +77,12 @@ pub const SEALED_COLUMNS: &[SealedColumn] = &[
         purpose: hodor_webhooks::api::SIGNING_SECRET_PURPOSE,
     },
     SealedColumn {
+        table: "webhooks.audit_stream_secret",
+        key: "id",
+        column: "sealed_secret",
+        purpose: hodor_webhooks::api::SIGNING_SECRET_PURPOSE,
+    },
+    SealedColumn {
         table: "tenant.idempotency_key",
         key: "id",
         column: "sealed_answer",

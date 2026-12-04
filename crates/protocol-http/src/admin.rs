@@ -62,9 +62,11 @@ use std::sync::Arc;
 use time::format_description::well_known::Rfc3339;
 
 mod access_lists;
+mod alerts;
 mod applications;
 mod attributes;
 mod audit;
+mod audit_streams;
 mod authorization;
 mod break_glass;
 mod certificate_authority;
@@ -773,6 +775,30 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/webhook-deliveries/{delivery_id}:redeliver",
         Permission::WebhooksWrite,
     ),
+    ("GET", "/alerts", Permission::WebhooksRead),
+    ("PUT", "/alerts", Permission::WebhooksWrite),
+    ("GET", "/audit-streams", Permission::WebhooksRead),
+    ("POST", "/audit-streams", Permission::WebhooksWrite),
+    (
+        "GET",
+        "/audit-streams/{audit_stream_id}",
+        Permission::WebhooksRead,
+    ),
+    (
+        "DELETE",
+        "/audit-streams/{audit_stream_id}",
+        Permission::WebhooksWrite,
+    ),
+    (
+        "POST",
+        "/audit-streams/{audit_stream_id}:retry",
+        Permission::WebhooksWrite,
+    ),
+    (
+        "POST",
+        "/audit-streams/{audit_stream_id}:rotate-secret",
+        Permission::WebhooksWrite,
+    ),
     (
         "GET",
         "/service-accounts/{service_account_id}/api-keys",
@@ -1311,6 +1337,25 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         "/webhook-endpoints/{endpoint_id}",
         IfMatch::Taken,
     ),
+    ("PUT", "/alerts", "/alerts", IfMatch::Taken),
+    (
+        "DELETE",
+        "/audit-streams/{audit_stream_id}",
+        "/audit-streams/{audit_stream_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/audit-streams/{audit_stream_id}:retry",
+        "/audit-streams/{audit_stream_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/audit-streams/{audit_stream_id}:rotate-secret",
+        "/audit-streams/{audit_stream_id}",
+        IfMatch::Taken,
+    ),
     (
         "PUT",
         "/users/{user_id}/break-glass",
@@ -1497,6 +1542,7 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
     ("POST", "/service-accounts", "a creation"),
     ("POST", "/agents", "a creation"),
     ("POST", "/webhook-endpoints", "a creation"),
+    ("POST", "/audit-streams", "a creation"),
     (
         "POST",
         "/webhook-deliveries/{delivery_id}:redeliver",
@@ -1595,6 +1641,10 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
     ("DELETE", "/agents/{agent_id}/api-keys/{api_key_id}"),
     ("POST", "/webhook-endpoints/{endpoint_id}:rotate-secret"),
     ("DELETE", "/webhook-endpoints/{endpoint_id}"),
+    ("PUT", "/alerts"),
+    ("POST", "/audit-streams"),
+    ("DELETE", "/audit-streams/{audit_stream_id}"),
+    ("POST", "/audit-streams/{audit_stream_id}:rotate-secret"),
     ("DELETE", "/trust-domains/{trust_domain_id}"),
     ("POST", "/keys/{key_set}:rotate"),
     ("POST", "/keys/{key_set}/versions/{version_id}:revoke"),
@@ -1691,6 +1741,12 @@ pub struct AdminState {
     /// The tenant's webhook endpoints and their deliveries. `None` when
     /// this installation has no keys to seal their secrets with.
     pub webhooks: Option<hodor_webhooks::api::WebhookService>,
+    /// The tenant's choices of alerts: its security contacts and the
+    /// alerts it turned off (Decision 0121).
+    pub alerts: hodor_webhooks::api::AlertService,
+    /// The tenant's audit streams to a security event management system
+    /// (Decision 0121).
+    pub audit_streams: hodor_webhooks::api::AuditStreamService,
     /// The API keys of service accounts and agents.
     pub api_keys: ApiKeyService,
     /// The answers to backchannel authentication requests, which the
@@ -1873,6 +1929,8 @@ fn shared_routes() -> Router<Shared> {
         .merge(posture::routes())
         .merge(workloads::routes())
         .merge(webhooks::routes())
+        .merge(alerts::routes())
+        .merge(audit_streams::routes())
         .merge(trust_domains::routes())
         .merge(request_limits::routes())
         .merge(tenants::routes())

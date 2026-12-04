@@ -73,6 +73,7 @@ A template is a subject and a body, in plain text, with named placeholders. Temp
 | `sign_in_link` | A person asked for a link to sign in with | `link`, `tenant_name`, `expires_at` |
 | `backchannel_authentication_request` | An application asked, through the backchannel, for the person's approval of a sign-in, in a tenant that sends these messages ([telling the person](oauth.md#telling-the-person)) | `link`, `tenant_name`, `application_name`, `expires_at` |
 | `account_deletion_requested` | A person asked for their account's deletion ([asking for one's account's deletion](authentication.md#asking-for-ones-accounts-deletion)): when it will be done, and that signing in before then keeps the account | `tenant_name`, `due_at` |
+| `security_alert` | An [alert](webhooks.md#alerts) was raised; sent to each of the tenant's security contacts, in English | `tenant_name`, `alert`, the alert's sentence; `severity`; `occurred_at`; `alert_id` |
 
 Rules:
 

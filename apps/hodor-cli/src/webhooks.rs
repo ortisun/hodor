@@ -1,4 +1,5 @@
-//! The commands for webhook endpoints and their deliveries.
+//! The commands for webhook endpoints and their deliveries, the tenant's
+//! alerts and its audit streams.
 //!
 //! Specified in `docs/architecture/contexts/webhooks.md`, "Command-line
 //! tool". The use cases are the webhooks context's own, so a value the
@@ -7,17 +8,19 @@
 use crate::{caller, existing};
 use clap::Subcommand;
 use hodor_adapters_crypto::OsRandom;
-use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy};
+use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, TlsSyslogSender};
 use hodor_adapters_postgres::{
-    Database, PgDeliveryStore, PgEndpointStore, PgTenantDirectory, PgTenantRepository,
+    Database, PgAlertSettingsStore, PgAuditStreamStore, PgDeliveryStore, PgEndpointStore,
+    PgStreamRecords, PgTenantDirectory, PgTenantRepository,
 };
 use hodor_kernel::{
     DomainError, PageRequest, SealedSecret, Secret, SecretBox, SystemClock, TenantContext,
 };
 use hodor_tenant::api::TenantService;
 use hodor_webhooks::api::{
-    CATALOG, Delivery, DeliveryId, DeliveryQuery, DeliveryStatus, EndpointDetails, EndpointId,
-    RegisterEndpoint, WebhookService,
+    Alert, AlertService, AlertSettings, AuditStreamDetails, AuditStreamId, AuditStreamPorts,
+    AuditStreamService, CATALOG, CreateAuditStream, Delivery, DeliveryId, DeliveryQuery,
+    DeliveryStatus, EndpointDetails, EndpointId, RegisterEndpoint, WebhookService,
 };
 use std::sync::Arc;
 use time::format_description::well_known::Rfc3339;
@@ -106,6 +109,83 @@ pub(crate) enum WebhookCommand {
         #[arg(long)]
         delivery: DeliveryId,
     },
+    /// Print the security contacts, then each alert with its severity and
+    /// whether it is on.
+    Alerts {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+    },
+    /// Replace the security contacts and the alerts turned off.
+    SetAlerts {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+        /// An address every alert is emailed to; given once for each.
+        #[arg(long = "contact")]
+        contacts: Vec<String>,
+        /// An alert turned off; given once for each.
+        #[arg(long = "off")]
+        off: Vec<String>,
+    },
+    /// List the tenant's audit streams, oldest first.
+    Streams {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+    },
+    /// Make an audit stream at the chain head, and print a `json_lines`
+    /// stream's secret once.
+    AddStream {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+        /// `syslog` or `json_lines`.
+        #[arg(long)]
+        format: String,
+        /// `host:port` for syslog, an HTTPS address for JSON lines.
+        #[arg(long)]
+        address: String,
+        /// A file of 1 to 4 certificates in PEM, the only roots a syslog
+        /// receiver's certificate is checked against.
+        #[arg(long)]
+        certificate_authority: Option<std::path::PathBuf>,
+        /// What the administrator writes about it.
+        #[arg(long)]
+        description: Option<String>,
+    },
+    /// Give a `json_lines` stream a new secret, printed once; the previous
+    /// one keeps signing for an overlap.
+    RotateStreamSecret {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+        /// The stream's identifier.
+        #[arg(long)]
+        id: AuditStreamId,
+        /// How long the previous secret keeps signing, 0 to 168 hours; 24
+        /// unless given.
+        #[arg(long)]
+        overlap_hours: Option<u32>,
+    },
+    /// Make a stream due at once, whatever its status.
+    RetryStream {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+        /// The stream's identifier.
+        #[arg(long)]
+        id: AuditStreamId,
+    },
+    /// Remove a stream with its secrets.
+    RemoveStream {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+        /// The stream's identifier.
+        #[arg(long)]
+        id: AuditStreamId,
+    },
 }
 
 /// What the tool knows of the installation, as the server has it.
@@ -190,6 +270,45 @@ fn delivery_line(delivery: &Delivery) -> String {
     )
 }
 
+fn alerts_lines(settings: &AlertSettings) -> String {
+    let contacts = settings
+        .security_contacts
+        .iter()
+        .map(|contact| format!("contact {contact}"));
+    let alerts = Alert::ALL.into_iter().map(|alert| {
+        format!(
+            "{} {} {}",
+            alert.name(),
+            alert.severity().as_str(),
+            if settings.is_on(alert) { "on" } else { "off" }
+        )
+    });
+    contacts.chain(alerts).collect::<Vec<_>>().join("\n")
+}
+
+fn stream_line(details: &AuditStreamDetails) -> String {
+    let state = details.stream.snapshot();
+    format!(
+        "{} {} {} {} {}",
+        state.id,
+        state.format.as_str(),
+        state.status.as_str(),
+        state.place,
+        state.attempts
+    )
+}
+
+/// The certificate authority of a syslog stream, from its file.
+fn certificate_authority_of(path: &std::path::Path) -> Result<String, DomainError> {
+    std::fs::read_to_string(path).map_err(|error| {
+        DomainError::invalid(
+            "webhooks.audit_stream_certificate_authority_invalid",
+            "the certificate authority's file could not be read",
+        )
+        .with_detail(error.to_string())
+    })
+}
+
 fn status_named(name: &str) -> Result<DeliveryStatus, DomainError> {
     DeliveryStatus::from_name(name).ok_or_else(|| {
         DomainError::invalid(
@@ -213,7 +332,14 @@ pub(crate) async fn run(
         | WebhookCommand::RotateSecret { tenant, .. }
         | WebhookCommand::Remove { tenant, .. }
         | WebhookCommand::Deliveries { tenant, .. }
-        | WebhookCommand::Redeliver { tenant, .. } => tenant.clone(),
+        | WebhookCommand::Redeliver { tenant, .. }
+        | WebhookCommand::Alerts { tenant }
+        | WebhookCommand::SetAlerts { tenant, .. }
+        | WebhookCommand::Streams { tenant }
+        | WebhookCommand::AddStream { tenant, .. }
+        | WebhookCommand::RotateStreamSecret { tenant, .. }
+        | WebhookCommand::RetryStream { tenant, .. }
+        | WebhookCommand::RemoveStream { tenant, .. } => tenant.clone(),
     };
     let units = || Arc::new(database.clone());
     let tenants = TenantService::new(
@@ -227,7 +353,7 @@ pub(crate) async fn run(
         Some(setting) => crate::secret_box(database, setting)?,
         None => Arc::new(NoKeys),
     };
-    let destinations = GuardedHttpClient::new(OutboundPolicy {
+    let policy = OutboundPolicy {
         development_hosts: installation
             .development_hosts
             .iter()
@@ -235,16 +361,34 @@ pub(crate) async fn run(
             .filter(|host| !host.is_empty())
             .collect(),
         ..OutboundPolicy::default()
-    })?;
+    };
+    let destinations = Arc::new(GuardedHttpClient::new(policy.clone())?);
     let service = WebhookService::new(
         units(),
         Arc::new(PgEndpointStore),
         Arc::new(PgDeliveryStore),
-        secrets,
-        Arc::new(destinations),
+        secrets.clone(),
+        destinations.clone(),
         Arc::new(OsRandom),
         Arc::new(SystemClock),
     );
+    let alerts = AlertService::new(
+        units(),
+        Arc::new(PgAlertSettingsStore),
+        Arc::new(SystemClock),
+    );
+    // Without keys, a stream of JSON lines is refused as an endpoint is,
+    // asking for them.
+    let streams = AuditStreamService::new(AuditStreamPorts {
+        units_of_work: units(),
+        streams: Arc::new(PgAuditStreamStore),
+        records: Arc::new(PgStreamRecords),
+        secrets: Some(secrets),
+        destinations,
+        syslog: Arc::new(TlsSyslogSender::new(policy)),
+        random: Arc::new(OsRandom),
+        clock: Arc::new(SystemClock),
+    });
 
     match command {
         WebhookCommand::EventTypes => Ok(String::new()),
@@ -338,6 +482,72 @@ pub(crate) async fn run(
                 delivery.snapshot().status.as_str(),
                 delivery.id()
             ))
+        }
+        WebhookCommand::Alerts { .. } => Ok(alerts_lines(&alerts.settings(&context).await?)),
+        WebhookCommand::SetAlerts { contacts, off, .. } => Ok(alerts_lines(
+            &alerts.replace(&context, &contacts, &off, caller()).await?,
+        )),
+        WebhookCommand::Streams { .. } => Ok(streams
+            .list(&context)
+            .await?
+            .iter()
+            .map(stream_line)
+            .collect::<Vec<_>>()
+            .join("\n")),
+        WebhookCommand::AddStream {
+            format,
+            address,
+            certificate_authority,
+            description,
+            ..
+        } => {
+            let certificate_authority = certificate_authority
+                .as_deref()
+                .map(certificate_authority_of)
+                .transpose()?;
+            let (details, secret) = streams
+                .create(
+                    &context,
+                    CreateAuditStream {
+                        format,
+                        address,
+                        description,
+                        certificate_authority,
+                    },
+                    caller(),
+                )
+                .await?;
+            let state = details.stream.snapshot();
+            let mut said = format!(
+                "created {} {} {}",
+                state.id,
+                state.format.as_str(),
+                state.place
+            );
+            if let Some(secret) = secret {
+                said.push_str(&format!("\nsecret {}", secret.expose()));
+            }
+            Ok(said)
+        }
+        WebhookCommand::RotateStreamSecret {
+            id, overlap_hours, ..
+        } => {
+            let (details, secret) = streams
+                .rotate_secret(&context, id, overlap_hours, caller())
+                .await?;
+            let mut said = format!("secret {}", secret.expose());
+            if let Some(until) = details.secrets.iter().find_map(|kept| kept.expires_at) {
+                said.push_str(&format!("\nprevious-until {}", written(until)));
+            }
+            Ok(said)
+        }
+        WebhookCommand::RetryStream { id, .. } => {
+            streams.retry(&context, id, caller()).await?;
+            Ok(format!("due {id}"))
+        }
+        WebhookCommand::RemoveStream { id, .. } => {
+            streams.remove(&context, id, caller()).await?;
+            Ok(format!("removed {id}"))
         }
     }
 }

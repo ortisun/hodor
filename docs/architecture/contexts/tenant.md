@@ -441,7 +441,7 @@ The [security posture](../../api/admin-api.md#the-security-posture) is computed 
 
 ### Checks and the score
 
-The fourteen checks are a fixed list of the context, `PostureCheck`, each with its name and its severity, in the order the posture lists them. The score is a rule of the context: given the checks that fail, 100 less 20 for each of severity high, 10 for each of medium and 5 for each of low, never below 0. A check fails when it has at least one finding that is not accepted.
+The fifteen checks are a fixed list of the context, `PostureCheck`, each with its name and its severity, in the order the posture lists them. The score is a rule of the context: given the checks that fail, 100 less 20 for each of severity high, 10 for each of medium and 5 for each of low, never below 0. A check fails when it has at least one finding that is not accepted.
 
 ### Acceptances
 
@@ -469,7 +469,16 @@ An acceptance is in force until its time has passed; nothing runs when it ends. 
 
 Every computation of the posture keeps the day's score, as the row of its UTC day, replacing the row already there: the score, the findings not accepted by severity, the accepted ones, and the checks that failed. Writing it removes the tenant's rows older than 30 days. The trend is the rows of the 30 days before today.
 
-`hodor-server` computes, once an hour, the posture of every active tenant that has no row for the day, so that the trend has a row for each day. Several servers may do so at once; the last to write keeps the row.
+`hodor-server` computes, once an hour, the posture of every active tenant whose posture was not computed in the last hour, so that the trend has a row for each day and [a posture that gets worse](#the-posture-getting-worse) is noticed within the hour. Several servers may do so at once; the last to write keeps the row.
+
+### The posture getting worse
+
+Keeping a day's score compares it with the latest score kept before: the day's own row when there is one, or the most recent day before ([Decision 0121](../../decisions/0121-alerts-and-audit-streams.md)).
+
+- **When a check fails that did not fail in the latest score kept, the context records `tenant.posture_worsened`**, in the same transaction as the row, with the day, the score and the previous one, the previous row's day, and the checks that now fail and did not. The [alert](webhooks.md#alerts) `posture_worsened` is raised from it.
+- **A tenant's first score ever records nothing**: there is nothing it got worse than.
+- **Comparing and keeping take a lock of the tenant's posture**, an advisory lock of the transaction, so two servers that compute at once record the event once: the second compares with what the first kept.
+- **A check that stops failing and fails again records the event again**, whether it was fixed or accepted: an acceptance that ends is a check failing again. A score lower without a new failing check cannot happen, since the score follows from the failing checks.
 
 ## Events
 
@@ -491,6 +500,7 @@ Every computation of the posture keeps the day's score, as the row of its UTC da
 | `tenant.support_grant_used` | A read through it was admitted; carries the grant, the operation as the interface writes it and the path read. Its actor is the platform administrator |
 | `tenant.posture_finding_accepted` | A finding of the [security posture](#the-security-posture) was accepted as a known risk; carries the acceptance, the check, the object, the reason and when it ends |
 | `tenant.posture_acceptance_withdrawn` | An acceptance was withdrawn; carries the acceptance, the check and the object |
+| `tenant.posture_worsened` | A check of the posture failed that did not in the latest score kept ([the posture getting worse](#the-posture-getting-worse)); carries `day`, `score`, `previous_day`, `previous_score` and `newly_failing`, the names of the checks. Its actor is the system |
 | `tenant.request_limit_reached` | A bound of a [limited endpoint](#limits-on-requests) refused a request for the first time in its window. Carries the endpoint, the bound, its count a minute, when the window started, and, for a bound per client, the client's identifier as the request named it; never the address. Recorded once a window at most for each counter, by the request that takes the count one past the bound, with the actor anonymous |
 
 ## Operations
@@ -507,7 +517,7 @@ Every computation of the posture keeps the day's score, as the row of its UTC da
 | List, read, approve, deny and end the tenant's support grants | In the tenant's own unit of work; listing gives the 100 asked most recently, newest first |
 | Admit a read through a support grant | Checks that the grant is in force, asked by the person reading, and holds the permission, and records the read; also finds the system tenant in the directory, where the interface checks the person's token |
 | Accept a finding, withdraw an acceptance, list the acceptances (`PostureService`) | In the tenant's unit of work: [acceptances](#acceptances); listing gives those in force and those that ended in the last 90 days, newest first |
-| Keep the day's score, read the trend, find the tenants without a score today | [The score of each day](#the-score-of-each-day); finding the tenants reads every active tenant of the directory |
+| Keep the day's score, read the trend, find the tenants whose posture is due | [The score of each day](#the-score-of-each-day); keeping it records [the posture getting worse](#the-posture-getting-worse); finding the tenants reads every active tenant of the directory, and gives those with no score computed in the last hour |
 | Change settings | Validates and replaces the settings |
 | Find by slug | Returns the identifier and status for a slug; used to resolve requests |
 | List tenants | Returns slug, identifier and status of every tenant; used by the command-line tool |
@@ -525,7 +535,7 @@ Every computation of the posture keeps the day's score, as the row of its UTC da
 | `ResourceLocks` | Take a lock of a resource for a holder until a moment, and give it back | One tenant: takes a unit of work |
 | `TenantPurgeStore` | Find the tenants due for a purge, list the tenant tables in purge order, read the end of a tenant's audit chain and its keys held elsewhere, remove a tenant's rows from one table, and store the purge's record | The record and the removal: the system tenant's unit of work. Finding and reading: across tenants, through the platform connection |
 | `SupportGrantStore` | Store, read and list a tenant's support grants, with optimistic locking on a grant's version | One tenant: takes a unit of work |
-| `PostureStore` | Store, find, remove and list a tenant's acceptances; keep the day's score and read the days since a date | One tenant: takes a unit of work |
+| `PostureStore` | Store, find, remove and list a tenant's acceptances; lock the tenant's posture, read its latest day, keep the day's score and read the days since a date | One tenant: takes a unit of work |
 | `ReportSigner` | Sign a report with the system tenant's ES256 key, made on demand, and give the public key of a version to check one. Filled by the keys context | The system tenant |
 
 ## Storage

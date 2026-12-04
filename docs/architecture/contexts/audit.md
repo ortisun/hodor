@@ -4,7 +4,7 @@ The `audit` context keeps the record of what happened: who did what, in which te
 
 No context depends on `audit`, and `audit` knows nothing about the others. It hears their events, which is all it needs.
 
-This page specifies recording, the chain and verifying it, built in Milestone 1; and searching, retention, export and the hashes kept outside the database, built in Milestone 21 ([Decision 0112](../../decisions/0112-the-audit-log-searched-kept-and-exported.md)). The records about a person, for the export of their data, and what the log keeps once a person is erased, are built in Milestone 23 ([Decision 0122](../../decisions/0122-a-persons-data-exported-and-erased.md)). Delivery to other systems is added by Issue-172.
+This page specifies recording, the chain and verifying it, built in Milestone 1; and searching, retention, export and the hashes kept outside the database, built in Milestone 21 ([Decision 0112](../../decisions/0112-the-audit-log-searched-kept-and-exported.md)). The records about a person, for the export of their data, and what the log keeps once a person is erased, are built in Milestone 23 ([Decision 0122](../../decisions/0122-a-persons-data-exported-and-erased.md)). Delivery to a security event management system is the [audit streams](webhooks.md#audit-streams) of the webhooks context, built in Issue-172 ([Decision 0121](../../decisions/0121-alerts-and-audit-streams.md)): they read the records after a sequence, in the tenant's unit of work, and write each as the export writes it.
 
 ## How a record comes to exist
 
@@ -218,7 +218,7 @@ An export is never a search. A search leaves records out, and a run with gaps ca
 | Each record | Every field of the record, the hashes in hexadecimal and the times in RFC 3339 to the microsecond |
 | Last | `end`; how many records; the last record's sequence and hash; and `next`, the sequence the next part starts at when the run asked for was longer than one export holds, or `null` |
 
-One export holds at most 100,000 records. Verifying it checks that the first record follows `after`, every record follows the one before it and gives its own hash, and the last line agrees with the last record, so a file cut short is found.
+One export holds at most 100,000 records. An [audit stream](webhooks.md#audit-streams) writes each record as this line, with the tenant's identifier first, so that a security event management system can recompute the hashes of what it received. Verifying it checks that the first record follows `after`, every record follows the one before it and gives its own hash, and the last line agrees with the last record, so a file cut short is found.
 
 A file that is not an export is refused with `audit.export_unreadable`, and the message says why, after `the export cannot be read:`. A file of [hashes kept outside](#hashes-kept-outside) given to `--anchors` that does not read is refused the same way, with `audit.kept_hashes_unreadable` and `the file of hashes kept outside cannot be read:`. Either names the line and the field, never what a record or a hash holds, so it can be pasted into a ticket.
 
@@ -342,5 +342,4 @@ All three are tenant tables under row-level security. `audit.record` and `audit.
 
 | Item | Planned in |
 |---|---|
-| Delivery to other systems | Issue-172 |
 | Partitioning records by month | When the volume calls for it |

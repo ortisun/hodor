@@ -1679,6 +1679,25 @@ impl PostureStore for InMemoryPosture {
         Ok((before_count - rows.len()) as u64)
     }
 
+    async fn lock_posture(&self, _uow: &mut dyn UnitOfWork) -> Result<(), DomainError> {
+        // In memory, every change applies at once: nothing to hold.
+        Ok(())
+    }
+
+    async fn latest_day(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        day: time::Date,
+    ) -> Result<Option<PostureDay>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(self
+            .day_rows()
+            .iter()
+            .filter(|((owner, date), _)| *owner == tenant && *date <= day)
+            .map(|(_, kept)| kept.clone())
+            .next_back())
+    }
+
     async fn keep_day(
         &self,
         uow: &mut dyn UnitOfWork,
@@ -1775,6 +1794,7 @@ pub async fn run_posture_contract(ports: PosturePorts<'_>) {
     a_finding_has_one_acceptance_at_most(&ports).await;
     acceptances_that_ended_are_removed_from_a_moment(&ports).await;
     a_day_is_kept_replaced_and_the_oldest_removed(&ports).await;
+    the_latest_day_on_or_before_a_day_is_found(&ports).await;
     acceptances_and_days_stay_in_their_tenant(&ports).await;
 }
 
@@ -1950,6 +1970,67 @@ async fn a_day_is_kept_replaced_and_the_oldest_removed(ports: &PosturePorts<'_>)
             .await
             .expect("days"),
         vec![much_later]
+    );
+}
+
+async fn the_latest_day_on_or_before_a_day_is_found(ports: &PosturePorts<'_>) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let first = posture_day(MOMENT + time::Duration::hours(1), 60);
+    let third = posture_day(MOMENT + time::Duration::days(2), 80);
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    ports.store.lock_posture(uow.as_mut()).await.expect("lock");
+    assert_eq!(
+        ports
+            .store
+            .latest_day(uow.as_mut(), first.day)
+            .await
+            .expect("latest"),
+        None
+    );
+    for day in [&first, &third] {
+        ports
+            .store
+            .keep_day(uow.as_mut(), day, first.day)
+            .await
+            .expect("keep");
+    }
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        ports
+            .store
+            .latest_day(uow.as_mut(), first.day)
+            .await
+            .expect("latest"),
+        Some(first.clone())
+    );
+    let second_day = first.day + time::Duration::days(1);
+    assert_eq!(
+        ports
+            .store
+            .latest_day(uow.as_mut(), second_day)
+            .await
+            .expect("latest"),
+        Some(first.clone())
+    );
+    assert_eq!(
+        ports
+            .store
+            .latest_day(uow.as_mut(), third.day + time::Duration::days(9))
+            .await
+            .expect("latest"),
+        Some(third)
+    );
+    let other = TenantContext::assume(TenantId::generate());
+    let mut uow = ports.units_of_work.begin(&other).await.expect("begin");
+    assert_eq!(
+        ports
+            .store
+            .latest_day(uow.as_mut(), second_day)
+            .await
+            .expect("latest"),
+        None,
+        "another tenant's days are not found"
     );
 }
 

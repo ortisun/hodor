@@ -178,7 +178,7 @@ The worker connects to the database twice, with different roles: as a member of 
 | `HODOR_CLEANUP_BATCH_SIZE` | `500` | Most rows a cleanup job removes in one tenant per pass |
 | `HODOR_AUDIT_ANCHOR_URL` | empty | Where the latest hash of each tenant's audit chain is written: a `file://` path or an `https://` address. See [the hashes of the audit log kept outside](../operations/deployment.md#the-hashes-of-the-audit-log-kept-outside) |
 | `HODOR_AUDIT_ANCHOR_INTERVAL_SECONDS` | `3600` | How often those hashes are written, 60 to 86400 |
-| `HODOR_SECRET_KEYS` | unset | The same keys as the server's. Unset: [keys do not rotate](../architecture/contexts/keys.md#two-workers-one-rotation), no tenant gets a signing key, no webhook, logout token or [backchannel notification](../architecture/contexts/oauth.md#ping-and-push) is sent, and no deleted tenant is [purged](../architecture/contexts/tenant.md#deletion-and-the-purge), since its report could not be signed |
+| `HODOR_SECRET_KEYS` | unset | The same keys as the server's. Unset: [keys do not rotate](../architecture/contexts/keys.md#two-workers-one-rotation), no tenant gets a signing key, no webhook, [audit stream](../architecture/contexts/webhooks.md#audit-streams), logout token or [backchannel notification](../architecture/contexts/oauth.md#ping-and-push) is sent, and no deleted tenant is [purged](../architecture/contexts/tenant.md#deletion-and-the-purge), since its report could not be signed |
 | `HODOR_PUBLIC_URL` | unset | The same address as the server's, without a path. It names the issuer of [logout tokens](../architecture/contexts/oauth.md#back-channel-logout) and of pushed tokens. Unset: no logout token and no backchannel notification is sent |
 | `HODOR_KEY_ROTATION_DAYS`, `HODOR_KEY_PUBLICATION_HOURS`, `HODOR_KEY_OVERLAP_HOURS` | `90`, `24`, `24` | [The rotation policy](../architecture/contexts/keys.md#the-rotation-policy): how long a signing key signs, how long its successor is published before it signs, how long it stays published after |
 | `HODOR_KEY_ROTATION_INTERVAL_MS` | `600000` | Pause between passes of the rotation job |
@@ -193,13 +193,17 @@ The worker connects to the database twice, with different roles: as a member of 
 | `HODOR_WEBHOOK_TIME_LIMIT_SECONDS` | `10` | The longest one attempt may take, 1 to 30 |
 | `HODOR_WEBHOOK_IN_FLIGHT_PER_ENDPOINT` | `4` | Deliveries leased at once to one endpoint, across every worker, 1 to 32 |
 | `HODOR_WEBHOOK_CONCURRENCY` | `32` | Deliveries this worker sends at once, 1 to 256 |
-| `HODOR_WEBHOOK_POLL_INTERVAL_MS` | `1000` | Pause between passes when no delivery is due |
+| `HODOR_WEBHOOK_POLL_INTERVAL_MS` | `1000` | Pause between passes when no delivery is due, and when no [audit stream](../architecture/contexts/webhooks.md#audit-streams) is |
+| `HODOR_AUDIT_STREAM_MAX_ATTEMPTS` | `8` | Failed attempts in a row before an audit stream is [failing](../architecture/contexts/webhooks.md#order-retries-and-the-streams-place), 1 to 20 |
+| `HODOR_AUDIT_STREAM_FIRST_RETRY_MS` | `30000` | The wait after a stream's first failed attempt; each next wait is twice as long, up to one hour |
+| `HODOR_AUDIT_STREAM_TIME_LIMIT_SECONDS` | `10` | The longest one attempt of a stream may take, 1 to 30 |
+| `HODOR_AUDIT_STREAM_BATCH_SIZE` | `100` | Records a stream sends at a time, 1 to 1000 |
 | `HODOR_TRUST_BUNDLE_POLL_INTERVAL_MS` | `5000` | Pause between passes when no [trust bundle](../architecture/contexts/keys.md#keeping-a-fetched-bundle-current) is due to be fetched |
 | `HODOR_BACKCHANNEL_LOGOUT_MAX_ATTEMPTS` | `8` | [Attempts](../architecture/contexts/oauth.md#deliveries-and-retries) before a logout delivery, or a [backchannel notification](../architecture/contexts/oauth.md#notifications-and-retries), is set aside, 1 to 20. The four `HODOR_BACKCHANNEL_LOGOUT_*` settings apply to both |
 | `HODOR_BACKCHANNEL_LOGOUT_FIRST_RETRY_MS` | `30000` | The wait after a logout delivery's first failed attempt; each next wait is twice as long, up to one hour |
 | `HODOR_BACKCHANNEL_LOGOUT_TIME_LIMIT_SECONDS` | `10` | The longest one attempt may take, 1 to 30 |
 | `HODOR_BACKCHANNEL_LOGOUT_POLL_INTERVAL_MS` | `1000` | Pause between passes when no logout delivery is due |
-| `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` | empty | As for the server: hosts with their ports that webhooks, logout tokens, backchannel notifications and bundle endpoints may reach over plain HTTP without the address check. Never set anywhere real |
+| `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` | empty | As for the server: hosts with their ports that webhooks, audit streams, logout tokens, backchannel notifications and bundle endpoints may reach without the address check, and over plain HTTP but for a syslog stream, which is always TLS. Never set anywhere real |
 | `HODOR_LOG_FORMAT`, `HODOR_LOG_FILTER`, `HODOR_OTLP_TRACES_ENDPOINT`, `HODOR_OTLP_METRICS_ENDPOINT` | as for the server | Telemetry |
 
 ### `hodor-cli`

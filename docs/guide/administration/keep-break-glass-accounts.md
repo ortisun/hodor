@@ -57,7 +57,7 @@ curl -s http://localhost:8080/t/acme/api/v1/admin/posture/findings \
   -H "Authorization: Bearer <the token>"
 ```
 
-The alert by webhook and by email to your security contacts comes with Issue-172. Until then, watch the posture and the audit log.
+Every use also raises the alert `break_glass_account_used`, by email to your security contacts and to the endpoints subscribed to `webhooks.alert_raised`: [receive security alerts](receive-security-alerts.md).
 
 ## To seal an account again after a use
 

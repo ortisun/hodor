@@ -8,6 +8,7 @@ A tenant is administered in three ways: the admin console in a browser, for the 
 - [Keep break-glass accounts](keep-break-glass-accounts.md)
 - [Grant support access to the platform's administrators](grant-support-access.md)
 - [Read the security posture, and accept a finding as a known risk](read-the-security-posture.md)
+- [Receive security alerts](receive-security-alerts.md)
 - [Troubleshooting the console](troubleshooting.md)
 
 The pages on how administration works, its concepts, a first administrator and its limits are not written yet; until they are, [the admin console](../../architecture/admin-console.md), [the administration interface](../../api/admin-api.md) and [the tenant context's command-line tool](../../architecture/contexts/tenant.md#command-line-tool) specify them, and [the first administrator](../../api/admin-api.md#the-first-administrator) says how a tenant gets one.
@@ -30,7 +31,10 @@ The pages on how administration works, its concepts, a first administrator and i
 :   The people who run the installation read your tenant only through a support grant you approve, for a reason, a time and permissions that only read, and every read they make is in your audit log. [Support grants](../../architecture/admin-console.md#support-grants)
 
 **A security posture with a score**
-:   Fourteen checks of how the tenant is configured, each finding named with the object to fix, a score from 0 to 100 with its trend over 30 days, the live signals of the last day and the latest administrative changes. A finding you choose to keep is accepted for up to 90 days, with a reason. [Read the security posture](read-the-security-posture.md)
+:   Fifteen checks of how the tenant is configured, each finding named with the object to fix, a score from 0 to 100 with its trend over 30 days, the live signals of the last day and the latest administrative changes. A finding you choose to keep is accepted for up to 90 days, with a reason. [Read the security posture](read-the-security-posture.md)
+
+**Alerts when it matters**
+:   A role given, a key revoked, a policy published, a break-glass account used or the posture getting worse raises an alert, by email to your security contacts and to your webhooks. [Receive security alerts](receive-security-alerts.md)
 
 **Every action in the audit log**
 :   What an administrator does through the console is recorded with their user as the actor, as through the administration interface, and the start of each administrator session too. [The audit log](../audit/README.md)
@@ -46,7 +50,7 @@ The pages on how administration works, its concepts, a first administrator and i
 
 ## What is not built yet
 
-Alerts on administrative activity, a break-glass account used and the posture getting worse among them, come with Issue-172 ([the epics](../../product/epics.md#milestone-22-the-console-protects-itself)), with the posture's check of a failing delivery to a security event management system. Break-glass accounts and support grants have no screen in the console yet: the administration interface and `hodor-cli` manage them, and the screens come with Issue-175. A platform administrator reads through a grant with the administration interface, not the console. An administrator who signs in only through an identity provider, or with a passkey alone, cannot prove who they are again inside the console: they sign out and sign in again.
+Break-glass accounts, support grants, alerts and audit streams have no screen in the console yet: the administration interface and `hodor-cli` manage them, and the screens come with Issue-175. A platform administrator reads through a grant with the administration interface, not the console. An administrator who signs in only through an identity provider, or with a passkey alone, cannot prove who they are again inside the console: they sign out and sign in again.
 
 ## How to start
 

@@ -99,7 +99,9 @@ what routing needs to know about a tenant.
   `tenant.posture_acceptance_exists` when the finding has one),
   `acceptance(id)`, `acceptance_of(check, object_id)`, `acceptances()`
   (newest first), `remove_acceptance(id) -> bool`,
-  `remove_acceptances_ended(before) -> u64`, `keep_day(day, oldest)`
+  `remove_acceptances_ended(before) -> u64`, `lock_posture()` (holds the
+  tenant's posture until the unit of work ends), `latest_day(day)` (the
+  latest row on or before `day`), `keep_day(day, oldest)`
   (replaces the day's row and removes the days before `oldest`) and
   `days(from, until)` (half-open, oldest first), each in the tenant's unit
   of work. Implemented by `PgPostureStore` and `testing::InMemoryPosture`.
@@ -112,9 +114,9 @@ what routing needs to know about a tenant.
 | `accept(tenant, AcceptFinding { check, object_id, reason, days }, caller)` | Removes the acceptances that ended 90 days or more before, then the one the finding had, refuses past `MOST_ACCEPTANCES` = 500 (`Invalid` `tenant.posture_acceptances_too_many`), inserts the acceptance and records `tenant.posture_finding_accepted`. The interface checks first that the finding is in the posture. |
 | `withdraw(tenant, id, caller)` | Removes it and records `tenant.posture_acceptance_withdrawn`; `NotFound` `tenant.posture_acceptance_not_found`. |
 | `acceptances(tenant)` | Those in force and those that ended in the last 90 days, newest first. |
-| `keep_day(tenant, summary, at) -> PostureDay` | Keeps the summary as the score of the day of `at`, and removes the days older than `TREND_DAYS` = 30. |
+| `keep_day(tenant, summary, at) -> PostureDay` | Holds the tenant's posture, compares the summary with the latest day kept and, when a check starts failing, records `tenant.posture_worsened` as the system (Decision 0121); keeps the summary as the score of the day of `at`, and removes the days older than `TREND_DAYS` = 30, all in one transaction. |
 | `trend(tenant, today)` | The days of the 30 before `today` that have a score, oldest first. |
-| `tenants_without_a_day()` | The active tenants of the directory with no score for today, which the server computes once an hour. |
+| `tenants_due()` | The active tenants of the directory not computed in the last hour (`COMPUTED_EVERY`), which the server computes once an hour. |
 
 ### Guards of the administration interface (`guards.rs`)
 

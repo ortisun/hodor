@@ -117,7 +117,7 @@ async fn acceptances_and_days_are_kept_by_their_tenant_and_recorded() {
             .is_empty()
     );
     assert_eq!(
-        posture.tenants_without_a_day().await.expect("missing"),
+        posture.tenants_due().await.expect("due"),
         vec![globex.clone()]
     );
 

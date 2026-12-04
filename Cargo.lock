@@ -1888,8 +1888,14 @@ version = "0.6.0"
 dependencies = [
  "async-trait",
  "hodor-kernel",
+ "hodor-webhooks",
+ "rcgen",
  "reqwest",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
  "tokio",
+ "tokio-rustls",
  "tracing",
 ]
 

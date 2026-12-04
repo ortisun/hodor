@@ -99,6 +99,13 @@ Commands, as typed, from the clap enums in `main.rs`:
 | `hodor-cli webhook remove` | `--tenant`, `--id` | `WebhookService::remove`; prints `removed <id>` |
 | `hodor-cli webhook deliveries` | `--tenant`, `--endpoint`, `--status` (`pending`, `delivered`, `set_aside`) | `WebhookService::deliveries`, the latest 100; one line `<id> <status> <attempts> <event type> <event id>` each |
 | `hodor-cli webhook redeliver` | `--tenant`, `--delivery` | `WebhookService::redeliver`; prints `pending <id>` |
+| `hodor-cli webhook alerts` | `--tenant` | `AlertService::settings`; prints `contact <address>` for each security contact, then `<alert> <severity> on\|off` |
+| `hodor-cli webhook set-alerts` | `--tenant`, `--contact` (repeated), `--off` (repeated) | `AlertService::replace`; prints what `alerts` prints |
+| `hodor-cli webhook streams` | `--tenant` | `AuditStreamService::list`; `<id> <format> <status> <place> <attempts>`, oldest first |
+| `hodor-cli webhook add-stream` | `--tenant`, `--format`, `--address`, `--certificate-authority <file>`, `--description` | `AuditStreamService::create`; prints `created <id> <format> <place>` and, for `json_lines`, `secret <whsec_…>` |
+| `hodor-cli webhook rotate-stream-secret` | `--tenant`, `--id`, `--overlap-hours` | `AuditStreamService::rotate_secret`; prints `secret <whsec_…>` and `previous-until <time>` |
+| `hodor-cli webhook retry-stream` | `--tenant`, `--id` | `AuditStreamService::retry`; prints `due <id>` |
+| `hodor-cli webhook remove-stream` | `--tenant`, `--id` | `AuditStreamService::remove`; prints `removed <id>` |
 | `hodor-cli admin grant` / `revoke` | `--tenant`, `--user`, `--role` (`tenant_administrator`, `tenant_auditor`, `certificate_signer` or `authentication_device_service`) | `AuthorizationService::assign` or `revoke` for a user who exists and is not Deleted; prints `granted <role> <id>` or `revoked <role> <id>` (`built_in_role`) |
 | `hodor-cli client list` | `--tenant`, `--application`, the list options of `lists.rs` | `ApplicationService::find_clients`, every page; one line `<id> <status> <type> <method> <name>` each |
 | `hodor-cli client rotate-secret` | `--tenant`, `--id`, `--lifetime-days` (default 365), `--keep-previous-days` (default 7) | `ApplicationService::rotate_client_secret`; prints `secret <value>` and `expires <time>`, once |
@@ -196,8 +203,10 @@ the application commands), `run_tenant`, `run_provider`,
   stated in the doc comment only; `main.rs` does not check it.
 - `webhooks.rs:run` builds `WebhookService` with `NoKeys` in place of the
   tenants' secret box when `HODOR_SECRET_KEYS` is not given: it refuses to
-  seal or open with `secret.keys_missing`, so `add` and `rotate-secret` are
-  refused and the other commands work.
+  seal or open with `secret.keys_missing`, so `add`, `rotate-secret`,
+  `add-stream` of `json_lines` and `rotate-stream-secret` are refused and
+  the other commands work. Stream addresses are checked by
+  `GuardedHttpClient` and `TlsSyslogSender` with the development hosts.
 - `run_provider` refuses with `secret.keys_missing` when no secret keys are
   given, because provider secrets are kept encrypted. For every kind except
   SAML it refuses with `federation.client_secret_invalid` when

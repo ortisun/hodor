@@ -382,13 +382,13 @@ async fn the_trend_holds_the_last_computation_of_each_of_the_30_days_before_toda
 }
 
 #[tokio::test]
-async fn the_tenants_without_a_score_today_are_the_active_ones_not_computed_yet() {
+async fn the_tenants_due_are_the_active_ones_not_computed_in_the_last_hour() {
     let world = world().await;
-    let mut missing = world.posture.tenants_without_a_day().await.expect("listed");
-    missing.sort_by_key(TenantContext::tenant_id);
+    let mut due = world.posture.tenants_due().await.expect("listed");
+    due.sort_by_key(TenantContext::tenant_id);
     let mut both = vec![world.acme.clone(), world.globex.clone()];
     both.sort_by_key(TenantContext::tenant_id);
-    assert_eq!(missing, both);
+    assert_eq!(due, both);
 
     world
         .posture
@@ -396,7 +396,7 @@ async fn the_tenants_without_a_score_today_are_the_active_ones_not_computed_yet(
         .await
         .expect("kept");
     assert_eq!(
-        world.posture.tenants_without_a_day().await.expect("listed"),
+        world.posture.tenants_due().await.expect("listed"),
         vec![world.globex.clone()]
     );
     world
@@ -407,14 +407,83 @@ async fn the_tenants_without_a_score_today_are_the_active_ones_not_computed_yet(
     assert!(
         world
             .posture
-            .tenants_without_a_day()
+            .tenants_due()
             .await
             .expect("listed")
             .is_empty()
     );
-    world.clock.advance(Duration::days(1));
-    assert_eq!(
-        world.posture.tenants_without_a_day().await.expect("listed"),
-        vec![world.acme.clone()]
+    world.clock.advance(Duration::minutes(59));
+    assert!(
+        world
+            .posture
+            .tenants_due()
+            .await
+            .expect("listed")
+            .is_empty()
     );
+    world.clock.advance(Duration::minutes(1));
+    assert_eq!(
+        world.posture.tenants_due().await.expect("listed"),
+        vec![world.acme.clone()],
+        "computed an hour ago, the same day"
+    );
+}
+
+#[tokio::test]
+async fn keeping_a_day_records_the_posture_getting_worse_once_for_each_check_that_starts_failing() {
+    let world = world().await;
+    let worsened = || {
+        world
+            .units_of_work
+            .committed_events()
+            .into_iter()
+            .filter(|event| event.event_type == "tenant.posture_worsened")
+            .collect::<Vec<_>>()
+    };
+    let start = world.posture.now();
+    let clean = PostureSummary::of([]);
+    let failing = PostureSummary::of([(PostureCheck::AuditStreamFailing, false)]);
+
+    // The first score ever is worse than nothing.
+    world
+        .posture
+        .keep_day(&world.acme, &failing, start)
+        .await
+        .expect("kept");
+    assert!(worsened().is_empty());
+    world
+        .posture
+        .keep_day(&world.acme, &clean, start + Duration::hours(1))
+        .await
+        .expect("kept");
+    world
+        .posture
+        .keep_day(&world.acme, &failing, start + Duration::hours(2))
+        .await
+        .expect("kept");
+    // The same failing check again the next day is not new.
+    world
+        .posture
+        .keep_day(&world.acme, &failing, start + Duration::days(1))
+        .await
+        .expect("kept");
+    let events = worsened();
+    assert_eq!(events.len(), 1);
+    let event = &events[0];
+    assert_eq!(event.metadata.tenant_id, world.acme.tenant_id());
+    assert_eq!(event.metadata.actor, Actor::System);
+    assert_eq!(
+        event.payload["newly_failing"],
+        serde_json::json!(["audit_stream_failing"])
+    );
+    assert_eq!(event.payload["score"], 80);
+    assert_eq!(event.payload["previous_score"], 100);
+
+    // Another tenant's first day records nothing, whatever this one kept.
+    world
+        .posture
+        .keep_day(&world.globex, &failing, start + Duration::days(1))
+        .await
+        .expect("kept");
+    assert_eq!(worsened().len(), 1);
 }

@@ -395,6 +395,41 @@ async fn bindings(state: &AdminState, tenant: &TenantContext) -> Result<Vec<Foun
         .collect())
 }
 
+/// The audit streams whose receiver refused as many attempts in a row as
+/// it may (Decision 0121).
+async fn audit_streams(
+    state: &AdminState,
+    tenant: &TenantContext,
+) -> Result<Vec<Found>, DomainError> {
+    Ok(state
+        .audit_streams
+        .failing(tenant)
+        .await?
+        .iter()
+        .map(|stream| {
+            let stream = stream.snapshot();
+            let name = stream
+                .description
+                .clone()
+                .unwrap_or_else(|| stream.format.as_str().to_owned());
+            Found::new(
+                PostureCheck::AuditStreamFailing,
+                "The receiver of an audit stream refuses it, so the security event management \
+                 system no longer sees what happens; nothing is lost, and everything held is \
+                 sent once it takes the stream again",
+                json!({ "type": "audit_stream", "id": stream.id.to_string(), "name": name }),
+                json!({
+                    "format": stream.format.as_str(),
+                    "attempts": stream.attempts,
+                    "place": stream.place,
+                    "last_error": stream.last_error,
+                }),
+            )
+            .since(stream.failing_since)
+        })
+        .collect())
+}
+
 /// Every client of the tenant, its applications' oldest first.
 async fn all_clients(
     state: &AdminState,
@@ -642,6 +677,7 @@ async fn gather(
     let (mut found, marked) = break_glass(state, tenant, slug).await?;
     found.extend(administrators(state, tenant, &marked, now).await?);
     found.extend(bindings(state, tenant).await?);
+    found.extend(audit_streams(state, tenant).await?);
     found.extend(clients(&all_clients(state, tenant).await?, now));
     found.extend(keys(state, tenant, now).await?);
     found.extend(providers(state, tenant).await?);

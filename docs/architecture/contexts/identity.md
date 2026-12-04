@@ -137,6 +137,8 @@ Marking a person Deleted, by any of the ways a person is removed, asks the port 
 
 A test reads, from the database, every column of every table that can name a person, by its identifier, an address or a key made from an identifier, and fails for a table that the eraser does not erase and that the list of what is kept does not name.
 
+The address of an [audit stream](webhooks.md#audit-streams) and the [security contacts](webhooks.md#alerts) of a tenant's alerts are the tenant's receivers and mailboxes, not a person's: the list of what is kept names them, and erasing a person leaves them. An alert already emailed to a security contact who is also the person erased is removed with the person's other messages.
+
 ## Login identifiers
 
 A login identifier is a name a user can be found by when signing in. A user can have several. Each has a kind, a value, and a record of whether the user proved control of it. A service account or an agent has none: it is never found by a name typed at a sign-in.
@@ -552,7 +554,7 @@ Events carry identifiers of users and of login identifiers, and the kind of a lo
 | `identity.workload_owner_added` | A person became an owner of a workload; carries the workload, its kind and the owner |
 | `identity.break_glass_account_marked` | A person was marked as a [break-glass account](#break-glass-accounts), or marked again; carries the reason |
 | `identity.break_glass_account_unmarked` | The mark was taken away |
-| `identity.break_glass_account_used` | A break-glass account was used; carries how, `sign_in`, `step_up` or `access_token`, and the session for the first two. Issue-172 alerts on it |
+| `identity.break_glass_account_used` | A break-glass account was used; carries how, `sign_in`, `step_up` or `access_token`, and the session for the first two. It raises [the alert](webhooks.md#alerts) `break_glass_account_used` |
 | `identity.workload_owner_removed` | A person stopped being an owner of a workload; carries the workload, its kind and the owner. Deleting a workload records `identity.user_deleted` only |
 
 Creating a workload records `identity.user_created`, which carries the kind, and one `identity.workload_owner_added` per owner. Disabling records `identity.user_deactivated`, enabling `identity.user_restored` or `identity.user_reactivated`, and deleting `identity.user_deleted`, with the OAuth context's `oauth.access_token_revoked` for each token revoked.
@@ -814,7 +816,6 @@ A tenant table under row-level security. That the workload is a service account 
 | An export of a person's data with `hodor-cli`: the administration interface and the console export it | Not scheduled |
 | A person's data in other formats than JSON, or sent to another provider | Not scheduled |
 | Marking break-glass accounts in the admin console | Issue-175 |
-| The alert on the use of a break-glass account | Issue-172 |
 | Bringing a provider's custom attributes up to date on later sign-ins | Milestone 24 |
 | Custom attributes of several values, of an object, or set through another extension of SCIM than the enterprise one | Not scheduled |
 | Editing a person's standard claims in the admin console, which shows them | With the console's user pages |
