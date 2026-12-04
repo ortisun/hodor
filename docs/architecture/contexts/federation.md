@@ -693,7 +693,6 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | Item | Planned in |
 |---|---|
 | Apple's notifications to the server, when a person stops using Sign in with Apple, deletes their Apple account or changes their relay address's forwarding | When it is asked for |
-| Apple and Microsoft in the console's form for providers. The administration interface and `hodor-cli` have them | With the console's providers, after Issue-175 |
 | Trying Apple and Microsoft themselves, with registrations of the owner's | Issue-246 |
 | Directories on the pages and in the administration interface | Issue-45 |
 | A directory's own certificate authority. The connection trusts what the operating system trusts | When a directory with a private authority is to be used |

@@ -23,6 +23,16 @@ In the Microsoft Entra admin center, under **Identity**, **Applications**, **App
 
 The issuer says which accounts: `https://login.microsoftonline.com/organizations/v2.0`, the default, for work and school accounts; `https://login.microsoftonline.com/common/v2.0` to add personal accounts. Then either list the organizations that may sign in, or say that any may. Never both, never neither.
 
+#### With the administration console
+
+1. Under **Access**, choose **Identity providers**, then **Add provider**.
+2. For **Kind of provider**, choose **Microsoft**.
+3. Type the alias, the display name, the client identifier and the client secret. Leave the issuer empty for work and school accounts, or type `https://login.microsoftonline.com/common/v2.0` to add personal accounts.
+4. Under **Organizations let in**, type the tenant identifier of each organization, one a line. Or turn on **Let in any organization**: the console then warns that anyone can create an organization at Microsoft and sign in, and turns off **Take every address it gives as verified**.
+5. Choose **Add provider**.
+
+To change the organizations later, choose **Change settings** on the provider's page; the console sends the whole new list.
+
 #### With hodor-cli
 
 The client secret is read from `HODOR_PROVIDER_CLIENT_SECRET`, never from an argument.

@@ -164,9 +164,9 @@ component. `App.tsx` decides what a person sees from who they are
   | `endSession(sessionId)` | `DELETE /sessions/{id}` |
   | `listProviders()` | `GET /identity-providers` |
   | `getProvider(id)` | `GET /identity-providers/{id}` |
-  | `addProvider(added)` | `POST /identity-providers`, with `kind` when given and only the fields that kind takes: no issuer for GitHub when empty, no client identifier or secret for SAML, `directory` for a directory, `saml` for SAML, attribute names left out when empty |
-  | `changeProvider(id, change)` | `PATCH /identity-providers/{id}` with only what the change gives |
-  | `replaceClientSecret(id, secret)` | `PUT /identity-providers/{id}/client-secret` |
+  | `addProvider(added)` | `POST /identity-providers`, with `kind` when given and only the fields that kind takes: no issuer for GitHub, Apple or Microsoft when empty, no client identifier or secret for SAML, `directory` for a directory, `saml` for SAML, `apple` with the team and key identifiers for Apple, whose `.p8` key is the client secret, `microsoft` with either `allowed_tenants` or `any_tenant: true` for Microsoft, attribute names left out when empty |
+  | `changeProvider(id, change)` | `PATCH /identity-providers/{id}` with only what the change gives; Apple's `team_id` alone, Microsoft's `microsoft` whole |
+  | `replaceClientSecret(id, secret, keyId?)` | `PUT /identity-providers/{id}/client-secret`, with `key_id` for Apple's new key |
   | `disableProvider(id)` | `POST /identity-providers/{id}:disable` |
   | `enableProvider(id)` | `POST /identity-providers/{id}:enable` |
   | `listApplications()` | `GET /applications?limit=100`: every application, at most 100 in a tenant, in one page |
@@ -322,8 +322,11 @@ component. `App.tsx` decides what a person sees from who they are
   person's standard claims that have a value as `[name, value]` pairs in the
   order of `CLAIMS` (none for a workload), `phoneNumberVerified`, and
   `attributes`, the custom attributes by name. `Provider` has `directory`
-  (`ProviderDirectory`), `saml` (`ProviderSaml`), `metadataAddress` and
-  `customAttributes`; `PROVIDER_KINDS` and `ProviderKind`. Issue-175 adds
+  (`ProviderDirectory`), `saml` (`ProviderSaml`), `apple` (`ProviderApple`,
+  the team and key identifiers, never the key), `microsoft`
+  (`ProviderMicrosoft`, the tenants let in or any), `metadataAddress` and
+  `customAttributes`; `PROVIDER_KINDS` and `ProviderKind`, Apple and
+  Microsoft included. Issue-175 adds
   `UserChange`, `EmailChange`, `ClaimsSettings`, `Consent`,
   `ATTRIBUTE_TYPES`, `AttributeType`, `AttributeValue`,
   `AttributeDefinition`, `AttributeSettings`, `BreakGlassMark`,
