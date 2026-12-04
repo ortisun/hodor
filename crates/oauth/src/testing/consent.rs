@@ -232,6 +232,7 @@ fn asked(client: ClientId) -> AuthorizationRequest {
         prompt: Vec::new(),
         max_age: None,
         login_hint: None,
+        domain_hint: None,
         ui_locales: None,
         acr_values: None,
         first_party: false,

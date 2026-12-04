@@ -30,11 +30,12 @@ pub mod api {
         InvitationContexts, InvitationDescription, InvitationService,
     };
     pub use crate::application::ports::{
-        AttemptStore, EmailSignInStore, TransactionStore, VerificationTokenStore,
+        AttemptStore, EmailSignInStore, RoutingQuestion, SignInRouting, TransactionStore,
+        VerificationTokenStore,
     };
     pub use crate::application::service::{
-        AuthenticationService, NEW_PASSWORD, ProvenSignIn, SignIn, StartedSignIn, StepUp,
-        StepUpRequest,
+        AuthenticationService, NEW_PASSWORD, ProvenSignIn, SignIn, SignInOrigin, StartedSignIn,
+        StepUp, StepUpRequest,
     };
     pub use crate::domain::attempt::{AttemptCounter, AttemptSubject, LockoutRules};
     pub use crate::domain::authenticator::{
@@ -44,7 +45,7 @@ pub mod api {
     pub use crate::domain::email::{
         EmailMethod, EmailSecret, EmailSecretHash, EmailSignIn, EmailSignInSnapshot, EmailUse,
     };
-    pub use crate::domain::engine::{FlowEngine, Progress, Submitted};
+    pub use crate::domain::engine::{FlowEngine, Progress, Submitted, method_not_offered};
     pub use crate::domain::enrollment::{BegunEnrollment, Enrolled, EnrollmentKind};
     pub use crate::domain::event::AuthenticationEvent;
     pub use crate::domain::flow::{AuthFlow, Condition, FlowStep, Requirement};

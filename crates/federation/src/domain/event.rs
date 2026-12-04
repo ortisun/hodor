@@ -5,6 +5,7 @@
 //! a long time and read by many.
 
 use crate::domain::provider::ProviderId;
+use crate::domain::routing::RoutingRuleId;
 use hodor_kernel::{DomainEvent, UserId};
 use serde::Serialize;
 
@@ -95,6 +96,27 @@ pub enum FederationEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         through: Option<&'static str>,
     },
+    /// A routing rule was added.
+    RoutingRuleCreated {
+        /// The rule.
+        rule_id: RoutingRuleId,
+        /// What administrators read.
+        name: String,
+    },
+    /// A routing rule was replaced.
+    RoutingRuleChanged {
+        /// The rule.
+        rule_id: RoutingRuleId,
+        /// What administrators read.
+        name: String,
+    },
+    /// A routing rule was removed.
+    RoutingRuleRemoved {
+        /// The rule.
+        rule_id: RoutingRuleId,
+        /// What administrators read.
+        name: String,
+    },
 }
 
 impl DomainEvent for FederationEvent {
@@ -109,6 +131,9 @@ impl DomainEvent for FederationEvent {
             Self::IdentityUnlinked { .. } => "federation.identity_unlinked",
             Self::SignInRefused { .. } => "federation.sign_in_refused",
             Self::LinkRefused { .. } => "federation.link_refused",
+            Self::RoutingRuleCreated { .. } => "federation.routing_rule_created",
+            Self::RoutingRuleChanged { .. } => "federation.routing_rule_changed",
+            Self::RoutingRuleRemoved { .. } => "federation.routing_rule_removed",
         }
     }
 }

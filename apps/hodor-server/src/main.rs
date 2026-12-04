@@ -31,11 +31,11 @@ use hodor_adapters_postgres::{
     PgPolicyVersionStore, PgPostureStore, PgProviderStore, PgProvisionedGroupRepository,
     PgProvisionedUserRepository, PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore,
     PgRequestLimiter, PgResourceLocks, PgResourceServerStore, PgRoleAssignmentStore,
-    PgSealingStateStore, PgSessionClients, PgSessionStore, PgSimulationStore,
+    PgRoutingRuleStore, PgSealingStateStore, PgSessionClients, PgSessionStore, PgSimulationStore,
     PgSoftwareStatementIssuerStore, PgStreamRecords, PgSupportGrantStore, PgTenantDirectory,
     PgTenantPurgeStore, PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
-    PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgWebAuthnStore,
-    PgWorkloadRepository,
+    PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgVerifiedDomains,
+    PgWebAuthnStore, PgWorkloadRepository,
 };
 use hodor_adapters_postgres::{PgDomainHolders, PgDomainStore};
 use hodor_audit::api::AuditService;
@@ -43,8 +43,8 @@ use hodor_authentication::api::{
     AccountService, AttemptGuard, AuthFlow, AuthenticationService, Condition, EmailAuthenticator,
     EmailSignInPorts, EnrollmentAuthenticator, FactorService, FlowEngine, IdentifierAuthenticator,
     InvitationContexts, InvitationService, LockoutRules, PasskeyAuthenticator,
-    PasswordAuthenticator, RecoveryCodeAuthenticator, Requirement, TotpAuthenticator,
-    WebAuthnAuthenticator,
+    PasswordAuthenticator, RecoveryCodeAuthenticator, Requirement, SignInRouting,
+    TotpAuthenticator, WebAuthnAuthenticator,
 };
 use hodor_authorization::api::{
     AccessListService, AuthorizationService, DecisionLog, EngineRegistry, EvaluationService,
@@ -60,7 +60,7 @@ use hodor_credential::api::{
 };
 use hodor_federation::api::{
     EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn, FederationService, GitHubClient,
-    HeldKeys, LockoutPolicy, OpenIdClient, SamlClient,
+    HeldKeys, LockoutPolicy, OpenIdClient, RoutingPorts, RoutingService, SamlClient,
 };
 use hodor_identity::api::{
     AttributeService, BreakGlassService, GroupService, IdentityService, OrganizationService,
@@ -433,6 +433,9 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     let (mut interaction, invitations) = interaction(&config, &database)?;
     let accounts = interaction.accounts.clone();
     let mut authorization = authorization(&config, &database, interaction.authentication.clone())?;
+    // A sign-in started while the browser holds an application's request
+    // is made for that application, and its route read for it.
+    interaction.authorizations = Some(authorization.authorization.clone());
     // One set of clients' keys at their addresses for the server, shared by
     // the authorization and the token endpoints.
     let client_keys = client_key_sets(&config)?;
@@ -765,17 +768,25 @@ fn interaction(
         random.clone(),
         clock.clone(),
     );
+    // Every way in that reads an address is held to the tenant's routing
+    // rules: the identifier step, the password, a passkey, a code or a
+    // link by email, registration and recovery.
+    let routing = routing_service(database);
+    let held: Arc<dyn SignInRouting> = Arc::new(routing.clone());
     let mut engine = FlowEngine::new()
         .with(Arc::new(IdentifierAuthenticator::new(
             identity.clone(),
             digest.clone(),
         )))
-        .with(Arc::new(PasswordAuthenticator::new(
-            credentials.clone(),
-            identity.clone(),
-            tenants.clone(),
-            guard.clone(),
-        )))
+        .with(Arc::new(
+            PasswordAuthenticator::new(
+                credentials.clone(),
+                identity.clone(),
+                tenants.clone(),
+                guard.clone(),
+            )
+            .with_routing(held.clone()),
+        ))
         .with(Arc::new(WebAuthnAuthenticator::new(webauthn.clone())))
         .with(Arc::new(RecoveryCodeAuthenticator::new(
             RecoveryCodeService::new(
@@ -788,12 +799,15 @@ fn interaction(
             tenants.clone(),
             guard.clone(),
         )))
-        .with(Arc::new(PasskeyAuthenticator::new(
-            webauthn.clone(),
-            identity.clone(),
-            tenants.clone(),
-            guard.clone(),
-        )));
+        .with(Arc::new(
+            PasskeyAuthenticator::new(
+                webauthn.clone(),
+                identity.clone(),
+                tenants.clone(),
+                guard.clone(),
+            )
+            .with_routing(held.clone()),
+        ));
     // A code or a link by email: two more alternatives, each offered only
     // where the tenant turned it on. The server queues the message; the
     // worker delivers it.
@@ -810,8 +824,12 @@ fn interaction(
         public_url: config.public_url.clone(),
     };
     engine = engine
-        .with(Arc::new(EmailAuthenticator::code(by_email.clone())))
-        .with(Arc::new(EmailAuthenticator::link(by_email)));
+        .with(Arc::new(
+            EmailAuthenticator::code(by_email.clone()).with_routing(held.clone()),
+        ))
+        .with(Arc::new(
+            EmailAuthenticator::link(by_email).with_routing(held.clone()),
+        ));
     // A person who registered a security key is asked for it after the
     // first factor, unless the sign-in is multi-factor already. A passkey
     // is an alternative of the flow, which is multi-factor by itself.
@@ -901,7 +919,8 @@ fn interaction(
         random.clone(),
         clock.clone(),
         &config.public_url,
-    );
+    )
+    .with_routing(held.clone());
     let attributes = custom_attributes(database, &identity);
     let authentication = AuthenticationService::new(
         units(),
@@ -917,7 +936,8 @@ fn interaction(
     )?
     // Every sign-in and step-up of a break-glass account is recorded, or
     // fails.
-    .with_break_glass(break_glass(database));
+    .with_break_glass(break_glass(database))
+    .with_routing(held);
     Ok((
         InteractionState {
             authentication,
@@ -931,9 +951,24 @@ fn interaction(
             attributes: Some(attributes),
             consents: Some(consents(database)),
             personal_data: personal_data(config, database)?,
+            routing: Some(routing),
+            // Set once the authorization endpoint is built.
+            authorizations: None,
         },
         invitations,
     ))
+}
+
+/// The routing rules of the tenants, on PostgreSQL: the rules, the
+/// providers they name, and the tenant's own verified domains.
+fn routing_service(database: &Database) -> RoutingService {
+    RoutingService::new(RoutingPorts {
+        units_of_work: Arc::new(database.clone()),
+        rules: Arc::new(PgRoutingRuleStore),
+        providers: Arc::new(PgProviderStore),
+        verified: Arc::new(PgVerifiedDomains),
+        clock: Arc::new(SystemClock),
+    })
 }
 
 /// What the export of a person's data reads, each part from its own
@@ -2357,6 +2392,7 @@ fn administration(
         break_glass: break_glass(database),
         support_grants: support_grants(database),
         domains: domains(config, database)?,
+        routing: routing_service(database),
         posture: posture(database),
         personal_data: personal_data(config, database)?,
         sessions: SessionService::new(

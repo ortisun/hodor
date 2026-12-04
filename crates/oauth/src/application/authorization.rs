@@ -9,6 +9,7 @@ use crate::application::ports::{
     PersonMemberships, ResourceServerStore,
 };
 use crate::application::userinfo::published_keys;
+use crate::domain::application::ApplicationId;
 use crate::domain::authorization::{
     AuthorizationCode, AuthorizationError, AuthorizationParameters, AuthorizationRefusal,
     AuthorizationRequest, BrowserSecret, CodeHash, CodePresentation, CodeRefusal, CodeValue, Grant,
@@ -758,6 +759,37 @@ impl AuthorizationCodeService {
             received_at: pending.received_at,
             consent: pending.consent,
         }))
+    }
+
+    /// The application of the client whose pending request this browser
+    /// holds, read without taking the request: what a sign-in started for
+    /// it is made for, and the routing rules it is tried against. `None`
+    /// when there is none, the secret is wrong, its ten minutes are over or
+    /// the tenant no longer has its client.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn pending_application(
+        &self,
+        tenant: &TenantContext,
+        id: PendingAuthorizationId,
+        secret: &str,
+    ) -> Result<Option<ApplicationId>, DomainError> {
+        let now = self.ports.clock.now();
+        let mut uow = self.ports.units_of_work.begin(tenant).await?;
+        let Some(pending) = self.ports.requests.get(uow.as_mut(), id).await? else {
+            return Ok(None);
+        };
+        if !pending.belongs_to(secret, self.ports.digest.as_ref()) || !pending.is_live_at(now) {
+            return Ok(None);
+        }
+        let client = self
+            .ports
+            .clients
+            .get(uow.as_mut(), pending.request.client_id)
+            .await?;
+        Ok(client.map(|client| client.application_id()))
     }
 
     /// Whether `user` may sign in for the organization `request` names: a

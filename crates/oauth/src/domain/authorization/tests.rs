@@ -431,6 +431,11 @@ fn every_malformed_request_is_refused_for_its_own_reason() {
             "invalid_request",
         ),
         (
+            "a long domain hint",
+            with(base.clone(), "domain_hint", Some(&"h".repeat(256))),
+            "invalid_request",
+        ),
+        (
             "no scope",
             with(base.clone(), "scope", None),
             "invalid_scope",
@@ -775,6 +780,23 @@ fn a_request_kept_before_consent_existed_reads_as_third_party() {
         .remove("first_party");
     let read: AuthorizationRequest = serde_json::from_value(written).expect("read");
     assert!(!read.first_party);
+}
+
+#[test]
+fn a_domain_hint_is_kept_and_a_request_kept_before_it_existed_reads_without_one() {
+    let setting = setting();
+    let pairs = with(good(&setting.client), "domain_hint", Some("example.com"));
+    let request = check(&setting, pairs).expect("accepted");
+    assert_eq!(request.domain_hint.as_deref(), Some("example.com"));
+    let mut written = serde_json::to_value(&request).expect("written");
+    let read: AuthorizationRequest = serde_json::from_value(written.clone()).expect("read");
+    assert_eq!(read, request);
+    written
+        .as_object_mut()
+        .expect("an object")
+        .remove("domain_hint");
+    let read: AuthorizationRequest = serde_json::from_value(written).expect("read");
+    assert_eq!(read.domain_hint, None);
 }
 
 fn person(signed_in_at: Timestamp) -> SignedInPerson {

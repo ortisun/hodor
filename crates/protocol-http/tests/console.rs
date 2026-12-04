@@ -483,6 +483,13 @@ async fn world() -> World {
             hodor_tenant::testing::FakeResolver::default(),
             clock.clone(),
         ),
+        routing: hodor_federation::api::RoutingService::new(hodor_federation::api::RoutingPorts {
+            units_of_work: units(),
+            rules: Arc::new(hodor_federation::testing::InMemoryRoutingRules::default()),
+            providers: Arc::new(hodor_federation::testing::InMemoryFederation::default()),
+            verified: Arc::new(hodor_federation::testing::InMemoryVerifiedDomains::default()),
+            clock: clock.clone(),
+        }),
         posture: hodor_tenant::testing::in_memory_posture(
             units(),
             hodor_tenant::testing::InMemoryPosture::default(),

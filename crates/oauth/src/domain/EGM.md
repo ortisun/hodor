@@ -239,7 +239,10 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `requires_request_objects` refuses a request without one and its
   `request_breach` knows whether the request was pushed;
   `AuthorizationRequest` (serializable, stored while the person signs in;
-  `response_mode` reads as `Query` when a stored request lacks it)
+  `response_mode` reads as `Query` when a stored request lacks it;
+  Issue-182: `domain_hint`, kept as `login_hint` is, at most 255 printable
+  characters or `invalid_request`, and read as `None` from a request stored
+  before it)
   with `counting(proofs, now, received_at)`, `decide(signed_in, counting, enough) -> SessionDecision`
   (`Issue`, `SignIn`, `StepUp { carried }`, `LoginRequired`) and
   `signed_in_as_asked`; `SignedInPerson` carries the `acr` the code and its

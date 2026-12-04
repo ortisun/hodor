@@ -61,6 +61,18 @@ impl std::fmt::Debug for FlowEngine {
     }
 }
 
+/// The way of signing in that was asked for is not offered: the tenant
+/// has not turned it on, or its routing rules do not allow Hodor's own
+/// ways for the address.
+#[must_use]
+pub fn method_not_offered() -> DomainError {
+    DomainError::new(
+        hodor_kernel::ErrorKind::Forbidden,
+        "authentication.method_not_offered",
+        "this way of signing in is not offered here",
+    )
+}
+
 fn invalid_flow(reason: impl Into<String>) -> DomainError {
     DomainError::invalid("authentication.flow_invalid", reason.into())
 }
@@ -470,11 +482,7 @@ impl FlowEngine {
         if authenticator.offered(tenant).await? {
             Ok(())
         } else {
-            Err(DomainError::new(
-                hodor_kernel::ErrorKind::Forbidden,
-                "authentication.method_not_offered",
-                "this way of signing in is not offered here",
-            ))
+            Err(method_not_offered())
         }
     }
 

@@ -249,6 +249,83 @@ async fn a_request_waits_for_its_browser_and_is_resumed_once() {
 }
 
 #[tokio::test]
+async fn the_application_of_a_waiting_request_is_read_without_taking_it() {
+    let world = world();
+    let tenant = TenantContext::assume(TenantId::generate());
+    let client_id = registered(&world, &tenant).await;
+    let request = world
+        .service
+        .check(
+            &tenant,
+            "https://hodor.example.com/t/acme",
+            &parameters(&client_id),
+            &hodor_oauth::api::PushedRequestPolicy::default(),
+        )
+        .await
+        .expect("storage")
+        .expect("accepted");
+    let (id, secret) = world
+        .service
+        .hold(&tenant, request.clone())
+        .await
+        .expect("held");
+    let application = world
+        .applications
+        .applications(&tenant)
+        .await
+        .expect("applications")
+        .first()
+        .map(hodor_oauth::api::Application::id)
+        .expect("one");
+
+    let read = |tenant: TenantContext, secret: String| {
+        let service = world.service.clone();
+        async move {
+            service
+                .pending_application(&tenant, id, &secret)
+                .await
+                .expect("read")
+        }
+    };
+    assert_eq!(
+        read(tenant.clone(), secret.expose().to_owned()).await,
+        Some(application)
+    );
+    assert_eq!(
+        read(tenant.clone(), secret.expose().to_owned()).await,
+        Some(application),
+        "reading takes nothing"
+    );
+    assert_eq!(read(tenant.clone(), "A".repeat(43)).await, None);
+    let elsewhere = TenantContext::assume(TenantId::generate());
+    assert_eq!(read(elsewhere, secret.expose().to_owned()).await, None);
+    let resumed = world
+        .service
+        .resume(&tenant, id, secret.expose())
+        .await
+        .expect("resume")
+        .expect("still there to resume");
+    assert_eq!(resumed.request, request);
+    assert_eq!(
+        read(tenant.clone(), secret.expose().to_owned()).await,
+        None,
+        "taken"
+    );
+
+    // After ten minutes there is nothing to read.
+    let (id, secret) = world.service.hold(&tenant, request).await.expect("held");
+    world.clock.advance(Duration::minutes(10));
+    assert_eq!(
+        world
+            .service
+            .pending_application(&tenant, id, secret.expose())
+            .await
+            .expect("read"),
+        None
+    );
+}
+
+#[tokio::test]
 async fn a_request_keeps_its_response_mode_while_it_waits() {
     let world = world();
     let tenant = TenantContext::assume(TenantId::generate());

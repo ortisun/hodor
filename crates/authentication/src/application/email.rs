@@ -11,12 +11,14 @@
 use crate::application::account::{locale_of, written};
 use crate::application::authenticators::{identifier_key, lockout_rules};
 use crate::application::guard::AttemptGuard;
-use crate::application::ports::EmailSignInStore;
+use crate::application::ports::{EmailSignInStore, RoutingQuestion, SignInRouting};
+use crate::application::routing::{Routing, own_ways_allowed};
 use crate::domain::authenticator::{
     Authenticator, AuthenticatorTraits, ExternalInput, Factor, StepChallenge, StepInput,
     StepOutcome,
 };
 use crate::domain::email::{EmailMethod, EmailSecretHash, EmailSignIn, EmailUse};
+use crate::domain::engine::method_not_offered;
 use crate::domain::event::AuthenticationEvent;
 use crate::domain::transaction::AuthTransaction;
 use hodor_identity::api::{IdentifierKind, IdentityService, NormalizedIdentifier};
@@ -69,6 +71,7 @@ impl std::fmt::Debug for EmailSignInPorts {
 pub struct EmailAuthenticator {
     method: EmailMethod,
     ports: Arc<EmailSignInPorts>,
+    routing: Routing,
 }
 
 impl std::fmt::Debug for EmailAuthenticator {
@@ -103,7 +106,17 @@ impl EmailAuthenticator {
         Self {
             method,
             ports: Arc::new(ports),
+            routing: None,
         }
+    }
+
+    /// Refuses to send a code or a link to an address whose route does not
+    /// allow Hodor's own ways, with `authentication.method_not_offered`.
+    /// Without it, nothing is routed.
+    #[must_use]
+    pub fn with_routing(mut self, routing: Arc<dyn SignInRouting>) -> Self {
+        self.routing = Some(routing);
+        self
     }
 
     /// What requests about a normalized address are counted by, apart from
@@ -204,6 +217,17 @@ impl Authenticator for EmailAuthenticator {
                 Caller::system(),
             )
             .await?;
+
+        // The route of the address given, which depends on its domain
+        // alone: refused, nothing is kept and nothing is sent.
+        let question = RoutingQuestion {
+            address: Some(typed),
+            application: transaction.application(),
+            client_address: address,
+        };
+        if !own_ways_allowed(&self.routing, tenant, question).await? {
+            return Err(method_not_offered());
+        }
 
         let email = NormalizedIdentifier::parse(IdentifierKind::Email, typed).ok();
         let person = match &email {

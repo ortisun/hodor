@@ -4,6 +4,7 @@
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use hodor_authentication::api::SignInRouting;
 use hodor_authentication::api::{
     AccountService, AttemptGuard, AuthFlow, AuthenticationService, EmailAuthenticator,
     EmailSignInPorts, FlowEngine, IdentifierAuthenticator, PasswordAuthenticator,
@@ -20,6 +21,13 @@ use hodor_credential::testing::{
     FakeHasher, FakeHmacSha1, InMemoryPasswords, InMemoryRecoveryCodes, InMemoryTotps,
     base32_secret,
 };
+use hodor_federation::api::{
+    CreateProvider, FederationService, ProviderKind, ProviderSettings, RoutingPorts,
+    RoutingRuleInput, RoutingService,
+};
+use hodor_federation::testing::{
+    InMemoryFederation, InMemoryRoutingRules, InMemoryVerifiedDomains,
+};
 use hodor_identity::api::{CreateUser, IdentifierKind, IdentityService, Profile, UserKind};
 use hodor_identity::testing::InMemoryUsers;
 use hodor_kernel::clock::testing::FixedClock;
@@ -29,6 +37,15 @@ use hodor_kernel::uow::testing::InMemoryUnitOfWorkFactory;
 use hodor_kernel::{Caller, DomainError, Secret, TenantContext, Timestamp, UserId};
 use hodor_notification::api::Notifier;
 use hodor_notification::testing::InMemoryMessages;
+use hodor_oauth::api::{
+    ApplicationPorts, ApplicationService, ApplicationSettings, AuthorizationCodePorts,
+    AuthorizationCodeService, AuthorizationParameters, ClientSettings, ClientType, CreateClient,
+    GrantType, PushedRequestPolicy, s256_challenge,
+};
+use hodor_oauth::testing::{
+    DistinctRandom, FakeVerifier, InMemoryAuthorizationCodes, InMemoryAuthorizationRequests,
+    InMemoryGrants, InMemoryStores, MembershipsOf,
+};
 use hodor_protocol_http::{
     ForwardedHeader, InteractionState, Limits, ResolvedTenant, TenantResolver, TenantStatus,
     TrustedProxies, interaction_routes, parse_ranges, public_router_behind,
@@ -85,6 +102,17 @@ struct World {
     credentials: CredentialService,
     /// People, for a test that adds one or reads one.
     identity: IdentityService,
+    /// The tenants' routing rules.
+    routing: RoutingService,
+    /// The tenants' identity providers, which rules name.
+    federation: FederationService,
+    /// Which tenant holds which domain verified.
+    verified: InMemoryVerifiedDomains,
+    /// The tenants' applications and clients.
+    applications: ApplicationService,
+    /// The pending authorization requests a browser holds.
+    authorizations: AuthorizationCodeService,
+    globex: TenantContext,
 }
 
 /// Ends a person's sessions when they ask for their deletion, as the
@@ -175,17 +203,62 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         digest.clone(),
         clock.clone(),
     );
+    let providers = InMemoryFederation::default();
+    let verified = InMemoryVerifiedDomains::default();
+    let routing = RoutingService::new(RoutingPorts {
+        units_of_work: units(),
+        rules: Arc::new(InMemoryRoutingRules::default()),
+        providers: Arc::new(providers.clone()),
+        verified: Arc::new(verified.clone()),
+        clock: clock.clone(),
+    });
+    let federation = FederationService::new(
+        units(),
+        Arc::new(providers.clone()),
+        Arc::new(providers),
+        Arc::new(FakeSecretBox),
+        clock.clone(),
+    );
+    let held: Arc<dyn SignInRouting> = Arc::new(routing.clone());
+    let oauth = InMemoryStores::default();
+    let grants = InMemoryGrants::new(&oauth.clients);
+    let authorizations = AuthorizationCodeService::new(AuthorizationCodePorts {
+        units_of_work: units(),
+        applications: Arc::new(oauth.applications.clone()),
+        clients: Arc::new(oauth.clients.clone()),
+        resource_servers: Arc::new(oauth.resource_servers.clone()),
+        requests: Arc::new(InMemoryAuthorizationRequests::new(&oauth.clients)),
+        grants: Arc::new(grants.clone()),
+        codes: Arc::new(InMemoryAuthorizationCodes::new(&grants)),
+        memberships: Arc::new(MembershipsOf::default()),
+        verifier: Arc::new(FakeVerifier),
+        digest: digest.clone(),
+        random: Arc::new(DistinctRandom),
+        clock: clock.clone(),
+    });
+    let applications = ApplicationService::new(ApplicationPorts {
+        units_of_work: units(),
+        applications: Arc::new(oauth.applications),
+        clients: Arc::new(oauth.clients),
+        resource_servers: Arc::new(oauth.resource_servers),
+        digest: digest.clone(),
+        random: Arc::new(DistinctRandom),
+        clock: clock.clone(),
+    });
     let engine = FlowEngine::new()
         .with(Arc::new(IdentifierAuthenticator::new(
             identity.clone(),
             digest.clone(),
         )))
-        .with(Arc::new(PasswordAuthenticator::new(
-            credentials.clone(),
-            identity.clone(),
-            tenants.clone(),
-            guard.clone(),
-        )));
+        .with(Arc::new(
+            PasswordAuthenticator::new(
+                credentials.clone(),
+                identity.clone(),
+                tenants.clone(),
+                guard.clone(),
+            )
+            .with_routing(held.clone()),
+        ));
     let totp = TotpService::new(
         units(),
         Arc::new(InMemoryTotps::default()),
@@ -226,8 +299,12 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         public_url: "https://auth.example".to_owned(),
     };
     let engine = engine
-        .with(Arc::new(EmailAuthenticator::code(by_email.clone())))
-        .with(Arc::new(EmailAuthenticator::link(by_email)));
+        .with(Arc::new(
+            EmailAuthenticator::code(by_email.clone()).with_routing(held.clone()),
+        ))
+        .with(Arc::new(
+            EmailAuthenticator::link(by_email).with_routing(held.clone()),
+        ));
     let accounts = AccountService::new(
         units(),
         Arc::new(InMemoryVerificationTokens::default()),
@@ -241,7 +318,8 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         Arc::new(SequentialRandom::default()),
         clock.clone(),
         "https://auth.example",
-    );
+    )
+    .with_routing(held.clone());
     let authentication = AuthenticationService::new(
         units(),
         Arc::new(InMemoryTransactions::default()),
@@ -262,7 +340,8 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         Arc::new(SequentialRandom::default()),
         clock.clone(),
     )
-    .expect("the built-in flow is valid");
+    .expect("the built-in flow is valid")
+    .with_routing(held);
 
     let mut contexts = Vec::new();
     for slug in ["acme", "globex"] {
@@ -361,11 +440,13 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         attributes: Some(attributes.clone()),
         consents: None,
         personal_data,
+        routing: Some(routing.clone()),
+        authorizations: Some(authorizations.clone()),
     };
     let router = public_router_behind(
         Arc::new(Tenants {
             acme: acme.clone(),
-            globex,
+            globex: globex.clone(),
         }),
         Router::new().nest("/interaction", interaction_routes(state)),
         Router::new(),
@@ -384,6 +465,12 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         messages,
         credentials,
         identity,
+        routing,
+        federation,
+        verified,
+        applications,
+        authorizations,
+        globex,
     }
 }
 
@@ -2935,4 +3022,414 @@ async fn asking_for_deletion_needs_a_recent_sign_in() {
         .await
         .expect("ana");
     assert_eq!(user.deletion_due_at(), None);
+}
+
+// The route of a sign-in: the tenant's routing rules, over HTTP. See
+// `docs/api/interaction-api.md`, "The route of a sign-in".
+
+const REDIRECT_URI: &str = "https://payroll.example.com/callback";
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+
+impl World {
+    async fn provider(&self, alias: &str) {
+        self.federation
+            .create_provider(
+                &self.acme,
+                CreateProvider {
+                    alias: alias.to_owned(),
+                    kind: ProviderKind::OpenIdConnect,
+                    settings: ProviderSettings {
+                        saml: None,
+                        display_name: format!("The {alias} provider"),
+                        issuer: format!("https://{alias}.example.org"),
+                        client_id: "hodor".to_owned(),
+                        scopes: ProviderSettings::default_scopes(),
+                        creates_users: true,
+                        trusts_email: false,
+                        directory: None,
+                        custom_attributes: Default::default(),
+                    },
+                    client_secret: Secret::from("secret".to_owned()),
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("provider");
+    }
+
+    async fn rule(&self, input: RoutingRuleInput) {
+        self.routing
+            .create(&self.acme, &input, Caller::system())
+            .await
+            .expect("rule");
+    }
+
+    /// Sends every address of example.com to the provider `corporate`
+    /// alone, without Hodor's own ways.
+    async fn route_example_com(&self) {
+        self.provider("corporate").await;
+        self.rule(RoutingRuleInput {
+            name: "Example's people".to_owned(),
+            domains: vec!["example.com".to_owned()],
+            providers: vec!["corporate".to_owned()],
+            ..RoutingRuleInput::default()
+        })
+        .await;
+    }
+
+    async fn person_named(&self, email: &str, username: &str) {
+        let user = self
+            .identity
+            .create(
+                &self.acme,
+                CreateUser {
+                    kind: UserKind::Human,
+                    identifiers: vec![
+                        (IdentifierKind::Email, email.to_owned()),
+                        (IdentifierKind::Username, username.to_owned()),
+                    ],
+                    profile: Profile::default(),
+                    confirmed: true,
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("user")
+            .id();
+        let password = Secret::from(PASSWORD.to_owned());
+        let new = NewPassword {
+            password: &password,
+            rules: PasswordRules {
+                min_length: 12,
+                max_length: 128,
+                history_depth: 5,
+                reject_breached: false,
+                refuse_when_unreachable: false,
+            },
+            own_names: &[],
+        };
+        self.credentials
+            .set_password(&self.acme, user, new, false, Caller::system())
+            .await
+            .expect("password");
+    }
+
+    /// An application with a client, and a request of that client held for
+    /// a browser: the application, and the browser's cookie of the request.
+    async fn held_request(&self, name: &str) -> (uuid::Uuid, String) {
+        let application = self
+            .applications
+            .create_application(
+                &self.acme,
+                ApplicationSettings {
+                    name: name.to_owned(),
+                    first_party: true,
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("application");
+        let mut settings = ClientSettings::new(
+            &format!("{name} web"),
+            ClientType::Public,
+            vec![GrantType::AuthorizationCode],
+            vec![REDIRECT_URI.to_owned()],
+        );
+        settings.allowed_scopes = vec!["openid".to_owned()];
+        let (client, _) = self
+            .applications
+            .create_client(
+                &self.acme,
+                CreateClient {
+                    application_id: application.id(),
+                    client_type: ClientType::Public,
+                    settings,
+                    secret_lifetime: None,
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("client");
+        let challenge = s256_challenge(VERIFIER, &FakeDigest);
+        let client_id = client.id().to_string();
+        let pairs: Vec<(String, String)> = [
+            ("response_type", "code"),
+            ("client_id", client_id.as_str()),
+            ("redirect_uri", REDIRECT_URI),
+            ("scope", "openid"),
+            ("state", "xyz"),
+            ("code_challenge", challenge.as_str()),
+            ("code_challenge_method", "S256"),
+        ]
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect();
+        let request = self
+            .authorizations
+            .check(
+                &self.acme,
+                "https://auth.example/t/acme",
+                &AuthorizationParameters::from_pairs(pairs),
+                &PushedRequestPolicy::default(),
+            )
+            .await
+            .expect("storage")
+            .expect("accepted");
+        let (id, secret) = self
+            .authorizations
+            .hold(&self.acme, request)
+            .await
+            .expect("held");
+        (
+            application.id().as_uuid(),
+            format!("{id}.{}", secret.expose()),
+        )
+    }
+}
+
+impl Browser {
+    /// A browser that holds an application's pending request.
+    fn holding(cookie: &str) -> Self {
+        let mut browser = Self::default();
+        browser
+            .cookies
+            .insert("__Secure-hodor_authorization".to_owned(), cookie.to_owned());
+        browser
+    }
+
+    async fn route(&mut self, world: &World) -> Reply {
+        self.send(
+            world,
+            Method::GET,
+            "/t/acme/interaction/sign-in/route",
+            None,
+        )
+        .await
+    }
+
+    async fn route_of(&mut self, world: &World, body: serde_json::Value) -> Reply {
+        self.send(
+            world,
+            Method::POST,
+            "/t/acme/interaction/sign-in/route",
+            Some(body),
+        )
+        .await
+    }
+}
+
+fn aliases(reply: &Reply) -> Vec<String> {
+    reply.body["providers"]
+        .as_array()
+        .expect("providers")
+        .iter()
+        .map(|provider| provider["alias"].as_str().expect("alias").to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn without_a_rule_the_route_offers_every_enabled_provider_and_hodors_own_ways() {
+    let world = world().await;
+    world.provider("corporate").await;
+    world.provider("partners").await;
+    let mut browser = Browser::default();
+    let route = browser.route(&world).await;
+    assert_eq!(route.status, StatusCode::OK);
+    assert_eq!(
+        route.body,
+        serde_json::json!({
+            "routed": false,
+            "providers": [
+                { "alias": "corporate", "display_name": "The corporate provider", "kind": "openid_connect" },
+                { "alias": "partners", "display_name": "The partners provider", "kind": "openid_connect" },
+            ],
+            "own_ways": true,
+            "by_address": false,
+        })
+    );
+    assert!(browser.cookies.is_empty(), "asking starts nothing");
+}
+
+#[tokio::test]
+async fn two_addresses_of_a_routed_domain_get_one_answer_whether_or_not_anyone_has_them() {
+    let world = world().await;
+    world.route_example_com().await;
+    world.verified.verify(world.acme.tenant_id(), "example.com");
+
+    let before = Browser::default().route(&world).await;
+    assert_eq!(before.body["routed"], false);
+    assert_eq!(
+        before.body["by_address"], true,
+        "the page asks for the address"
+    );
+
+    let mut answers = Vec::new();
+    for address in ["ana@example.com", "nobody@example.com"] {
+        let mut browser = Browser::default();
+        browser.start(&world).await;
+        let route = browser
+            .route_of(&world, serde_json::json!({ "address": address }))
+            .await;
+        assert_eq!(route.status, StatusCode::OK);
+        assert_eq!(route.body["routed"], true);
+        assert_eq!(route.body["own_ways"], false);
+        assert_eq!(aliases(&route), ["corporate"]);
+        let refused = browser.identifier(&world, address).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN);
+        assert_eq!(refused.code(), "authentication.method_not_offered");
+        let described = browser
+            .send(&world, Method::GET, "/t/acme/interaction/sign-in", None)
+            .await;
+        assert_eq!(described.body["step"], "identifier", "the sign-in stays");
+        let registration = browser
+            .send(
+                &world,
+                Method::POST,
+                "/t/acme/interaction/registration",
+                Some(serde_json::json!({ "email": address })),
+            )
+            .await;
+        assert_eq!(registration.code(), "authentication.method_not_offered");
+        // Each answer names its own request; nothing else may differ.
+        let without_request = |mut body: serde_json::Value| {
+            body.as_object_mut()
+                .map(|fields| fields.remove("request_id"));
+            body
+        };
+        answers.push((
+            route.body,
+            refused.status,
+            without_request(refused.body),
+            without_request(registration.body),
+        ));
+    }
+    assert_eq!(answers[0], answers[1], "nothing tells who has an account");
+    assert!(world.templates().is_empty(), "nothing was sent");
+}
+
+#[tokio::test]
+async fn a_domain_another_tenant_holds_verified_is_answered_as_one_no_rule_routes() {
+    let world = world().await;
+    world.route_example_com().await;
+    world
+        .verified
+        .verify(world.globex.tenant_id(), "example.com");
+    let mut browser = Browser::default();
+    browser.start(&world).await;
+    let route = browser
+        .route_of(&world, serde_json::json!({ "domain": "example.com" }))
+        .await;
+    assert_eq!(route.body["routed"], false);
+    assert_eq!(route.body["own_ways"], true);
+    assert_eq!(aliases(&route), ["corporate"]);
+    let next = browser.identifier(&world, "ana@example.com").await;
+    assert_eq!(next.body["step"], "password");
+}
+
+#[tokio::test]
+async fn a_domain_not_verified_routes_nothing() {
+    let world = world().await;
+    world.route_example_com().await;
+    let mut browser = Browser::default();
+    browser.start(&world).await;
+    let route = browser
+        .route_of(&world, serde_json::json!({ "address": "ana@example.com" }))
+        .await;
+    assert_eq!(route.body["routed"], false);
+    browser.identifier(&world, "ana@example.com").await;
+    let done = browser.password(&world, PASSWORD).await;
+    assert_eq!(done.body["status"], "completed");
+}
+
+#[tokio::test]
+async fn a_rule_of_one_application_is_never_applied_to_another() {
+    let world = world().await;
+    world.provider("corporate").await;
+    let (payroll, payroll_cookie) = world.held_request("Payroll").await;
+    let (_, wiki_cookie) = world.held_request("Wiki").await;
+    world
+        .rule(RoutingRuleInput {
+            name: "Payroll through the corporate provider".to_owned(),
+            application_id: Some(payroll),
+            providers: vec!["corporate".to_owned()],
+            ..RoutingRuleInput::default()
+        })
+        .await;
+
+    let mut for_payroll = Browser::holding(&payroll_cookie);
+    let route = for_payroll.route(&world).await;
+    assert_eq!(route.body["routed"], true);
+    assert_eq!(route.body["own_ways"], false);
+    for_payroll.start(&world).await;
+    let refused = for_payroll.identifier(&world, "ana@example.com").await;
+    assert_eq!(refused.code(), "authentication.method_not_offered");
+    let asked = for_payroll
+        .route_of(&world, serde_json::json!({ "address": "ana@example.com" }))
+        .await;
+    assert_eq!(
+        asked.body["routed"], true,
+        "the sign-in keeps its application"
+    );
+
+    for mut browser in [Browser::holding(&wiki_cookie), Browser::default()] {
+        let route = browser.route(&world).await;
+        assert_eq!(route.body["routed"], false);
+        browser.start(&world).await;
+        let next = browser.identifier(&world, "ana@example.com").await;
+        assert_eq!(next.body["step"], "password");
+    }
+}
+
+#[tokio::test]
+async fn a_username_of_a_routed_person_is_rejected_at_the_password_as_a_wrong_one() {
+    let world = world().await;
+    world.route_example_com().await;
+    world.verified.verify(world.acme.tenant_id(), "example.com");
+    world.person_named("bia@example.com", "bia.souza").await;
+    let mut browser = Browser::default();
+    browser.start(&world).await;
+    let next = browser.identifier(&world, "bia.souza").await;
+    assert_eq!(next.body["step"], "password");
+    let rejected = browser.password(&world, PASSWORD).await;
+    assert_eq!(rejected.status, StatusCode::OK);
+    assert_eq!(rejected.body["status"], "rejected");
+    assert_eq!(rejected.body["attempts_left"], 4);
+    assert!(!browser.cookies.contains_key("__Secure-hodor_session"));
+}
+
+#[tokio::test]
+async fn asking_the_route_of_an_address_needs_a_sign_in_its_token_and_one_value() {
+    let world = world().await;
+    let mut browser = Browser::default();
+    let without = browser
+        .route_of(&world, serde_json::json!({ "address": "ana@example.com" }))
+        .await;
+    assert_eq!(without.status, StatusCode::NOT_FOUND);
+    assert_eq!(without.code(), "authentication.transaction_not_found");
+
+    browser.start(&world).await;
+    let token = browser.csrf_token.replace("wrong".to_owned());
+    let forged = browser
+        .route_of(&world, serde_json::json!({ "address": "ana@example.com" }))
+        .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    assert_eq!(forged.code(), "request.csrf_token_invalid");
+    browser.csrf_token = token;
+
+    for body in [
+        serde_json::json!({}),
+        serde_json::json!({ "address": "ana@example.com", "domain": "example.com" }),
+        serde_json::json!({ "address": "a".repeat(256) }),
+        serde_json::json!({ "domain": 5 }),
+        serde_json::json!({ "identifier": "ana@example.com" }),
+    ] {
+        let refused = browser.route_of(&world, body.clone()).await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(refused.code(), "request.body_invalid");
+    }
+    let username = browser
+        .route_of(&world, serde_json::json!({ "address": "ana.souza" }))
+        .await;
+    assert_eq!(username.status, StatusCode::OK);
+    assert_eq!(username.body["routed"], false);
 }

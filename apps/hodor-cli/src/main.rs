@@ -15,6 +15,7 @@ mod mesh;
 mod policies;
 mod registration;
 mod roles;
+mod routing;
 mod trust_domains;
 mod users;
 mod webhooks;
@@ -429,6 +430,21 @@ enum Command {
         development_hosts: Vec<String>,
         #[command(subcommand)]
         command: webhooks::WebhookCommand,
+    },
+
+    /// Manage a tenant's routing rules, which send each person to the
+    /// right way in.
+    Routing {
+        /// Connection URL of the application role.
+        #[arg(
+            long,
+            env = "HODOR_DATABASE_URL",
+            hide_env_values = true,
+            global = true
+        )]
+        database_url: Option<String>,
+        #[command(subcommand)]
+        command: routing::RoutingCommand,
     },
 
     /// Manage the SPIFFE trust domains a tenant trusts, and their bundles.
@@ -3538,6 +3554,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 )
                 .await,
             )?;
+        }
+        Command::Routing {
+            database_url,
+            command,
+        } => {
+            let database = connect(database_url).await?;
+            print(routing::run(&database, command).await)?;
         }
         Command::TrustDomain {
             database_url,

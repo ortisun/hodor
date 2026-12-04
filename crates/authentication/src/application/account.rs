@@ -8,7 +8,10 @@
 
 use crate::application::guard::AttemptGuard;
 use crate::application::ports::VerificationTokenStore;
+use crate::application::ports::{RoutingQuestion, SignInRouting};
+use crate::application::routing::{Routing, own_ways_allowed};
 use crate::domain::attempt::LockoutRules;
+use crate::domain::engine::method_not_offered;
 use crate::domain::event::AuthenticationEvent;
 use crate::domain::verification::{
     TokenPurpose, VerificationSecret, VerificationToken, VerificationTokenHash,
@@ -80,6 +83,7 @@ pub struct AccountService {
     random: Arc<dyn RandomSource>,
     clock: Arc<dyn Clock>,
     public_url: String,
+    routing: Routing,
 }
 
 impl std::fmt::Debug for AccountService {
@@ -177,6 +181,37 @@ impl AccountService {
             random,
             clock,
             public_url: public_url.trim_end_matches('/').to_owned(),
+            routing: None,
+        }
+    }
+
+    /// Refuses registration and recovery asked for an address whose route,
+    /// with no application, does not allow Hodor's own ways, with
+    /// `authentication.method_not_offered`, nothing sent. Without it,
+    /// nothing is routed.
+    #[must_use]
+    pub fn with_routing(mut self, routing: Arc<dyn SignInRouting>) -> Self {
+        self.routing = Some(routing);
+        self
+    }
+
+    /// Refuses `request` when the route of its address, with no
+    /// application, does not allow Hodor's own ways. The answer depends on
+    /// the address's domain alone.
+    async fn hold_to_route(
+        &self,
+        tenant: &TenantContext,
+        request: &AccountRequest<'_>,
+    ) -> Result<(), DomainError> {
+        let question = RoutingQuestion {
+            address: Some(request.email),
+            application: None,
+            client_address: request.address,
+        };
+        if own_ways_allowed(&self.routing, tenant, question).await? {
+            Ok(())
+        } else {
+            Err(method_not_offered())
         }
     }
 
@@ -206,6 +241,7 @@ impl AccountService {
         }
         self.admit(tenant, settings, "registration", &request, caller)
             .await?;
+        self.hold_to_route(tenant, &request).await?;
         let Ok(email) = NormalizedIdentifier::parse(IdentifierKind::Email, request.email) else {
             return Ok(());
         };
@@ -414,6 +450,7 @@ impl AccountService {
         let settings = settings.snapshot();
         self.admit(tenant, settings, "recovery", &request, caller)
             .await?;
+        self.hold_to_route(tenant, &request).await?;
         let Ok(email) = NormalizedIdentifier::parse(IdentifierKind::Email, request.email) else {
             return Ok(());
         };

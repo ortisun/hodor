@@ -418,6 +418,8 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         attributes: None,
         consents: None,
         personal_data,
+        routing: None,
+        authorizations: None,
     };
     let router = public_router(
         Arc::new(Tenants {
