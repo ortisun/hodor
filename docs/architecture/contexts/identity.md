@@ -137,6 +137,8 @@ Marking a person Deleted, by any of the ways a person is removed, asks the port 
 
 A test reads, from the database, every column of every table that can name a person, by its identifier, an address or a key made from an identifier, and fails for a table that the eraser does not erase and that the list of what is kept does not name.
 
+The address of an [audit stream](webhooks.md#audit-streams) and the [security contacts](webhooks.md#alerts) of a tenant's alerts are the tenant's receivers and mailboxes, not a person's: the list of what is kept names them, and erasing a person leaves them. An alert already emailed to a security contact who is also the person erased is removed with the person's other messages.
+
 ## Login identifiers
 
 A login identifier is a name a user can be found by when signing in. A user can have several. Each has a kind, a value, and a record of whether the user proved control of it. A service account or an agent has none: it is never found by a name typed at a sign-in.
