@@ -37,7 +37,7 @@ import {
   UsersRound,
   Webhook,
 } from "lucide-react";
-import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { accountPath, isIdentifier, pathOf, type Place, type Screen, securityPath, signInPath } from "./address";
 import type { Client, Me, Permission } from "./client";
 import { moment, named, type Messages } from "./messages";
@@ -292,8 +292,10 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
   const [palette, setPalette] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [asking, setAsking] = useState<{ reason: StepUpReason; answer: (proven: boolean) => void } | null>(null);
-  const [lastActivity, setLastActivity] = useState(() => Date.now());
-  const [now, setNow] = useState(() => Date.now());
+  // When the console interface last answered the frame; 0 until then, and
+  // then the first check counts from itself.
+  const lastActivity = useRef(0);
+  const [idlingOut, setIdlingOut] = useState(false);
   const showToast = useToast();
 
   // A request refused until the person proves who they are again waits
@@ -306,15 +308,33 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
   }, [client]);
 
   // The console session idles out without a request of the console: warn
-  // two minutes before. Nothing is sent while nobody uses the console.
-  useEffect(() => client.watchActivity(setLastActivity), [client]);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, []);
+  // two minutes before, checking every 15 seconds. Nothing is sent while
+  // nobody uses the console, and a request only moves the time it is
+  // measured from.
   const session = me.consoleSession;
-  const idleEnd = session.state === "active" ? lastActivity + session.idleSeconds * 1000 : 0;
-  const idlingOut = session.state === "active" && idleEnd > now && idleEnd - now <= 120_000;
+  const idleSeconds = session.state === "active" ? session.idleSeconds : null;
+  useEffect(
+    () =>
+      client.watchActivity((at) => {
+        lastActivity.current = at;
+        setIdlingOut(false);
+      }),
+    [client],
+  );
+  useEffect(() => {
+    if (idleSeconds === null) {
+      return undefined;
+    }
+    const timer = setInterval(() => {
+      const now = Date.now();
+      if (lastActivity.current === 0) {
+        lastActivity.current = now;
+      }
+      const left = lastActivity.current + idleSeconds * 1000 - now;
+      setIdlingOut(left > 0 && left <= 120_000);
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [idleSeconds]);
   const entries = useMemo(() => entriesFor(me), [me]);
   const path = useCallback((screen: Screen) => pathOf(tenant, screen), [tenant]);
   const say = useCallback((message: string) => void showToast({ body: message }), [showToast]);

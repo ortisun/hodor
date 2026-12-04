@@ -1,5 +1,5 @@
 import { LayerProvider } from "@astryxdesign/core/Layer";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { placeOf, type Screen } from "./address";
@@ -178,6 +178,31 @@ describe("the console session", () => {
     expect(await within(dialog).findByText(en.stepUpUnreachable)).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: en.signOutAndIn }));
     await waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/account/sign-in"));
+  });
+
+  it("warns two minutes before the idle limit, and keeps the session when asked", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { sent, user } = show("/t/acme/console/users", {
+        "GET /console/api/me": [json(200, meBody()), json(200, meBody())],
+        [USERS]: [twoUsers()],
+      });
+      await screen.findByRole("link", { name: "Bia Souza" });
+      expect(screen.queryByText(en.idleWarning)).toBeNull();
+      await act(async () => {
+        vi.advanceTimersByTime(12 * 60_000);
+      });
+      expect(screen.queryByText(en.idleWarning)).toBeNull();
+      await act(async () => {
+        vi.advanceTimersByTime(90_000);
+      });
+      expect(screen.getByText(en.idleWarning)).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: en.staySignedIn }));
+      await waitFor(() => expect(screen.queryByText(en.idleWarning)).toBeNull());
+      expect(sent.filter((request) => request.path === "/console/api/me")).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows when the console session ends, and why", async () => {

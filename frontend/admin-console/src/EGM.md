@@ -217,8 +217,9 @@ person sees from who they are (`Client.me`).
   more; otherwise the refusal goes to the screen. Without a handler the
   refusal goes through.
 - The idle warning is computed from the last answered request of the
-  console interface (`client.watchActivity`), checked every 15 seconds;
-  nothing is sent while nobody uses the console.
+  console interface (`client.watchActivity`, kept in a ref so that a request
+  does not render the frame again), checked every 15 seconds; nothing is
+  sent while nobody uses the console.
 - `App.tsx:Frame` renders a screen only when `me.permissions` holds
   `needsOf(screen)`; a forbidden screen shows the same not-found page as an
   unknown address. `home` goes to the first allowed entry in the order users,
