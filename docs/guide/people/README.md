@@ -9,7 +9,8 @@ The people of a tenant are its users who sign in: they register or are created b
 - [Give a temporary password](give-a-temporary-password.md)
 - [Set the tenant's policies for people](set-the-policies-for-people.md)
 - [Give people custom attributes](give-people-custom-attributes.md)
-- [Manage your own account: sessions, applications, agreements and linked identities](manage-your-own-account.md)
+- [Answer a request about a person's data](answer-a-request-about-a-persons-data.md)
+- [Manage your own account: sessions, applications, agreements, linked identities and your data](manage-your-own-account.md)
 - [Security of people's accounts](security.md)
 - [Troubleshooting](troubleshooting.md)
 
@@ -33,7 +34,10 @@ The pages on how signing in works, its concepts, a first sign-in, and the limits
 :   A schema of attributes, such as a department or an employee number, that administrators, SCIM, identity providers and the person fill in, and that tokens and conditions read. [Give people custom attributes](give-people-custom-attributes.md)
 
 **An account each person looks after**
-:   A person sees their sessions with their devices and the applications in each, signs one application out or ends a session, reads and withdraws what they agreed to, links the identity they have at another provider, and chooses the pages' language and appearance. [Manage your own account](manage-your-own-account.md)
+:   A person sees their sessions with their devices and the applications in each, signs one application out or ends a session, reads and withdraws what they agreed to, links the identity they have at another provider, downloads their data, asks for their account's deletion, and chooses the pages' language and appearance. [Manage your own account](manage-your-own-account.md)
+
+**A person's data, given and erased**
+:   Everything the tenant keeps about a person in one file, for the person or for an administrator answering them; a deletion asked by the person and carried out after the tenant's grace unless they sign in, or done at once by an administrator, erasing them from every part of Hodor. [Answer a request about a person's data](answer-a-request-about-a-persons-data.md)
 
 **Everything in the audit log**
 :   Each change is recorded with who made it: the administrator, the person, or the system for `hodor-cli`. [The audit context](../../architecture/contexts/audit.md)
@@ -41,13 +45,14 @@ The pages on how signing in works, its concepts, a first sign-in, and the limits
 ## Common uses
 
 - An employee leaves: remove them, or suspend them while their manager decides.
+- A customer writes to ask what you keep about them, or to be forgotten: export their data, or remove them.
 - A person married and changed their address: they change it on their profile page, or you do it for them.
 - A person's mail does not arrive and they cannot recover their password: give them a temporary password over the telephone.
 - Your security team asks for 15 characters at least and a second factor for everyone: set the password and second factor policies.
 
 ## What is not built yet
 
-The console's screens for these tasks come with Issue-175 ([the epics](../../product/epics.md#milestone-23-the-consoles-completed)); until then use the administration interface or `hodor-cli`. The export and erasure of a person's data come with Issue-177.
+The console's screens for these tasks come with Issue-175 ([the epics](../../product/epics.md#milestone-23-the-consoles-completed)); until then use the administration interface or `hodor-cli`.
 
 ## How to start
 

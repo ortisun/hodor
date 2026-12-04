@@ -376,7 +376,8 @@ When the last step is satisfied:
 3. The transaction is marked completed. Only one request can do this.
 4. A session is started for the user, with the methods that were satisfied, the assurance they amount to, the tenant's session timeouts and the client details. A [step-up](#step-up) raises its session instead.
 5. When the user is a [break-glass account](identity.md#break-glass-accounts), the use is recorded, `sign_in` for a new session and `step_up` for a raised one ([Decision 0117](../../decisions/0117-break-glass-accounts-and-support-grants.md)). If it cannot be recorded, the sign-in fails with the error and the token is never returned: the use of a break-glass account is never silent.
-6. `authentication.succeeded` is recorded.
+6. When the person [asked for their account's deletion](identity.md#deletion-asked-by-the-person) and it is still due, it is cancelled: the identity context clears it and records `identity.deletion_cancelled`, with the person as the actor ([Decision 0122](../../decisions/0122-a-persons-data-exported-and-erased.md)).
+7. `authentication.succeeded` is recorded, in the same unit of work as the cancellation.
 
 The session token is returned to the caller, which hands it to the browser. Nothing else about the session leaves the server.
 
@@ -601,6 +602,16 @@ An administrator gives a person a [temporary password](credential.md#temporary-p
 
 At the person's next sign-in with it, they [choose a new one](#choosing-a-new-password-at-a-sign-in) before any session starts.
 
+### Asking for one's account's deletion
+
+The person asks on [the data page](../hosted-pages.md#a-persons-data), from a session of the last five minutes ([proving oneself again](#proving-oneself-again)), and confirms by typing `delete` ([Decision 0122](../../decisions/0122-a-persons-data-exported-and-erased.md)).
+
+1. The tenant's [account deletion grace](tenant.md#retention-policy) is read.
+2. The identity context [marks the deletion due](identity.md#deletion-asked-by-the-person) at now plus the grace, records `identity.deletion_requested`, and ends every session of the person, the one that asked included, and revokes every grant, with the reason `deletion_requested`, in one unit of work.
+3. `account_deletion_requested` is sent to the person's primary address, in their language, with the moment the deletion is due.
+
+A [sign-in the person completes](#completing-a-sign-in) before the moment cancels it.
+
 ## Invitations to an organization
 
 An administrator invites a person to an organization by their email address ([invitations](identity.md#invitations)). The person accepts with the link that arrives in their mailbox, and becomes a member.
@@ -712,6 +723,7 @@ Every change, by the person or by an administrator, is recorded through the even
 | Confirm an email change | Uses an `email_change` token: replaces the person's address and tells the previous one |
 | Change own password | For the signed-in person: checks the current password, sets the new one, ends the person's other sessions |
 | Give a temporary password | For an administrator: sets a password marked temporary and ends the person's sessions |
+| Ask for one's deletion | For the signed-in person: [marks their deletion due](#asking-for-ones-accounts-deletion) after the tenant's grace, ends what they hold and tells them by email |
 
 ### Ports
 

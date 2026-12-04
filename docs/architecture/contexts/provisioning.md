@@ -339,7 +339,7 @@ Every resource has a **version**, a weak entity tag of RFC 7232 that changes whe
 | Policy | What deprovisioning does |
 |---|---|
 | `deactivate`, the default | The user is [Deactivated](identity.md#lifecycle): they cannot sign in, and an administrator, or `active: true`, can restore them. Their login identifiers stay theirs |
-| `delete` | The user is Deactivated and marked Deleted at once: their identifiers, profile and memberships are erased, and only the identifier remains |
+| `delete` | The user is Deactivated and marked Deleted at once: their identifiers, profile and memberships are erased, with what every other context keeps of them and what SCIM set ([erasure](identity.md#erasure)), and only the identifier remains |
 
 Either way, in the same transaction:
 

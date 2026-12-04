@@ -74,7 +74,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `GET /users/{user_id}` | `users:read` | Read one user |
 | `POST /users/{user_id}:suspend` | `users:write` | Suspend a user |
 | `PATCH /users/{user_id}` | `users:write` | Change a person's display name, locale or username |
-| `DELETE /users/{user_id}` | `users:write` | Remove a person: erase them and end their sessions and grants |
+| `DELETE /users/{user_id}` | `users:write` | Remove a person: erase them from every context and end their sessions and grants |
+| `GET /users/{user_id}/export` | `users:export` | Export everything Hodor keeps about a person, on their request |
 | `POST /users/{user_id}:reactivate` | `users:write` | Let a suspended or deactivated person sign in again |
 | `POST /users/{user_id}:change-email` | `users:write` | Send a link to a new address, which replaces the person's once followed |
 | `PUT /users/{user_id}/password` | `credentials:write` | Give a person a temporary password, which they replace at their next sign-in |
@@ -199,8 +200,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /backchannel-authentication` | `applications:write` | Set it |
 | `GET /request-limits` | `applications:read` | Read the tenant's own bounds on requests and every bound in force, with the installation's ceiling |
 | `PUT /request-limits` | `applications:write` | Replace the tenant's own bounds on requests |
-| `GET /retention` | `audit:read` | Read how long the tenant keeps its audit records and ended sessions |
-| `PUT /retention` | `audit:write` | Replace how long the tenant keeps its audit records and ended sessions |
+| `GET /retention` | `audit:read` | Read how long the tenant keeps its audit records, its ended sessions and an account whose person asked for its deletion |
+| `PUT /retention` | `audit:write` | Replace how long the tenant keeps its audit records, its ended sessions and an account whose person asked for its deletion |
 | `GET /users/{user_id}/backchannel-authentication-requests` | `backchannel-authentication:answer` | List the backchannel authentication requests waiting for a person |
 | `POST /backchannel-authentication-requests/{request_id}:approve` | `backchannel-authentication:answer` | Approve one on the person's behalf, vouching for an assurance |
 | `POST /backchannel-authentication-requests/{request_id}:deny` | `backchannel-authentication:answer` | Deny one on the person's behalf |
@@ -322,12 +323,13 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
     "address": { "locality": "São Paulo", "country": "BR" }
   },
   "attributes": { "department": "Sales", "badge_number": 4512 },
+  "deletion_due_at": null,
   "created_at": "2026-11-20T14:03:11Z",
   "updated_at": "2026-11-20T14:03:11Z"
 }
 ```
 
-`claims` holds the person's [standard claims](../architecture/contexts/identity.md#standard-claims) that have a value, and `phone_number_verified` always; `address` only the parts there are. `attributes` holds the person's [custom attributes](../architecture/contexts/identity.md#custom-attributes) that have a value, each as its type writes it. A service account or an agent has `{}` for both.
+`claims` holds the person's [standard claims](../architecture/contexts/identity.md#standard-claims) that have a value, and `phone_number_verified` always; `address` only the parts there are. `attributes` holds the person's [custom attributes](../architecture/contexts/identity.md#custom-attributes) that have a value, each as its type writes it. A service account or an agent has `{}` for both. `deletion_due_at` is when a [deletion the person asked for](../architecture/contexts/identity.md#deletion-asked-by-the-person) will be carried out, `null` when none waits; a sign-in of the person clears it.
 
 ### Creating a user
 
@@ -462,7 +464,7 @@ An administrator suspends, reactivates and removes a person ([the identity conte
 | A Deactivated person has no login identifier left | `422` | `identity.identifier_required` |
 | No such user | `404` | `identity.user_not_found` |
 
-**Removing.** `DELETE /users/{user_id}` answers `204`. The person is deactivated if they were not, and marked Deleted at once: their login identifiers, display name, locale and standard claims are erased, they leave every group and organization, and only their identifier remains, so that the audit log and other references stay readable. In the same change every session of theirs ends and every grant is revoked: their refresh tokens are refused at once, their access tokens are no longer in force for introspection and UserInfo, and their tokens of this interface are refused. A removal cannot be undone; suspend a person who may come back. Removing a person who is already Deleted answers `204` and changes nothing.
+**Removing.** `DELETE /users/{user_id}` answers `204`. The person is deactivated if they were not, and marked Deleted at once: their login identifiers, display name, locale, standard claims and custom attributes are erased, they leave every group and organization, what every other context keeps of them is [erased](../architecture/contexts/identity.md#erasure), from their password and factors to their sessions, consents, links and the messages sent to them, and only their identifier remains, so that the audit log and other references stay readable. It is how an administrator carries out a person's request to be deleted, at once, whether or not the person [asked on their account page](../architecture/contexts/identity.md#deletion-asked-by-the-person) and waits for the tenant's grace. In the same change every session of theirs ends and every grant is revoked: their refresh tokens are refused at once, their access tokens are no longer in force for introspection and UserInfo, and their tokens of this interface are refused. A removal cannot be undone; suspend a person who may come back. Removing a person who is already Deleted answers `204` and changes nothing.
 
 | Situation | Status | Code |
 |---|---|---|
@@ -470,6 +472,18 @@ An administrator suspends, reactivates and removes a person ([the identity conte
 | No such user | `404` | `identity.user_not_found` |
 
 The audit log records `identity.user_deactivated` and `identity.user_deleted`, the groups and organizations left, and the session and OAuth contexts' events of what ended, each with the administrator as the actor.
+
+### Exporting a person's data
+
+`GET /users/{user_id}/export` answers everything Hodor keeps about the person, for an administrator answering the person's request ([a person's data](../architecture/contexts/identity.md#a-persons-data), [Decision 0122](../decisions/0122-a-persons-data-exported-and-erased.md)). The answer is the document the person downloads from their own account page, [the export](../api/interaction-api.md#the-persons-data) in the format `hodor.personal_data.v1`: `200`, `Content-Type: application/json`, `Content-Disposition: attachment; filename="hodor-<tenant>-<user_id>.json"` and `Cache-Control: no-store`.
+
+It needs `users:export`, which the tenant administrator holds and the auditor does not: the export holds the person's sessions, factors and audit records, which `users:read` does not reach. Through the console it also needs a sign-in of the last five minutes, as exporting the audit log does. Each export is recorded as `identity.personal_data_exported`, with the person's identifier and the administrator as the actor.
+
+The export holds nothing of another person: of an audit record caused by another user, such as the administrator who suspended the person, it keeps neither the user's identifier nor their address, and of a record whose details name another user, it keeps no details. A person who is Deleted is exported as what remains of them: their identifier, status and the audit records about them.
+
+| Situation | Status | Code |
+|---|---|---|
+| No such user | `404` | `identity.user_not_found` |
 
 ### Changing a person
 
@@ -1730,14 +1744,14 @@ The tenant's [request limit policy](../architecture/contexts/tenant.md#request-l
 The tenant's [retention policy](../architecture/contexts/tenant.md#retention-policy): how long it keeps its audit records and its ended sessions.
 
 ```json
-{ "audit_records_days": 365, "sessions_days": null }
+{ "audit_records_days": 365, "sessions_days": null, "account_deletion_grace_days": 14 }
 ```
 
-`GET /retention` answers the policy in force: `audit_records_days`, `null` when records are kept forever, the default; and `sessions_days`, `null` when the installation's retention of `sessions` applies, the default. `PUT /retention` takes the same document, both fields required, and answers it as it is now. A change is recorded as `tenant.settings_changed`. The worker applies it at its next pass: the oldest audit records are removed from the start of the chain, with [an anchor](../architecture/contexts/audit.md#retention-and-the-anchor) recorded where it cuts, and ended sessions past it are removed by the cleanup of `sessions`.
+`GET /retention` answers the policy in force: `audit_records_days`, `null` when records are kept forever, the default; `sessions_days`, `null` when the installation's retention of `sessions` applies, the default; and `account_deletion_grace_days`, how many days an account is kept after its person [asked for its deletion](../architecture/contexts/identity.md#deletion-asked-by-the-person), 14 by default. `PUT /retention` takes the same document, the first two fields required and `account_deletion_grace_days` optional, kept as it is when left out, and answers it as it is now. A change is recorded as `tenant.settings_changed`. The worker applies it at its next pass: the oldest audit records are removed from the start of the chain, with [an anchor](../architecture/contexts/audit.md#retention-and-the-anchor) recorded where it cuts, and ended sessions past it are removed by the cleanup of `sessions`.
 
 | Situation | Status | Code |
 |---|---|---|
-| `audit_records_days` outside 30 to 3650, or `sessions_days` outside 0 to 3650 | `422` | `tenant.settings_invalid` |
+| `audit_records_days` outside 30 to 3650, `sessions_days` outside 0 to 3650, or `account_deletion_grace_days` outside 0 to 30 | `422` | `tenant.settings_invalid` |
 | Another body | `422` | `request.body_invalid` |
 
 The record of decisions keeps its own retention, 1 to 400 days, in [the settings of the record of decisions](#the-record-of-decisions).

@@ -4,7 +4,7 @@ The `audit` context keeps the record of what happened: who did what, in which te
 
 No context depends on `audit`, and `audit` knows nothing about the others. It hears their events, which is all it needs.
 
-This page specifies recording, the chain and verifying it, built in Milestone 1; and searching, retention, export and the hashes kept outside the database, built in Milestone 21 ([Decision 0112](../../decisions/0112-the-audit-log-searched-kept-and-exported.md)). Delivery to other systems is added by Issue-172.
+This page specifies recording, the chain and verifying it, built in Milestone 1; and searching, retention, export and the hashes kept outside the database, built in Milestone 21 ([Decision 0112](../../decisions/0112-the-audit-log-searched-kept-and-exported.md)). The records about a person, for the export of their data, and what the log keeps once a person is erased, are built in Milestone 23 ([Decision 0122](../../decisions/0122-a-persons-data-exported-and-erased.md)). Delivery to other systems is added by Issue-172.
 
 ## How a record comes to exist
 
@@ -141,7 +141,7 @@ An administrative change is a record whose actor is a person or a workload, `use
 | Signing in and sessions | Every action of the authentication and session contexts |
 | Codes and tokens | `oauth.authorization_code_issued`, `oauth.access_token_issued`, `oauth.id_token_issued`, `oauth.browser_access_token_issued`, `oauth.client_access_token_issued`, `oauth.refresh_token_family_started`, `oauth.refresh_token_rotated`, `oauth.refresh_token_family_revoked`, `oauth.access_token_revoked`, `oauth.token_exchanged`, `oauth.initial_access_token_used` |
 | A person's answers | `oauth.consent_given`, `oauth.consent_refused`, `oauth.backchannel_authentication_requested`, `oauth.backchannel_authentication_approved`, `oauth.backchannel_authentication_denied` |
-| A person's own account | `credential.password_changed`, `credential.totp_enrolled`, `credential.webauthn_registered`, `credential.recovery_codes_generated`, `credential.breach_check_unavailable`, `federation.identity_linked` |
+| A person's own account | `credential.password_changed`, `credential.totp_enrolled`, `credential.webauthn_registered`, `credential.recovery_codes_generated`, `credential.breach_check_unavailable`, `federation.identity_linked`, `identity.deletion_requested`, `identity.deletion_cancelled`, `identity.personal_data_exported` |
 | Uses and limits | `identity.break_glass_account_used`, `tenant.support_grant_used`, `tenant.request_limit_reached` |
 
 Everything else a person or a workload is the actor of is administrative: what they change of the tenant through the console, the administration interface or SCIM. A new event a person writes about themself is added to the list with the event.
@@ -149,6 +149,31 @@ Everything else a person or a workload is the actor of is administrative: what t
 ### Counting signals
 
 The posture's [live signals](../../api/admin-api.md#live-signals-and-recent-changes) count records of the last hours, hour by hour: `authentication.succeeded`, `authentication.failed`, `authentication.locked_out`, `session.raised`, and `oauth.refresh_token_family_revoked` whose `reason` is `refresh_token_reused`. The count runs in the tenant's unit of work and keeps nothing.
+
+## Records about a person
+
+[The export of a person's data](identity.md#the-export) holds the audit records about the person: those whose actor is `user:<the person>`, and those whose [targets](#the-client-and-the-address) hold the person's identifier. They are read with two searches, by the actor and by the target, in the tenant's unit of work, merged newest first, at most 10,000; `more` says when there are older ones, which a search of the log finds.
+
+A record about a person may name others: the administrator who suspended them, from the administrator's address, or another person the record is also about. Each record is written for the export by these rules, which take the person's identifier and the identifiers the identity context says are other users of the tenant:
+
+| Field | Written |
+|---|---|
+| `sequence`, `action`, `occurred_at` | As recorded |
+| `actor` | `person` when the person caused it; `another_user` for any other user, never with the identifier; `client:<identifier>`, `system` or `anonymous` as recorded |
+| `client` | As recorded: a client is not a person |
+| `address` | Only when the person caused it; `null` otherwise |
+| `details` | As recorded, unless a value in them, at any depth, is the identifier of another user of the tenant; then `null`, and `names_another_user` is `true` |
+
+The hashes, the event's and the correlation's identifiers are left out: the export is the person's, not a part of the chain to verify.
+
+## A person erased
+
+When a person is [erased](identity.md#erasure), their audit records are kept as they are: the chain covers every field of every record, and the log is [append-only](#append-only) for every role. What the records keep of the person:
+
+- **Their identifier**, as the actor and in the details. Once erased, it points at a row that says only that someone existed and was deleted. No event carries a name, an address, a value of a claim or an attribute, or what was typed: that is [a rule of every context](#no-secrets-by-construction).
+- **The address of each request they made**, on the records it caused. The [tenant's retention](tenant.md#retention-policy) removes it with the record; a tenant that must not keep addresses past a time sets its retention to that time, from 30 days.
+
+The log also shows the deletion itself: `identity.deletion_requested` and `identity.deletion_cancelled` with the person as the actor, then `identity.user_deactivated` and `identity.user_deleted` with the administrator who removed them, or `system` when the worker carried out the deletion they asked for. An [export of the log](#exporting) made before the erasure is a copy outside Hodor, which the tenant handles as it handles the log.
 
 ## Retention and the anchor
 
@@ -255,6 +280,7 @@ Two functions owned by the schema's owner remove records, each for one tenant an
 |---|---|
 | Record event | Appends a record for an event. Run by the worker for every event |
 | Search records | Returns a tenant's records that match the filters, in the order of the chain, a page at a time. Served to administrators by [the administration interface](../../api/admin-api.md#the-audit-log) |
+| Records about a person | Returns the [records about a person](#records-about-a-person), newest first, at most a number, and whether there are more; a rule of the domain writes each for an export |
 | Count signals | Counts the records of each [signal](#counting-signals) of a tenant, hour by hour, between two moments |
 | Read the chain | Returns the chain head and the latest anchor |
 | Export | Returns a run of the chain without gaps, with what precedes it and what follows it |

@@ -97,6 +97,7 @@ These operations are refused with `console.step_up_required` unless the person p
 | `DELETE /trust-domains/{trust_domain_id}`, `POST /keys/{key_set}:rotate`, `POST /keys/{key_set}/versions/{version_id}:revoke`, `POST /certificate-authority:install`, `DELETE /certificate-authority`, `POST /certificate-authority/intermediates/{intermediate_id}:withdraw` | Change what the tenant's tokens and workloads are trusted by |
 | `PUT /password-policy`, `PUT /session-policy`, `PUT /second-factor-policy`, `PUT /registration-policy`, `PUT /breached-passwords`, `PUT /assurance-levels`, `PUT /administrator-sessions`, `PUT /retention` | Weaken or change the tenant's security policies, or what its audit log keeps |
 | `GET /audit-records/export` | Export the audit log |
+| `GET /users/{user_id}/export` | Export everything Hodor keeps about a person ([a person's data](../architecture/contexts/identity.md#a-persons-data)) |
 | `DELETE /tenants/{slug}` | Delete a tenant, from the system tenant |
 
 ### Everything else
@@ -110,6 +111,7 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `GET /users/{user_id}` | `users:read` |
 | `POST /users/{user_id}:suspend` | `users:write` |
 | `GET /users/{user_id}/sessions` | `sessions:read` |
+| `GET /users/{user_id}/export` | `users:export` |
 | `DELETE /sessions/{session_id}` | `sessions:revoke` |
 | `GET /audit-records` | `audit:read` |
 | `GET /posture` | `audit:read` |
