@@ -32,6 +32,7 @@ These reads answer `ETag`, and so does every successful change of what they read
 | A custom attribute | `GET /custom-attributes/{name}` |
 | An identity provider | `GET /identity-providers/{provider_id}` |
 | A routing rule | `GET /routing-rules/{rule_id}` |
+| A domain | `GET /domains/{domain_id}` |
 | A key set | `GET /keys/{key_set}` |
 | A trust domain | `GET /trust-domains/{trust_domain_id}` |
 | The certificate authority, and one of its intermediates | `GET /certificate-authority`, `GET /certificate-authority/intermediates/{intermediate_id}` |
@@ -88,6 +89,7 @@ Every change of a resource in the table above takes `If-Match`, and its successf
 | `PUT` and `DELETE /custom-attributes/{name}` | The custom attribute |
 | `PATCH /identity-providers/{provider_id}`, `PUT /identity-providers/{provider_id}/client-secret`, `POST /identity-providers/{provider_id}:disable`, `POST /identity-providers/{provider_id}:enable` | The provider |
 | `PUT` and `DELETE /routing-rules/{rule_id}` | The routing rule |
+| `POST /domains/{domain_id}:verify`, `DELETE /domains/{domain_id}` | The domain |
 | `POST /keys/{key_set}:rotate`, `POST /keys/{key_set}/versions/{version_id}:revoke` | The key set |
 | `PUT /trust-domains/{trust_domain_id}`, `DELETE /trust-domains/{trust_domain_id}` | The trust domain |
 | `POST /certificate-authority:install`, `DELETE /certificate-authority` | The certificate authority |
