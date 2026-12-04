@@ -104,11 +104,11 @@ parameters of each list to its shape.
 `/posture/changes` and `/posture/acceptances` with `audit:read`, `POST
 /posture/acceptances` and `DELETE /posture/acceptances/{acceptance_id}`
 with `posture:write`, the `POST` needing a recent sign-in through the
-console. The fifteen checks are computed when asked from the services of
+console. The sixteen checks are computed when asked from the services of
 this state: the people who hold a role and their factors, the break-glass
 accounts, the bindings and resource servers, every client of every
 application, the signing key set and `key_rotation`, the identity
-providers, the registration settings and the tenant's settings, compared
+providers, the tenant's domains, the registration settings and the tenant's settings, compared
 with `TenantSettings::default()`; a person's last use of a role is the
 newest of their `session.administrator_session_started` and their
 administrative changes, two searches of the audit log. The findings come by
@@ -131,6 +131,12 @@ and, in the system tenant alone, `POST` and `GET
 and its `:withdraw`, whose scope is checked with
 `Permission::is_grantable_to_support` and whose requester is the caller with
 their primary address),
+`domains: DomainService` (`hodor_tenant`; `admin/domains.rs`, Decision
+0123: `GET /domains` and `GET /domains/{domain_id}` with `domains:read`,
+`POST /domains`, `POST /domains/{domain_id}:verify` and `DELETE
+/domains/{domain_id}` with `domains:write`, the `DELETE` needing a recent
+sign-in through the console; a domain is answered with its record to
+publish, `last_check` and the times of its checks),
 `attributes: AttributeService` (`hodor_identity`; the tenant's custom
 attributes and a person's values of them, `admin/attributes.rs`:
 `PUT /users/{user_id}/attributes`, the whole set of values,

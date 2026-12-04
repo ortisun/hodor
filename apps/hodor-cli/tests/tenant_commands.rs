@@ -1022,3 +1022,155 @@ async fn an_operator_lists_a_tenants_support_grants_and_ends_one_at_once() {
     );
     assert!(stderr(&malformed).contains("tenant.support_grant_not_found"));
 }
+
+/// A DNS server in a container serving `zone` as `example.com`, and the
+/// address of its UDP port, as `HODOR_DNS_RESOLVERS` names it.
+async fn dns_server(
+    zone: String,
+) -> (
+    testcontainers::ContainerAsync<testcontainers::GenericImage>,
+    String,
+) {
+    use testcontainers::ImageExt as _;
+    use testcontainers::core::IntoContainerPort as _;
+    let started = hodor_test_containers::start(
+        "the DNS server",
+        || {
+            testcontainers::GenericImage::new("coredns/coredns", "1.12.4")
+                .with_copy_to(
+                    "/Corefile",
+                    b"example.com:53 {\n    file /zones/example.com\n}\n".to_vec(),
+                )
+                .with_copy_to("/zones/example.com", zone.clone().into_bytes())
+                .with_cmd(["-conf", "/Corefile"])
+        },
+        &[53.udp()],
+    )
+    .await;
+    let address = format!("{}:{}", hodor_test_containers::HOST, started.port(53.udp()));
+    (started.into_container(), address)
+}
+
+fn cli_with_resolvers(database: &TestDatabase, resolvers: &str, arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_hodor-cli"))
+        .arg("tenant")
+        .args(arguments)
+        .env("HODOR_DATABASE_URL", database.app_url())
+        .env("HODOR_DNS_RESOLVERS", resolvers)
+        .output()
+        .expect("the command-line tool should run")
+}
+
+#[tokio::test]
+async fn an_operator_claims_verifies_lists_and_releases_a_tenants_domains() {
+    let database = TestDatabase::start().await;
+    cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+
+    let claimed = cli(
+        &database,
+        &["claim-domain", "--slug", "acme", "--domain", "Example.com"],
+    );
+    assert!(claimed.status.success(), "{}", stderr(&claimed));
+    let output = stdout(&claimed);
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines.len(), 2, "{output}");
+    assert!(lines[0].ends_with(" example.com unverified"), "{output}");
+    let record = lines[1]
+        .strip_prefix("_hodor-challenge.example.com TXT ")
+        .expect("the record to publish");
+    assert!(record.starts_with("hodor-domain-verification="), "{output}");
+    cli(
+        &database,
+        &[
+            "claim-domain",
+            "--slug",
+            "acme",
+            "--domain",
+            "missing.example.com",
+        ],
+    );
+
+    let zone = format!(
+        "$ORIGIN example.com.\n\
+         @ 3600 IN SOA ns.example.com. hostmaster.example.com. 1 7200 3600 1209600 60\n\
+         @ 3600 IN NS ns.example.com.\n\
+         ns 3600 IN A 192.0.2.53\n\
+         _hodor-challenge 3600 IN TXT \"{record}\"\n"
+    );
+    let (_server, resolvers) = dns_server(zone).await;
+    let verify = |domain: &str| {
+        cli_with_resolvers(
+            &database,
+            &resolvers,
+            &["verify-domain", "--slug", "acme", "--domain", domain],
+        )
+    };
+    // The server may take a moment to load its zone.
+    let mut verified = verify("example.com");
+    for _ in 0..50 {
+        if verified.status.success() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        verified = verify("example.com");
+    }
+    assert!(verified.status.success(), "{}", stderr(&verified));
+    assert_eq!(stdout(&verified), "example.com verified found");
+
+    let missing = verify("missing.example.com");
+    assert!(!missing.status.success());
+    assert_eq!(
+        stdout(&missing),
+        "missing.example.com unverified record_missing"
+    );
+
+    let listed = stdout(&cli(&database, &["domains", "--slug", "acme"]));
+    let lines: Vec<&str> = listed.lines().collect();
+    assert_eq!(lines.len(), 2, "{listed}");
+    assert!(
+        lines[0].contains(" example.com verified found "),
+        "{listed}"
+    );
+    assert!(
+        lines[1].ends_with(" missing.example.com unverified record_missing -"),
+        "{listed}"
+    );
+
+    let released = cli(
+        &database,
+        &[
+            "release-domain",
+            "--slug",
+            "acme",
+            "--domain",
+            "example.com",
+        ],
+    );
+    assert_eq!(stdout(&released), "example.com released");
+    let again = cli(
+        &database,
+        &[
+            "release-domain",
+            "--slug",
+            "acme",
+            "--domain",
+            "example.com",
+        ],
+    );
+    assert!(!again.status.success());
+    assert!(
+        stderr(&again).contains("tenant.domain_not_found"),
+        "{}",
+        stderr(&again)
+    );
+    let invalid = cli(
+        &database,
+        &["claim-domain", "--slug", "acme", "--domain", "intranet"],
+    );
+    assert!(!invalid.status.success());
+    assert!(
+        stderr(&invalid).contains("tenant.domain_name_invalid"),
+        "{}",
+        stderr(&invalid)
+    );
+}

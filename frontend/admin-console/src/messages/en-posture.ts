@@ -28,6 +28,7 @@ export const enPosture = {
     client_weakened_setting: "Client with a weakened setting",
     registration_without_pkce: "Client registration lets confidential clients go without PKCE",
     identity_provider_trusts_email: "Identity provider taken at its word for every address",
+    domain_verification_failing: "Verified domain whose record is no longer found",
     password_policy_below_baseline: "Password policy below the baseline",
     client_secret_expiring: "Client secret expiring within 14 days",
     session_lifetime_above_baseline: "Session lifetimes above the baseline",
@@ -53,6 +54,8 @@ export const enPosture = {
       "Turn off confidential clients without PKCE in the client registration policy, unless the tenant runs the conformance suite.",
     identity_provider_trusts_email:
       "Stop taking every address the provider gives as vouched for, unless it vouches for every one.",
+    domain_verification_failing:
+      "Publish the domain's TXT record again and verify the domain, or release it if the tenant no longer uses it.",
     password_policy_below_baseline:
       "Raise the minimum length to 12 and reject passwords found in breach lists.",
     client_secret_expiring: "Give the client a new secret and put it in the application before the old one expires.",

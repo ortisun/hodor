@@ -142,6 +142,7 @@ export const READ_OF: Readonly<Record<string, string>> = {
 };
 
 const ISSUE_175 = "Issue-175: security, directory and tenant in the console";
+const ISSUE_182 = "Issue-182: the domains screen comes with the routing rules that choose providers by verified domain";
 const PLATFORM =
   "Not a tenant console's: an operation of the system tenant on another tenant; the platform's screens are not scheduled";
 const DEVICE =
@@ -218,6 +219,11 @@ export const NOT_IN_THE_CONSOLE: Readonly<Record<string, string>> = {
   "DELETE /audit-streams/{audit_stream_id}": ISSUE_175,
   "POST /audit-streams/{audit_stream_id}:retry": ISSUE_175,
   "POST /audit-streams/{audit_stream_id}:rotate-secret": ISSUE_175,
+  "GET /domains": ISSUE_182,
+  "POST /domains": ISSUE_182,
+  "GET /domains/{domain_id}": ISSUE_182,
+  "DELETE /domains/{domain_id}": ISSUE_182,
+  "POST /domains/{domain_id}:verify": ISSUE_182,
   "GET /users/{user_id}/backchannel-authentication-requests": DEVICE,
   "POST /backchannel-authentication-requests/{request_id}:approve": DEVICE,
   "POST /backchannel-authentication-requests/{request_id}:deny": DEVICE,

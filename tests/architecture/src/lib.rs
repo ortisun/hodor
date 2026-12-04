@@ -171,6 +171,8 @@ const RULES: &[Rule] = &[
         "hodor-adapters-ldap",
         &["hodor-kernel", "hodor-federation", "hodor-test-containers"],
     ),
+    // Only the tenant context's port: the records of verified domains.
+    adapter("hodor-adapters-dns", &["hodor-tenant"]),
     adapter(
         "hodor-adapters-smtp",
         &["hodor-kernel", "hodor-notification"],

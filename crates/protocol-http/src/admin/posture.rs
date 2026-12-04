@@ -26,7 +26,7 @@ use hodor_kernel::{Actor, DomainError, ErrorKind, TenantContext, Timestamp, User
 use hodor_keys::api::{KeyState, KeyUse};
 use hodor_oauth::api::{Client, ClientType, GrantType};
 use hodor_tenant::api::{
-    AcceptFinding, PostureAcceptance, PostureAcceptanceId, PostureCheck, PostureDay,
+    AcceptFinding, CheckOutcome, PostureAcceptance, PostureAcceptanceId, PostureCheck, PostureDay,
     PostureSummary, TenantSettings,
 };
 use serde::{Deserialize, Serialize};
@@ -609,6 +609,37 @@ async fn providers(state: &AdminState, tenant: &TenantContext) -> Result<Vec<Fou
         .collect())
 }
 
+/// The findings of the domains whose checks fail, and of those that lost
+/// their verification and were neither verified again nor released.
+async fn domains(state: &AdminState, tenant: &TenantContext) -> Result<Vec<Found>, DomainError> {
+    Ok(state
+        .domains
+        .list(tenant)
+        .await?
+        .iter()
+        .filter(|domain| domain.needs_attention())
+        .map(|domain| {
+            let snapshot = domain.snapshot();
+            Found::new(
+                PostureCheck::DomainVerificationFailing,
+                "The domain's verification record is no longer found: once its grace ends, \
+                 routing on it stops and another tenant can prove it",
+                json!({
+                    "type": "domain",
+                    "id": domain.id().to_string(),
+                    "name": domain.name().as_str(),
+                }),
+                json!({
+                    "status": domain.status().as_str(),
+                    "outcome": snapshot.check_outcome.map(CheckOutcome::as_str),
+                    "lost_at": snapshot.lost_at.map(written),
+                }),
+            )
+            .since(snapshot.failing_since)
+        })
+        .collect())
+}
+
 /// The findings of the tenant's settings: the policies of passwords and
 /// sessions below a new tenant's, and registration without PKCE.
 async fn settings(
@@ -681,6 +712,7 @@ async fn gather(
     found.extend(clients(&all_clients(state, tenant).await?, now));
     found.extend(keys(state, tenant, now).await?);
     found.extend(providers(state, tenant).await?);
+    found.extend(domains(state, tenant).await?);
     found.extend(settings(state, tenant, slug, &snapshot.settings).await?);
     found.sort_by_key(|finding| {
         let order = PostureCheck::ALL

@@ -93,6 +93,39 @@ what routing needs to know about a tenant.
 | `in_force(tenant, id, person)` | The grant, if it is active now and `person` asked for it; otherwise `Forbidden` `tenant.support_grant_not_in_force`. |
 | `admit(tenant, id, SupportRead { person, permission, operation, path }, caller)` | Checks the grant again in its own unit of work, records `tenant.support_grant_used` with the person as actor and commits, before anything is read. A refusal is `Forbidden` `tenant.support_grant_not_in_force` or `admin.forbidden`; a store that fails fails the read. |
 
+### Verified domains (`domains.rs`)
+
+- Ports (`ports.rs`): `DomainStore` (`insert`, `Conflict`
+  `tenant.domain_already_claimed` for a name the tenant has; `get`,
+  `find_by_name`, `list` ordered by name, `count` holding a lock of the
+  tenant's domains until the unit of work ends, `update` checked by
+  version, `tenant.domain_changed` or `tenant.domain_not_found`, and
+  `tenant.domain_taken` when it becomes held while another tenant holds the
+  name; `remove(id, version) -> bool`; `take` skipping and `lock` waiting
+  for a domain another unit of work holds), `DomainHolders`
+  (`holder(name)`, across tenants), `DueDomainChecks` (`due(now, limit)`,
+  across tenants, held and due and not leased, of tenants not deleted) and
+  `DomainResolver` (`txt(name) -> TxtAnswer`, never an error). Implemented
+  by `PgDomainStore`, `PgDomainHolders`, `PgDueDomainChecks`,
+  `hodor_adapters_dns::DnsResolver` and `testing::InMemoryDomains` and
+  `testing::FakeResolver`.
+- `DomainService::new(DomainPorts { units_of_work, store, holders,
+  resolver, random, clock })`:
+
+| Entry point | Meaning |
+| --- | --- |
+| `claim(tenant, name, caller)` | Reads the name, refuses one another tenant holds (`tenant.domain_taken`), a fifty-first (`tenant.too_many_domains`) or one claimed already; makes a token and records `tenant.domain_claimed`. |
+| `list(tenant)`, `get(tenant, id)`, `find(tenant, name)` | The tenant's domains, ordered by name, or one (`tenant.domain_not_found`). |
+| `verify(tenant, id, caller)` | Refuses a name another tenant holds, looks the record up outside any transaction, then locks the domain, refuses one changed meanwhile (`tenant.domain_changed`), records the check and its event if its state changed, and answers the domain as stored. |
+| `release(tenant, id, caller)` | Removes the domain in any state, as it was read, and records `tenant.domain_released`. |
+
+- `DomainChecker::new(service, due)`, for the worker: `lease_due(limit)`
+  leases up to `limit` domains due, each for `lease_length()` (the time
+  limit of a lookup and 20 seconds), skipping those another worker holds;
+  `check(lease)` looks the record up and records the check as the system
+  if the domain is still of the leased version, answering the outcome's
+  name or `CHECK_SKIPPED`. `CONCURRENCY` = 8.
+
 ### The security posture (`posture.rs`)
 
 - Port (`ports.rs`): `PostureStore` with `insert_acceptance` (`Conflict`

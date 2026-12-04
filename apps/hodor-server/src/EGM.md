@@ -47,6 +47,7 @@ Configuration (`Config`, clap, command name `hodor-server`):
 | `--password-hash-queue` | `HODOR_PASSWORD_HASH_QUEUE` | four times the concurrency |
 | `--breached-passwords-range-url` | `HODOR_BREACHED_PASSWORDS_RANGE_URL` | `https://api.pwnedpasswords.com/range/` (`DEFAULT_RANGE_ADDRESS`) |
 | `--breached-passwords-file` | `HODOR_BREACHED_PASSWORDS_FILE` | unset; set and not empty, `BreachedPasswordFile::open` must succeed or the server does not start, and the range service is not asked |
+| `--dns-resolvers` | `HODOR_DNS_RESOLVERS` | empty: the servers of the host's own configuration; IP addresses with an optional port separated by commas, and a value that does not read stops the server (`configuration.dns_resolvers_invalid`) |
 
 Routers, as assembled in `run`:
 
@@ -271,7 +272,9 @@ where the tenant turned them on; the `AuthenticationService` is wired
 recorded before it completes), `break_glass` (`BreakGlassService` over
 `PgBreakGlassAccountStore`) and `support_grants` (`SupportGrantService` over
 `PgSupportGrantStore` and `PgTenantDirectory`), both given to
-`administration`, `posture` (`PostureService` over `PgPostureStore` and
+`administration`, `domains` (`DomainService` over `PgDomainStore`,
+`PgDomainHolders` and `hodor_adapters_dns::DnsResolver` on the servers of
+`HODOR_DNS_RESOLVERS`, given to `administration`), `posture` (`PostureService` over `PgPostureStore` and
 `PgTenantDirectory`, given to `administration`; a third
 `AdminState` is handed to `record_postures`, spawned at start, which every
 `POSTURE_PASS` = one hour computes and keeps the posture of each active

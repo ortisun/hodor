@@ -477,6 +477,12 @@ async fn world() -> World {
             tenant_rows.clone(),
             clock.clone(),
         ),
+        domains: hodor_tenant::testing::in_memory_domains(
+            units(),
+            hodor_tenant::testing::InMemoryDomains::default(),
+            hodor_tenant::testing::FakeResolver::default(),
+            clock.clone(),
+        ),
         posture: hodor_tenant::testing::in_memory_posture(
             units(),
             hodor_tenant::testing::InMemoryPosture::default(),
