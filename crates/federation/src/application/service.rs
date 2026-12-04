@@ -10,7 +10,7 @@ use crate::domain::provider::{
 };
 use hodor_kernel::{
     Caller, Clock, DomainError, ErrorKind, EventEnvelope, EventMetadata, Secret, SecretBox,
-    TenantContext, UnitOfWork, UnitOfWorkFactory, UserId,
+    TenantContext, UnitOfWork, UnitOfWorkFactory, UserId, to_the_microsecond,
 };
 use std::sync::Arc;
 
@@ -251,7 +251,7 @@ impl FederationService {
         } else {
             self.seal(tenant, &command.client_secret).await?
         };
-        let now = self.clock.now();
+        let now = to_the_microsecond(self.clock.now());
         let mut provider = IdentityProvider::create(
             alias,
             command.kind,
@@ -326,7 +326,7 @@ impl FederationService {
         command: ChangeProvider,
         caller: Caller,
     ) -> Result<IdentityProvider, DomainError> {
-        let now = self.clock.now();
+        let now = to_the_microsecond(self.clock.now());
         let development_hosts = self.development_hosts.clone();
         let service = self.clone();
         self.change_with(tenant, command.id, caller, move |provider| {
@@ -379,7 +379,7 @@ impl FederationService {
         let kind = self.provider(tenant, id).await?.snapshot().kind;
         let apple_invalid =
             |message: &'static str| DomainError::invalid("federation.apple_invalid", message);
-        let now = self.clock.now();
+        let now = to_the_microsecond(self.clock.now());
         let (sealed, held) = match (kind, key_id) {
             (ProviderKind::Apple, Some(key_id)) => {
                 let key = self.hold(tenant, client_secret).await?;
@@ -435,7 +435,7 @@ impl FederationService {
         status: ProviderStatus,
         caller: Caller,
     ) -> Result<IdentityProvider, DomainError> {
-        let now = self.clock.now();
+        let now = to_the_microsecond(self.clock.now());
         self.change_with(tenant, id, caller, |provider| {
             let (provider_id, alias) = (provider.id(), provider.alias().as_str().to_owned());
             let event = match status {
