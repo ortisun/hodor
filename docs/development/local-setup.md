@@ -78,11 +78,12 @@ docker compose -f deploy/docker/compose.yaml up --build --wait
 | `system-tenant` | Runs `hodor-cli tenant create-system` once and exits. It creates the system tenant unless it exists | — |
 | `server` | `hodor-server`, with the hosted pages. It trusts every private address as a [proxy](../api/api-spec.md#the-client-address), as the Docker installation does, so a forwarded header from this machine or another container is believed. Never do that where the port is reachable from elsewhere | <http://localhost:8080>, health on <http://localhost:9090/readyz> |
 | `edge` | A web server in front of the server, as a load balancer would be: it keeps the `X-Forwarded-For` it receives from this machine and adds the address it saw. [The demonstration of Milestone 6](../operations/quick-start.md#the-demonstration-of-milestone-6) goes through it. At its second address it is the server's address for mutual TLS, `HODOR_MTLS_PUBLIC_URL`: it asks for a client certificate without checking it and writes it into `Client-Cert`, which the server reads with `HODOR_CLIENT_IDENTITY_HEADER=client-cert`, and its own certificate is of Caddy's own authority. [The demonstration of Milestone 17](../operations/quick-start.md#the-demonstration-of-milestone-17) presents a certificate there. Since this machine is a trusted proxy too, a request to the server's own port can name any certificate: the stack is for one machine | <http://localhost:8081>, <https://localhost:8444> |
-| `worker` | `hodor-worker`, writing the audit log and delivering email and webhooks. It waits one second after a webhook's first failed attempt and sets a delivery aside after three, so that [the demonstration of Milestone 8](../operations/quick-start.md#the-demonstration-of-milestone-8) sees it in seconds | internal only |
+| `worker` | `hodor-worker`, writing the audit log and delivering email, webhooks and audit streams. It waits one second after a webhook's first failed attempt and sets a delivery aside after three, so that [the demonstration of Milestone 8](../operations/quick-start.md#the-demonstration-of-milestone-8) sees it in seconds; in the same way an audit stream is `failing` after three failed attempts, one and then two seconds apart, for [the demonstration of Milestone 22](../operations/quick-start.md#the-demonstration-of-milestone-22) | internal only |
 | `mail` | A mail server for development. It accepts every message and delivers none: what Hodor sends can be read in its web page | <http://localhost:8025> |
 | `provider` | [The development identity provider](#the-development-identity-provider), which lets anyone sign in as anyone | <http://localhost:9400> |
 | `saml-provider` | [The development SAML identity provider](#the-development-saml-identity-provider), which lets anyone sign in as anyone too | <http://localhost:9500> |
 | `webhook-receiver` | [The development receiver of webhooks](#the-development-receiver-of-webhooks), which keeps what it is sent | <http://localhost:9600> |
+| `syslog-receiver` | [The development syslog receiver](#the-development-syslog-receiver), which takes syslog over TLS from audit streams and shows what it got | <http://localhost:9700> |
 | `directory` | [The development directory](#the-development-directory), OpenLDAP with one person in it | internal only |
 | `victoriametrics` | Metrics backend; the server and the worker push to it over OTLP | <http://localhost:8428/vmui> |
 | `victoriatraces` | Traces backend; the server and the worker push to it over OTLP | <http://localhost:10428/select/vmui> |
@@ -90,7 +91,7 @@ docker compose -f deploy/docker/compose.yaml up --build --wait
 If one of those ports is taken on your machine, choose others:
 
 ```bash
-HODOR_HTTP_PORT=18080 HODOR_EDGE_PORT=18081 HODOR_EDGE_TLS_PORT=18444 HODOR_OPS_PORT=19090 HODOR_VM_PORT=18428 HODOR_TRACES_PORT=20428 HODOR_MAIL_PORT=18025 HODOR_PROVIDER_PORT=19400 HODOR_SAML_PROVIDER_PORT=19500 HODOR_WEBHOOK_RECEIVER_PORT=19600 docker compose -f deploy/docker/compose.yaml up --build --wait
+HODOR_HTTP_PORT=18080 HODOR_EDGE_PORT=18081 HODOR_EDGE_TLS_PORT=18444 HODOR_OPS_PORT=19090 HODOR_VM_PORT=18428 HODOR_TRACES_PORT=20428 HODOR_MAIL_PORT=18025 HODOR_PROVIDER_PORT=19400 HODOR_SAML_PROVIDER_PORT=19500 HODOR_WEBHOOK_RECEIVER_PORT=19600 HODOR_SYSLOG_RECEIVER_PORT=19700 docker compose -f deploy/docker/compose.yaml up --build --wait
 ```
 
 Set the same variables for every later `docker compose` command on that stack. The commands on this page pass `--no-deps` to `run`, so that running the command-line tool never restarts a service of the stack.
@@ -297,6 +298,18 @@ docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /us
 ```
 
 The command prints the endpoint's secret once. The service `server` already holds the stack's `HODOR_SECRET_KEYS` and development exception, which the command needs.
+
+### The development syslog receiver
+
+The stack has a syslog receiver, `deploy/dev-syslog-receiver/receiver.mjs`, one file for Node.js with no dependencies, for the [audit streams](../architecture/contexts/webhooks.md#audit-streams) of the format `syslog`. It listens for TLS on port 6514, reachable from inside the stack only, as `syslog-receiver:6514`, with a certificate for that name signed by a certificate authority of its own, both written in `deploy/dev-syslog-receiver` with their keys: anyone can sign with them, so they belong nowhere real. It reads the messages framed by octet counting, as RFC 5425 says, and keeps the last 5000 in memory, which a restart forgets. `GET /received` on its other port shows them as JSON, the oldest first, each with the `tenant_id` and `sequence` of its structured data, the record its message carries, read as JSON, and the message as it came; `?tenant_id=<tenant>` keeps those of one tenant. It checks nothing else. Hodor reaches it as `syslog-receiver:6514`, which the Compose file names in `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` of the server and the worker; a script on this machine reads what it got at `localhost:9700`, or the port in `HODOR_SYSLOG_RECEIVER_PORT`. [The demonstration of Milestone 22](../operations/quick-start.md#the-demonstration-of-milestone-22) streams a tenant's audit log to it, stops it, and starts it again.
+
+Stream a tenant's audit log to it, trusting its certificate authority alone:
+
+```bash
+docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /usr/local/bin/hodor-cli -e HODOR_DATABASE_URL=postgres://hodor_server:dev-server@postgres:5432/hodor -v "$PWD/deploy/dev-syslog-receiver:/receiver:ro" server webhook add-stream --tenant acme --format syslog --address syslog-receiver:6514 --certificate-authority /receiver/certificate-authority.pem
+```
+
+Then read what it got at <http://localhost:9700/received>.
 
 ### The first administrator
 
