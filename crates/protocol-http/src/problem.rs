@@ -29,6 +29,9 @@ pub struct Problem {
     /// `Retry-After` header rather than in the body.
     #[serde(skip)]
     retry_after_seconds: Option<u64>,
+    /// Members a problem of one kind carries beside the standard ones.
+    #[serde(flatten)]
+    members: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Problem {
@@ -44,7 +47,16 @@ impl Problem {
             code,
             request_id: None,
             retry_after_seconds: None,
+            members: serde_json::Map::new(),
         }
+    }
+
+    /// Adds a member of its own to the problem, such as the `max_age` of a
+    /// step-up the problem asks for.
+    #[must_use]
+    pub fn with_member(mut self, name: &str, value: impl Into<serde_json::Value>) -> Self {
+        self.members.insert(name.to_owned(), value.into());
+        self
     }
 
     /// The HTTP status of this problem.

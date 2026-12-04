@@ -933,7 +933,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 209);
+    assert_eq!(served.len(), 211);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -8481,7 +8481,13 @@ async fn an_administrator_marks_a_client_for_access_tokens_through_the_browser_a
     let world = world().await;
     let application = new_application(&world, "Billing", true).await;
     let path = format!("/applications/{application}/clients");
-    let findings = || world.as_administrator(Method::GET, "/posture/findings", None);
+    let findings = || async {
+        let mut reply = world
+            .as_administrator(Method::GET, "/posture/findings", None)
+            .await;
+        reply.body["items"] = of_check(&reply.body, "client_marked_for_browser_access_tokens");
+        reply
+    };
     let none = findings().await;
     assert_eq!(none.status, StatusCode::OK, "{}", none.body);
     assert_eq!(none.body["items"], serde_json::json!([]));
@@ -8544,7 +8550,10 @@ async fn an_administrator_marks_a_client_for_access_tokens_through_the_browser_a
         )
         .await;
     assert_eq!(read.status, StatusCode::OK);
-    assert_eq!(read.body["items"], found.body["items"]);
+    assert_eq!(
+        of_check(&read.body, "client_marked_for_browser_access_tokens"),
+        found.body["items"]
+    );
 
     // Refused marks: one asking for a refresh token, one on a client that
     // never comes to the authorization endpoint, one whose tokens are
@@ -8656,7 +8665,175 @@ async fn an_administrator_marks_a_client_for_access_tokens_through_the_browser_a
         )
         .await;
     assert_eq!(theirs.status, StatusCode::OK, "{}", theirs.body);
-    assert_eq!(theirs.body["items"], serde_json::json!([]));
+    assert_eq!(
+        of_check(&theirs.body, "client_marked_for_browser_access_tokens"),
+        serde_json::json!([])
+    );
+}
+
+/// The findings of one check, from an answer of `GET /posture/findings`.
+fn of_check(body: &serde_json::Value, check: &str) -> serde_json::Value {
+    serde_json::Value::Array(
+        body["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter(|finding| finding["check"] == check)
+            .cloned()
+            .collect(),
+    )
+}
+
+#[tokio::test]
+async fn the_posture_names_every_administrator_without_a_security_key_or_a_passkey() {
+    let world = world().await;
+    let acme = world.acme.clone();
+    let check = "administrator_without_phishing_resistant_factor";
+    let findings = || async {
+        let reply = world
+            .as_administrator(Method::GET, "/posture/findings", None)
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        of_check(&reply.body, check)
+    };
+    // The administrator of this world has no key.
+    let found = findings().await;
+    let found = found.as_array().expect("findings");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["severity"], "high");
+    assert_eq!(found[0]["object"]["type"], "user");
+    assert_eq!(found[0]["object"]["id"], world.administrator.to_string());
+    assert_eq!(
+        found[0]["detail"]["roles"],
+        serde_json::json!(["tenant_administrator"])
+    );
+    assert_eq!(found[0]["set_by"], serde_json::Value::Null);
+    assert!(found[0]["since"].is_string());
+
+    // An auditor counts, a person without a role does not, and a
+    // suspended administrator cannot sign in.
+    world.clock.advance(time::Duration::minutes(1));
+    let (auditor, _) = world
+        .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    world.person(&acme, "ana@example.com", &[]).await;
+    let (gone, _) = world
+        .person(&acme, "gone@example.com", &[Role::TenantAdministrator])
+        .await;
+    let suspended = world
+        .as_administrator(
+            Method::POST,
+            &format!("/users/{gone}:suspend"),
+            Some(serde_json::json!({ "reason": "left" })),
+        )
+        .await;
+    assert_eq!(suspended.status, StatusCode::OK, "{}", suspended.body);
+    let named: Vec<String> = findings()
+        .await
+        .as_array()
+        .expect("findings")
+        .iter()
+        .map(|finding| finding["object"]["id"].as_str().expect("id").to_owned())
+        .collect();
+    assert_eq!(
+        named,
+        [world.administrator.to_string(), auditor.to_string()],
+        "oldest first"
+    );
+    assert_eq!(
+        findings().await[1]["object"]["name"],
+        "auditor@example.com"
+    );
+
+    // A key takes the finding away.
+    world.give_key(auditor).await;
+    let named: Vec<String> = findings()
+        .await
+        .as_array()
+        .expect("findings")
+        .iter()
+        .map(|finding| finding["object"]["id"].as_str().expect("id").to_owned())
+        .collect();
+    assert_eq!(named, [world.administrator.to_string()]);
+
+    // Another tenant's administrators are its own.
+    let globex = world.globex.clone();
+    let (theirs, globex_administrator) = world
+        .person(
+            &globex,
+            "admin@globex.example.com",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let reply = world
+        .send(
+            Method::GET,
+            "/t/globex/api/v1/admin/posture/findings",
+            Some(&format!("Bearer {globex_administrator}")),
+            None,
+        )
+        .await;
+    let ids: Vec<String> = of_check(&reply.body, check)
+        .as_array()
+        .expect("findings")
+        .iter()
+        .map(|finding| finding["object"]["id"].as_str().expect("id").to_owned())
+        .collect();
+    assert_eq!(ids, [theirs.to_string()]);
+}
+
+#[tokio::test]
+async fn the_administrator_session_policy_is_read_and_replaced() {
+    let world = world().await;
+    let read = world
+        .as_administrator(Method::GET, "/administrator-sessions", None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(
+        read.body,
+        serde_json::json!({ "idle_minutes": 15, "phishing_resistant_required": false })
+    );
+    let replaced = world
+        .replace(
+            "/administrator-sessions",
+            Some(serde_json::json!({ "idle_minutes": 10, "phishing_resistant_required": true })),
+        )
+        .await;
+    assert_eq!(replaced.status, StatusCode::OK, "{}", replaced.body);
+    assert_eq!(
+        replaced.body,
+        serde_json::json!({ "idle_minutes": 10, "phishing_resistant_required": true })
+    );
+    for minutes in [4, 16] {
+        let refused = world
+            .replace(
+                "/administrator-sessions",
+                Some(serde_json::json!({
+                    "idle_minutes": minutes, "phishing_resistant_required": false
+                })),
+            )
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{minutes}");
+        assert_eq!(refused.code(), "tenant.settings_invalid");
+    }
+    let partial = world
+        .replace(
+            "/administrator-sessions",
+            Some(serde_json::json!({ "idle_minutes": 10 })),
+        )
+        .await;
+    assert_eq!(partial.code(), "request.body_invalid");
+
+    let settings = world.tenants.get(&world.acme).await.expect("tenant");
+    let policy = settings.snapshot().settings.administrator_sessions;
+    assert_eq!(policy.idle_timeout_seconds, 600);
+    assert!(policy.phishing_resistant_required);
+    // Globex keeps its own.
+    let globex = world.tenants.get(&world.globex).await.expect("tenant");
+    assert_eq!(
+        globex.snapshot().settings.administrator_sessions,
+        hodor_tenant::api::AdministratorSessionPolicy::default()
+    );
 }
 
 #[tokio::test]

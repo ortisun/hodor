@@ -840,6 +840,62 @@ async fn the_password_and_session_policies_are_set_one_value_at_a_time() {
 }
 
 #[tokio::test]
+async fn administrators_sessions_are_set_and_printed() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+
+    let shown = cli(&database, &["administrator-sessions", "--slug", "acme"]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    assert_eq!(
+        stdout(&shown),
+        "acme administrator-sessions idle-minutes 15 phishing-resistant off"
+    );
+    let set = cli(
+        &database,
+        &[
+            "administrator-sessions",
+            "--slug",
+            "acme",
+            "--idle-minutes",
+            "10",
+            "--phishing-resistant",
+            "on",
+        ],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(
+        stdout(&set),
+        "acme administrator-sessions idle-minutes 10 phishing-resistant on"
+    );
+    let (stored,): (Option<serde_json::Value>,) =
+        sqlx::query_as("SELECT settings -> 'administrator_sessions' FROM tenant.tenant")
+            .fetch_one(database.owner())
+            .await
+            .expect("the setting");
+    assert_eq!(
+        stored,
+        Some(serde_json::json!({
+            "idle_timeout_seconds": 600,
+            "phishing_resistant_required": true
+        }))
+    );
+    for refused in ["4", "16"] {
+        let out = cli(
+            &database,
+            &[
+                "administrator-sessions",
+                "--slug",
+                "acme",
+                "--idle-minutes",
+                refused,
+            ],
+        );
+        assert!(!out.status.success(), "{refused} minutes were accepted");
+    }
+}
+
+#[tokio::test]
 async fn registration_is_opened_closed_and_printed() {
     let database = TestDatabase::start().await;
     let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);

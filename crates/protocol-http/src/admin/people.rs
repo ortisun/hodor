@@ -42,6 +42,10 @@ pub(super) fn routes() -> Router<Shared> {
             "/registration-policy",
             get(read_registration_policy).put(set_registration_policy),
         )
+        .route(
+            "/administrator-sessions",
+            get(read_administrator_sessions).put(set_administrator_sessions),
+        )
 }
 
 /// What `PATCH /users/{user_id}` takes: each member left out stays as it
@@ -290,6 +294,25 @@ impl From<&TenantSettings> for RegistrationPolicyBody {
     }
 }
 
+/// How long administrators' sessions of the console last without
+/// activity, in minutes, and whether administrators must sign in with a
+/// security key or a passkey (Decision 0115).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AdministratorSessionsBody {
+    idle_minutes: u32,
+    phishing_resistant_required: bool,
+}
+
+impl From<&TenantSettings> for AdministratorSessionsBody {
+    fn from(settings: &TenantSettings) -> Self {
+        Self {
+            idle_minutes: settings.administrator_sessions.idle_timeout_seconds / 60,
+            phishing_resistant_required: settings.administrator_sessions.phishing_resistant_required,
+        }
+    }
+}
+
 /// Answers one of the tenant's policies, as `T` writes it.
 async fn read_policy<T>(
     state: &Shared,
@@ -462,5 +485,45 @@ pub(super) fn no_such_action() -> Box<Response> {
         StatusCode::NOT_FOUND,
         "route.not_found",
         "there is no such action on a user",
+    )
+}
+
+async fn read_administrator_sessions(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        read_policy::<AdministratorSessionsBody>(
+            &state,
+            &tenant,
+            &headers,
+            "/administrator-sessions",
+        )
+        .await,
+    )
+}
+
+async fn set_administrator_sessions(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        set_policy(
+            &state,
+            &tenant,
+            &headers,
+            "/administrator-sessions",
+            &bytes,
+            |asked: AdministratorSessionsBody, settings| {
+                settings.administrator_sessions.idle_timeout_seconds =
+                    asked.idle_minutes.saturating_mul(60);
+                settings.administrator_sessions.phishing_resistant_required =
+                    asked.phishing_resistant_required;
+            },
+        )
+        .await,
     )
 }

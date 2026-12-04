@@ -16,19 +16,23 @@
 
 use crate::claims::ClaimsBody;
 use crate::interaction::{
-    CSRF_HEADER, SESSION_COOKIE, cookie, csrf_token, refuse_other_origins, same,
+    CSRF_HEADER, SESSION_COOKIE, SIGN_IN_COOKIE_SECONDS, cookie, csrf_token, refuse_other_origins,
+    same, set_cookie, sign_in_cookie,
 };
 use crate::problem::Problem;
+use crate::request::ClientAddress;
 use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::{RawPathParams, RawQuery, State};
 use axum::http::StatusCode;
 use axum::http::header::{self, HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Extension, Json, Router, middleware};
 use hodor_audit::api::AuditService;
-use hodor_authentication::api::FactorService;
+use hodor_authentication::api::{
+    AuthenticationService, FactorService, RECENT_SIGN_IN, StepUp, StepUpRequest, signed_in_recently,
+};
 use hodor_authorization::api::{AuthorizationService, DecisionLog, Permission};
 use hodor_credential::api::{AccessTokenService, ApiKey, ApiKeyService, looks_like_api_key};
 use hodor_federation::api::{
@@ -43,7 +47,10 @@ use hodor_kernel::{
 };
 use hodor_keys::api::{KeyAlgorithm, KeyService, KeyUse, KeyVersion, KeyVersionId, RotationPolicy};
 use hodor_oauth::api::{ApplicationService, ClientId, ConsentActor, ConsentService};
-use hodor_session::api::{Session, SessionId, SessionService};
+use hodor_session::api::{
+    AdministratorRequirement, AdministratorSession, AdministratorSessionService, Assurance,
+    ClientInfo, Session, SessionId, SessionService,
+};
 use hodor_tenant::api::{
     AssuranceLevel, AssuranceLevels, AssuranceRequirement, BackchannelAuthenticationPolicy,
     BreachedUnreachable, Deprovisioning, DpopPolicy, EmailSignInPolicy, PasswordPolicy,
@@ -430,6 +437,8 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     ("PUT", "/second-factor-policy", Permission::UsersWrite),
     ("GET", "/registration-policy", Permission::UsersRead),
     ("PUT", "/registration-policy", Permission::UsersWrite),
+    ("GET", "/administrator-sessions", Permission::UsersRead),
+    ("PUT", "/administrator-sessions", Permission::UsersWrite),
     ("GET", "/scim-deprovisioning", Permission::UsersRead),
     ("PUT", "/scim-deprovisioning", Permission::UsersWrite),
     ("GET", "/breached-passwords", Permission::UsersRead),
@@ -1041,6 +1050,12 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
     ("PUT", "/session-policy", "/session-policy", IfMatch::Taken),
     (
         "PUT",
+        "/administrator-sessions",
+        "/administrator-sessions",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
         "/second-factor-policy",
         "/second-factor-policy",
         IfMatch::Taken,
@@ -1412,6 +1427,60 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// The operations that need a sign-in of the last five minutes through
+/// the console interface (Requirement-Console-03): those of the actions of
+/// level 2 and above of the console's catalog, and those the design ranks
+/// at level 3 and above that the console does not offer yet. Written as
+/// [`ADMIN_OPERATIONS`] writes them. A test holds the console's catalog to
+/// this table. See `docs/api/console-interface.md`, "Operations that need
+/// a recent sign-in", and Decision 0115.
+pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
+    ("POST", "/users/{user_id}:suspend"),
+    ("DELETE", "/users/{user_id}"),
+    ("PUT", "/users/{user_id}/password"),
+    ("POST", "/users/{user_id}:change-email"),
+    ("DELETE", "/users/{user_id}/factors/authenticator-application"),
+    ("DELETE", "/users/{user_id}/factors/keys/{key_id}"),
+    ("DELETE", "/users/{user_id}/factors/recovery-codes"),
+    ("DELETE", "/custom-attributes/{name}"),
+    ("POST", "/identity-providers/{provider_id}:disable"),
+    ("POST", "/applications/{application_id}:disable"),
+    ("POST", "/clients/{client_id}:disable"),
+    ("POST", "/clients/{client_id}/secrets"),
+    ("DELETE", "/clients/{client_id}/secrets/{secret_id}"),
+    ("DELETE", "/client-certificate-authorities/{authority_id}"),
+    ("POST", "/role-assignments"),
+    ("POST", "/role-assignments:revoke"),
+    ("DELETE", "/resource-servers/{resource_server_id}/binding"),
+    ("DELETE", "/groups/{group_id}"),
+    ("DELETE", "/organizations/{organization_id}"),
+    ("DELETE", "/organizations/{organization_id}/units/{unit_id}"),
+    ("POST", "/service-accounts/{service_account_id}:disable"),
+    ("DELETE", "/service-accounts/{service_account_id}"),
+    ("DELETE", "/service-accounts/{service_account_id}/api-keys/{api_key_id}"),
+    ("POST", "/agents/{agent_id}:disable"),
+    ("DELETE", "/agents/{agent_id}"),
+    ("DELETE", "/agents/{agent_id}/api-keys/{api_key_id}"),
+    ("POST", "/webhook-endpoints/{endpoint_id}:rotate-secret"),
+    ("DELETE", "/webhook-endpoints/{endpoint_id}"),
+    ("DELETE", "/trust-domains/{trust_domain_id}"),
+    ("POST", "/keys/{key_set}:rotate"),
+    ("POST", "/keys/{key_set}/versions/{version_id}:revoke"),
+    ("POST", "/certificate-authority:install"),
+    ("DELETE", "/certificate-authority"),
+    ("POST", "/certificate-authority/intermediates/{intermediate_id}:withdraw"),
+    ("PUT", "/password-policy"),
+    ("PUT", "/session-policy"),
+    ("PUT", "/second-factor-policy"),
+    ("PUT", "/registration-policy"),
+    ("PUT", "/breached-passwords"),
+    ("PUT", "/assurance-levels"),
+    ("PUT", "/administrator-sessions"),
+    ("PUT", "/retention"),
+    ("GET", "/audit-records/export"),
+    ("DELETE", "/tenants/{slug}"),
+];
+
 /// What the administration handlers need.
 #[derive(Clone)]
 pub struct AdminState {
@@ -1514,6 +1583,12 @@ pub struct ConsoleState {
     pub digest: Arc<dyn Digest>,
     /// For telling how old a sign-in is.
     pub clock: Arc<dyn Clock>,
+    /// The console's own record of an administrator's use of it, beside
+    /// the person's session.
+    pub administrators: AdministratorSessionService,
+    /// Starting the step-up through which a person proves who they are
+    /// again inside the console.
+    pub authentication: AuthenticationService,
 }
 
 impl std::fmt::Debug for ConsoleState {
@@ -1522,15 +1597,13 @@ impl std::fmt::Debug for ConsoleState {
     }
 }
 
-/// How long after a sign-in the console interface still answers for it,
-/// whatever the tenant allows its users.
-pub const CONSOLE_SESSION_HOURS: i64 = 12;
-
 /// How the console interface knows who is asking.
 #[derive(Clone)]
 struct BySession {
     digest: Arc<dyn Digest>,
     clock: Arc<dyn Clock>,
+    administrators: AdministratorSessionService,
+    authentication: AuthenticationService,
 }
 
 /// The state of the handlers: the same for both interfaces, with the way
@@ -2244,10 +2317,13 @@ pub fn console_routes(state: ConsoleState) -> Router {
         by_session: Some(BySession {
             digest: state.digest,
             clock: state.clock,
+            administrators: state.administrators,
+            authentication: state.authentication,
         }),
     };
     with_conventions(with_authority(shared_routes(), &shared), &shared)
         .route("/me", get(me))
+        .route("/step-up", post(step_up))
         // Cookies are sent by the browser whoever asks, so a request that
         // changes something must come from this origin.
         .layer(middleware::from_fn(refuse_other_origins))
@@ -2369,13 +2445,27 @@ async fn authorize(
     if let Some(caller) = conventions::authorized(method, path) {
         return Ok(caller);
     }
-    let (user_id, key) = match &state.by_session {
-        None => by_token(state, tenant, headers).await?,
+    let (user_id, key, signed_in_at) = match &state.by_session {
+        None => {
+            let (user_id, key) = by_token(state, tenant, headers).await?;
+            (user_id, key, None)
+        }
         Some(by_session) => {
             let person = by_session
                 .recognize(state, tenant, headers, method != "GET")
                 .await?;
-            (person.session.user_id(), None)
+            match by_session.admit(state, tenant, &person).await? {
+                ConsoleSession::Active { .. } => {}
+                ConsoleSession::ReauthenticationRequired {
+                    phishing_resistant,
+                } => return Err(reauthentication_required(phishing_resistant)),
+                ConsoleSession::EnrollmentRequired => return Err(enrollment_required()),
+            }
+            (
+                person.session.user_id(),
+                None,
+                Some(person.session.snapshot().signed_in_at),
+            )
         }
     };
     let permission = ADMIN_OPERATIONS
@@ -2395,10 +2485,65 @@ async fn authorize(
     if !decision.is_allowed() {
         return Err(forbidden());
     }
+    // Checked after the permission, so that a person who may not act
+    // learns nothing more. The administration interface's tokens and keys
+    // carry no sign-in, and are not asked.
+    if let (Some(signed_in_at), Some(by_session)) = (signed_in_at, &state.by_session) {
+        if needs_recent_authentication(method, path)
+            && !signed_in_recently(signed_in_at, by_session.clock.now())
+        {
+            return Err(step_up_required());
+        }
+    }
     Ok(Caller {
         actor: Actor::User(user_id),
         correlation_id: CorrelationId::generate(),
     })
+}
+
+/// Whether an operation, as [`ADMIN_OPERATIONS`] writes it, is one of
+/// [`ADMIN_RECENT_AUTHENTICATION`].
+fn needs_recent_authentication(method: &str, path: &str) -> bool {
+    ADMIN_RECENT_AUTHENTICATION
+        .iter()
+        .any(|(m, p)| *m == method && *p == path)
+}
+
+/// No administrator session is in force, and the person may prove who
+/// they are again through a step-up.
+fn reauthentication_required(phishing_resistant: bool) -> Box<Response> {
+    let mut problem = Problem::new(
+        StatusCode::UNAUTHORIZED,
+        "console.reauthentication_required",
+        "prove who you are again to go on using the console",
+    );
+    if phishing_resistant {
+        problem = problem.with_member("assurance", Assurance::PhishingResistant.as_str());
+    }
+    Box::new(problem.into_response())
+}
+
+/// The tenant requires a security key or a passkey of administrators, and
+/// the person has none.
+fn enrollment_required() -> Box<Response> {
+    problem(
+        StatusCode::FORBIDDEN,
+        "console.enrollment_required",
+        "this tenant requires administrators to sign in with a security key or a passkey; add one first",
+    )
+}
+
+/// The operation needs a sign-in of the last five minutes.
+fn step_up_required() -> Box<Response> {
+    Box::new(
+        Problem::new(
+            StatusCode::UNAUTHORIZED,
+            "console.step_up_required",
+            "this action needs a sign-in of the last five minutes",
+        )
+        .with_member("max_age", RECENT_SIGN_IN.whole_seconds())
+        .into_response(),
+    )
 }
 
 /// Who an access token belongs to, if it is good and its user may sign in;
@@ -2440,8 +2585,7 @@ async fn by_token(
 }
 
 /// One answer whatever the reason: no session, an unknown, expired or
-/// ended one, a sign-in too old for the console, or a user who may not
-/// sign in.
+/// ended one, or a user who may not sign in.
 fn console_not_authenticated() -> Box<Response> {
     problem(
         StatusCode::UNAUTHORIZED,
@@ -2455,8 +2599,22 @@ struct Person {
     session: Session,
     user: User,
     csrf_token: String,
-    /// When the console stops answering for this sign-in.
-    console_until: time::OffsetDateTime,
+}
+
+/// The administrator session of a person the console interface
+/// recognized, as it stands after the request.
+enum ConsoleSession {
+    /// In force, under the tenant's policy as it is now.
+    Active {
+        administrator: AdministratorSession,
+        idle: time::Duration,
+    },
+    /// None is in force: the person proves who they are again, with a
+    /// security key or a passkey when `phishing_resistant`.
+    ReauthenticationRequired { phishing_resistant: bool },
+    /// The tenant requires a security key or a passkey of administrators,
+    /// and the person has none.
+    EnrollmentRequired,
 }
 
 impl BySession {
@@ -2476,10 +2634,6 @@ impl BySession {
             .await
             .map_err(failed)?
             .ok_or_else(console_not_authenticated)?;
-        let limit = session.snapshot().signed_in_at + time::Duration::hours(CONSOLE_SESSION_HOURS);
-        if self.clock.now() >= limit {
-            return Err(console_not_authenticated());
-        }
         let user = match state.identity.get(tenant, session.user_id()).await {
             Ok(user) if user.may_sign_in() => user,
             Ok(_) => return Err(console_not_authenticated()),
@@ -2501,13 +2655,66 @@ impl BySession {
                 ));
             }
         }
-        let console_until = limit.min(session.expires_at());
         Ok(Person {
             session,
             user,
             csrf_token,
-            console_until,
         })
+    }
+
+    /// Finds, extends or starts the administrator session of a person
+    /// just recognized, under the tenant's administrator session policy
+    /// as it is now. See `docs/architecture/admin-console.md`,
+    /// "Administrator sessions".
+    async fn admit(
+        &self,
+        state: &AdminState,
+        tenant: &TenantContext,
+        person: &Person,
+    ) -> Result<ConsoleSession, Box<Response>> {
+        let policy = state
+            .tenants
+            .get(tenant)
+            .await
+            .map_err(failed)?
+            .snapshot()
+            .settings
+            .administrator_sessions;
+        let phishing_resistant = policy.phishing_resistant_required;
+        let requirement = AdministratorRequirement {
+            idle: policy.idle_timeout(),
+            assurance: if phishing_resistant {
+                Assurance::PhishingResistant
+            } else {
+                Assurance::SingleFactor
+            },
+        };
+        let caller = Caller {
+            actor: Actor::User(person.user.id()),
+            correlation_id: CorrelationId::generate(),
+        };
+        let admitted = self
+            .administrators
+            .admit(tenant, &person.session, requirement, caller)
+            .await
+            .map_err(failed)?;
+        if let Some(administrator) = admitted {
+            return Ok(ConsoleSession::Active {
+                administrator,
+                idle: requirement.idle,
+            });
+        }
+        if phishing_resistant {
+            let factors = state
+                .factors
+                .factors(tenant, person.user.id())
+                .await
+                .map_err(failed)?;
+            if factors.keys.is_empty() {
+                return Ok(ConsoleSession::EnrollmentRequired);
+            }
+        }
+        Ok(ConsoleSession::ReauthenticationRequired { phishing_resistant })
     }
 }
 
@@ -2729,13 +2936,66 @@ struct MeBody {
     roles: Vec<&'static str>,
     permissions: Vec<&'static str>,
     signed_in_at: String,
-    console_until: String,
+    console_session: ConsoleSessionBody,
     csrf_token: String,
 }
 
-/// `GET /me`, on the console interface only: who the person is and what
-/// they may do. It needs a session and no permission, so that the console
-/// can tell a person without a role that they have no access.
+/// The administrator session as `GET /me` writes it.
+#[derive(Debug, Serialize)]
+struct ConsoleSessionBody {
+    state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    started_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    until: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    idle_timeout_seconds: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assurance: Option<&'static str>,
+}
+
+impl ConsoleSessionBody {
+    fn of(console: &ConsoleSession, session: &Session) -> Self {
+        let empty = |state| Self {
+            state,
+            started_at: None,
+            until: None,
+            idle_timeout_seconds: None,
+            assurance: None,
+        };
+        match console {
+            ConsoleSession::Active {
+                administrator,
+                idle,
+            } => {
+                let started = administrator.snapshot();
+                Self {
+                    state: "active",
+                    started_at: Some(written(started.started_at)),
+                    until: Some(written(
+                        started
+                            .absolute_expires_at
+                            .min(session.snapshot().absolute_expires_at),
+                    )),
+                    idle_timeout_seconds: Some(idle.whole_seconds()),
+                    assurance: None,
+                }
+            }
+            ConsoleSession::ReauthenticationRequired { phishing_resistant } => Self {
+                assurance: phishing_resistant.then_some(Assurance::PhishingResistant.as_str()),
+                ..empty("reauthentication_required")
+            },
+            ConsoleSession::EnrollmentRequired => empty("enrollment_required"),
+        }
+    }
+}
+
+/// `GET /me`, on the console interface only: who the person is, what
+/// they may do, and the state of their administrator session, which it
+/// starts or extends as any request does. It needs a session and no
+/// permission or administrator session, so that the console can tell a
+/// person without a role that they have no access, and one whose console
+/// session ended that they must prove who they are again.
 async fn me(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
@@ -2747,6 +3007,7 @@ async fn me(
             let person = by_session
                 .recognize(&state, &tenant, &headers, false)
                 .await?;
+            let console = by_session.admit(&state, &tenant, &person).await?;
             let roles = state
                 .authorization
                 .roles_of(&tenant, person.user.id())
@@ -2763,10 +3024,110 @@ async fn me(
                 roles: roles.iter().map(|role| role.as_str()).collect(),
                 permissions,
                 signed_in_at: written(person.session.snapshot().signed_in_at),
-                console_until: written(person.console_until),
+                console_session: ConsoleSessionBody::of(&console, &person.session),
                 csrf_token: person.csrf_token,
             })
             .into_response())
+        }
+        .await,
+    )
+}
+
+/// What `POST /step-up` answers: as the start of a sign-in.
+#[derive(Debug, Serialize)]
+struct StepUpBody {
+    status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    csrf_token: Option<String>,
+}
+
+/// `POST /step-up`, on the console interface only: starts a step-up of
+/// the session the browser holds, for the person to prove who they are
+/// again inside the console. It carries none of the session's methods, and
+/// demands the session's assurance, or a phishing-resistant one when the
+/// tenant requires it of administrators. See
+/// `docs/api/console-interface.md`, "Starting a step-up".
+async fn step_up(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    address: Option<Extension<ClientAddress>>,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        async {
+            let by_session = state.by_session.as_ref().ok_or_else(forbidden)?;
+            let person = by_session
+                .recognize(&state, &tenant, &headers, true)
+                .await?;
+            let required = state
+                .tenants
+                .get(&tenant)
+                .await
+                .map_err(failed)?
+                .snapshot()
+                .settings
+                .administrator_sessions
+                .phishing_resistant_required;
+            let held = person.session.snapshot().assurance;
+            let demanded = if required {
+                held.max(Assurance::PhishingResistant)
+            } else {
+                held
+            };
+            let client = ClientInfo {
+                address: address
+                    .and_then(|Extension(ClientAddress(address))| address)
+                    .map(|address| address.to_string()),
+                description: headers
+                    .get(header::USER_AGENT)
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned),
+            };
+            let asked = StepUpRequest {
+                session_id: person.session.id(),
+                user_id: person.user.id(),
+                carried: Vec::new(),
+                demanded: Some(demanded),
+            };
+            match by_session
+                .authentication
+                .start_step_up(&tenant, client, asked)
+                .await
+                .map_err(failed)?
+            {
+                StepUp::Started(started) => {
+                    let secret = started.secret.expose();
+                    let mut response = Json(StepUpBody {
+                        status: "pending",
+                        step: Some(started.step),
+                        csrf_token: Some(csrf_token(by_session.digest.as_ref(), secret)),
+                    })
+                    .into_response();
+                    set_cookie(
+                        &mut response,
+                        &sign_in_cookie(
+                            &slug,
+                            &format!("{}.{secret}", started.transaction_id),
+                            SIGN_IN_COOKIE_SECONDS,
+                        ),
+                    );
+                    Ok(response)
+                }
+                StepUp::NotNeeded => Ok(Json(StepUpBody {
+                    status: "completed",
+                    step: None,
+                    csrf_token: None,
+                })
+                .into_response()),
+                StepUp::Unreachable => Err(problem(
+                    StatusCode::CONFLICT,
+                    "console.step_up_unreachable",
+                    "this account cannot prove who it is here: sign out and sign in again",
+                )),
+            }
         }
         .await,
     )

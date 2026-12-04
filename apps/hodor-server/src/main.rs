@@ -29,7 +29,7 @@ use hodor_adapters_postgres::{
     PgProviderStore, PgProvisionedGroupRepository, PgProvisionedUserRepository, PgPublicationStore,
     PgRecoveryCodeStore, PgRefreshTokenStore, PgRequestLimiter, PgResourceLocks,
     PgResourceServerStore, PgRoleAssignmentStore, PgSealingStateStore, PgSessionClients,
-    PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore, PgTenantDirectory,
+    PgAdministratorSessionStore, PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore, PgTenantDirectory,
     PgTenantPurgeStore, PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
     PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgWebAuthnStore,
     PgWorkloadRepository,
@@ -92,7 +92,7 @@ use hodor_protocol_http::{
     scim_routes, serve, token_routes, userinfo_routes, with_cross_origin,
 };
 use hodor_provisioning::api::{ProvisioningPorts, ProvisioningService};
-use hodor_session::api::SessionService;
+use hodor_session::api::{AdministratorSessionService, SessionService};
 use hodor_tenant::api::{
     InterfaceGuardPorts, InterfaceGuards, PurgePorts, RequestLimitCeilings, RequestLimits,
     TenantDirectory as _, TenantPurgeService, TenantService, TenantStatus,
@@ -547,6 +547,12 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
                 )?,
                 digest: Arc::new(Sha256Digest),
                 clock: Arc::new(SystemClock),
+                administrators: AdministratorSessionService::new(
+                    Arc::new(database.clone()),
+                    Arc::new(PgAdministratorSessionStore),
+                    Arc::new(SystemClock),
+                ),
+                authentication: authorization.authentication.clone(),
             }),
         );
     match keys {

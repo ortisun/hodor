@@ -1220,6 +1220,22 @@ enum TenantCommand {
         #[arg(long)]
         absolute_seconds: Option<u32>,
     },
+    /// Set how long an administrator session of the console lasts without
+    /// activity, and whether administrators must sign in with a security
+    /// key or a passkey. What is not given stays as it was.
+    AdministratorSessions {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Minutes without a request of the console after which an
+        /// administrator session ends, from 5 to 15.
+        #[arg(long)]
+        idle_minutes: Option<u32>,
+        /// Whether administrators must sign in with a security key or a
+        /// passkey.
+        #[arg(long, value_enum)]
+        phishing_resistant: Option<OnOffArg>,
+    },
     /// Say whether anyone may register in the tenant; without `--policy`,
     /// print what is in force.
     Registration {
@@ -1612,6 +1628,33 @@ async fn run_tenant(
             Ok(format!(
                 "{} session-policy idle-seconds {} absolute-seconds {}",
                 entry.slug, policy.idle_timeout_seconds, policy.absolute_timeout_seconds
+            ))
+        }
+        TenantCommand::AdministratorSessions {
+            slug,
+            idle_minutes,
+            phishing_resistant,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            if let Some(minutes) = idle_minutes {
+                settings.administrator_sessions.idle_timeout_seconds = minutes.saturating_mul(60);
+            }
+            if let Some(rule) = phishing_resistant {
+                settings.administrator_sessions.phishing_resistant_required = rule.is_on();
+            }
+            let now = if idle_minutes.is_some() || phishing_resistant.is_some() {
+                service.change_settings(&tenant, settings, caller()).await?
+            } else {
+                service.get(&tenant).await?
+            };
+            let policy = &now.snapshot().settings.administrator_sessions;
+            Ok(format!(
+                "{} administrator-sessions idle-minutes {} phishing-resistant {}",
+                entry.slug,
+                policy.idle_timeout_seconds / 60,
+                on_off(policy.phishing_resistant_required)
             ))
         }
         TenantCommand::Registration { slug, policy } => {
