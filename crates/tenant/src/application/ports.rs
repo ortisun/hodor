@@ -1,5 +1,6 @@
 //! What the tenant context needs from storage.
 
+use crate::domain::domains::{DomainName, TenantDomain, TenantDomainId, TxtAnswer};
 use crate::domain::posture::{PostureAcceptance, PostureAcceptanceId, PostureCheck, PostureDay};
 use crate::domain::purge::{AuditChainEnd, TenantPurge};
 use crate::domain::slug::Slug;
@@ -354,4 +355,151 @@ pub trait PostureStore: Send + Sync {
         from: time::Date,
         until: time::Date,
     ) -> Result<Vec<PostureDay>, DomainError>;
+}
+
+/// Stores a tenant's domains. Every method works inside the tenant the
+/// unit of work is bound to.
+#[async_trait::async_trait]
+pub trait DomainStore: Send + Sync {
+    /// Stores a new domain.
+    ///
+    /// # Errors
+    ///
+    /// `Conflict` with `tenant.domain_already_claimed` when the tenant has
+    /// a domain of that name.
+    async fn insert(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        domain: &TenantDomain,
+    ) -> Result<(), DomainError>;
+
+    /// Loads one domain, if the tenant has it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn get(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: TenantDomainId,
+    ) -> Result<Option<TenantDomain>, DomainError>;
+
+    /// Loads the tenant's domain of a name, if it has one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn find_by_name(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        name: &DomainName,
+    ) -> Result<Option<TenantDomain>, DomainError>;
+
+    /// Every domain of the tenant, ordered by name.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn list(&self, uow: &mut dyn UnitOfWork) -> Result<Vec<TenantDomain>, DomainError>;
+
+    /// How many domains the tenant has, holding a lock of the tenant's
+    /// domains until the unit of work ends, so that two claims at once
+    /// are counted one after the other.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn count(&self, uow: &mut dyn UnitOfWork) -> Result<usize, DomainError>;
+
+    /// Stores changes to a domain loaded earlier. Its version must be the
+    /// one that was loaded; the stored version is then one higher.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` with `tenant.domain_not_found`; `Conflict` with
+    /// `tenant.domain_changed` for another version, and with
+    /// `tenant.domain_taken` when it becomes held while another tenant
+    /// holds its name.
+    async fn update(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        domain: &TenantDomain,
+    ) -> Result<(), DomainError>;
+
+    /// Removes a domain of the version `version`. Answers whether it was
+    /// removed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn remove(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: TenantDomainId,
+        version: u32,
+    ) -> Result<bool, DomainError>;
+
+    /// Loads a domain for a check and holds it until the unit of work
+    /// ends; `None` when another unit of work holds it, or it does not
+    /// exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn take(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: TenantDomainId,
+    ) -> Result<Option<TenantDomain>, DomainError>;
+
+    /// Loads a domain and holds it until the unit of work ends, waiting for
+    /// another unit of work that holds it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn lock(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: TenantDomainId,
+    ) -> Result<Option<TenantDomain>, DomainError>;
+}
+
+/// Says which tenant holds a name: the one whose domain of that name is
+/// verified or failing. Across tenants, since a name is held once in the
+/// installation.
+#[async_trait::async_trait]
+pub trait DomainHolders: Send + Sync {
+    /// The tenant that holds `name`, if one does.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the lookup fails.
+    async fn holder(&self, name: &DomainName) -> Result<Option<TenantId>, DomainError>;
+}
+
+/// Finds the domains whose check is due, across tenants.
+#[async_trait::async_trait]
+pub trait DueDomainChecks: Send + Sync {
+    /// Up to `limit` domains held and due at `now`, not leased, of
+    /// tenants that are not deleted, the most overdue first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the lookup fails.
+    async fn due(
+        &self,
+        now: Timestamp,
+        limit: u32,
+    ) -> Result<Vec<(TenantId, TenantDomainId)>, DomainError>;
+}
+
+/// Looks up the TXT records of a name, through the resolver the operator
+/// named. Never told which server to ask.
+#[async_trait::async_trait]
+pub trait DomainResolver: Send + Sync {
+    /// The TXT records of `name`, a fully qualified name without its final
+    /// dot. Fails as [`TxtAnswer::Failed`], never as an error, within
+    /// [`crate::api::LOOKUP_TIME_LIMIT`].
+    async fn txt(&self, name: &str) -> TxtAnswer;
 }

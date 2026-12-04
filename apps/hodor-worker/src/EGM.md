@@ -13,7 +13,8 @@ the logout loop, which signs and sends logout tokens many at once, the
 backchannel notification loop, which tells ping clients and pushes tokens
 to push clients many at once, the
 trust bundle loop, which fetches the bundles of trust domains from their
-endpoints again, six
+endpoints again, the domain check loop, which looks the records of
+verified domains up again, six
 cleanup loops, one removing pending authorizations that expired, one
 removing the records of access tokens that expired, one maintaining the
 record of decisions, one cutting each tenant's audit chain to its retention,
@@ -69,6 +70,8 @@ Configuration (`Config`, clap, command name `hodor-worker`):
 | `--audit-stream-time-limit-seconds` | `HODOR_AUDIT_STREAM_TIME_LIMIT_SECONDS` | 10, from 1 to 30 |
 | `--audit-stream-batch-size` | `HODOR_AUDIT_STREAM_BATCH_SIZE` | 100, from 1 to 1000 |
 | `--trust-bundle-poll-interval-ms` | `HODOR_TRUST_BUNDLE_POLL_INTERVAL_MS` | 5000 |
+| `--domain-check-poll-interval-ms` | `HODOR_DOMAIN_CHECK_POLL_INTERVAL_MS` | 60000 |
+| `--dns-resolvers` | `HODOR_DNS_RESOLVERS` | empty: the servers of the host's own configuration; a value that does not read stops the worker |
 | `--public-url` | `HODOR_PUBLIC_URL` | unset: no logout token is sent |
 | `--backchannel-logout-max-attempts` | `HODOR_BACKCHANNEL_LOGOUT_MAX_ATTEMPTS` | 8, from 1 to 20 |
 | `--backchannel-logout-first-retry-ms` | `HODOR_BACKCHANNEL_LOGOUT_FIRST_RETRY_MS` | 30000 |
@@ -130,7 +133,11 @@ Symbols:
   whatever the keys, `bundle_refresher` (a `BundleRefresher` over a
   `TrustDomainService` of `PgTrustDomainStore`, `Sha256Digest` and a
   `GuardedHttpClient` limited to `FETCH_TIME_LIMIT` and
-  `MAX_BUNDLE_BYTES`, with `PgDueRefreshes::new(platform)`); then
+  `MAX_BUNDLE_BYTES`, with `PgDueRefreshes::new(platform)`) and
+  `domain_checker` (a `DomainChecker` over a `DomainService` of
+  `PgDomainStore`, `PgDomainHolders` and `hodor_adapters_dns::DnsResolver`
+  on the servers of `HODOR_DNS_RESOLVERS`, with
+  `PgDueDomainChecks::new(platform)`); then
   serves `ops_router(health)` and joins the loops.
 - `webhook_settings` reads and bounds the `HODOR_WEBHOOK_*` settings into
   `DeliverySettings`; a value out of bounds stops the worker.
@@ -272,6 +279,15 @@ Symbols:
   `hodor.keys.trust_bundle.fetches` (attribute `outcome`: `changed`,
   `unchanged`, `failed`, `skipped`) and `hodor.keys.trust_bundle.passes`
   (attribute `outcome`: `ok`, `error`).
+- Looks the records of verified domains up again, through the operator's
+  resolvers, eight at once on leases (`sending_loop` with
+  `DOMAIN_CHECKS`), and records each check (Decision 0123); counts them in
+  `hodor.tenant.domain_check.checks` (attribute `outcome`: `found`,
+  `record_missing`, `record_mismatch`, `lookup_failed`, `skipped`) and
+  `hodor.tenant.domain_check.passes` (attribute `outcome`: `ok`, `error`).
+  A failed lookup never unverifies a domain; `tell_failed_lookups` logs
+  one warning for a pass in which more than one tenant's lookups failed,
+  as the resolver's failure, and otherwise each record's name.
 - Sends webhook deliveries over HTTPS, through `GuardedHttpClient`, to the
   endpoints tenants registered, and records each attempt
   (`sending_loop`); counts them in `hodor.webhooks.attempts` (attribute

@@ -56,6 +56,22 @@ pub mod api {
         posture_acceptance_not_found, posture_score,
     };
 
+    /// Verified domains: `docs/architecture/contexts/tenant.md`,
+    /// "Verified domains".
+    pub use crate::application::domains::{
+        CHECK_SKIPPED, DomainCheckLease, DomainChecker, DomainPorts, DomainService, LookupFailures,
+    };
+    pub use crate::application::ports::{
+        DomainHolders, DomainResolver, DomainStore, DueDomainChecks,
+    };
+    pub use crate::domain::domains::{
+        CHECK_INTERVAL, CheckOutcome, DomainName, DomainStatus, GRACE, LONGEST_DOMAIN_NAME,
+        LOOKUP_TIME_LIMIT, MOST_DOMAINS, RECORD_LABEL, RECORD_VALUE_PREFIX, RETRY_INTERVAL,
+        TOKEN_BYTES, TOKEN_LENGTH, TenantDomain, TenantDomainEvent, TenantDomainId,
+        TenantDomainSnapshot, TxtAnswer, VerificationToken, domain_already_claimed, domain_changed,
+        domain_name_invalid, domain_not_found, domain_taken, too_many_domains,
+    };
+
     /// Deleting a tenant: `docs/architecture/contexts/tenant.md`,
     /// "Deletion and the purge".
     pub use crate::application::purge::{

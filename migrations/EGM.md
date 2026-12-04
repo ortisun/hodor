@@ -2,7 +2,7 @@
 
 ## Overview
 
-The PostgreSQL schema, as one hundred and twenty-one numbered SQL files. A number is
+The PostgreSQL schema, as one hundred and twenty-nine numbered SQL files. A number is
 reserved when a piece of work starts, so a number can be missing until that
 work merges; every file not yet applied is applied, in order. They are
 embedded in the binaries by `static MIGRATOR: Migrator = sqlx::migrate!("../../migrations")`
@@ -135,13 +135,16 @@ Tables created, by file:
 | `0174_webhooks_audit_stream.sql` | `webhooks.audit_stream`, a tenant's [audit streams](../docs/architecture/contexts/webhooks.md#audit-streams) (key `(tenant_id, id)`): the format (`syslog` or `json_lines`), the address, a certificate authority for syslog only (`audit_stream_certificate_authority_of_syslog`), the status (`delivering` or `failing`, dated exactly when failing, `audit_stream_failing_since_when_failing`), the place in the chain, the attempts, the next attempt (index `audit_stream_due_idx`) and the lease; and `webhooks.audit_stream_secret`, the sealed secrets of a stream of JSON lines, removed with it (`ON DELETE CASCADE`); row-level security on both |
 | `0175_identity_deletion_due.sql` | adds `deletion_due_at` to `identity."user"`, when a deletion the person asked for is carried out, only for a person who is not Deleted (`user_deletion_due_only_for_a_person`), with a partial index of the deletions due (`user_deletion_due`) |
 | `0176_oauth_erase_consent_history.sql` | `oauth.erase_consent_history(person)`, owned by the schema's owner and run by `hodor_app`: removes the history of consents of one person of the tenant of the transaction, which the application's role may not change itself, and answers how many rows it removed |
+| `0177_tenant_domain.sql` | `tenant.domain`, the [verified domains](../docs/architecture/contexts/tenant.md#verified-domains) a tenant claims: the name, lowercased and of the characters DNS writes (`domain_name_written`), unique in the tenant (`domain_name_unique`), the token of 43 characters of base64url, the status (`unverified`, `verified`, `failing`), who claimed it and when, the last check and its outcome, set together (`domain_check_whole`), `failing_since`, `lookup_failing_since`, `lost_at` and `next_check_at`, whose presence fits the status (`domain_checked_when_held`, `domain_lost_while_unverified`, `domain_failing_since_fits`, `domain_lookup_failing_since_fits`), the lease and the version; partial index `domain_due_idx` on `next_check_at`; row-level security |
+| `0178_platform_verified_domain.sql` | `platform.verified_domain`, which tenant holds each verified name, outside row-level security, read by `hodor_app` and `hodor_platform`; function `platform.sync_verified_domain()`, run with the owner's rights, with trigger `verified_domain_sync` after an insert, a change of `status` or a removal of `tenant.domain`, refusing a name another tenant holds as a violation of uniqueness under the name `verified_domain_taken` |
 
 No migration creates a type, an extension or seed rows; enumerations are text
 columns with `CHECK ... IN (...)` constraints.
 
 ## Invariants
 
-- Every table except `platform.tenant_directory` is put under row-level
+- Every table except `platform.tenant_directory` and
+  `platform.verified_domain` is put under row-level
   security by `platform.enable_tenant_rls`: it enables and forces row-level
   security, adds the policy `tenant_isolation` (`tenant_id =
   platform.current_tenant_id()`), adds the policy `platform_access` for
@@ -153,6 +156,11 @@ columns with `CHECK ... IN (...)` constraints.
   because a request is resolved from a slug before any tenant is known. The
   application roles may only read it; the trigger `tenant_directory_sync`,
   running with the owner's rights, is its only writer (`0003_tenant.sql`).
+- `platform.verified_domain` is outside row-level security too, because the
+  tenant of a domain is found before any tenant is known. The application
+  roles may only read it; the trigger `verified_domain_sync`, running with
+  the owner's rights, is its only writer, and its primary key keeps a name
+  with one tenant at a time (`0178_platform_verified_domain.sql`).
 - A tenant's slug never changes (trigger `tenant_slug_is_immutable`) and is
   unique across tenants (constraint `tenant_slug_unique`) (`0003_tenant.sql`).
 - Contexts do not reference each other's tables: user identifiers outside

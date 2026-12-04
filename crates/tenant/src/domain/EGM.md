@@ -170,6 +170,48 @@ tenant it reaches.
   (`tenant.support_grant_ended`), `Used { grant_id, operation, path }`
   (`tenant.support_grant_used`).
 
+### `domains.rs`
+
+Verified domains (Decision 0123): a domain a tenant claims, proves with a
+DNS `TXT` record holding a token it is given, and keeps proving.
+
+- `TenantDomainId` (`define_id!`). `DomainName::parse(given)`: trimmed,
+  one final dot removed, lowercased, ASCII, at most `LONGEST_DOMAIN_NAME` =
+  253 characters, two labels or more of 1 to 63 of `a-z`, `0-9` and `-`,
+  none starting or ending with `-`, the last not all digits nor
+  `localhost`, `local`, `invalid` or `arpa`; otherwise `Invalid`
+  `tenant.domain_name_invalid`. `from_stored`, `as_str`, `record_name()`
+  (`_hodor-challenge.` and the name).
+- `VerificationToken::generate(random)`: `TOKEN_BYTES` = 32 random bytes
+  in base64url without padding, `TOKEN_LENGTH` = 43 characters; its
+  `Debug` hides it. `from_stored` checks the length and the alphabet.
+- `DomainStatus` (`unverified`, `verified`, `failing`; `is_held()` for the
+  last two), `CheckOutcome` (`found`, `record_missing`,
+  `record_mismatch`, `lookup_failed`), `TxtAnswer` (`Records`,
+  `NoRecords`, `Failed`), each read back by name.
+- `TenantDomain`: `claim(name, token, actor, now)` (unverified, with the
+  event `Claimed`), `from_snapshot`, `snapshot`, `record_value()`
+  (`hodor-domain-verification=` and the token), `outcome_of(answer)` (found
+  only when one record equals the value exactly), `record_check(outcome,
+  now)`: unverified and found becomes verified, checked again after
+  `CHECK_INTERVAL` = 24 hours; verified and not found becomes failing,
+  checked every `RETRY_INTERVAL` = hour; failing and found recovers;
+  failing and not found for `GRACE` = 72 hours from the first failure
+  becomes unverified with `lost_at`. Only `record_missing` and
+  `record_mismatch` count; `lookup_failed` keeps the state, sets
+  `lookup_failing_since` on a held domain, checks again in an hour and
+  never loses the domain, and any answer of DNS clears it.
+  `is_due(now)`, `lease(now, until)` (`Conflict` `tenant.domain_changed`
+  when not due), `needs_attention()` (failing, verified with its
+  lookups failing, or lost and not verified again) and `released()`.
+- `TenantDomainEvent`, untagged, none carrying the token: `Claimed`
+  (`tenant.domain_claimed`), `Verified`, `CheckFailed { outcome }`,
+  `CheckRecovered { failing_since }`, `VerificationLost { outcome,
+  failing_since }`, `Released { status }`.
+- Errors: `domain_not_found` (`NotFound`), `domain_taken`,
+  `domain_already_claimed`, `too_many_domains` (more than `MOST_DOMAINS` =
+  50) and `domain_changed` (`Conflict`).
+
 ### `posture.rs`
 
 The rules of the security posture (Decision 0116): its checks, its score,
@@ -177,8 +219,9 @@ the score of each day, and the acceptance of a finding as a known risk.
 
 - `PostureSeverity` (`High`, `Medium`, `Low`, ordered so; `as_str()`,
   `points()`: 20, 10 and 5).
-- `PostureCheck`, the fifteen checks in the order of the interface's
-  table (the fifteenth, `audit_stream_failing`, high, from Decision 0121),
+- `PostureCheck`, the sixteen checks in the order of the interface's
+  table (the fifteenth, `audit_stream_failing`, high, from Decision 0121; the
+  sixteenth, `domain_verification_failing`, medium, from Decision 0123),
   `ALL`, `name()`, `severity()` and `from_name(name)`. A check's name and
   severity never change once released.
 - `posture_score(failing)`: 100 less the points of each failing check,

@@ -7,6 +7,7 @@ mod attributes;
 mod authority;
 mod client_certificate_authorities;
 mod decisions;
+mod domains;
 mod lists;
 mod memberships;
 mod mesh;
@@ -54,6 +55,7 @@ use hodor_keys::api::{
     KeyAlgorithm, KeyProvider, KeyProviders, KeyService, KeyState, KeyUse, KeyVersion,
     KeyVersionId, RotationPolicy, TenantSecretBox,
 };
+use hodor_tenant::api::DomainService;
 use hodor_tenant::api::{
     AssuranceLevel, AssuranceLevels, AssuranceRequirement, Bound, BreachedUnreachable, Caller,
     CreateTenant, Deprovisioning, DirectoryEntry, LimitedEndpoint, PurgePorts, RegistrationPolicy,
@@ -1192,6 +1194,45 @@ enum TenantCommand {
         #[arg(long)]
         grant: String,
     },
+    /// List a tenant's verified domains, ordered by name.
+    Domains {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+    },
+    /// Claim a domain for a tenant, and print the DNS record that proves
+    /// it.
+    ClaimDomain {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The domain, such as `example.com`.
+        #[arg(long)]
+        domain: String,
+    },
+    /// Look a domain's record up now and record the check; exit with a
+    /// non-zero status unless the record was found.
+    VerifyDomain {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The domain.
+        #[arg(long)]
+        domain: String,
+        /// The DNS servers to ask, as IP addresses with an optional port
+        /// separated by commas. Empty: the host's own.
+        #[arg(long, env = "HODOR_DNS_RESOLVERS", default_value = "")]
+        dns_resolvers: String,
+    },
+    /// Release a tenant's domain, as Hodor itself.
+    ReleaseDomain {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The domain.
+        #[arg(long)]
+        domain: String,
+    },
     /// Print the report of a deleted tenant's purge and check its
     /// signature.
     PurgeReport {
@@ -1483,9 +1524,42 @@ async fn run_tenant(
     service: &TenantService,
     purge: &TenantPurgeService,
     grants: &SupportGrantService,
+    domains: &DomainService,
     command: TenantCommand,
 ) -> Result<String, DomainError> {
     match command {
+        TenantCommand::Domains { slug } => {
+            let entry = existing(service, &slug).await?;
+            let listed = domains
+                .list(&TenantContext::assume(entry.tenant_id))
+                .await?;
+            Ok(listed
+                .iter()
+                .map(domains::line)
+                .collect::<Vec<_>>()
+                .join("\n"))
+        }
+        TenantCommand::ClaimDomain { slug, domain } => {
+            let entry = existing(service, &slug).await?;
+            let claimed = domains
+                .claim(&TenantContext::assume(entry.tenant_id), &domain, caller())
+                .await?;
+            Ok(domains::claimed(&claimed))
+        }
+        TenantCommand::VerifyDomain { slug, domain, .. } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let found = domains.find(&tenant, &domain).await?;
+            let checked = domains.verify(&tenant, found.id(), caller()).await?;
+            domains::checked(&checked)
+        }
+        TenantCommand::ReleaseDomain { slug, domain } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let found = domains.find(&tenant, &domain).await?;
+            domains.release(&tenant, found.id(), caller()).await?;
+            Ok(format!("{} released", found.name()))
+        }
         TenantCommand::SupportGrants { slug } => {
             let entry = existing(service, &slug).await?;
             let now = SystemClock.now();
@@ -3182,14 +3256,23 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 tenants: Arc::new(PgTenantRepository),
                 directory: Arc::new(PgTenantDirectory::new(database.clone())),
                 store: Arc::new(PgTenantPurgeStore::records_only()),
-                signer: Arc::new(KeyReportSigner::checking_only(database)),
+                signer: Arc::new(KeyReportSigner::checking_only(database.clone())),
                 verifier: Arc::new(AwsLcVerifier),
                 digest: Arc::new(Sha256Digest),
                 clock: Arc::new(SystemClock),
             });
-            match run_tenant(&service, &purge, &grants, command).await {
+            let resolvers = match &command {
+                TenantCommand::VerifyDomain { dns_resolvers, .. } => Some(dns_resolvers.as_str()),
+                _ => None,
+            };
+            let domains = domains::service(&database, resolvers)?;
+            match run_tenant(&service, &purge, &grants, &domains, command).await {
                 Ok(output) if output.is_empty() => {}
                 Ok(output) => writeln!(std::io::stdout(), "{output}")?,
+                Err(error) if error.code() == domains::NOT_VERIFIED => {
+                    writeln!(std::io::stdout(), "{}", error.message())?;
+                    return Err("the domain's record was not found".into());
+                }
                 Err(error) => {
                     return Err(format!("{}: {}", error.code(), error.message()).into());
                 }

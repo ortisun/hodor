@@ -181,6 +181,11 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /registration-policy` | `users:write` | Set it |
 | `GET /administrator-sessions` | `users:read` | Read how long administrators' sessions of the console last without activity, and whether administrators must sign in with a security key or a passkey |
 | `PUT /administrator-sessions` | `users:write` | Set it |
+| `GET /domains` | `domains:read` | List the tenant's [domains](#domains), ordered by name |
+| `POST /domains` | `domains:write` | Claim a domain, and be given the record that proves it |
+| `GET /domains/{domain_id}` | `domains:read` | Read one domain |
+| `POST /domains/{domain_id}:verify` | `domains:write` | Look the domain's record up now |
+| `DELETE /domains/{domain_id}` | `domains:write` | Release a domain |
 | `GET /support-grants` | `support-grants:read` | List the [support grants](#support-grants) asked of the tenant, newest first |
 | `GET /support-grants/{grant_id}` | `support-grants:read` | Read one |
 | `POST /support-grants/{grant_id}:approve` | `support-grants:write` | Approve a grant that waits for an answer |
@@ -681,7 +686,7 @@ What an administrator does through this interface is itself recorded: the actor 
 
 ### The security posture
 
-The tenant's [security posture](../design/control-plane.md#security-posture) is computed by the server when it is asked: fifteen checks, each finding one kind of case, a score from 0 to 100, and its trend over 30 days ([Decision 0116](../decisions/0116-the-security-posture-completed.md)). Reading it needs `audit:read`; accepting a finding as a known risk needs `posture:write`.
+The tenant's [security posture](../design/control-plane.md#security-posture) is computed by the server when it is asked: sixteen checks, each finding one kind of case, a score from 0 to 100, and its trend over 30 days ([Decision 0116](../decisions/0116-the-security-posture-completed.md)). Reading it needs `audit:read`; accepting a finding as a known risk needs `posture:write`.
 
 | Route | Answers |
 |---|---|
@@ -740,7 +745,7 @@ The tenant's [security posture](../design/control-plane.md#security-posture) is 
 }
 ```
 
-`object` names what the finding is about: its `type`, one of `user`, `client`, `key`, `identity_provider`, `resource_server`, `audit_stream` and `tenant`, its `id`, and a `name` to show, or `null`; a client also has its `application_id`. `set_by` is who set what the finding reports, written as the actor of an audit record is, or `null` when nothing keeps it. `since` is when the finding started to hold, or `null` when nothing keeps it. `accepted` is `null`, or the [acceptance](#accepting-a-finding) in force:
+`object` names what the finding is about: its `type`, one of `user`, `client`, `key`, `identity_provider`, `resource_server`, `audit_stream`, `domain` and `tenant`, its `id`, and a `name` to show, or `null`; a client also has its `application_id`. `set_by` is who set what the finding reports, written as the actor of an audit record is, or `null` when nothing keeps it. `since` is when the finding started to hold, or `null` when nothing keeps it. `accepted` is `null`, or the [acceptance](#accepting-a-finding) in force:
 
 ```json
 {
@@ -768,6 +773,7 @@ The findings come by severity, `high` first, then in the order of the checks, th
 | `client_weakened_setting` | `medium` | Client with at least one weakened setting: a confidential client of the authorization code grant that does not require PKCE (`require_pkce_off`), or a client of the refresh token grant whose refresh tokens live more than 90 days (`refresh_token_lifetime`) | The client with its application; `{ "settings": ["require_pkce_off"] }`; `null`; `null` |
 | `registration_without_pkce` | `medium` | The tenant, when [client registration](#client-registration) is on and its policy has `confidential_clients_without_pkce` ([Decision 0089](../decisions/0089-confidential-clients-registered-without-pkce.md)) | The tenant; `{}`; `null`; `null` |
 | `identity_provider_trusts_email` | `medium` | [Identity provider](#identity-providers) set to take every address it gives as vouched for, `trusts_email`, enabled or not | `{ "type": "identity_provider", "id": "…", "name": "corporate" }`, named by its alias; `{ "creates_users": true }`; `null`; `null` |
+| `domain_verification_failing` | `medium` | [Domain](#domains) whose record DNS says is missing or does not match, `failing`; `verified` and whose lookups fail, `outcome` `lookup_failed`; or that lost its verification and was neither verified again nor released ([Decision 0123](../decisions/0123-verified-domains.md)) | `{ "type": "domain", "id": "…", "name": "example.com" }`; `{ "status": "failing", "outcome": "record_missing", "lost_at": null }`; `null`; and since when its checks fail, or its lookups |
 | `password_policy_below_baseline` | `medium` | The tenant, when its [password policy](#the-tenants-policies-for-people) lets a password be shorter than 12 characters (`min_length`) or accepts passwords found in breach lists (`reject_breached`) | The tenant; `{ "settings": ["min_length"] }`; `null`; `null` |
 | `client_secret_expiring` | `low` | Client whose last secret in force expires within 14 days | The client with its application; `{ "secret_id": "…", "expires_at": "…" }`; `null`; and 14 days before it expires |
 | `session_lifetime_above_baseline` | `low` | The tenant, when its [session policy](#the-tenants-policies-for-people) lets a session stay idle more than 30 minutes (`idle_timeout`) or live more than 12 hours (`absolute_timeout`) | The tenant; `{ "settings": ["absolute_timeout"] }`; `null`; `null` |
@@ -1628,7 +1634,7 @@ From the system tenant, a platform administrator who holds `support-grants:write
 | Member | Rule |
 |---|---|
 | `reason` | 1 to 1000 characters, what the tenant reads before answering |
-| `scope` | 1 to 20 permissions, each one the tenant auditor role holds but `tenants:read` and `support-grants:read`: `users:read`, `sessions:read`, `audit:read`, `identity-providers:read`, `keys:read`, `applications:read`, `assurance-levels:read`, `credentials:read`, `decisions:read`, `roles:read`, `bindings:read`, `policies:read`, `groups:read`, `organizations:read`, `workloads:read`, `webhooks:read`, `access-entries:read` and `certificate-authority:read`. Answered sorted, each once |
+| `scope` | 1 to 20 permissions, each one the tenant auditor role holds but `tenants:read` and `support-grants:read`: `users:read`, `sessions:read`, `audit:read`, `identity-providers:read`, `keys:read`, `applications:read`, `assurance-levels:read`, `credentials:read`, `decisions:read`, `roles:read`, `bindings:read`, `policies:read`, `groups:read`, `organizations:read`, `workloads:read`, `webhooks:read`, `access-entries:read`, `certificate-authority:read` and `domains:read`. Answered sorted, each once |
 | `minutes` | 15 to 480: how long the grant lasts once approved |
 
 The answer is `201` with the grant, `requested`; the grant is written in the tenant, and `tenant.support_grant_requested` recorded in the tenant's audit log, with the platform administrator as the actor, by their identifier in the system tenant. `GET /tenants/{slug}/support-grants` and `GET /tenants/{slug}/support-grants/{grant_id}` read the grants asked of the tenant as the tenant reads them. `POST /tenants/{slug}/support-grants/{grant_id}:withdraw` ends a grant that is `requested` or `active`, recorded as `tenant.support_grant_ended`. These routes are served only under `/t/system/api/v1/admin`, as [the deletion of a tenant](#tenants) is.
@@ -2185,6 +2191,48 @@ The two answers with a secret are the only places it is ever shown, and they car
 | An address that leads somewhere that may not be called, or resolves to nothing | `422` | `webhooks.audit_stream_address_forbidden`, `webhooks.audit_stream_address_unresolvable` |
 | A certificate authority that is not 1 to 4 certificates in PEM, or one given to a `json_lines` stream | `422` | `webhooks.audit_stream_certificate_authority_invalid` |
 | The installation has no keys to seal secrets with, for a `json_lines` stream | `503` | `webhooks.not_configured` |
+
+### Domains
+
+The domains a tenant claims and proves with a DNS `TXT` record, specified in [the tenant context](../architecture/contexts/tenant.md#verified-domains) ([Decision 0123](../decisions/0123-verified-domains.md)). Reading them needs `domains:read`, which the tenant auditor holds; claiming, verifying and releasing need `domains:write`. A domain is answered as:
+
+```json
+{
+  "id": "0193f4b0-…",
+  "name": "example.com",
+  "status": "verified",
+  "record": {
+    "type": "TXT",
+    "name": "_hodor-challenge.example.com",
+    "value": "hodor-domain-verification=Xq3v…"
+  },
+  "claimed_by": { "kind": "user", "id": "0193f0aa-…" },
+  "claimed_at": "2026-12-04T10:00:00Z",
+  "verified_at": "2026-12-04T10:20:00Z",
+  "last_check": { "at": "2026-12-04T10:20:00Z", "outcome": "found" },
+  "failing_since": null,
+  "lookup_failing_since": null,
+  "lost_at": null,
+  "next_check_at": "2026-12-05T10:20:00Z"
+}
+```
+
+- `status` is `unverified`, `verified` or `failing` ([the states of a domain](../architecture/contexts/tenant.md#the-states-of-a-domain)). A `failing` domain is still verified for routing and a host; the first check that finds the record missing or not matching 72 hours or more after `failing_since` makes it `unverified`, with `lost_at` set. A lookup that failed never unverifies a domain.
+- `record` is what to publish at the domain's DNS provider. Its value is the same for as long as the domain is claimed.
+- `last_check` is `null` before the first check, then when it was made and its `outcome`: `found`, `record_missing` (the name has no `TXT` record), `record_mismatch` (it has some, none of which holds the value) or `lookup_failed` (the resolver did not answer within 10 seconds, or answered with an error, such as a server failure or a refusal).
+- `lookup_failing_since` is when the lookups of a `verified` or `failing` domain started failing, or `null`: the domain keeps its state, and is checked every hour, until DNS answers again.
+- `next_check_at` is when the worker checks it next, or `null` while it is `unverified`.
+
+`POST /domains` takes `{ "name": "example.com" }` and answers `201` with the domain, `unverified`, recorded as `tenant.domain_claimed`. `GET /domains` answers `{ "items": [ … ] }`, every domain of the tenant, at most 50, ordered by name. `POST /domains/{domain_id}:verify` takes no body, looks the record up now through the installation's resolver, and answers `200` with the domain as the check left it: `verified` when the record was found, and otherwise as it was, with `last_check` saying what was found. A domain that is `verified` or `failing` is checked the same way, as the worker checks it. `DELETE /domains/{domain_id}` releases the domain in any state, answers `204`, and is recorded as `tenant.domain_released`: routing and a host on it stop at once, and another tenant can hold its name. Through the console, releasing needs [a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in).
+
+| Situation | Status | Code |
+|---|---|---|
+| No domain of that identifier in the tenant | `404` | `tenant.domain_not_found` |
+| A name the tenant has claimed already | `409` | `tenant.domain_already_claimed` |
+| A name another tenant holds, when claiming or verifying | `409` | `tenant.domain_taken` |
+| A fifty-first domain | `409` | `tenant.too_many_domains` |
+| The domain changed while it was being checked or released | `409` | `tenant.domain_changed` |
+| A name that is not a domain name Hodor takes ([names of domains](../architecture/contexts/tenant.md#names-of-domains)) | `422` | `tenant.domain_name_invalid` |
 
 ### Tenants
 

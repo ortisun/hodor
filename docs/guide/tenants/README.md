@@ -1,9 +1,10 @@
 # Tenants
 
-A tenant is one customer, product or environment of a Hodor installation: its own address, issuer, people, applications, keys and audit log, kept apart from every other tenant by the database itself. Operators create, suspend and delete tenants; the people who run a tenant configure it from inside. This guide is for operators and for the platform's administrators, the administrators of the system tenant.
+A tenant is one customer, product or environment of a Hodor installation: its own address, issuer, people, applications, keys and audit log, kept apart from every other tenant by the database itself. Operators create, suspend and delete tenants; the people who run a tenant configure it from inside. This guide is for operators, for the platform's administrators, the administrators of the system tenant, and for the administrators of a tenant who prove its domains.
 
 **Topics**
 
+- [Verify a domain](verify-a-domain.md)
 - [Delete a tenant](delete-a-tenant.md)
 
 The other pages of this guide, how tenants work, their concepts, getting started, creating and suspending a tenant, their settings, security, limits and troubleshooting, are not written yet. Until they are, [the tenant context](../../architecture/contexts/tenant.md) specifies all of it, and [your first tenant and administrator](../../examples/first-tenant-and-administrator.md) creates one.
@@ -19,6 +20,9 @@ The other pages of this guide, how tenants work, their concepts, getting started
 **Deletion that can be proved**
 :   After the grace period the worker removes every row of the tenant, its audit log and keys included, and leaves a report signed with the system tenant's key. [Delete a tenant](delete-a-tenant.md)
 
+**Domains it proves**
+:   A tenant proves it controls a domain with a DNS `TXT` record, which Hodor checks again every day; one tenant holds a domain at a time. [Verify a domain](verify-a-domain.md)
+
 **Policies of its own**
 :   Each tenant sets its password, session, second factor, registration and other policies. [Settings](../../architecture/contexts/tenant.md#settings)
 
@@ -27,6 +31,7 @@ The other pages of this guide, how tenants work, their concepts, getting started
 - Give each of your customers a tenant of its own, with its own sign-in page and people.
 - Keep a test environment in a tenant beside production, on the same installation.
 - Stop a customer who did not pay by suspending their tenant, and bring them back by reactivating it.
+- Prove that a customer's tenant controls `example.com`, so that its people can be sent to its own identity provider.
 - Remove a customer who left, with a signed report that their data is gone.
 
 ## Related

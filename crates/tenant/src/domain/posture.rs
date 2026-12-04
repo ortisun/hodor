@@ -107,6 +107,10 @@ pub enum PostureCheck {
     RegistrationWithoutPkce,
     /// An identity provider that takes every address as vouched for.
     IdentityProviderTrustsEmail,
+    /// A verified domain whose checks fail, or one that lost its
+    /// verification and was neither verified again nor released
+    /// (Decision 0123).
+    DomainVerificationFailing,
     /// A password policy below the baseline.
     PasswordPolicyBelowBaseline,
     /// A client whose last secret in force expires within 14 days.
@@ -117,7 +121,7 @@ pub enum PostureCheck {
 
 impl PostureCheck {
     /// Every check, in the order the posture lists them.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::AdministratorWithoutPhishingResistantFactor,
         Self::BreakGlassAccountUsed,
         Self::FewerThanTwoBreakGlassAccounts,
@@ -130,6 +134,7 @@ impl PostureCheck {
         Self::ClientWeakenedSetting,
         Self::RegistrationWithoutPkce,
         Self::IdentityProviderTrustsEmail,
+        Self::DomainVerificationFailing,
         Self::PasswordPolicyBelowBaseline,
         Self::ClientSecretExpiring,
         Self::SessionLifetimeAboveBaseline,
@@ -153,6 +158,7 @@ impl PostureCheck {
             Self::ClientWeakenedSetting => "client_weakened_setting",
             Self::RegistrationWithoutPkce => "registration_without_pkce",
             Self::IdentityProviderTrustsEmail => "identity_provider_trusts_email",
+            Self::DomainVerificationFailing => "domain_verification_failing",
             Self::PasswordPolicyBelowBaseline => "password_policy_below_baseline",
             Self::ClientSecretExpiring => "client_secret_expiring",
             Self::SessionLifetimeAboveBaseline => "session_lifetime_above_baseline",
@@ -175,6 +181,7 @@ impl PostureCheck {
             | Self::ClientWeakenedSetting
             | Self::RegistrationWithoutPkce
             | Self::IdentityProviderTrustsEmail
+            | Self::DomainVerificationFailing
             | Self::PasswordPolicyBelowBaseline => PostureSeverity::Medium,
             Self::ClientSecretExpiring | Self::SessionLifetimeAboveBaseline => PostureSeverity::Low,
         }
@@ -619,7 +626,7 @@ mod tests {
             of(PostureSeverity::Low),
             ["client_secret_expiring", "session_lifetime_above_baseline"]
         );
-        assert_eq!(of(PostureSeverity::Medium).len(), 8);
+        assert_eq!(of(PostureSeverity::Medium).len(), 9);
     }
 
     #[test]

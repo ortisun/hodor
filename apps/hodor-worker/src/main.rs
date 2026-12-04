@@ -22,6 +22,7 @@ use clap::{Parser, ValueEnum};
 use hodor_adapters_crypto::{
     AwsLcHmacSha256, AwsLcVerifier, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest,
 };
+use hodor_adapters_dns::{DnsResolver, Transport, parse_resolvers};
 use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient, TlsSyslogSender};
 use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_policy_check::{OpaProcessChecker, RunLimits};
@@ -51,6 +52,7 @@ use hodor_adapters_postgres::{
 use hodor_adapters_postgres::{
     PgAlertMailbox, PgAlertSettingsStore, PgAuditStreamStore, PgDueAuditStreams, PgStreamRecords,
 };
+use hodor_adapters_postgres::{PgDomainHolders, PgDomainStore, PgDueDomainChecks};
 use hodor_adapters_smtp::SmtpSender;
 use hodor_audit::api::{AuditHandler, AuditService};
 use hodor_authorization_opa::api::{BundleService, PolicyService};
@@ -73,7 +75,9 @@ use hodor_oauth::api::{
 use hodor_observability::{LogFormat, Telemetry};
 use hodor_protocol_http::{Health, ReadinessCheck, ops_router, serve};
 use hodor_session::api::SessionService;
-use hodor_tenant::api::{PurgePorts, TenantPurgeService, TenantService};
+use hodor_tenant::api::{
+    DomainChecker, DomainPorts, DomainService, PurgePorts, TenantPurgeService, TenantService,
+};
 use hodor_webhooks::api::{
     AlertRaiser, AuditStreamSender, DeliverySettings, RetryPolicy, SenderPorts, StreamSenderPorts,
     StreamSettings, WebhookFanOut, WebhookSender,
@@ -337,6 +341,20 @@ struct Config {
     )]
     trust_bundle_poll_interval_ms: u64,
 
+    /// Pause between passes when no verified domain is due to be checked.
+    #[arg(
+        long,
+        env = "HODOR_DOMAIN_CHECK_POLL_INTERVAL_MS",
+        default_value_t = 60_000
+    )]
+    domain_check_poll_interval_ms: u64,
+
+    /// The DNS servers that check the records of verified domains again,
+    /// as IP addresses with an optional port separated by commas. Empty:
+    /// the servers of the host's own configuration.
+    #[arg(long, env = "HODOR_DNS_RESOLVERS", default_value = "")]
+    dns_resolvers: String,
+
     /// Hosts with their ports that webhooks, logout tokens and bundle
     /// endpoints may reach
     /// without the address check and over plain HTTP, separated by commas.
@@ -532,6 +550,9 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         &database,
         &platform,
     )?);
+    // Verified domains are checked again whether or not this worker has
+    // keys: their records are public.
+    let domain_checker = Arc::new(domain_checker(&config.dns_resolvers, &database, &platform)?);
     let webhook_sender = match &root_keys {
         Some(root) => Some(Arc::new(webhook_sender(
             development_hosts.clone(),
@@ -735,6 +756,13 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             &TRUST_BUNDLES,
             BundleRefresher::CONCURRENCY as usize,
             Duration::from_millis(config.trust_bundle_poll_interval_ms),
+            stopped.clone(),
+        ),
+        sending_loop(
+            Some(domain_checker),
+            &DOMAIN_CHECKS,
+            DomainChecker::CONCURRENCY as usize,
+            Duration::from_millis(config.domain_check_poll_interval_ms),
             stopped.clone(),
         ),
         sending_loop(
@@ -1491,6 +1519,29 @@ fn bundle_refresher(
     ))
 }
 
+/// What checks verified domains again: the use cases of domains over the
+/// resolvers the operator names (Decision 0123).
+fn domain_checker(
+    resolvers: &str,
+    database: &Database,
+    platform: &PgPool,
+) -> Result<DomainChecker, Box<dyn Error>> {
+    let servers = parse_resolvers(resolvers)?;
+    let resolver = DnsResolver::new(&servers, Transport::UdpThenTcp)?;
+    let service = DomainService::new(DomainPorts {
+        units_of_work: Arc::new(database.clone()),
+        store: Arc::new(PgDomainStore),
+        holders: Arc::new(PgDomainHolders::new(database.clone())),
+        resolver: Arc::new(resolver),
+        random: Arc::new(OsRandom),
+        clock: Arc::new(SystemClock),
+    });
+    Ok(DomainChecker::new(
+        service,
+        Arc::new(PgDueDomainChecks::new(platform.clone())),
+    ))
+}
+
 /// What sends deliveries leased from the database: webhooks and logout
 /// tokens, each by its own context's use case; and what fetches trust
 /// bundles, leased the same way.
@@ -1559,6 +1610,23 @@ impl LeasedSends for BackchannelNotificationSender {
 }
 
 #[async_trait::async_trait]
+impl LeasedSends for DomainChecker {
+    type Lease = hodor_tenant::api::DomainCheckLease;
+
+    async fn lease_due(&self, limit: u32) -> Result<Vec<Self::Lease>, DomainError> {
+        Self::lease_due(self, limit).await
+    }
+
+    async fn send_one(&self, lease: Self::Lease) -> Result<&'static str, DomainError> {
+        let checked = self.check(lease).await;
+        for failed in self.take_failed_lookups() {
+            tell_failed_lookups(&failed);
+        }
+        checked
+    }
+}
+
+#[async_trait::async_trait]
 impl LeasedSends for BundleRefresher {
     type Lease = hodor_keys::api::RefreshLease;
 
@@ -1568,6 +1636,24 @@ impl LeasedSends for BundleRefresher {
 
     async fn send_one(&self, lease: Self::Lease) -> Result<&'static str, DomainError> {
         self.refresh(lease).await.map(|outcome| outcome.as_str())
+    }
+}
+
+/// Logs the lookups of one pass of the domain check loop that failed:
+/// once, as the resolver's failure, when more than one tenant's failed;
+/// otherwise each record's name. No domain loses its verification for a
+/// failed lookup (Decision 0123).
+fn tell_failed_lookups(failed: &hodor_tenant::api::LookupFailures) {
+    if failed.is_the_resolvers() {
+        tracing::warn!(
+            domains = failed.domains,
+            tenants = failed.tenants,
+            "the DNS resolver failed: the lookups of several tenants' verified domains failed in one pass; no domain loses its verification for it"
+        );
+        return;
+    }
+    for name in &failed.record_names {
+        tracing::warn!(record = %name, "the lookup of a verified domain's record failed; the domain keeps its state");
     }
 }
 
@@ -1597,6 +1683,12 @@ const TRUST_BUNDLES: LoopNames = LoopNames {
     attempts: "hodor.keys.trust_bundle.fetches",
     passes: "hodor.keys.trust_bundle.passes",
     what: "trust bundle",
+};
+
+const DOMAIN_CHECKS: LoopNames = LoopNames {
+    attempts: "hodor.tenant.domain_check.checks",
+    passes: "hodor.tenant.domain_check.passes",
+    what: "domain check",
 };
 
 const LOGOUT_TOKENS: LoopNames = LoopNames {

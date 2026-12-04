@@ -126,7 +126,7 @@ Marking a person Deleted, by any of the ways a person is removed, asks the port 
 | The person's row here: identifier, kind, status Deleted, when it was created and changed | Every other record refers to it. It goes with [the purge](tenant.md#deletion-and-the-purge) of the tenant |
 | Grants, authorization codes and refresh token families, revoked; deliveries of logout tokens | They hold hashes and identifiers; [the cleanup](../../operations/deployment.md#cleanup) removes them |
 | Roles given to the identifier, and the ownership of workloads | They name the identifier only; a review shows that the owner or holder left |
-| Who did an administrator's work: who wrote a policy, accepted a finding of the posture, asked for a grant of support or for the tenant's deletion, or holds a lock for a few seconds | They name the identifier only, for a review |
+| Who did an administrator's work: who wrote a policy, accepted a finding of the posture, claimed a domain, asked for a grant of support or for the tenant's deletion, or holds a lock for a few seconds | They name the identifier only, for a review |
 | The [audit log](audit.md#a-person-erased) | Its records are never changed. They name the person by identifier, and keep the addresses the person's requests came from until the tenant's retention removes them |
 
 **Kept for a short time**, because nothing links it to the person:

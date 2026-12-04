@@ -99,6 +99,7 @@ These operations are refused with `console.step_up_required` unless the person p
 | `PUT /password-policy`, `PUT /session-policy`, `PUT /second-factor-policy`, `PUT /registration-policy`, `PUT /breached-passwords`, `PUT /assurance-levels`, `PUT /administrator-sessions`, `PUT /retention` | Weaken or change the tenant's security policies, or what its audit log keeps |
 | `GET /audit-records/export` | Export the audit log |
 | `GET /users/{user_id}/export` | Export everything Hodor keeps about a person ([a person's data](../architecture/contexts/identity.md#a-persons-data)) |
+| `DELETE /domains/{domain_id}` | Release a [domain](admin-api.md#domains), which stops routing and a host on it at once |
 | `DELETE /tenants/{slug}` | Delete a tenant, from the system tenant |
 
 ### Everything else
@@ -236,6 +237,11 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `PUT /users/{user_id}/break-glass` | `users:write` |
 | `DELETE /users/{user_id}/break-glass` | `users:write` |
 | `GET /break-glass-accounts` | `users:read` |
+| `GET /domains` | `domains:read` |
+| `POST /domains` | `domains:write` |
+| `GET /domains/{domain_id}` | `domains:read` |
+| `POST /domains/{domain_id}:verify` | `domains:write` |
+| `DELETE /domains/{domain_id}` | `domains:write` |
 | `GET /support-grants` | `support-grants:read` |
 | `GET /support-grants/{grant_id}` | `support-grants:read` |
 | `POST /support-grants/{grant_id}:approve` | `support-grants:write` |

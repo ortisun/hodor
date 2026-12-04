@@ -12,6 +12,7 @@ license.workspace = true
 async-trait.workspace = true
 clap.workspace = true
 hodor-adapters-crypto.workspace = true
+hodor-adapters-dns.workspace = true
 hodor-adapters-http.workspace = true
 hodor-adapters-kms.workspace = true
 hodor-adapters-policy-check.workspace = true

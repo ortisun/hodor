@@ -57,6 +57,7 @@ mod resealing;
 mod session;
 mod support_grant;
 mod tenant;
+mod tenant_domain;
 mod tenant_purge;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -138,6 +139,7 @@ pub use sqlx::migrate::MigrateError;
 pub use sqlx::{Error, PgPool};
 pub use support_grant::PgSupportGrantStore;
 pub use tenant::{PgTenantDirectory, PgTenantRepository};
+pub use tenant_domain::{PgDomainHolders, PgDomainStore, PgDueDomainChecks};
 pub use tenant_purge::{
     KeyReportSigner, PgTenantPurgeStore, PurgePass, TENANTS_PER_PASS, TenantPurgeJob,
     children_first, tenant_tables_in_purge_order,

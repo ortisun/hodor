@@ -101,9 +101,10 @@ component. `App.tsx` decides what a person sees from who they are
   document writes them. `operations.ts:READ_OF` - for each change of a
   resource with a read of its own, that read, as the server's
   `ADMIN_CONDITIONAL_CHANGES` writes it. `operations.ts:NOT_IN_THE_CONSOLE` -
-  every other operation of the document with its reason: Issue-175, the
-  answers of an authentication device service, or a
-  platform administrator's operations on another tenant.
+  every other operation of the document with its reason: Issue-175,
+  Issue-182 for the verified domains, the answers of an authentication
+  device service, or a platform administrator's operations on another
+  tenant.
   `operations.ts:operationOf(method, path)` - the operation of the catalog a
   request is, the most specific template first, with the values of its
   parameters, or `null`; `fill(template, values)` writes a template with

@@ -152,6 +152,7 @@ nav:
           - guide/authorization/read-the-record-of-decisions.md
       - Tenants:
           - guide/tenants/README.md
+          - guide/tenants/verify-a-domain.md
           - guide/tenants/delete-a-tenant.md
       - People:
           - guide/people/README.md
@@ -366,6 +367,7 @@ nav:
       - decisions/0119-the-account-pages-completed.md
       - decisions/0121-alerts-and-audit-streams.md
       - decisions/0122-a-persons-data-exported-and-erased.md
+      - decisions/0123-verified-domains.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

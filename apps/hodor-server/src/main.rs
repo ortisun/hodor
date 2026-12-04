@@ -11,6 +11,7 @@ use hodor_adapters_crypto::{
     HashingLimits, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest, X509CertificateCheck,
     X509Certificates,
 };
+use hodor_adapters_dns::{DnsResolver, Transport, parse_resolvers};
 use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient, TlsSyslogSender};
 use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_ldap::LdapDirectoryClient;
@@ -36,6 +37,7 @@ use hodor_adapters_postgres::{
     PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgWebAuthnStore,
     PgWorkloadRepository,
 };
+use hodor_adapters_postgres::{PgDomainHolders, PgDomainStore};
 use hodor_audit::api::AuditService;
 use hodor_authentication::api::{
     AccountService, AttemptGuard, AuthFlow, AuthenticationService, Condition, EmailAuthenticator,
@@ -97,9 +99,9 @@ use hodor_protocol_http::{
 use hodor_provisioning::api::{ProvisioningPorts, ProvisioningService};
 use hodor_session::api::{AdministratorSessionService, SessionService};
 use hodor_tenant::api::{
-    InterfaceGuardPorts, InterfaceGuards, PostureService, PurgePorts, RequestLimitCeilings,
-    RequestLimits, SupportGrantService, TenantDirectory as _, TenantPurgeService, TenantService,
-    TenantStatus,
+    DomainPorts, DomainService, InterfaceGuardPorts, InterfaceGuards, PostureService, PurgePorts,
+    RequestLimitCeilings, RequestLimits, SupportGrantService, TenantDirectory as _,
+    TenantPurgeService, TenantService, TenantStatus,
 };
 use hodor_webhooks::api::{AlertService, AuditStreamPorts, AuditStreamService, WebhookService};
 use standing::{ServerMemberships, ServerStanding};
@@ -323,6 +325,12 @@ struct Config {
     /// service. The server does not start if it cannot be read.
     #[arg(long, env = "HODOR_BREACHED_PASSWORDS_FILE")]
     breached_passwords_file: Option<PathBuf>,
+
+    /// The DNS servers that look up the records of verified domains, as IP
+    /// addresses with an optional port separated by commas. Empty: the
+    /// servers of the host's own configuration.
+    #[arg(long, env = "HODOR_DNS_RESOLVERS", default_value = "")]
+    dns_resolvers: String,
 }
 
 /// Resolves tenants through the directory, answering by status as
@@ -1023,6 +1031,26 @@ fn support_grants(database: &Database) -> SupportGrantService {
         Arc::new(PgTenantDirectory::new(database.clone())),
         Arc::new(SystemClock),
     )
+}
+
+/// The domains tenants claim and prove, looked up through the resolvers
+/// the operator names (Decision 0123).
+fn domains(config: &Config, database: &Database) -> Result<DomainService, DomainError> {
+    let refused = |error: String| {
+        DomainError::invalid("configuration.dns_resolvers_invalid", "HODOR_DNS_RESOLVERS")
+            .with_detail(error)
+    };
+    let servers = parse_resolvers(&config.dns_resolvers).map_err(|e| refused(e.to_string()))?;
+    let resolver =
+        DnsResolver::new(&servers, Transport::UdpThenTcp).map_err(|e| refused(e.to_string()))?;
+    Ok(DomainService::new(DomainPorts {
+        units_of_work: Arc::new(database.clone()),
+        store: Arc::new(PgDomainStore),
+        holders: Arc::new(PgDomainHolders::new(database.clone())),
+        resolver: Arc::new(resolver),
+        random: Arc::new(OsRandom),
+        clock: Arc::new(SystemClock),
+    }))
 }
 
 /// The acceptances of the security posture's findings and the score of
@@ -2315,6 +2343,7 @@ fn administration(
         tenant_purge: tenant_purge(database),
         break_glass: break_glass(database),
         support_grants: support_grants(database),
+        domains: domains(config, database)?,
         posture: posture(database),
         personal_data: personal_data(config, database)?,
         sessions: SessionService::new(

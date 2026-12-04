@@ -176,6 +176,10 @@ const PLATFORM_TABLES: &[&str] = &[
     // credential. Justified in docs/architecture/contexts/authorization.md,
     // "Storage of bundles".
     "platform.policy_agent_instance",
+    // Which tenant holds each verified domain, found before any tenant is
+    // known; names and identifiers only, written by a trigger. Justified in
+    // docs/architecture/contexts/tenant.md, "platform.verified_domain".
+    "platform.verified_domain",
 ];
 
 /// Checks every table in the database against the tenant isolation rules of

@@ -117,6 +117,9 @@ struct World {
     break_glass: hodor_identity::api::BreakGlassService,
     /// The support grants of every tenant, which can be made to fail.
     support_grants: hodor_tenant::testing::InMemorySupportGrants,
+    /// The domains of every tenant, and the records DNS answers.
+    domains: hodor_tenant::testing::InMemoryDomains,
+    dns: hodor_tenant::testing::FakeResolver,
 }
 
 /// Ends a person's sessions when they are suspended or removed, as the
@@ -514,6 +517,8 @@ async fn world_with_keys(with_keys: bool) -> World {
         clock.clone(),
     );
     let support_grants = hodor_tenant::testing::InMemorySupportGrants::default();
+    let domains = hodor_tenant::testing::InMemoryDomains::default();
+    let dns = hodor_tenant::testing::FakeResolver::default();
     let personal_data = hodor_protocol_http::PersonalData {
         identity: identity.clone(),
         groups: groups_and_organizations.0.clone(),
@@ -626,6 +631,12 @@ async fn world_with_keys(with_keys: bool) -> World {
             tenant_rows.clone(),
             clock.clone(),
         ),
+        domains: hodor_tenant::testing::in_memory_domains(
+            units(),
+            domains.clone(),
+            dns.clone(),
+            clock.clone(),
+        ),
         posture: hodor_tenant::testing::in_memory_posture(
             units(),
             hodor_tenant::testing::InMemoryPosture::default(),
@@ -678,6 +689,8 @@ async fn world_with_keys(with_keys: bool) -> World {
         accounts,
         break_glass,
         support_grants,
+        domains,
+        dns,
     };
     let acme = world.acme.clone();
     let (administrator, token) = world
@@ -1004,7 +1017,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 239);
+    assert_eq!(served.len(), 244);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -12052,7 +12065,7 @@ async fn a_new_tenant_scores_60_and_its_trend_keeps_the_last_score_of_each_day()
         serde_json::json!({ "high": 2, "medium": 0, "low": 0, "accepted": 0 })
     );
     let checks = posture["checks"].as_array().expect("checks");
-    assert_eq!(checks.len(), 15, "every check, failing or not");
+    assert_eq!(checks.len(), 16, "every check, failing or not");
     assert_eq!(
         checks[0],
         serde_json::json!({
@@ -12064,8 +12077,10 @@ async fn a_new_tenant_scores_60_and_its_trend_keeps_the_last_score_of_each_day()
     );
     assert_eq!(checks[2]["check"], "fewer_than_two_break_glass_accounts");
     assert_eq!(checks[4]["check"], "audit_stream_failing");
-    assert_eq!(checks[14]["check"], "session_lifetime_above_baseline");
-    assert_eq!(checks[14]["severity"], "low");
+    assert_eq!(checks[12]["check"], "domain_verification_failing");
+    assert_eq!(checks[12]["severity"], "medium");
+    assert_eq!(checks[15]["check"], "session_lifetime_above_baseline");
+    assert_eq!(checks[15]["severity"], "low");
     assert_eq!(
         posture["trend"],
         serde_json::json!([{ "day": "1970-01-01", "score": 60 }])
@@ -13797,4 +13812,365 @@ async fn a_failing_audit_stream_is_a_finding_of_the_posture_until_it_delivers() 
     assert_eq!(retried.status, StatusCode::OK);
     attempt().await;
     assert_eq!(findings().await, serde_json::json!([]), "delivering again");
+}
+
+/// Claims `name` in Acme and answers its body.
+async fn claim_domain(world: &World, name: &str) -> serde_json::Value {
+    let claimed = world
+        .as_administrator(
+            Method::POST,
+            "/domains",
+            Some(serde_json::json!({ "name": name })),
+        )
+        .await;
+    assert_eq!(claimed.status, StatusCode::CREATED, "{}", claimed.body);
+    claimed.body
+}
+
+/// Publishes the record of a claimed domain's body, alone at its name.
+fn publish(world: &World, domain: &serde_json::Value) {
+    world.dns.answer(
+        domain["record"]["name"].as_str().expect("name"),
+        hodor_tenant::api::TxtAnswer::Records(vec![
+            domain["record"]["value"]
+                .as_str()
+                .expect("value")
+                .to_owned(),
+        ]),
+    );
+}
+
+#[tokio::test]
+async fn an_administrator_claims_verifies_and_releases_a_domain() {
+    let world = world().await;
+    let claimed = claim_domain(&world, "Example.COM.").await;
+    let id = claimed["id"].as_str().expect("id").to_owned();
+    assert_eq!(claimed["name"], "example.com");
+    assert_eq!(claimed["status"], "unverified");
+    assert_eq!(claimed["record"]["type"], "TXT");
+    assert_eq!(claimed["record"]["name"], "_hodor-challenge.example.com");
+    let value = claimed["record"]["value"].as_str().expect("value");
+    assert!(value.starts_with("hodor-domain-verification="));
+    assert_eq!(value.len(), "hodor-domain-verification=".len() + 43);
+    assert_eq!(claimed["claimed_by"]["kind"], "user");
+    for absent in [
+        "verified_at",
+        "last_check",
+        "failing_since",
+        "lookup_failing_since",
+        "lost_at",
+        "next_check_at",
+    ] {
+        assert_eq!(claimed[absent], serde_json::Value::Null, "{absent}");
+    }
+
+    // Not published yet: the check says so, and the domain stays.
+    let read = world
+        .as_administrator(Method::GET, &format!("/domains/{id}"), None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+    let tag = read
+        .headers
+        .get(header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .expect("a tag")
+        .to_owned();
+    let missing = world
+        .as_administrator_with(
+            Method::POST,
+            &format!("/domains/{id}:verify"),
+            &[("if-match", &tag)],
+            None,
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::OK, "{}", missing.body);
+    assert_eq!(missing.body["status"], "unverified");
+    assert_eq!(missing.body["last_check"]["outcome"], "record_missing");
+    // The tag read before the check no longer matches.
+    let stale = world
+        .as_administrator_with(
+            Method::POST,
+            &format!("/domains/{id}:verify"),
+            &[("if-match", &tag)],
+            None,
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+
+    publish(&world, &claimed);
+    let verified = world
+        .as_administrator(Method::POST, &format!("/domains/{id}:verify"), None)
+        .await;
+    assert_eq!(verified.status, StatusCode::OK, "{}", verified.body);
+    assert_eq!(verified.body["status"], "verified");
+    assert_eq!(verified.body["last_check"]["outcome"], "found");
+    assert_eq!(verified.body["verified_at"], "1970-01-01T00:00:00Z");
+    assert_eq!(verified.body["next_check_at"], "1970-01-02T00:00:00Z");
+    assert_eq!(verified.body["record"], claimed["record"]);
+
+    let listed = world.as_administrator(Method::GET, "/domains", None).await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert_eq!(listed.body["items"], serde_json::json!([verified.body]));
+
+    let released = world
+        .as_administrator(Method::DELETE, &format!("/domains/{id}"), None)
+        .await;
+    assert_eq!(released.status, StatusCode::NO_CONTENT, "{}", released.body);
+    let gone = world
+        .as_administrator(Method::GET, &format!("/domains/{id}"), None)
+        .await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    assert_eq!(gone.code(), "tenant.domain_not_found");
+
+    let types: Vec<String> = world
+        .units_of_work
+        .committed_events()
+        .into_iter()
+        .filter(|event| event.event_type.starts_with("tenant.domain"))
+        .map(|event| {
+            assert!(!event.payload.to_string().contains(value));
+            event.event_type
+        })
+        .collect();
+    assert_eq!(
+        types,
+        [
+            "tenant.domain_claimed",
+            "tenant.domain_verified",
+            "tenant.domain_released"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_domain_claim_that_breaks_a_rule_is_refused_with_its_code() {
+    let world = world().await;
+    let claimed = claim_domain(&world, "example.com").await;
+    for (body, status, code) in [
+        (
+            serde_json::json!({ "name": "ana@example.com" }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.domain_name_invalid",
+        ),
+        (
+            serde_json::json!({ "name": "printer.local" }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.domain_name_invalid",
+        ),
+        (
+            serde_json::json!({ "name": "EXAMPLE.com" }),
+            StatusCode::CONFLICT,
+            "tenant.domain_already_claimed",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::POST, "/domains", Some(body.clone()))
+            .await;
+        assert_eq!(refused.status, status, "{body}");
+        assert_eq!(refused.code(), code, "{body}");
+    }
+    let unknown_field = world
+        .as_administrator(
+            Method::POST,
+            "/domains",
+            Some(serde_json::json!({ "name": "b.example.com", "token": "mine" })),
+        )
+        .await;
+    assert_eq!(unknown_field.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let id = claimed["id"].as_str().expect("id");
+    for (method, path) in [
+        (
+            Method::GET,
+            "/domains/0193f1d0-5b6a-7c2d-9e1f-3b5a6c7d8e9f".to_owned(),
+        ),
+        (Method::GET, "/domains/not-an-identifier".to_owned()),
+        (
+            Method::POST,
+            "/domains/0193f1d0-5b6a-7c2d-9e1f-3b5a6c7d8e9f:verify".to_owned(),
+        ),
+        (
+            Method::DELETE,
+            "/domains/0193f1d0-5b6a-7c2d-9e1f-3b5a6c7d8e9f".to_owned(),
+        ),
+    ] {
+        let reply = world.as_administrator(method.clone(), &path, None).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{method} {path}");
+        assert_eq!(reply.code(), "tenant.domain_not_found", "{method} {path}");
+    }
+    let no_action = world
+        .as_administrator(Method::POST, &format!("/domains/{id}:check"), None)
+        .await;
+    assert_eq!(no_action.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_name_another_tenant_holds_is_refused_without_naming_it() {
+    let world = world().await;
+    let globex = world.globex.clone();
+    let (_, token) = world
+        .person(&globex, "root@globex.example", &[Role::TenantAdministrator])
+        .await;
+    let globex_claim = world
+        .send(
+            Method::POST,
+            "/t/globex/api/v1/admin/domains",
+            Some(&format!("Bearer {token}")),
+            Some(serde_json::json!({ "name": "example.com" })),
+        )
+        .await;
+    assert_eq!(
+        globex_claim.status,
+        StatusCode::CREATED,
+        "{}",
+        globex_claim.body
+    );
+    publish(&world, &globex_claim.body);
+    let globex_id = globex_claim.body["id"].as_str().expect("id");
+    let proved = world
+        .send(
+            Method::POST,
+            &format!("/t/globex/api/v1/admin/domains/{globex_id}:verify"),
+            Some(&format!("Bearer {token}")),
+            None,
+        )
+        .await;
+    assert_eq!(proved.body["status"], "verified", "{}", proved.body);
+
+    let taken = world
+        .as_administrator(
+            Method::POST,
+            "/domains",
+            Some(serde_json::json!({ "name": "example.com" })),
+        )
+        .await;
+    assert_eq!(taken.status, StatusCode::CONFLICT);
+    assert_eq!(taken.code(), "tenant.domain_taken");
+    assert!(!taken.body.to_string().contains("globex"));
+
+    // Acme cannot read, verify or release Globex's domain by its
+    // identifier, nor list it.
+    for (method, path) in [
+        (Method::GET, format!("/domains/{globex_id}")),
+        (Method::POST, format!("/domains/{globex_id}:verify")),
+        (Method::DELETE, format!("/domains/{globex_id}")),
+    ] {
+        let reply = world.as_administrator(method.clone(), &path, None).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    let listed = world.as_administrator(Method::GET, "/domains", None).await;
+    assert_eq!(listed.body["items"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn an_auditor_reads_domains_and_changes_none() {
+    let world = world().await;
+    let claimed = claim_domain(&world, "example.com").await;
+    let id = claimed["id"].as_str().expect("id");
+    let acme = world.acme.clone();
+    let (_, token) = world
+        .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    let bearer = format!("Bearer {token}");
+    let base = "/t/acme/api/v1/admin";
+    for path in ["/domains".to_owned(), format!("/domains/{id}")] {
+        let reply = world
+            .send(Method::GET, &format!("{base}{path}"), Some(&bearer), None)
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}");
+    }
+    for (method, path, body) in [
+        (
+            Method::POST,
+            "/domains".to_owned(),
+            Some(serde_json::json!({ "name": "other.example.com" })),
+        ),
+        (Method::POST, format!("/domains/{id}:verify"), None),
+        (Method::DELETE, format!("/domains/{id}"), None),
+    ] {
+        let reply = world
+            .send(
+                method.clone(),
+                &format!("{base}{path}"),
+                Some(&bearer),
+                body,
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {path}");
+    }
+}
+
+#[tokio::test]
+async fn the_posture_finds_a_failing_domain_one_whose_lookups_fail_and_a_lost_one() {
+    let world = world().await;
+    let failing = claim_domain(&world, "failing.example.com").await;
+    let lost = claim_domain(&world, "lost.example.com").await;
+    let unanswered = claim_domain(&world, "unanswered.example.com").await;
+    claim_domain(&world, "unproved.example.com").await;
+    let acme = world.acme.tenant_id();
+    let id_of = |body: &serde_json::Value| {
+        hodor_tenant::api::TenantDomainId::from_uuid(
+            body["id"].as_str().expect("id").parse().expect("uuid"),
+        )
+    };
+    let start = Timestamp::UNIX_EPOCH;
+    use hodor_tenant::api::CheckOutcome;
+    world.domains.change(acme, id_of(&failing), |domain| {
+        domain.record_check(CheckOutcome::Found, start);
+        domain.record_check(CheckOutcome::RecordMismatch, start + Duration::days(1));
+    });
+    world.domains.change(acme, id_of(&lost), |domain| {
+        domain.record_check(CheckOutcome::Found, start);
+        domain.record_check(CheckOutcome::RecordMissing, start + Duration::days(1));
+        domain.record_check(CheckOutcome::RecordMissing, start + Duration::days(4));
+    });
+    world.domains.change(acme, id_of(&unanswered), |domain| {
+        domain.record_check(CheckOutcome::Found, start);
+        domain.record_check(CheckOutcome::LookupFailed, start + Duration::days(1));
+        domain.record_check(CheckOutcome::LookupFailed, start + Duration::days(5));
+    });
+    let reply = world
+        .as_administrator(Method::GET, "/posture/findings", None)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let found = of_check(&reply.body, "domain_verification_failing");
+    let found = found.as_array().expect("findings");
+    assert_eq!(found.len(), 3, "{found:?}");
+    let failing_finding = found
+        .iter()
+        .find(|finding| finding["object"]["name"] == "failing.example.com")
+        .expect("the failing domain");
+    assert_eq!(failing_finding["severity"], "medium");
+    assert_eq!(failing_finding["object"]["type"], "domain");
+    assert_eq!(failing_finding["object"]["id"], failing["id"]);
+    assert_eq!(failing_finding["detail"]["status"], "failing");
+    assert_eq!(failing_finding["detail"]["outcome"], "record_mismatch");
+    assert_eq!(
+        failing_finding["detail"]["lost_at"],
+        serde_json::Value::Null
+    );
+    assert_eq!(failing_finding["since"], "1970-01-02T00:00:00Z");
+    let lost_finding = found
+        .iter()
+        .find(|finding| finding["object"]["name"] == "lost.example.com")
+        .expect("the lost domain");
+    assert_eq!(lost_finding["detail"]["status"], "unverified");
+    assert_eq!(lost_finding["detail"]["lost_at"], "1970-01-05T00:00:00Z");
+    // Its lookups fail: still verified, and the finding says why.
+    let unanswered_finding = found
+        .iter()
+        .find(|finding| finding["object"]["name"] == "unanswered.example.com")
+        .expect("the domain whose lookups fail");
+    assert_eq!(unanswered_finding["detail"]["status"], "verified");
+    assert_eq!(unanswered_finding["detail"]["outcome"], "lookup_failed");
+    assert_eq!(unanswered_finding["since"], "1970-01-02T00:00:00Z");
+    let read = world
+        .as_administrator(
+            Method::GET,
+            &format!("/domains/{}", unanswered["id"].as_str().expect("id")),
+            None,
+        )
+        .await;
+    assert_eq!(read.body["status"], "verified");
+    assert_eq!(read.body["lookup_failing_since"], "1970-01-02T00:00:00Z");
 }

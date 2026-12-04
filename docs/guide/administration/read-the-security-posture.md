@@ -1,6 +1,6 @@
 # Read the security posture
 
-The security posture tells you whether your tenant is configured safely and whether anything is wrong right now. Hodor runs fifteen checks against what the tenant holds, lists what each finds, and sums it up in a score from 0 to 100 with its trend over 30 days ([the security posture](../../api/admin-api.md#the-security-posture), [Decision 0116](../../decisions/0116-the-security-posture-completed.md)). The score is a summary; the findings are what you act on.
+The security posture tells you whether your tenant is configured safely and whether anything is wrong right now. Hodor runs sixteen checks against what the tenant holds, lists what each finds, and sums it up in a score from 0 to 100 with its trend over 30 days ([the security posture](../../api/admin-api.md#the-security-posture), [Decision 0116](../../decisions/0116-the-security-posture-completed.md)). The score is a summary; the findings are what you act on.
 
 ## Before you begin
 
@@ -54,6 +54,7 @@ Each finding names its `check`, its `severity`, a `summary` of why it matters, t
 | `client_weakened_setting` | Turn `require_pkce` on for the client, or shorten its refresh token lifetime to 90 days or less |
 | `registration_without_pkce` | Turn `confidential_clients_without_pkce` off in the client registration policy, unless the tenant runs the conformance suite |
 | `identity_provider_trusts_email` | Turn `trusts_email` off for the provider, unless it vouches for every address it gives |
+| `domain_verification_failing` | Find out why the domain's record is no longer found, from `detail.outcome`, and publish it again, or release the domain if the tenant no longer uses it. When `detail.outcome` is `lookup_failed`, the resolver failed, not the record: ask the operator; the domain keeps its state: [verify a domain](../tenants/verify-a-domain.md#if-a-verified-domain-starts-failing) |
 | `password_policy_below_baseline` | Raise the minimum length to 12 and reject passwords found in breach lists |
 | `client_secret_expiring` | Give the client a new secret and put it in the application before the old one expires |
 | `session_lifetime_above_baseline` | Lower the session policy's idle limit to 30 minutes and its lifetime to 12 hours |

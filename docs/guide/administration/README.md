@@ -31,7 +31,7 @@ The pages on how administration works, its concepts, a first administrator and i
 :   The people who run the installation read your tenant only through a support grant you approve, for a reason, a time and permissions that only read, and every read they make is in your audit log. [Support grants](../../architecture/admin-console.md#support-grants)
 
 **A security posture with a score**
-:   Fifteen checks of how the tenant is configured, each finding named with the object to fix, a score from 0 to 100 with its trend over 30 days, the live signals of the last day and the latest administrative changes. A finding you choose to keep is accepted for up to 90 days, with a reason. [Read the security posture](read-the-security-posture.md)
+:   Sixteen checks of how the tenant is configured, each finding named with the object to fix, a score from 0 to 100 with its trend over 30 days, the live signals of the last day and the latest administrative changes. A finding you choose to keep is accepted for up to 90 days, with a reason. [Read the security posture](read-the-security-posture.md)
 
 **Alerts when it matters**
 :   A role given, a key revoked, a policy published, a break-glass account used or the posture getting worse raises an alert, by email to your security contacts and to your webhooks. [Receive security alerts](receive-security-alerts.md)

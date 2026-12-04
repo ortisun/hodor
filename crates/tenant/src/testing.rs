@@ -24,6 +24,12 @@ use hodor_kernel::{
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+mod domains;
+pub use domains::{
+    DomainStorePorts, FakeResolver, InMemoryDomains, claimed_domain, in_memory_domains,
+    run_domain_contract,
+};
+
 /// Tenants kept in memory, implementing both ports. A tenant whose row is
 /// purged stays in the directory as deleted, as the directory of
 /// PostgreSQL keeps it.

@@ -525,6 +525,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
                 .replace("{grant_id}", &globex.ana.to_string())
                 .replace("{acceptance_id}", &globex.ana.to_string())
                 .replace("{audit_stream_id}", &globex.ana.to_string())
+                .replace("{domain_id}", &globex.ana.to_string())
                 .replace("{name}", "department");
             let method: Method = method.to_uppercase().parse().expect("method");
             let (status, body) = world
@@ -544,7 +545,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 239, "every documented operation was tried");
+    assert_eq!(tried, 244, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -13111,4 +13112,103 @@ async fn a_persons_data_is_exported_and_erased_in_their_tenant_only() {
         "Globex's sessions are Globex's: {}",
         export["sessions"]
     );
+}
+
+#[tokio::test]
+async fn one_tenants_domains_are_out_of_reach_of_another_and_a_held_name_is_held_once() {
+    let world = world().await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let (status, claimed) = call(
+        &world,
+        acme,
+        Method::POST,
+        "/domains".to_owned(),
+        Some(serde_json::json!({ "name": "example.com" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{claimed}");
+    let id = claimed["id"].as_str().expect("id").to_owned();
+
+    // Globex neither sees, checks nor releases Acme's domain by naming it.
+    for (method, path) in [
+        (Method::GET, format!("/domains/{id}")),
+        (Method::POST, format!("/domains/{id}:verify")),
+        (Method::DELETE, format!("/domains/{id}")),
+    ] {
+        let (status, answer) = call(&world, globex, method.clone(), path.clone(), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+        assert_eq!(answer["code"], "tenant.domain_not_found", "{method} {path}");
+    }
+    let (_, listed) = call(&world, globex, Method::GET, "/domains".to_owned(), None).await;
+    assert_eq!(listed["items"], serde_json::json!([]));
+
+    // A claim blocks nobody: Globex claims the same name, with a record of
+    // its own.
+    let (status, globex_claim) = call(
+        &world,
+        globex,
+        Method::POST,
+        "/domains".to_owned(),
+        Some(serde_json::json!({ "name": "example.com" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{globex_claim}");
+    assert_ne!(globex_claim["record"]["value"], claimed["record"]["value"]);
+
+    // Acme proves it, as a check that found its record leaves it.
+    sqlx::query(
+        "UPDATE tenant.domain
+         SET status = 'verified', verified_at = now(), checked_at = now(),
+             check_outcome = 'found', next_check_at = now() + interval '1 day'
+         WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .execute(world.database.owner())
+    .await
+    .expect("verified");
+    let (_, held) = call(&world, acme, Method::GET, format!("/domains/{id}"), None).await;
+    assert_eq!(held["status"], "verified");
+
+    // Globex can neither prove nor claim the name while Acme holds it, and
+    // is not told who holds it.
+    let globex_id = globex_claim["id"].as_str().expect("id");
+    let (status, answer) = call(
+        &world,
+        globex,
+        Method::POST,
+        format!("/domains/{globex_id}:verify"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["code"], "tenant.domain_taken");
+    assert!(!answer.to_string().contains("acme"), "{answer}");
+    let (status, _) = call(
+        &world,
+        globex,
+        Method::DELETE,
+        format!("/domains/{globex_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, answer) = call(
+        &world,
+        globex,
+        Method::POST,
+        "/domains".to_owned(),
+        Some(serde_json::json!({ "name": "example.com" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["code"], "tenant.domain_taken");
+
+    // The database holds the name once, for Acme.
+    let held: Vec<(String,)> = sqlx::query_as(
+        "SELECT tenant_id::text FROM platform.verified_domain WHERE name = 'example.com'",
+    )
+    .fetch_all(world.database.owner())
+    .await
+    .expect("held");
+    assert_eq!(held, vec![(acme.context.tenant_id().to_string(),)]);
 }

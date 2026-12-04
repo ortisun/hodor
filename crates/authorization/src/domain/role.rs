@@ -111,6 +111,11 @@ pub enum Permission {
     /// tenant; in the system tenant, asking another tenant for one,
     /// withdrawing it and reading through it.
     SupportGrantsWrite,
+    /// Seeing the tenant's domains, with the record that proves each.
+    DomainsRead,
+    /// Claiming, verifying and releasing the tenant's domains
+    /// (Decision 0123).
+    DomainsWrite,
     /// Accepting a finding of the security posture as a known risk, and
     /// withdrawing an acceptance.
     PostureWrite,
@@ -121,7 +126,7 @@ pub enum Permission {
 
 impl Permission {
     /// Every permission.
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 46] = [
         Self::UsersRead,
         Self::UsersWrite,
         Self::SessionsRead,
@@ -164,6 +169,8 @@ impl Permission {
         Self::TenantsWrite,
         Self::SupportGrantsRead,
         Self::SupportGrantsWrite,
+        Self::DomainsRead,
+        Self::DomainsWrite,
         Self::PostureWrite,
         Self::UsersExport,
     ];
@@ -214,6 +221,8 @@ impl Permission {
             Self::TenantsWrite => "tenants:write",
             Self::SupportGrantsRead => "support-grants:read",
             Self::SupportGrantsWrite => "support-grants:write",
+            Self::DomainsRead => "domains:read",
+            Self::DomainsWrite => "domains:write",
             Self::PostureWrite => "posture:write",
             Self::UsersExport => "users:export",
         }
@@ -359,6 +368,7 @@ impl Role {
                 Permission::CertificateAuthorityRead,
                 Permission::TenantsRead,
                 Permission::SupportGrantsRead,
+                Permission::DomainsRead,
             ],
             Self::CertificateSigner => &[Permission::CertificateAuthoritySign],
             Self::AuthenticationDeviceService => &[Permission::BackchannelAuthenticationAnswer],
@@ -449,12 +459,13 @@ mod tests {
             .filter(|permission| permission.is_grantable_to_support())
             .map(Permission::as_str)
             .collect();
-        assert_eq!(grantable.len(), 18);
+        assert_eq!(grantable.len(), 19);
         assert!(grantable.iter().all(|name| name.ends_with(":read")));
         assert!(!grantable.contains(&"tenants:read"));
         assert!(!grantable.contains(&"support-grants:read"));
         assert!(grantable.contains(&"users:read"));
         assert!(grantable.contains(&"audit:read"));
+        assert!(grantable.contains(&"domains:read"));
     }
 
     #[test]

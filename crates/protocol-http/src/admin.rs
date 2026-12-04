@@ -75,6 +75,7 @@ mod client_certificate_authorities;
 mod client_registration;
 mod conventions;
 mod decisions;
+mod domains;
 mod factors;
 mod groups;
 mod organizations;
@@ -851,6 +852,15 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         Permission::UsersWrite,
     ),
     ("GET", "/break-glass-accounts", Permission::UsersRead),
+    ("GET", "/domains", Permission::DomainsRead),
+    ("POST", "/domains", Permission::DomainsWrite),
+    ("GET", "/domains/{domain_id}", Permission::DomainsRead),
+    ("DELETE", "/domains/{domain_id}", Permission::DomainsWrite),
+    (
+        "POST",
+        "/domains/{domain_id}:verify",
+        Permission::DomainsWrite,
+    ),
     ("GET", "/support-grants", Permission::SupportGrantsRead),
     (
         "GET",
@@ -1369,6 +1379,18 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         IfMatch::Taken,
     ),
     (
+        "DELETE",
+        "/domains/{domain_id}",
+        "/domains/{domain_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/domains/{domain_id}:verify",
+        "/domains/{domain_id}",
+        IfMatch::Taken,
+    ),
+    (
         "POST",
         "/support-grants/{grant_id}:approve",
         "/support-grants/{grant_id}",
@@ -1574,6 +1596,7 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
         "/agents/{agent_id}/api-keys/{api_key_id}:rotate",
         "an entry of a list",
     ),
+    ("POST", "/domains", "a creation"),
     ("POST", "/tenants/{slug}/support-grants", "a creation"),
     ("POST", "/posture/acceptances", "a creation"),
     (
@@ -1605,6 +1628,7 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
     ("PUT", "/users/{user_id}/break-glass"),
     ("DELETE", "/users/{user_id}/break-glass"),
     ("POST", "/support-grants/{grant_id}:approve"),
+    ("DELETE", "/domains/{domain_id}"),
     ("POST", "/identity-providers/{provider_id}:disable"),
     ("POST", "/applications/{application_id}:disable"),
     ("POST", "/clients/{client_id}:disable"),
@@ -1769,6 +1793,8 @@ pub struct AdminState {
     /// The support grants asked of the tenant, those the system tenant
     /// asks of others, and the reads through them.
     pub support_grants: hodor_tenant::api::SupportGrantService,
+    /// The domains the tenant claims and proves.
+    pub domains: hodor_tenant::api::DomainService,
     /// The acceptances of the findings of the security posture and the
     /// score of each day.
     pub posture: hodor_tenant::api::PostureService,
@@ -1938,6 +1964,7 @@ fn shared_routes() -> Router<Shared> {
         .merge(retention::routes())
         .merge(break_glass::routes())
         .merge(support_grants::routes())
+        .merge(domains::routes())
 }
 
 /// One assurance level, as the interface writes it.
