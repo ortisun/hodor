@@ -1,6 +1,6 @@
 # Read the security posture
 
-The security posture tells you whether your tenant is configured safely and whether anything is wrong right now. Hodor runs fourteen checks against what the tenant holds, lists what each finds, and sums it up in a score from 0 to 100 with its trend over 30 days ([the security posture](../../api/admin-api.md#the-security-posture), [Decision 0116](../../decisions/0116-the-security-posture-completed.md)). The score is a summary; the findings are what you act on.
+The security posture tells you whether your tenant is configured safely and whether anything is wrong right now. Hodor runs fifteen checks against what the tenant holds, lists what each finds, and sums it up in a score from 0 to 100 with its trend over 30 days ([the security posture](../../api/admin-api.md#the-security-posture), [Decision 0116](../../decisions/0116-the-security-posture-completed.md)). The score is a summary; the findings are what you act on.
 
 ## Before you begin
 
@@ -57,6 +57,7 @@ Each finding names its `check`, its `severity`, a `summary` of why it matters, t
 | `password_policy_below_baseline` | Raise the minimum length to 12 and reject passwords found in breach lists |
 | `client_secret_expiring` | Give the client a new secret and put it in the application before the old one expires |
 | `session_lifetime_above_baseline` | Lower the session policy's idle limit to 30 minutes and its lifetime to 12 hours |
+| `audit_stream_failing` | Find why the receiver refuses: the stream's `last_error` says it. Fix the receiver, then ask for an attempt at once with `POST /audit-streams/{stream_id}:retry`; the stream sends every record it held, in order ([stream the audit log](../audit/stream-the-audit-log.md)) |
 
 A finding is gone from the next answer once what it names no longer holds.
 

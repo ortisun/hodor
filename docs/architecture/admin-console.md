@@ -73,7 +73,7 @@ A **break-glass account** is a person of the tenant kept for the day every other
 | [The posture](../api/admin-api.md#the-security-posture) reports each break-glass account used since it was marked, the check `break_glass_account_used`, of severity `high`, until an administrator marks the account again, which puts its count back to zero, or takes the mark away | After a use the tenant changes the account's credentials, seals them again and marks it again: that is when the finding ends |
 | Marking, marking again and taking a mark away need [a recent sign-in](#recent-authentication), as actions of level 2, and each is recorded | Taking the mark away silences the next use |
 
-The alert that a break-glass account was used is [Issue-172](../product/epics.md#slice-alerts-epic-23)'s, which sends one for each `identity.break_glass_account_used` by webhook and by email to the tenant's security contacts. Until it is built, the use is in the audit log and on the posture. The posture also reports a tenant that marks fewer than two break-glass accounts, the check `fewer_than_two_break_glass_accounts`, of severity `high`.
+Every use raises [the alert](contexts/webhooks.md#alerts) `break_glass_account_used`, from `identity.break_glass_account_used`, by webhook and by email to the tenant's security contacts, unless the tenant turned it off. The posture also reports a tenant that marks fewer than two break-glass accounts, the check `fewer_than_two_break_glass_accounts`, of severity `high`.
 
 Break-glass accounts are marked, listed and unmarked through [the administration interface](../api/admin-api.md#break-glass-accounts) and `hodor-cli user break-glass`; the console's screen for them comes with Issue-175.
 

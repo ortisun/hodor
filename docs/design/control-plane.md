@@ -98,7 +98,7 @@ Checks the server runs (more arrive with each phase):
 | A signing key is past its rotation date, or an old key is still published after its overlap period | Medium | 2 |
 | A client secret expires within 14 days, or a client has no expiry on its secret | Low | 2 |
 | A client uses a weakened setting (for example a long refresh token lifetime) | Medium | 2 |
-| Audit delivery to the security event management system is failing | High | 5 |
+| Audit delivery to the security event management system is failing | High | 5 (built: `audit_stream_failing`) |
 | A policy binding is configured to fail open | High | 5 |
 | An identity provider links accounts automatically by email | Medium | 3 |
 | The tenant's password policy is weaker than the recommended baseline | Medium | 1 |
@@ -106,7 +106,7 @@ Checks the server runs (more arrive with each phase):
 
 The checks and the score live in the server, not in the console, so that the same posture is available to the API, to alerting and to the Terraform provider.
 
-The posture is built ([Decision 0116](../decisions/0116-the-security-posture-completed.md)): the score, its trend, acceptances, the live signals, the recent changes, and every check of the table whose phase is built, as fourteen checks of [the administration interface](../api/admin-api.md#the-security-posture). Three rows read differently in Hodor. Hodor never links an account by an email address, so the check of automatic linking has nothing to find; the posture reports instead an identity provider set to take every address it gives as vouched for. Every client secret expires, so a secret with no expiry cannot exist. The delivery of the audit log to a security event management system, and its check, come with Issue-172. The posture adds two checks of its own: a client marked for access tokens through the browser, and a registration policy that lets confidential clients go without PKCE.
+The posture is built ([Decision 0116](../decisions/0116-the-security-posture-completed.md)): the score, its trend, acceptances, the live signals, the recent changes, and every check of the table whose phase is built, as fifteen checks of [the administration interface](../api/admin-api.md#the-security-posture). Three rows read differently in Hodor. Hodor never links an account by an email address, so the check of automatic linking has nothing to find; the posture reports instead an identity provider set to take every address it gives as vouched for. Every client secret expires, so a secret with no expiry cannot exist. The delivery of the audit log to a security event management system is [an audit stream](../architecture/contexts/webhooks.md#audit-streams), and its check is `audit_stream_failing` ([Decision 0121](../decisions/0121-alerts-and-audit-streams.md)). The posture adds two checks of its own: a client marked for access tokens through the browser, and a registration policy that lets confidential clients go without PKCE.
 
 ### Users
 
@@ -141,7 +141,7 @@ The console is a privileged tool; most of its protection is in the server, and t
 | Recent authentication for sensitive actions | The inline step-up prompt on actions of level 2 and above ([built](../architecture/admin-console.md#recent-authentication)) |
 | Second approver for the most dangerous changes | An approval request card instead of an immediate change (Phase 7) |
 | No standing platform access | Support grants with a reason, a scope and an expiry ([built](../architecture/admin-console.md#support-grants), through the administration interface); the warning scope bar while one is in use (later) |
-| Break-glass accounts | Listed under Administrators; any use raises a high-severity finding and an alert (the mark and the finding [built](../architecture/admin-console.md#break-glass-accounts), the alert with Issue-172) |
+| Break-glass accounts | Listed under Administrators; any use raises a high-severity finding and an alert ([built](../architecture/admin-console.md#break-glass-accounts), the alert by [the webhooks context](../architecture/contexts/webhooks.md#alerts)) |
 | Optimistic concurrency (`ETag` and `If-Match`) | When two administrators edit the same object, the second sees a conflict with a diff instead of silently overwriting |
-| Alerts on administrative activity | Notifications for administrator role grants, key revocations, policy publications and posture regressions |
+| Alerts on administrative activity | Notifications for administrator role grants, key revocations, policy publications, break-glass uses and posture regressions, by email to the tenant's security contacts and by webhook ([built](../architecture/contexts/webhooks.md#alerts)); their screen comes with Issue-175 |
 | Strict Content Security Policy, no framing, no token in the browser | Nothing visible; this is the baseline from [Decision 0011](../decisions/0011-frontends-bff.md) |

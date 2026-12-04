@@ -286,6 +286,14 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `POST /webhook-endpoints/{endpoint_id}:rotate-secret` | `webhooks:write` | Give it a new secret, seen once; the previous one keeps signing for an overlap |
 | `GET /webhook-deliveries` | `webhooks:read` | List deliveries, newest first, of one endpoint or all, of one status or all |
 | `POST /webhook-deliveries/{delivery_id}:redeliver` | `webhooks:write` | Deliver a set-aside delivery again |
+| `GET /alerts` | `webhooks:read` | Read the tenant's security contacts and which [alerts](#alerts) are on |
+| `PUT /alerts` | `webhooks:write` | Replace the security contacts and the alerts turned off |
+| `GET /audit-streams` | `webhooks:read` | List the tenant's [audit streams](#audit-streams) |
+| `POST /audit-streams` | `webhooks:write` | Make a stream of the audit log to a security event management system, and see its secret once |
+| `GET /audit-streams/{audit_stream_id}` | `webhooks:read` | Read one stream, with its place and status |
+| `DELETE /audit-streams/{audit_stream_id}` | `webhooks:write` | Remove it, with its secrets |
+| `POST /audit-streams/{audit_stream_id}:retry` | `webhooks:write` | Make it due at once |
+| `POST /audit-streams/{audit_stream_id}:rotate-secret` | `webhooks:write` | Give a `json_lines` stream a new secret, seen once; the previous one keeps signing for an overlap |
 | `GET /service-accounts/{service_account_id}/api-keys` | `workloads:read` | List the service account's API keys, never the keys themselves |
 | `POST /service-accounts/{service_account_id}/api-keys` | `workloads:write` | Make an API key for it, shown once |
 | `POST /service-accounts/{service_account_id}/api-keys/{api_key_id}:rotate` | `workloads:write` | Replace a key with a new one, shown once; the old one keeps working for an overlap |
@@ -673,7 +681,7 @@ What an administrator does through this interface is itself recorded: the actor 
 
 ### The security posture
 
-The tenant's [security posture](../design/control-plane.md#security-posture) is computed by the server when it is asked: fourteen checks, each finding one kind of case, a score from 0 to 100, and its trend over 30 days ([Decision 0116](../decisions/0116-the-security-posture-completed.md)). Reading it needs `audit:read`; accepting a finding as a known risk needs `posture:write`.
+The tenant's [security posture](../design/control-plane.md#security-posture) is computed by the server when it is asked: fifteen checks, each finding one kind of case, a score from 0 to 100, and its trend over 30 days ([Decision 0116](../decisions/0116-the-security-posture-completed.md)). Reading it needs `audit:read`; accepting a finding as a known risk needs `posture:write`.
 
 | Route | Answers |
 |---|---|
@@ -708,7 +716,7 @@ The tenant's [security posture](../design/control-plane.md#security-posture) is 
 - `score` is 100 less the points of each failing check, a check that has at least one finding not accepted: 20 for `high`, 10 for `medium` and 5 for `low`, never below 0. A check counts once, whatever the number of its findings.
 - `findings` counts the findings not accepted by severity, and the accepted ones apart.
 - `checks` lists every check the server runs, in the order of the table below, with its number of findings not accepted and of accepted ones.
-- `trend` is the score of each of the 30 days before today that has one, oldest first, then today's, the one answered. A day's score is its last computation: every `GET /posture` keeps today's, and the server computes the posture of every active tenant that has none for the day once an hour. Days are UTC dates.
+- `trend` is the score of each of the 30 days before today that has one, oldest first, then today's, the one answered. A day's score is its last computation: every `GET /posture` keeps today's, and the server computes, once an hour, the posture of every active tenant whose posture was not computed in the last hour. A check failing that did not in the latest score kept records `tenant.posture_worsened`, which raises the [alert](#alerts) `posture_worsened`. Days are UTC dates.
 
 #### The findings
 
@@ -732,7 +740,7 @@ The tenant's [security posture](../design/control-plane.md#security-posture) is 
 }
 ```
 
-`object` names what the finding is about: its `type`, one of `user`, `client`, `key`, `identity_provider`, `resource_server` and `tenant`, its `id`, and a `name` to show, or `null`; a client also has its `application_id`. `set_by` is who set what the finding reports, written as the actor of an audit record is, or `null` when nothing keeps it. `since` is when the finding started to hold, or `null` when nothing keeps it. `accepted` is `null`, or the [acceptance](#accepting-a-finding) in force:
+`object` names what the finding is about: its `type`, one of `user`, `client`, `key`, `identity_provider`, `resource_server`, `audit_stream` and `tenant`, its `id`, and a `name` to show, or `null`; a client also has its `application_id`. `set_by` is who set what the finding reports, written as the actor of an audit record is, or `null` when nothing keeps it. `since` is when the finding started to hold, or `null` when nothing keeps it. `accepted` is `null`, or the [acceptance](#accepting-a-finding) in force:
 
 ```json
 {
@@ -752,6 +760,7 @@ The findings come by severity, `high` first, then in the order of the checks, th
 | `break_glass_account_used` | `high` | [Break-glass account](#break-glass-accounts) used since it was marked ([Decision 0117](../decisions/0117-break-glass-accounts-and-support-grants.md)) | The person; `{ "uses": 2, "last_used_at": "…" }`; who marked it; and its first use since |
 | `fewer_than_two_break_glass_accounts` | `high` | The tenant, when it marks fewer than two break-glass accounts | `{ "type": "tenant", "id": "…", "name": "acme" }`; `{ "accounts": 1 }`; `null`; `null` |
 | `binding_fails_open` | `high` | Resource server whose [binding](#bindings) lets at least one action be allowed when its engine fails | `{ "type": "resource_server", "id": "…", "name": "https://api.example.com" }`; `{ "actions": ["read"] }`; `null`; and when the binding was last changed |
+| `audit_stream_failing` | `high` | [Audit stream](#audit-streams) whose eighth attempt in a row failed, and that has not delivered since ([Decision 0121](../decisions/0121-alerts-and-audit-streams.md)) | `{ "type": "audit_stream", "id": "…", "name": "Our security event management system" }`, named by its description, or its format; `{ "format": "syslog", "attempts": 9, "place": 4210, "last_error": "…" }`; `null`; and since it is failing |
 | `client_marked_for_browser_access_tokens` | `medium` | Client [marked for access tokens through the browser](../architecture/contexts/oauth.md#the-mark-for-access-tokens-through-the-browser), disabled or not | The client with its application; the scopes of its mark; who set the mark, an administrator, or Hodor itself for the command-line tool; and since when |
 | `administrator_role_unused` | `medium` | Person who may sign in, has held a role for more than 30 days and has not used it in the last 30: no administrator session started in the console and no administrative change in the audit log. Never a break-glass account | The person; `{ "roles": […], "last_used_at": "…" }`, `last_used_at` `null` when no use is in the audit log; `null`; and 30 days after the later of the role and the last use |
 | `signing_key_past_rotation` | `medium` | Active version of the tenant's signing key set still active more than a day after its rotation date, the date it became active plus the installation's rotation period | `{ "type": "key", "id": "…", "name": "ES256" }`; `{ "key_set": "sig", "activated_at": "…", "rotation_due_at": "…" }`; `null`; and the day after its rotation date |
@@ -765,7 +774,7 @@ The findings come by severity, `high` first, then in the order of the checks, th
 
 An administrative change is a record of the audit log whose actor is a person or a workload and which is not one of those a sign-in, a token or a person's own account writes: the records of the authentication and session contexts, the issuing, rotation and revocation of codes and tokens, consents given or refused, the changes a person makes to their own password and factors, the use of a break-glass account or a support grant, and the limits reached by requests ([the list](../architecture/contexts/audit.md#administrative-changes)).
 
-Nothing of a finding is stored: a finding is there while what it names holds, and not in the next answer once it stops holding. The baseline the tenant's settings are compared with is a new tenant's defaults ([the tenant context](../architecture/contexts/tenant.md#settings)). The design's check of an identity provider that links accounts by email has nothing to find, since Hodor never does ([federation](../architecture/contexts/federation.md)); the check of a failing delivery to a security event management system comes with Issue-172.
+Nothing of a finding is stored: a finding is there while what it names holds, and not in the next answer once it stops holding. The baseline the tenant's settings are compared with is a new tenant's defaults ([the tenant context](../architecture/contexts/tenant.md#settings)). The design's check of an identity provider that links accounts by email has nothing to find, since Hodor never does ([federation](../architecture/contexts/federation.md)); a failing delivery to a security event management system is `audit_stream_failing`.
 
 #### Accepting a finding
 
@@ -2103,6 +2112,79 @@ Specified in [API keys](../architecture/contexts/credential.md#api-keys). A key,
 | A name, a lifetime or an overlap that breaks its rule | `422` | `credential.api_key_name_invalid`, `credential.api_key_lifetime_invalid`, `credential.api_key_overlap_invalid` |
 | The workload already holds 10 keys that work | `409` | `credential.too_many_api_keys` |
 | Rotating a key that was replaced, revoked or expired | `409` | `credential.api_key_not_rotatable` |
+
+### Alerts
+
+Specified in [alerts](../architecture/contexts/webhooks.md#alerts) ([Decision 0121](../decisions/0121-alerts-and-audit-streams.md)). Five kinds of administrative activity raise an alert, which is recorded as `webhooks.alert_raised`, delivered to the endpoints subscribed to that type, and sent by email to the tenant's security contacts. `GET /alerts` answers the tenant's choices and the list of alerts, with its `ETag`:
+
+```json
+{
+  "security_contacts": ["security@acme.example"],
+  "alerts": [
+    { "alert": "administrator_role_given", "severity": "high", "event_type": "authorization.role_assigned", "on": true },
+    { "alert": "key_revoked", "severity": "high", "event_type": "keys.version_revoked", "on": true },
+    { "alert": "policy_published", "severity": "medium", "event_type": "authorization.policy_bundle_published", "on": false },
+    { "alert": "break_glass_account_used", "severity": "high", "event_type": "identity.break_glass_account_used", "on": true },
+    { "alert": "posture_worsened", "severity": "medium", "event_type": "tenant.posture_worsened", "on": true }
+  ],
+  "updated_at": "2026-12-04T10:00:00Z"
+}
+```
+
+`updated_at` is `null` until the tenant first changes them. `PUT /alerts` takes `{ "security_contacts": ["…"], "turned_off": ["policy_published"] }`, replaces both, and answers as `GET /alerts`; an `If-Match` with the tag of `GET /alerts` is checked when given. Through the console it needs a [recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in).
+
+| Situation | Status | Code |
+|---|---|---|
+| More than 10 contacts, an address that breaks its rule or comes twice | `422` | `webhooks.security_contacts_invalid` |
+| An alert that is not one of the five, or named twice | `422` | `webhooks.alert_unknown` |
+| They changed since the tag given | `412` | `request.precondition_failed` |
+
+### Audit streams
+
+Specified in [audit streams](../architecture/contexts/webhooks.md#audit-streams) ([Decision 0121](../decisions/0121-alerts-and-audit-streams.md)). A stream sends the tenant's audit log, in order, to a security event management system. It is answered as:
+
+```json
+{
+  "id": "0193f4a0-…",
+  "format": "syslog",
+  "address": "siem.acme.example:6514",
+  "description": "Our security event management system",
+  "certificate_authority": "-----BEGIN CERTIFICATE-----\n…",
+  "status": "failing",
+  "place": 4210,
+  "attempts": 9,
+  "next_attempt_at": "2026-12-04T11:00:00Z",
+  "last_error": "webhooks.syslog_unreachable: the receiver did not answer",
+  "failing_since": "2026-12-04T09:47:12Z",
+  "last_delivered_at": "2026-12-04T09:30:02Z",
+  "secrets": [],
+  "created_at": "…",
+  "updated_at": "…"
+}
+```
+
+`place` is the sequence of the last record delivered. `secrets` says, for a `json_lines` stream, which secrets sign now, newest first, and until when, as for an endpoint; never the secrets themselves. `certificate_authority` is `null` unless a `syslog` stream was given one.
+
+| Route | Does |
+|---|---|
+| `GET /audit-streams` | Every stream of the tenant, oldest first, `{ "items": [ … ] }`, with no pages |
+| `POST /audit-streams` | Makes a stream from `{ "format": "syslog", "address": "…", "description": "…", "certificate_authority": "…" }`, placed at the chain head, and answers `201` with `{ "audit_stream": { … }, "secret": "whsec_…" }`; `secret` is `null` for `syslog` |
+| `GET /audit-streams/{audit_stream_id}` | One stream |
+| `DELETE /audit-streams/{audit_stream_id}` | Removes it with its secrets, `204` |
+| `POST /audit-streams/{audit_stream_id}:retry` | Makes it due at once, whatever its status, and answers it |
+| `POST /audit-streams/{audit_stream_id}:rotate-secret` | Takes `{ "overlap_hours": 24 }`, or no body, and answers `{ "audit_stream": { … }, "secret": "whsec_…" }`; `json_lines` only |
+
+The two answers with a secret are the only places it is ever shown, and they carry `Cache-Control: no-store`. Through the console, making, removing and rotating need a [recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in).
+
+| Situation | Status | Code |
+|---|---|---|
+| No stream of that identifier | `404` | `webhooks.audit_stream_not_found` |
+| A sixth stream | `409` | `webhooks.too_many_audit_streams` |
+| Rotating the secret of a `syslog` stream | `409` | `webhooks.audit_stream_without_secret` |
+| A format that is not one of the two, an address that breaks its format's rule, or a description or an overlap that breaks its rule | `422` | `webhooks.audit_stream_format_unknown`, `webhooks.audit_stream_address_invalid`, `webhooks.description_invalid`, `webhooks.overlap_invalid` |
+| An address that leads somewhere that may not be called, or resolves to nothing | `422` | `webhooks.audit_stream_address_forbidden`, `webhooks.audit_stream_address_unresolvable` |
+| A certificate authority that is not 1 to 4 certificates in PEM, or one given to a `json_lines` stream | `422` | `webhooks.audit_stream_certificate_authority_invalid` |
+| The installation has no keys to seal secrets with, for a `json_lines` stream | `503` | `webhooks.not_configured` |
 
 ### Tenants
 

@@ -552,7 +552,7 @@ Events carry identifiers of users and of login identifiers, and the kind of a lo
 | `identity.workload_owner_added` | A person became an owner of a workload; carries the workload, its kind and the owner |
 | `identity.break_glass_account_marked` | A person was marked as a [break-glass account](#break-glass-accounts), or marked again; carries the reason |
 | `identity.break_glass_account_unmarked` | The mark was taken away |
-| `identity.break_glass_account_used` | A break-glass account was used; carries how, `sign_in`, `step_up` or `access_token`, and the session for the first two. Issue-172 alerts on it |
+| `identity.break_glass_account_used` | A break-glass account was used; carries how, `sign_in`, `step_up` or `access_token`, and the session for the first two. It raises [the alert](webhooks.md#alerts) `break_glass_account_used` |
 | `identity.workload_owner_removed` | A person stopped being an owner of a workload; carries the workload, its kind and the owner. Deleting a workload records `identity.user_deleted` only |
 
 Creating a workload records `identity.user_created`, which carries the kind, and one `identity.workload_owner_added` per owner. Disabling records `identity.user_deactivated`, enabling `identity.user_restored` or `identity.user_reactivated`, and deleting `identity.user_deleted`, with the OAuth context's `oauth.access_token_revoked` for each token revoked.
@@ -814,7 +814,6 @@ A tenant table under row-level security. That the workload is a service account 
 | An export of a person's data with `hodor-cli`: the administration interface and the console export it | Not scheduled |
 | A person's data in other formats than JSON, or sent to another provider | Not scheduled |
 | Marking break-glass accounts in the admin console | Issue-175 |
-| The alert on the use of a break-glass account | Issue-172 |
 | Bringing a provider's custom attributes up to date on later sign-ins | Milestone 24 |
 | Custom attributes of several values, of an object, or set through another extension of SCIM than the enterprise one | Not scheduled |
 | Editing a person's standard claims in the admin console, which shows them | With the console's user pages |

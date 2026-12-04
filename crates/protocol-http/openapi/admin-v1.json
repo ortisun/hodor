@@ -20114,6 +20114,636 @@
           }
         }
       }
+    },
+    "/alerts": {
+      "get": {
+        "operationId": "readAlerts",
+        "summary": "Read the tenant's security contacts and which of the five alerts are on",
+        "x-hodor-permission": "webhooks:read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The tenant's choices, and every alert.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertSettings"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceAlerts",
+        "summary": "Replace the security contacts and the alerts turned off. Through the console it needs a recent sign-in",
+        "x-hodor-permission": "webhooks:write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertSettingsChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The choices now in force.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertSettings"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "422": {
+            "description": "More than 10 contacts, an address that breaks its rule or comes twice (`webhooks.security_contacts_invalid`), an alert that is not one of the five or named twice (`webhooks.alert_unknown`), or another body (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/audit-streams": {
+      "get": {
+        "operationId": "listAuditStreams",
+        "summary": "List the tenant's audit streams, oldest first",
+        "x-hodor-permission": "webhooks:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Every stream, without any secret.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AuditStream"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createAuditStream",
+        "summary": "Make a stream of the audit log to a security event management system, placed at the chain head; a `json_lines` stream's secret is in this answer and never again. Through the console it needs a recent sign-in",
+        "x-hodor-permission": "webhooks:write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAuditStream"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The stream and, for `json_lines`, its secret. Sent with `Cache-Control: no-store`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditStreamWithSecret"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant has 5 streams already: `webhooks.too_many_audit_streams`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A format that is not `syslog` or `json_lines` (`webhooks.audit_stream_format_unknown`), an address that breaks its format's rule (`webhooks.audit_stream_address_invalid`), leads somewhere that may not be called (`webhooks.audit_stream_address_forbidden`) or resolves to nothing (`webhooks.audit_stream_address_unresolvable`), a certificate authority that is not 1 to 4 certificates in PEM or given to a `json_lines` stream (`webhooks.audit_stream_certificate_authority_invalid`), a description that breaks its rule (`webhooks.description_invalid`), or another body. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The installation has no keys to seal the secrets of streams with, for a `json_lines` stream: `webhooks.not_configured`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/audit-streams/{audit_stream_id}": {
+      "get": {
+        "operationId": "getAuditStream",
+        "summary": "Read one audit stream, with its place and status, without its secret",
+        "x-hodor-permission": "webhooks:read",
+        "parameters": [
+          {
+            "name": "audit_stream_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The stream.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditStream"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No stream of that identifier: `webhooks.audit_stream_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeAuditStream",
+        "summary": "Remove an audit stream with its secrets. Through the console it needs a recent sign-in",
+        "x-hodor-permission": "webhooks:write",
+        "parameters": [
+          {
+            "name": "audit_stream_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Removed."
+          },
+          "404": {
+            "description": "No stream of that identifier: `webhooks.audit_stream_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/audit-streams/{audit_stream_id}:retry": {
+      "post": {
+        "operationId": "retryAuditStream",
+        "summary": "Make an audit stream due at once, whatever its status",
+        "x-hodor-permission": "webhooks:write",
+        "parameters": [
+          {
+            "name": "audit_stream_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The stream, due now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditStream"
+                }
+              }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "No stream of that identifier: `webhooks.audit_stream_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
+    "/audit-streams/{audit_stream_id}:rotate-secret": {
+      "post": {
+        "operationId": "rotateAuditStreamSecret",
+        "summary": "Give a `json_lines` stream a new secret, in this answer and never again; the one it replaces keeps signing for the overlap. Through the console it needs a recent sign-in",
+        "x-hodor-permission": "webhooks:write",
+        "parameters": [
+          {
+            "name": "audit_stream_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookSecretRotation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The stream and its new secret. Sent with `Cache-Control: no-store`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditStreamWithSecret"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "No stream of that identifier: `webhooks.audit_stream_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A `syslog` stream has no secret: `webhooks.audit_stream_without_secret`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An overlap that is not 0 to 168 hours, or a body that is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The installation has no keys to seal the secrets of streams with, for a `json_lines` stream: `webhooks.not_configured`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -26402,6 +27032,7 @@
               "break_glass_account_used",
               "fewer_than_two_break_glass_accounts",
               "binding_fails_open",
+              "audit_stream_failing",
               "client_marked_for_browser_access_tokens",
               "administrator_role_unused",
               "signing_key_past_rotation",
@@ -26442,6 +27073,7 @@
                   "key",
                   "identity_provider",
                   "resource_server",
+                  "audit_stream",
                   "tenant"
                 ]
               },
@@ -28106,6 +28738,279 @@
                 }
               }
             }
+          }
+        }
+      },
+      "AlertSettings": {
+        "type": "object",
+        "required": [
+          "security_contacts",
+          "alerts",
+          "updated_at"
+        ],
+        "properties": {
+          "security_contacts": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 254
+            },
+            "description": "The addresses each alert is sent to by email."
+          },
+          "alerts": {
+            "type": "array",
+            "description": "Every alert, in a fixed order.",
+            "items": {
+              "type": "object",
+              "required": [
+                "alert",
+                "severity",
+                "event_type",
+                "on"
+              ],
+              "properties": {
+                "alert": {
+                  "type": "string",
+                  "enum": [
+                    "administrator_role_given",
+                    "key_revoked",
+                    "policy_published",
+                    "break_glass_account_used",
+                    "posture_worsened"
+                  ]
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "high",
+                    "medium"
+                  ]
+                },
+                "event_type": {
+                  "type": "string",
+                  "description": "The event type that raises it."
+                },
+                "on": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "`null` until the tenant first changes them."
+          }
+        }
+      },
+      "AlertSettingsChange": {
+        "type": "object",
+        "required": [
+          "security_contacts",
+          "turned_off"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "security_contacts": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 254
+            }
+          },
+          "turned_off": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "administrator_role_given",
+                "key_revoked",
+                "policy_published",
+                "break_glass_account_used",
+                "posture_worsened"
+              ]
+            },
+            "description": "The alerts turned off; every other is on."
+          }
+        }
+      },
+      "AuditStream": {
+        "type": "object",
+        "required": [
+          "id",
+          "format",
+          "address",
+          "description",
+          "certificate_authority",
+          "status",
+          "place",
+          "attempts",
+          "next_attempt_at",
+          "last_error",
+          "failing_since",
+          "last_delivered_at",
+          "secrets",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "syslog",
+              "json_lines"
+            ]
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "`host:port` for `syslog`; an HTTPS address for `json_lines`."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "certificate_authority": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `syslog`, the only roots its receiver's certificate is checked against, in PEM; `null` for the operating system's."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "delivering",
+              "failing"
+            ]
+          },
+          "place": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The sequence of the last record delivered."
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Failed attempts in a row since the last delivery."
+          },
+          "next_attempt_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "failing_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_delivered_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "secrets": {
+            "type": "array",
+            "description": "For a `json_lines` stream, the secrets that sign now, newest first; never the secrets themselves. Empty for `syslog`.",
+            "items": {
+              "type": "object",
+              "required": [
+                "created_at",
+                "expires_at"
+              ],
+              "properties": {
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "expires_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "`null` for the current secret."
+                }
+              }
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AuditStreamWithSecret": {
+        "type": "object",
+        "required": [
+          "audit_stream",
+          "secret"
+        ],
+        "properties": {
+          "audit_stream": {
+            "$ref": "#/components/schemas/AuditStream"
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`whsec_` and the Base64 of 32 bytes, shown here and never again; `null` for `syslog`."
+          }
+        }
+      },
+      "NewAuditStream": {
+        "type": "object",
+        "required": [
+          "format",
+          "address"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "syslog",
+              "json_lines"
+            ]
+          },
+          "address": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "certificate_authority": {
+            "type": "string",
+            "maxLength": 16384,
+            "description": "`syslog` only: 1 to 4 certificates in PEM."
           }
         }
       }

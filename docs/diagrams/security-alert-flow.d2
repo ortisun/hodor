@@ -1,0 +1,29 @@
+# How an alert reaches people: an event in the outbox raises it, in the
+# transaction that dispatches the event; the emails go to the security
+# contacts and the alert, an event of its own, to the subscribed endpoints.
+# The numbers are the steps of the numbered list under the diagram. Shown in
+# docs/architecture/contexts/webhooks.md, section "How an alert reaches
+# people".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+hodor: Hodor {
+  class: hodor-area
+  context: "A context, such as authorization" {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  outbox: The outbox {class: actor; icon: ../../site/diagrams/icons/outbox.svg}
+  worker: "hodor-worker, the alerts handler" {class: hodor; icon: ../../site/diagrams/icons/hodor-worker.svg}
+  queue: The message queue {class: actor; icon: ../../site/diagrams/icons/notification.svg}
+}
+
+outside: The tenant's people and systems {
+  class: outside-area
+  mail: "The mail server, to the security contacts" {class: actor; icon: ../../site/diagrams/icons/email.svg}
+  endpoint: Endpoints subscribed to alerts {class: actor; icon: ../../site/diagrams/icons/webhook.svg}
+}
+
+hodor.context -> hodor.outbox: ① {class: step}
+hodor.outbox -> hodor.worker: ② {class: step}
+hodor.worker -> hodor.queue: ③ {class: step}
+hodor.queue -> outside.mail: ④ {class: step}
+hodor.outbox -> outside.endpoint: ⑤ {class: step}

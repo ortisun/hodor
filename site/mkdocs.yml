@@ -170,6 +170,7 @@ nav:
           - guide/audit/search-the-audit-log.md
           - guide/audit/export-and-verify-the-audit-log.md
           - guide/audit/keep-records-for-a-time.md
+          - guide/audit/stream-the-audit-log.md
           - guide/audit/troubleshooting.md
       - Administration:
           - guide/administration/README.md
@@ -177,6 +178,7 @@ nav:
           - guide/administration/keep-break-glass-accounts.md
           - guide/administration/grant-support-access.md
           - guide/administration/read-the-security-posture.md
+          - guide/administration/receive-security-alerts.md
           - guide/administration/troubleshooting.md
   - Get started:
       - Quick-start: operations/quick-start.md
@@ -362,6 +364,7 @@ nav:
       - decisions/0117-break-glass-accounts-and-support-grants.md
       - decisions/0118-the-console-catalog-of-operations.md
       - decisions/0119-the-account-pages-completed.md
+      - decisions/0121-alerts-and-audit-streams.md
       - decisions/0122-a-persons-data-exported-and-erased.md
   - Contributing:
       - development/conventions.md
