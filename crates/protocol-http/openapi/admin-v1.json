@@ -24516,7 +24516,7 @@
         "required": [
           "kind"
         ],
-        "description": "Where the value comes from. `attribute` names `attribute`: `display_name`, `username`, `email`, `email_verified` or `locale`. `groups` has nothing else. `group_member` names `group_id`, a group of the tenant. `organization` names `attribute`: `id` or `name`. `constant` names `value`, any JSON value but null, at most 1024 bytes. `custom_attribute` names `attribute`, the name of one of the tenant's custom attributes, which is not checked against the schema.",
+        "description": "Where the value comes from. `attribute` names `attribute`: `display_name`, `username`, `email`, `email_verified`, `locale`, or a standard claim of the person: `given_name`, `family_name`, `middle_name`, `nickname`, `profile`, `picture`, `website`, `gender`, `birthdate`, `zoneinfo`, `phone_number`, `phone_number_verified` or `address`. `groups` has nothing else. `group_member` names `group_id`, a group of the tenant. `organization` names `attribute`: `id` or `name`. `constant` names `value`, any JSON value but null, at most 1024 bytes. `custom_attribute` names `attribute`, the name of one of the tenant's custom attributes, which is not checked against the schema.",
         "properties": {
           "kind": {
             "type": "string",

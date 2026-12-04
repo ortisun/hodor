@@ -14,6 +14,7 @@ The [architecture overview](../architecture/overview.md#c4-level-1-context) name
 
 - [How Hodor works](how-hodor-works.md)
 - [Applications: signing people in with OAuth 2.0 and OpenID Connect](applications/README.md)
+- [Authorization: roles, permissions, access control lists and policies](authorization/README.md)
 - [Tenants](tenants/README.md)
 - [People and their accounts](people/README.md)
 - [The audit log: searched, kept and exported](audit/README.md)
@@ -37,7 +38,7 @@ The [architecture overview](../architecture/overview.md#c4-level-1-context) name
 :   Applications sign people in, get tokens and read who the person is, with the authorization code grant and PKCE, refresh tokens, client credentials and token exchange. [Applications](applications/README.md)
 
 **Authorization decisions**
-:   Applications ask whether someone may do something, and get an answer from roles, permissions and access control lists, or from Open Policy Agent. [The authorization context](../architecture/contexts/authorization.md)
+:   Applications ask whether someone may do something, and get an answer from roles, permissions and access control lists, or from Open Policy Agent. [Authorization](authorization/README.md)
 
 **Workloads and agents**
 :   Services and artificial intelligence agents have identities of their own, with clients, API keys and roles, and can prove who they are with the identity their service mesh gives them. [Service accounts and agents](../architecture/contexts/identity.md#service-accounts-and-agents) and [service meshes](../operations/service-mesh.md)
@@ -79,7 +80,7 @@ Each capability has a guide of its own, shaped the same way: what it is, how it 
 | OpenID Connect | ID tokens, UserInfo, discovery, logout and the claims of a person | Coming |
 | Federation | Signing in through other identity providers and directories | Coming |
 | Multi-factor authentication | Second factors, passkeys, assurance levels and step-up | Coming |
-| Authorization | Roles, permissions, access control lists, Open Policy Agent and the Authorization API | Coming |
+| [Authorization](authorization/README.md) | Roles and permissions, giving them, access control lists, policies for Open Policy Agent and the record of decisions | In part: managing them; asking for decisions through the Authorization API to come |
 | Workloads and service meshes | Service accounts, agents, token exchange and service meshes | Coming |
 | Keys and certificates | Signing keys, trust domains and the certificate authority of a tenant | Coming |
 | Webhooks and events | Webhook endpoints, their deliveries and the events of a tenant | Coming |
