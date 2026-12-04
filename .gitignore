@@ -7,6 +7,11 @@
 # elsewhere that ignores every PEM file must not keep it out.
 !deploy/dev-saml-provider/*.pem
 
+# The development syslog receiver's certificate authority, certificate and key
+# are written in the repository on purpose too: see
+# deploy/dev-syslog-receiver/README.md.
+!deploy/dev-syslog-receiver/*.pem
+
 # The documentation site: its Python environment and what `mkdocs build` writes.
 /site/.venv
 /site/build
