@@ -85,6 +85,7 @@ These operations are refused with `console.step_up_required` unless the person p
 | `DELETE /custom-attributes/{name}` | Remove an attribute and every value of it |
 | `PUT /users/{user_id}/break-glass`, `DELETE /users/{user_id}/break-glass` | Mark a [break-glass account](../architecture/admin-console.md#break-glass-accounts), mark it again after a use, or take the mark away, which silences its next use |
 | `POST /support-grants/{grant_id}:approve` | Let a platform administrator read the tenant through a [support grant](../architecture/admin-console.md#support-grants) |
+| `POST /posture/acceptances` | Accept a finding of the [security posture](admin-api.md#accepting-a-finding) as a known risk, which takes it out of the score |
 | `POST /identity-providers/{provider_id}:disable` | Stop sign-ins through a provider |
 | `POST /applications/{application_id}:disable`, `POST /clients/{client_id}:disable`, `POST /clients/{client_id}/secrets`, `DELETE /clients/{client_id}/secrets/{secret_id}`, `DELETE /client-certificate-authorities/{authority_id}` | Cut an application or a client off |
 | `POST /role-assignments`, `POST /role-assignments:revoke`, `DELETE /resource-servers/{resource_server_id}/binding`, `DELETE /resource-servers/{resource_server_id}/roles/{role}`, `DELETE /resource-servers/{resource_server_id}/permissions/{permission}` | Give or take a role, remove a role or a permission people hold, or deny every decision about a resource server |

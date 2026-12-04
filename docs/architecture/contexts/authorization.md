@@ -20,7 +20,7 @@ A permission names something that can be done: a kind of resource and an action 
 | `users:write` | Creating users and suspending them |
 | `sessions:read` | Seeing a user's sessions |
 | `sessions:revoke` | Ending a session |
-| `audit:read` | Reading the audit log, exporting it, reading its chain head and anchor, and reading the tenant's [retention](tenant.md#retention-policy) |
+| `audit:read` | Reading the audit log, exporting it, reading its chain head and anchor, and reading the tenant's [retention](tenant.md#retention-policy) and its [security posture](../../api/admin-api.md#the-security-posture) with its signals, changes and acceptances |
 | `audit:write` | Setting the tenant's [retention](tenant.md#retention-policy): how long its audit records and ended sessions are kept |
 | `identity-providers:read` | Seeing the tenant's identity providers, without their secrets |
 | `identity-providers:write` | Adding, changing, enabling and disabling identity providers, and replacing their secrets |
@@ -55,6 +55,7 @@ A permission names something that can be done: a kind of resource and an action 
 | `tenants:write` | Scheduling another tenant's deletion. Used only in the system tenant |
 | `support-grants:read` | Seeing the [support grants](../admin-console.md#support-grants) asked of the tenant; in the system tenant, those asked of another tenant |
 | `support-grants:write` | Approving, denying and ending the support grants asked of the tenant; in the system tenant, asking another tenant for one, withdrawing it, and reading through it ([Decision 0117](../../decisions/0117-break-glass-accounts-and-support-grants.md)) |
+| `posture:write` | Accepting a finding of the [security posture](../../api/admin-api.md#the-security-posture) as a known risk, and withdrawing an acceptance ([Decision 0116](../../decisions/0116-the-security-posture-completed.md)) |
 | `backchannel-authentication:answer` | Listing the [backchannel authentication requests](oauth.md#through-an-authentication-device-service) waiting for a person, and approving or denying one on the person's behalf, as the tenant's authentication device service does, and nothing else. Also the one scope of that service's API key |
 
 ## Roles
@@ -359,6 +360,8 @@ Sampling draws from the operating system's random source, so it does not follow 
 ### Reading it
 
 The administration interface lists a tenant's records newest first, a page at a time, filtered by time range, effect, resource server and subject; `hodor-cli authorization decisions` prints the same. A tenant reads only its own records.
+
+The [security posture](../../api/admin-api.md#live-signals-and-recent-changes) counts a tenant's refusals hour by hour, between two moments, as one of its live signals: the records whose effect is `deny`, which every mode but `off` keeps.
 
 ### Storage of the record
 

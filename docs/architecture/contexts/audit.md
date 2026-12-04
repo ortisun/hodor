@@ -130,6 +130,26 @@ A tenant's records are read in the order of the chain, oldest first or newest fi
 
 A search runs in the tenant's unit of work, under row-level security, like every read: it never reaches another tenant's record. The administration interface takes these filters in [its grammar for lists](../../api/admin-api.md#the-audit-log).
 
+A search may also keep only the **administrative changes**, which the [security posture](../../api/admin-api.md#the-security-posture) asks for.
+
+### Administrative changes
+
+An administrative change is a record whose actor is a person or a workload, `user:<identifier>`, and whose action is not one of those a sign-in, a token or a person's own account writes. Those are kept in one list of the context, `SELF_SERVICE`, and are:
+
+| Written by | Actions |
+|---|---|
+| Signing in and sessions | Every action of the authentication and session contexts |
+| Codes and tokens | `oauth.authorization_code_issued`, `oauth.access_token_issued`, `oauth.id_token_issued`, `oauth.browser_access_token_issued`, `oauth.client_access_token_issued`, `oauth.refresh_token_family_started`, `oauth.refresh_token_rotated`, `oauth.refresh_token_family_revoked`, `oauth.access_token_revoked`, `oauth.token_exchanged`, `oauth.initial_access_token_used` |
+| A person's answers | `oauth.consent_given`, `oauth.consent_refused`, `oauth.backchannel_authentication_requested`, `oauth.backchannel_authentication_approved`, `oauth.backchannel_authentication_denied` |
+| A person's own account | `credential.password_changed`, `credential.totp_enrolled`, `credential.webauthn_registered`, `credential.recovery_codes_generated`, `credential.breach_check_unavailable`, `federation.identity_linked` |
+| Uses and limits | `identity.break_glass_account_used`, `tenant.support_grant_used`, `tenant.request_limit_reached` |
+
+Everything else a person or a workload is the actor of is administrative: what they change of the tenant through the console, the administration interface or SCIM. A new event a person writes about themself is added to the list with the event.
+
+### Counting signals
+
+The posture's [live signals](../../api/admin-api.md#live-signals-and-recent-changes) count records of the last hours, hour by hour: `authentication.succeeded`, `authentication.failed`, `authentication.locked_out`, `session.raised`, and `oauth.refresh_token_family_revoked` whose `reason` is `refresh_token_reused`. The count runs in the tenant's unit of work and keeps nothing.
+
 ## Retention and the anchor
 
 A tenant decides how long its audit records are kept: forever, the default, or from 30 to 3650 days after they were recorded ([the retention policy](tenant.md#retention-policy)). When it sets a retention, the worker removes the oldest records, from the start of the chain, once they are older than it.
@@ -235,6 +255,7 @@ Two functions owned by the schema's owner remove records, each for one tenant an
 |---|---|
 | Record event | Appends a record for an event. Run by the worker for every event |
 | Search records | Returns a tenant's records that match the filters, in the order of the chain, a page at a time. Served to administrators by [the administration interface](../../api/admin-api.md#the-audit-log) |
+| Count signals | Counts the records of each [signal](#counting-signals) of a tenant, hour by hour, between two moments |
 | Read the chain | Returns the chain head and the latest anchor |
 | Export | Returns a run of the chain without gaps, with what precedes it and what follows it |
 | Verify chain | Checks a tenant's chain from its latest anchor, and against hashes kept outside when given, and reports the first break |
@@ -244,7 +265,7 @@ Two functions owned by the schema's owner remove records, each for one tenant an
 
 | Port | Purpose |
 |---|---|
-| `AuditLog` | Lock a tenant's chain head; append a record and move the head; read records in order; search them; read the latest anchor; cut the start of the chain |
+| `AuditLog` | Lock a tenant's chain head; append a record and move the head; read records in order; search them; count the records of each signal by hour; read the latest anchor; cut the start of the chain |
 
 ### Events
 

@@ -56,3 +56,21 @@ The problems an administrator meets while the console protects itself, and those
 
 **Solution.** Ask for a new grant with the permission the operation needs, listed beside it in [the routes](../../api/admin-api.md#routes). A grant never changes anything: ask the tenant's administrators to make the change.
 
+
+### The posture reports an administrator who works every day as unused
+
+**Cause.** The check `administrator_role_unused` counts as a use the start of an administrator session in the console and an administrative change in the audit log. A person who only reads through the administration interface with an access token leaves neither ([the security posture](../../api/admin-api.md#the-security-posture)).
+
+**Solution.** A program that reads should be a service account with an API key, which holds the role instead of the person. If the person needs the role and reads through a program of their own, accept the finding with the reason, for up to 90 days.
+
+### `404 tenant.posture_finding_not_found` when accepting a finding
+
+**Cause.** The check and the object identifier name no finding the posture finds now: the finding stopped holding, or the identifier is not the one of its `object`, such as the identifier of a person rather than of their break-glass mark.
+
+**Solution.** Read `GET /posture/findings` again and copy `check` and `object.id` of the finding.
+
+### The score did not change after I fixed one of several findings
+
+**Cause.** A check costs its points once, whatever the number of objects it finds. While any finding of the check is not accepted, the check fails.
+
+**Solution.** Fix, or accept, every finding of the check. `checks` in `GET /posture` gives each check's number of findings, which does fall.
