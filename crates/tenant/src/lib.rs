@@ -19,7 +19,7 @@ pub mod api {
     pub use crate::application::service::{CreateTenant, TenantService};
     pub use crate::domain::event::TenantEvent;
     pub use crate::domain::settings::{
-        ACR_MULTI_FACTOR, ACR_SINGLE_FACTOR, AssuranceLevel, AssuranceLevels, AssuranceRequirement,
+        ACR_MULTI_FACTOR, ACR_SINGLE_FACTOR, AdministratorSessionPolicy, AssuranceLevel, AssuranceLevels, AssuranceRequirement,
         AuthenticationPolicy, BackchannelAuthenticationPolicy, BreachedUnreachable, Deprovisioning,
         DpopPolicy, EmailSignInPolicy, GroupPolicy, LockoutPolicy, PasswordPolicy,
         ProvisioningPolicy, PushedRequestPolicy, RegistrationPolicy, RetentionPolicy,

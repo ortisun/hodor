@@ -104,6 +104,11 @@ The vocabulary of limits on requests (Decision 0105).
 - `PasswordPolicy { min_length, max_length, history_depth, reject_breached, breached_unreachable }`; `BreachedUnreachable` is `Allow` (the default, also for settings stored before it) or `Refuse`, written `allow` and `refuse`.
 - `SessionPolicy { idle_timeout_seconds, absolute_timeout_seconds }` with
   `idle_timeout()` and `absolute_timeout()` as `time::Duration`.
+- `AdministratorSessionPolicy { idle_timeout_seconds, phishing_resistant_required }`,
+  the settings' `administrator_sessions` (`#[serde(default)]`), with
+  `idle_timeout()`: how long the console's administrator session lasts
+  without a request of the console, and whether administrators must sign in
+  with a security key or a passkey (Decision 0115).
 - `LockoutPolicy { max_failures, window_seconds, first_lockout_seconds, longest_lockout_seconds }`.
 - `RegistrationPolicy { Closed (default), Open }`, serialized in snake case.
 - `AuthenticationPolicy { second_factor, assurance_levels, email_sign_in }`. `email_sign_in` is `EmailSignInPolicy { code: bool, link: bool }`, both `false` by default and when absent from stored settings (`#[serde(default)]`). `assurance_levels`
@@ -172,6 +177,8 @@ The vocabulary of limits on requests (Decision 0105).
 | Reject breached passwords | `true` | any |
 | Session idle timeout | 30 minutes | 1 minute to the absolute timeout |
 | Session absolute timeout | 12 hours | at most 30 days |
+| Administrator session idle limit | 15 minutes | 5 to 15 minutes |
+| Administrators need a security key or a passkey | `false` | any |
 | Lockout failures | 5 | 3 to 20 |
 | Lockout window | 15 minutes | 1 minute to 24 hours |
 | First lockout | 1 minute | 10 seconds to the longest lockout |
