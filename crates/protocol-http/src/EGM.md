@@ -69,7 +69,7 @@ installation issues no ID token: no client knows a session then),
 `consents: Option<ConsentService>` (`hodor_oauth::api`; the applications
 signed in with each of a person's sessions, and signing one out; `None`
 lists no application with any session), and
-`personal_data: Option<PersonalData>` (`None` refuses `GET /data`).
+`personal_data: PersonalData` (every installation exports).
 
 The layer of `admin/conventions.rs` wraps every route of both
 interfaces (`with_conventions`). From `ADMIN_OPERATIONS` and
@@ -197,8 +197,8 @@ keys to keep provider secrets with), `keys: Option<KeyService>`
 `keys.not_configured`), `key_rotation: RotationPolicy` (whose overlap a
 rotation by hand uses), `applications: ApplicationService`,
 `tenants: TenantService` (`hodor_tenant`, for the assurance levels),
-`public_url: String` and `personal_data: Option<PersonalData>` (the export
-of a person's data; `None` refuses `GET /users/{user_id}/export`).
+`public_url: String` and `personal_data: PersonalData` (the export
+of a person's data, which every installation makes).
 `ConsoleState` holds an `AdminState` plus `digest` and `clock`.
 
 ### Routes
@@ -352,7 +352,7 @@ Administration and console handlers, shared by both routers
 | GET, PUT | `/password-policy`, `/session-policy`, `/second-factor-policy`, `/registration-policy` | `people::read_policy`, `people::set_policy`: the tenant's `password` length and history, `session` timeouts, `authentication.second_factor` and `registration`, `If-Match` required on `PUT`, `users:read` and `users:write` |
 | PUT | `/users/{user}/claims` | `replace_user_claims` (a `ClaimsBody`; `IdentityService::change_claims`, answering the user) |
 | GET | `/users/{user}/sessions` | `list_user_sessions` |
-| GET | `/users/{user}/export` | `people::export_user` (`users:export`; `PersonalData::export`, answered as `hodor-{slug}-{user_id}.json`; `500 identity.export_unavailable` when `AdminState.personal_data` is `None`) |
+| GET | `/users/{user}/export` | `people::export_user` (`users:export`; `PersonalData::export`, answered as `hodor-{slug}-{user_id}.json`) |
 | DELETE | `/sessions/{session}` | `revoke_session` |
 | GET | `/audit-records` | `audit::search` (`admin/audit.rs`): the query read by `AuditQuery::read` from the decoded pairs, then `AuditService::search` |
 | GET | `/audit-records/export` | `audit::export`: `from` and `to` only, `AuditService::export`, answered as `application/x-ndjson` with `Content-Disposition: attachment` |
@@ -732,8 +732,7 @@ root, outside any tenant.
   (`factors::recently_signed_in`), checked before the body is read; reading
   the grace period needs a session. A body that does not read is
   `422 request.invalid_body`; a confirmation other than `delete` is
-  `identity.deletion_not_confirmed`. Without `personal_data`, `GET /data`
-  is `500 identity.export_unavailable`.
+  `identity.deletion_not_confirmed`.
 - `PersonalData::export` (`personal_data.rs`) writes one JSON document of
   the format `hodor.personal_data.v1` (`PERSONAL_DATA_FORMAT`): the tenant,
   the moment, the person, their groups, organizations and units, factors

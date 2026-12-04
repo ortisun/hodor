@@ -16,7 +16,7 @@ use axum::http::StatusCode;
 use axum::http::header::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use hodor_kernel::{DomainError, TenantContext};
+use hodor_kernel::TenantContext;
 use serde::{Deserialize, Serialize};
 use time::format_description::well_known::Rfc3339;
 
@@ -36,14 +36,6 @@ struct DueBody {
     due_at: String,
 }
 
-fn unavailable() -> Response {
-    Problem::from(DomainError::internal(
-        "identity.export_unavailable",
-        "this installation does not export a person's data",
-    ))
-    .into_response()
-}
-
 /// `GET /interaction/data`: the person's export, after a recent sign-in.
 pub(super) async fn download(
     State(state): State<InteractionState>,
@@ -55,10 +47,8 @@ pub(super) async fn download(
         Ok(person) => person,
         Err(response) => return *response,
     };
-    let Some(personal_data) = &state.personal_data else {
-        return unavailable();
-    };
-    match personal_data
+    match state
+        .personal_data
         .export(&tenant, &slug, person.session.user_id(), person.caller())
         .await
     {

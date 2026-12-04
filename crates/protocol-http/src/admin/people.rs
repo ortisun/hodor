@@ -143,13 +143,8 @@ pub(super) async fn export_user(
             let caller =
                 authorize(&state, &tenant, &headers, "GET", "/users/{user_id}/export").await?;
             let id: UserId = parameter(&parameters, "user").ok_or_else(user_not_found)?;
-            let personal_data = state.personal_data.as_ref().ok_or_else(|| {
-                failed(hodor_kernel::DomainError::internal(
-                    "identity.export_unavailable",
-                    "this installation does not export a person's data",
-                ))
-            })?;
-            let bytes = personal_data
+            let bytes = state
+                .personal_data
                 .export(&tenant, &slug, id, caller)
                 .await
                 .map_err(failed)?;

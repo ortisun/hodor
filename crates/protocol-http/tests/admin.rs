@@ -608,7 +608,7 @@ async fn world_with_keys(with_keys: bool) -> World {
             tenant_rows,
             clock.clone(),
         ),
-        personal_data: Some(personal_data),
+        personal_data,
     };
     let router = public_router(
         Arc::new(Tenants {

@@ -76,9 +76,8 @@ pub struct InteractionState {
     /// out of a session. `None` when this installation has no consent use
     /// cases: no session lists an application then.
     pub consents: Option<ConsentService>,
-    /// The export of the person's data. `None` when this installation
-    /// does not export it: `GET /interaction/data` is refused then.
-    pub personal_data: Option<crate::personal_data::PersonalData>,
+    /// The export of the person's data, which every installation makes.
+    pub personal_data: crate::personal_data::PersonalData,
 }
 
 impl std::fmt::Debug for InteractionState {

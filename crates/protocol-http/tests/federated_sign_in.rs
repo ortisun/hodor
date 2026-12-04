@@ -2,6 +2,8 @@
 //! contexts on their in-memory ports and a provider that signs real
 //! tokens. Above all: the ways an account must not be reachable.
 
+#[path = "support/personal_data.rs"]
+mod personal_data_support;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
@@ -354,29 +356,37 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         .expect("provider")
         .id();
 
+    let factors = hodor_authentication::api::FactorService::new(
+        identity.clone(),
+        tenants.clone(),
+        webauthn_service(units_of_work.clone(), clock.clone()),
+        hodor_credential::api::RecoveryCodeService::new(
+            Arc::new(units_of_work.clone()),
+            Arc::new(hodor_credential::testing::InMemoryRecoveryCodes::default()),
+            Arc::new(hodor_adapters_crypto::Sha256Digest),
+            Arc::new(hodor_adapters_crypto::OsRandom),
+            clock.clone(),
+        ),
+    );
+    let personal_data = personal_data_support::personal_data(
+        &units_of_work,
+        &clock,
+        &identity,
+        &factors,
+        &sessions,
+    );
     let state = InteractionState {
         authentication,
         accounts,
         sessions,
-        factors: hodor_authentication::api::FactorService::new(
-            identity.clone(),
-            tenants.clone(),
-            webauthn_service(units_of_work.clone(), clock.clone()),
-            hodor_credential::api::RecoveryCodeService::new(
-                Arc::new(units_of_work.clone()),
-                Arc::new(hodor_credential::testing::InMemoryRecoveryCodes::default()),
-                Arc::new(hodor_adapters_crypto::Sha256Digest),
-                Arc::new(hodor_adapters_crypto::OsRandom),
-                clock.clone(),
-            ),
-        ),
+        factors,
         external: Some(external),
         digest,
         clock: clock.clone(),
         front_channel: None,
         attributes: None,
         consents: None,
-        personal_data: None,
+        personal_data,
     };
     let router = public_router(
         Arc::new(Tenants {

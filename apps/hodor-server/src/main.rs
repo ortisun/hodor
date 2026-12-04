@@ -920,7 +920,7 @@ fn interaction(
             front_channel: None,
             attributes: Some(attributes),
             consents: Some(consents(database)),
-            personal_data: Some(personal_data(config, database)?),
+            personal_data: personal_data(config, database)?,
         },
         invitations,
     ))
@@ -2313,7 +2313,7 @@ fn administration(
         break_glass: break_glass(database),
         support_grants: support_grants(database),
         posture: posture(database),
-        personal_data: Some(personal_data(config, database)?),
+        personal_data: personal_data(config, database)?,
         sessions: SessionService::new(
             units(),
             Arc::new(PgSessionStore),

@@ -162,7 +162,7 @@ pub struct PgPersonalDataEraser;
 
 /// Removals by the person's identifier, in an order that leaves no row
 /// pointing at a removed one.
-const BY_PERSON: [&str; 21] = [
+const BY_PERSON: [&str; 22] = [
     "DELETE FROM credential.password_history WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.password WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.totp WHERE tenant_id = $1 AND user_id = $2",
@@ -172,6 +172,12 @@ const BY_PERSON: [&str; 21] = [
      (SELECT id FROM credential.recovery_code_set WHERE tenant_id = $1 AND user_id = $2)",
     "DELETE FROM credential.recovery_code_set WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.access_token WHERE tenant_id = $1 AND user_id = $2",
+    // A sign-in at a SAML provider whose kept answer names a subject the
+    // person linked there, before the links go.
+    "DELETE FROM federation.pending_authorization AS pending WHERE pending.tenant_id = $1 \
+     AND pending.saml_subject IS NOT NULL AND EXISTS (SELECT 1 FROM federation.external_identity \
+     AS linked WHERE linked.tenant_id = $1 AND linked.user_id = $2 \
+     AND linked.provider_id = pending.provider_id AND linked.subject = pending.saml_subject)",
     "DELETE FROM federation.external_identity WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM federation.pending_authorization WHERE tenant_id = $1 AND link_user_id = $2",
     "DELETE FROM session.administrator_session WHERE tenant_id = $1 AND user_id = $2",
@@ -190,9 +196,10 @@ const BY_PERSON: [&str; 21] = [
 /// Removals by what the person's login identifiers are counted and sent
 /// to: `$2` holds the person's email addresses, normalized, and `$3` the
 /// keys their attempts are counted by, before hashing.
-const BY_IDENTIFIERS: [&str; 6] = [
+const BY_IDENTIFIERS: [&str; 7] = [
     "DELETE FROM authentication.verification_token WHERE tenant_id = $1 AND lower(email) = ANY($2)",
     "DELETE FROM notification.message WHERE tenant_id = $1 AND lower(recipient) = ANY($2)",
+    "DELETE FROM federation.pending_authorization WHERE tenant_id = $1 AND lower(saml_email) = ANY($2)",
     "DELETE FROM identity.organization_invitation WHERE tenant_id = $1 AND lower(email) = ANY($2)",
     "DELETE FROM authentication.attempt_counter WHERE tenant_id = $1 \
      AND subject_kind = 'identifier' AND subject_key IN \

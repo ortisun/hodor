@@ -1716,9 +1716,8 @@ pub struct AdminState {
     /// The acceptances of the findings of the security posture and the
     /// score of each day.
     pub posture: hodor_tenant::api::PostureService,
-    /// The export of a person's data. `None` when this installation does
-    /// not export it: `GET /users/{user_id}/export` is refused then.
-    pub personal_data: Option<crate::personal_data::PersonalData>,
+    /// The export of a person's data, which every installation makes.
+    pub personal_data: crate::personal_data::PersonalData,
 }
 
 /// What the console interface needs on top of the administration

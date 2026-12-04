@@ -83,7 +83,7 @@ const BIA: &str = "bia@example.com";
 /// Every row the test puts in each erased table of a tenant: `$1` is the
 /// tenant, `$2` the person, `$3` the person's address as typed and `$4`
 /// as normalized. Each statement puts one row.
-const ROWS: [(&str, &str); 37] = [
+const ROWS: [(&str, &str); 39] = [
     (
         "credential.password",
         "INSERT INTO credential.password (tenant_id, user_id, password_hash, must_change, changed_at)
@@ -140,6 +140,25 @@ const ROWS: [(&str, &str); 37] = [
              nonce, code_verifier, redirect_uri, expires_at, link_user_id)
          VALUES ($1, gen_random_uuid(), $1, sha256(convert_to(gen_random_uuid()::text, 'UTF8')),
              'nonce', '\\x03', 'https://id.example.com/callback', now() + interval '10 minutes', $2)",
+    ),
+    // Sign-ins at a SAML provider whose kept answers name the person: one
+    // by the subject they linked there, one by their address as typed.
+    (
+        "federation.pending_authorization",
+        "INSERT INTO federation.pending_authorization (tenant_id, transaction_id, provider_id, state_hash,
+             nonce, code_verifier, redirect_uri, expires_at, saml_receipt_hash, saml_subject)
+         SELECT $1, gen_random_uuid(), provider_id, sha256(convert_to(gen_random_uuid()::text, 'UTF8')),
+             'request', '\\x03', 'https://id.example.com/callback', now() + interval '10 minutes',
+             sha256(convert_to(gen_random_uuid()::text, 'UTF8')), subject
+         FROM federation.external_identity WHERE tenant_id = $1 AND user_id = $2",
+    ),
+    (
+        "federation.pending_authorization",
+        "INSERT INTO federation.pending_authorization (tenant_id, transaction_id, provider_id, state_hash,
+             nonce, code_verifier, redirect_uri, expires_at, saml_receipt_hash, saml_subject, saml_email)
+         VALUES ($1, gen_random_uuid(), $1, sha256(convert_to(gen_random_uuid()::text, 'UTF8')),
+             'request', '\\x03', 'https://id.example.com/callback', now() + interval '10 minutes',
+             sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'never-linked-' || gen_random_uuid(), $3)",
     ),
     (
         "session.session",
@@ -490,6 +509,8 @@ async fn erasing_a_person_leaves_no_row_of_theirs_and_every_row_of_another() {
                  WHERE tenant_id = $2 AND lower(recipient) = $3)
               + (SELECT count(*) FROM authentication.verification_token
                  WHERE tenant_id = $2 AND lower(email) = $3)
+              + (SELECT count(*) FROM federation.pending_authorization
+                 WHERE tenant_id = $2 AND lower(saml_email) = $3)
               + (SELECT count(*) FROM \"authorization\".decision_log WHERE subject_id = $1::text)",
     )
     .bind(ana.as_uuid())

@@ -360,7 +360,7 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         front_channel: None,
         attributes: Some(attributes.clone()),
         consents: None,
-        personal_data: Some(personal_data),
+        personal_data,
     };
     let router = public_router_behind(
         Arc::new(Tenants {
