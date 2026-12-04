@@ -11,7 +11,8 @@ OAuth settings, client registration, roles and permissions, one resource
 server with its permissions, roles, binding and access control list,
 policies and one policy version, the record of decisions, the trust domains
 and one trust domain, webhook endpoints and one endpoint with its
-deliveries, the audit log with its chain and export, and, from Issue-175,
+deliveries, the audit log with its chain and export, routing rules and one
+rule, the tenant's verified domains and one domain, and, from Issue-175,
 a person's forms, custom attributes, break-glass accounts, signing keys, the
 certificate authority, client certificate authorities, support grants and
 the tenant's settings. `registry.tsx` says which screen each address
@@ -35,7 +36,9 @@ change sends the tag of what the person saw (Decision 0118).
   them. New screens: `oauthSettings` and `clientRegistration` need
   `applications:read`, `resourceServer` `roles:read`, `policies` and
   `policyVersion` `policies:read`, `decisions` `decisions:read`; `posture`
-  and `auditRecord` (selected under `audit`) need `audit:read`.
+  and `auditRecord` (selected under `audit`) need `audit:read`;
+  `routingRules` and `routingRule` `identity-providers:read`, `domains` and
+  `domain` `domains:read`.
 
 - `shared.tsx:ScreenProps` - what every screen receives: `client`,
   `tenant` (the slug, typed to confirm a level-2 form of the tenant's
@@ -181,6 +184,63 @@ change sends the tag of what the person saw (Decision 0118).
   `client.replaceTrustDomain`, the answer replaces the shown value) and
   remove it (`Confirm` `removeTrustDomain`, the name typed, then `go` to
   `trustDomains`), both gated by `may(..., "replaceTrustDomain")`.
+- `routing.tsx` - what the screens of routing rules and domains share:
+  `useIfAllowed(me, permission, load)` (what a screen reads beside its own
+  answer only when the person holds the permission: the providers, the
+  applications and the domains for their names and states; `null` while it
+  waits, without the permission, or on a failure), `inOrderTried(rules)`
+  (the rules of applications first, then the tenant's, each in the server's
+  order), `domainsByName`, `routes(domain)` (`verified` or `failing`),
+  `providerName` and `applicationName` (the alias or identifier when the
+  name cannot be read), `DomainState` (a domain's state, or that it is not
+  claimed, with "routes nothing" when it does not route) and
+  `sentenceOf(rule, providers, applications, text)` (whom the rule sends
+  where, then whether they can still use Hodor's own ways).
+- `RoutingRulesScreen.tsx:RoutingRulesScreen` - the rules
+  (`client.listRoutingRules`) in the order they are tried: name as a link,
+  priority, application (every sign-in, its name with `applications:read`,
+  else its identifier), domains, each marked "routes nothing" when the
+  tenant does not hold it verified (only with `domains:read`), networks,
+  providers by name, and whether Hodor's own ways are allowed. "Add a rule"
+  (`addRoutingRule`) opens `RoutingRuleForm`, then `go` to the new rule.
+- `RoutingRuleForm.tsx:RoutingRuleForm` - adds a rule (`current` `null`,
+  `addRoutingRule`) or replaces every part of one (`replaceRoutingRule`),
+  both level 1: name, priority (100 when added), the application (a
+  `Selector` of every sign-in and the tenant's applications, or the
+  identifier typed without `applications:read`), domains, networks and
+  provider aliases one a line, and a `Switch` for Hodor's own ways. Before
+  its button, `sentenceOf` the rule as typed: whom it sends where and, when
+  own ways are off, that they can no longer sign in with a password, a
+  passkey, or a code or a link by email. Every rule of a part is the
+  server's.
+- `RoutingRuleScreen.tsx:RoutingRuleScreen` - one rule
+  (`client.getRoutingRule`): its sentence as the lead; what it matches
+  (identifier, priority, application as a link, each domain with
+  `DomainState` and a link to its page, networks, times) and what it
+  chooses (providers in order, each a link, one not enabled marked as left
+  out, and Hodor's own ways in words). Change it (`RoutingRuleForm`,
+  `client.replaceRoutingRule`, the answer replaces the shown rule; a `412`
+  offers the latest) and remove it (`Confirm` `removeRoutingRule`, level 2,
+  the name typed, then `go` to `routingRules`).
+- `DomainsScreen.tsx:DomainsScreen` - the tenant's domains
+  (`client.listDomains`) by name: `DomainStatus`, `LastCheck` and
+  `nextCheck`. "Claim a domain" (`claimDomain`, level 0, a `SettingsForm`
+  with the name) `go`es to the claimed domain, whose page shows its record.
+  `DomainStatus` is a badge of `verified`, `failing` or `unverified`;
+  `LastCheck` what the last check found in words from `text.checkOutcomes`
+  and when, or that it was never checked; `nextCheck` when the worker checks
+  it next, or that an unverified one is checked only when someone verifies
+  it.
+- `DomainScreen.tsx:DomainScreen` - one domain (`client.getDomain`): its
+  state in a sentence as the lead; the `TXT` record to publish, its name and
+  value each whole with a button that copies it (`useClipboard`); its
+  state, claimed and verified times, `LastCheck`, since when its record is
+  not found and since when its lookups fail, when it lost its verification,
+  and `nextCheck`; with `identity-providers:read`, the routing rules that
+  name it, each a link. "Verify now" (`verifyDomain`, level 0,
+  `client.verifyDomain`) replaces the shown domain and says what the check
+  found; "Release the domain" (`Confirm` `releaseDomain`, level 3, the name
+  typed) then `go`es to `domains`.
 - `names.tsx:PrincipalOf` - on `ClientScreen`, the workload a client acts as:
   asked as a service account, then as an agent, and shown as a link with its
   name; without `workloads:read`, the identifier.

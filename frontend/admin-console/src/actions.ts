@@ -634,6 +634,30 @@ export const ACTIONS = {
       "DELETE /audit-streams/{audit_stream_id}",
     ],
   },
+  /** The people it matches are sent where it says from their next sign-in; with Hodor's own ways off, they can no longer use them. */
+  addRoutingRule: { level: 1, permission: "identity-providers:write", operations: ["POST /routing-rules"] },
+  /** Replaces every part of the rule, with the same sentence as adding one. */
+  replaceRoutingRule: { level: 1, permission: "identity-providers:write", operations: ["PUT /routing-rules/{rule_id}"] },
+  /** The people it routed get the next rule that matches them, or the tenant's default, at their next sign-in. */
+  removeRoutingRule: {
+    level: 2,
+    permission: "identity-providers:write",
+    operations: [
+      "DELETE /routing-rules/{rule_id}",
+    ],
+  },
+  /** A claim blocks nobody: the domain's page then shows the record to publish. */
+  claimDomain: { level: 0, permission: "domains:write", operations: ["POST /domains"] },
+  /** Looks the record up now; what the check found is said in words. */
+  verifyDomain: { level: 0, permission: "domains:write", operations: ["POST /domains/{domain_id}:verify"] },
+  /** Routing on the domain stops at once, and another tenant can hold its name. */
+  releaseDomain: {
+    level: 3,
+    permission: "domains:write",
+    operations: [
+      "DELETE /domains/{domain_id}",
+    ],
+  },
 } as const satisfies Record<string, Action>;
 
 export type ActionName = keyof typeof ACTIONS;

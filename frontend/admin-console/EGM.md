@@ -5,7 +5,8 @@
 The administration console of Hodor (package `hodor-admin-console`): a React
 and Vite single-page application, built on Astryx with the Hodor theme from
 `frontend/auth-ui/src/themes/hodor`, that a tenant's administrators use to
-manage the directory, identity providers, applications and every setting of
+manage the directory, identity providers and the rules that route people to
+them, the tenant's verified domains, applications and every setting of
 their clients, the tenant's OAuth settings and client registration, roles,
 permissions, access control lists and policies, and to read the record of
 decisions and the audit log. It is
