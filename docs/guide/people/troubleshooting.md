@@ -20,6 +20,24 @@ The problems an administrator or a person meets while managing an account. Look 
 
 **Solution.** Sign in again and choose a password at the last step. A password the policy refuses is said next to the field.
 
+### An application signed out on the sessions page signs the person in again
+
+**Cause.** Signing an application out ends what it holds, not the person's session at Hodor: the application may sign them in again without asking while the session lasts.
+
+**Solution.** End the session as well, or sign out.
+
+### "That identity is linked to an account already" when linking
+
+**Cause.** The identity at the provider was linked before, to this account or another: a provider may have created an account for it at its first sign-in.
+
+**Solution.** Sign in through the provider to see which account it is. An identity is never moved between accounts; an administrator removes the other account if it should not exist.
+
+### "This is the last way to sign in" when unlinking
+
+**Cause.** The person has no password, no passkey and no other linked identity: a person a provider created has only the link.
+
+**Solution.** Set a password through **Forgot your password?** on the sign-in page, or link another identity, then unlink.
+
 ### `412` when changing a person or a policy
 
 **Cause.** The person or the policy changed after you read it.

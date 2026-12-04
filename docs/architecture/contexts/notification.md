@@ -64,6 +64,7 @@ A template is a subject and a body, in plain text, with named placeholders. Temp
 | `already_registered` | Someone tried to register with an address that already has an account | `tenant_name` |
 | `password_recovery` | A person asked to choose a new password | `link`, `tenant_name`, `expires_at` |
 | `password_changed` | A password was changed | `tenant_name` |
+| `second_factor_added` | A second factor was put in use for the account: an authenticator application, a security key or a passkey ([adding a factor](authentication.md#adding-a-factor)) | `tenant_name` |
 | `email_change_verification` | A person, or an administrator for them, asked to make this address the account's ([changing an email address](authentication.md#changing-an-email-address)) | `link`, `tenant_name`, `expires_at` |
 | `email_in_use` | A person asked to move their account to this address, which another account has | `tenant_name` |
 | `email_changed` | The account's address was replaced; sent to the previous address | `tenant_name` |

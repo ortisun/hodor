@@ -1,0 +1,23 @@
+# How a person who is signed in links an identity of an outside identity
+# provider to their account, message by message. Shown in
+# docs/architecture/contexts/federation.md, section "Linking from the
+# account page".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+browser: Browser {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+hodor: Hodor {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+provider: Identity provider {class: [actor; participant]; icon: ../../site/diagrams/icons/identity-provider.svg}
+
+browser -> hodor: "① link a provider,\nsigned in within five minutes" {class: flow}
+hodor."② keep a pending authorization\nfor this session and person,\nits state starting with link-" {class: note}
+hodor -> browser: "② the address at the provider" {class: reply}
+browser -> provider: "③ go there, sign in" {class: flow}
+provider -> browser: "④ back to Hodor's page,\nwith a code and the state" {class: reply}
+browser -> hodor: "⑤ finish the link, with the\ncode, the state and the session" {class: flow}
+hodor."⑥ take the pending\nauthorization, once" {class: note}
+hodor -> provider: "⑥ exchange the code" {class: flow}
+provider -> hodor: "⑥ the ID token" {class: reply}
+hodor."⑦ check the token, find the\nidentity by its subject,\nlink it to the person" {class: note}
+hodor -> browser: "⑧ linked, or why not" {class: reply}
