@@ -4,16 +4,19 @@
 
 use crate::listing::{self, Listed};
 use crate::uow::{connection, database_error};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hodor_authentication::api::TransactionId;
 use hodor_federation::api::{
-    Alias, ClaimAttributes, CustomAttributes, DirectorySettings, ExternalIdentity,
-    IdentityProvider, LinkId, LinkStore, PendingAuthorization, PendingAuthorizationStore,
-    ProviderId, ProviderKind, ProviderSettings, ProviderSnapshot, ProviderStatus, ProviderStore,
-    SamlAnswer, SamlSettings, Subject,
+    Alias, AppleSettings, ClaimAttributes, CustomAttributes, DirectorySettings, ExternalIdentity,
+    HeldKey, HeldKeyId, IdentityProvider, KeptAnswer, LinkId, LinkStore, MicrosoftSettings,
+    PendingAuthorization, PendingAuthorizationStore, ProviderId, ProviderKind, ProviderSettings,
+    ProviderSnapshot, ProviderStatus, ProviderStore, SamlSettings, Subject,
 };
 use hodor_kernel::Page;
 use hodor_kernel::list::ListQuery;
-use hodor_kernel::{DomainError, SealedSecret, Timestamp, UnitOfWork, UserId};
+use hodor_kernel::{DomainError, PublicKey, SealedSecret, Timestamp, UnitOfWork, UserId};
+use serde_json::{Value, json};
 use sqlx::Row as _;
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
@@ -83,14 +86,111 @@ fn provider_from(row: &PgRow) -> Result<IdentityProvider, DomainError> {
                 }),
                 None => None,
             },
+            apple: match row
+                .try_get::<Option<String>, _>("apple_team_id")
+                .map_err(get)?
+            {
+                Some(team_id) => Some(AppleSettings {
+                    team_id,
+                    key_id: row.try_get("apple_key_id").map_err(get)?,
+                }),
+                None => None,
+            },
+            microsoft: match row
+                .try_get::<Option<bool>, _>("microsoft_any_tenant")
+                .map_err(get)?
+            {
+                Some(any_tenant) => Some(MicrosoftSettings {
+                    allowed_tenants: row.try_get("microsoft_allowed_tenants").map_err(get)?,
+                    any_tenant,
+                }),
+                None => None,
+            },
             custom_attributes,
         },
         client_secret: SealedSecret::from_stored(row.try_get("client_secret").map_err(get)?),
+        held_key: match row
+            .try_get::<Option<sqlx::types::Uuid>, _>("apple_key_version")
+            .map_err(get)?
+        {
+            Some(id) => Some(HeldKey {
+                id: HeldKeyId::from_uuid(id),
+                provider: row.try_get("apple_key_provider").map_err(get)?,
+                material: row.try_get("apple_key_material").map_err(get)?,
+                public_key: public_key_from(
+                    &row.try_get::<Json<Value>, _>("apple_key_public")
+                        .map_err(get)?
+                        .0,
+                )
+                .ok_or_else(|| corrupted("Apple's public key"))?,
+            }),
+            None => None,
+        },
         status: ProviderStatus::from_stored(&status)?,
         created_at: row.try_get("created_at").map_err(get)?,
         updated_at: row.try_get("updated_at").map_err(get)?,
         version: u32::try_from(version).map_err(|_| corrupted("negative version"))?,
     }))
+}
+
+/// A public key on P-256 as a JSON Web Key.
+fn jwk_of(key: &PublicKey) -> Option<Value> {
+    match key {
+        PublicKey::P256 { x, y } => Some(json!({
+            "kty": "EC",
+            "crv": "P-256",
+            "x": URL_SAFE_NO_PAD.encode(x),
+            "y": URL_SAFE_NO_PAD.encode(y),
+        })),
+        _ => None,
+    }
+}
+
+/// A public key on P-256 read from a JSON Web Key.
+fn public_key_from(jwk: &Value) -> Option<PublicKey> {
+    let part = |name: &str| {
+        jwk.get(name)
+            .and_then(Value::as_str)
+            .and_then(|text| URL_SAFE_NO_PAD.decode(text).ok())
+            .filter(|bytes| bytes.len() == 32)
+    };
+    (jwk.get("kty") == Some(&json!("EC")) && jwk.get("crv") == Some(&json!("P-256")))
+        .then(|| {
+            Some(PublicKey::P256 {
+                x: part("x")?,
+                y: part("y")?,
+            })
+        })
+        .flatten()
+}
+
+/// The columns of Apple's settings and key, and of Microsoft's tenants:
+/// empty for every other kind.
+struct KindColumns {
+    team_id: Option<String>,
+    key_id: Option<String>,
+    key_version: Option<sqlx::types::Uuid>,
+    key_provider: Option<String>,
+    key_material: Option<Vec<u8>>,
+    key_public: Option<Json<Value>>,
+    allowed_tenants: Option<Vec<String>>,
+    any_tenant: Option<bool>,
+}
+
+fn kind_columns(state: &ProviderSnapshot) -> KindColumns {
+    let apple = state.settings.apple.as_ref();
+    let key = state.held_key.as_ref();
+    let microsoft = state.settings.microsoft.as_ref();
+    KindColumns {
+        team_id: apple.map(|apple| apple.team_id.clone()),
+        key_id: apple.map(|apple| apple.key_id.clone()),
+        key_version: key.map(|key| key.id.as_uuid()),
+        key_provider: key.map(|key| key.provider.clone()),
+        key_material: key.map(|key| key.material.clone()),
+        key_public: key.and_then(|key| jwk_of(&key.public_key)).map(Json),
+        allowed_tenants: microsoft.map(|microsoft| microsoft.allowed_tenants.clone()),
+        any_tenant: microsoft.map(|microsoft| microsoft.any_tenant),
+    }
 }
 
 /// The claim attributes of a directory or a SAML provider; none for every
@@ -118,16 +218,20 @@ fn saml_part(state: &ProviderSnapshot, part: fn(&SamlSettings) -> &String) -> Op
 fn pending_from(row: &PgRow) -> Result<PendingAuthorization, DomainError> {
     let get = |error: sqlx::Error| database_error(&error);
     let state_hash: Vec<u8> = row.try_get("state_hash").map_err(get)?;
-    let subject: Option<String> = row.try_get("saml_subject").map_err(get)?;
-    let refusal: Option<String> = row.try_get("saml_refusal").map_err(get)?;
-    let saml_answer = match (subject, refusal) {
+    let subject: Option<String> = row.try_get("answer_subject").map_err(get)?;
+    let refusal: Option<String> = row.try_get("answer_refusal").map_err(get)?;
+    let kept_answer = match (subject, refusal) {
         (None, None) => None,
-        (Some(subject), None) => Some(SamlAnswer::Verified {
-            subject: Subject::parse(&subject).map_err(|_| corrupted("SAML subject"))?,
-            email: row.try_get("saml_email").map_err(get)?,
-            name: row.try_get("saml_name").map_err(get)?,
+        (Some(subject), None) => Some(KeptAnswer::Verified {
+            subject: Subject::parse(&subject).map_err(|_| corrupted("answer's subject"))?,
+            email: row.try_get("answer_email").map_err(get)?,
+            email_verified: row
+                .try_get::<Option<bool>, _>("answer_email_verified")
+                .map_err(get)?
+                .unwrap_or(false),
+            name: row.try_get("answer_name").map_err(get)?,
             claims: row
-                .try_get::<Option<Json<BTreeMap<String, String>>>, _>("saml_claims")
+                .try_get::<Option<Json<BTreeMap<String, String>>>, _>("answer_claims")
                 .map_err(get)?
                 .map(|claims| claims.0)
                 .unwrap_or_default(),
@@ -135,10 +239,10 @@ fn pending_from(row: &PgRow) -> Result<PendingAuthorization, DomainError> {
         // A name this version does not know is still a refusal: refusing is
         // what fails safe, and an error would stop the sign-in from being
         // taken at all.
-        (None, Some(refusal)) => Some(SamlAnswer::Refused {
-            reason: SamlAnswer::refusal_named(&refusal).unwrap_or("unknown_refusal"),
+        (None, Some(refusal)) => Some(KeptAnswer::Refused {
+            reason: KeptAnswer::refusal_named(&refusal).unwrap_or("unknown_refusal"),
         }),
-        (Some(_), Some(_)) => return Err(corrupted("SAML answer")),
+        (Some(_), Some(_)) => return Err(corrupted("kept answer")),
     };
     Ok(PendingAuthorization {
         transaction_id: TransactionId::from_uuid(row.try_get("transaction_id").map_err(get)?),
@@ -152,9 +256,9 @@ fn pending_from(row: &PgRow) -> Result<PendingAuthorization, DomainError> {
         code_verifier: SealedSecret::from_stored(row.try_get("code_verifier").map_err(get)?),
         redirect_uri: row.try_get("redirect_uri").map_err(get)?,
         expires_at: row.try_get("expires_at").map_err(get)?,
-        saml_answer,
-        saml_receipt_hash: row
-            .try_get::<Option<Vec<u8>>, _>("saml_receipt_hash")
+        kept_answer,
+        receipt_hash: row
+            .try_get::<Option<Vec<u8>>, _>("receipt_hash")
             .map_err(get)?
             .map(|hash| hash.try_into().map_err(|_| corrupted("receipt hash")))
             .transpose()?,
@@ -187,6 +291,7 @@ impl ProviderStore for PgProviderStore {
     ) -> Result<(), DomainError> {
         let tenant = uow.tenant().tenant_id();
         let state = provider.snapshot();
+        let kind = kind_columns(state);
         let inserted = sqlx::query(
             "INSERT INTO federation.identity_provider
                  (tenant_id, id, alias, kind, display_name, issuer, client_id, client_secret,
@@ -194,9 +299,13 @@ impl ProviderStore for PgProviderStore {
                     directory_base, directory_filter, directory_subject_attribute,
                     directory_email_attribute, directory_name_attribute,
                     saml_single_sign_on_address, saml_certificate, saml_email_attribute,
-                    saml_name_attribute, claim_attributes, custom_attributes)
+                    saml_name_attribute, claim_attributes, custom_attributes,
+                    apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
+                    apple_key_material, apple_key_public, microsoft_allowed_tenants,
+                    microsoft_any_tenant)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 0,
-                     $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)",
+                     $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,
+                     $26, $27, $28, $29, $30, $31, $32, $33)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -241,6 +350,14 @@ impl ProviderStore for PgProviderStore {
         .bind(saml_part(state, |s| &s.name_attribute))
         .bind(claim_attributes_of(state))
         .bind(Json(&state.settings.custom_attributes))
+        .bind(kind.team_id)
+        .bind(kind.key_id)
+        .bind(kind.key_version)
+        .bind(kind.key_provider)
+        .bind(kind.key_material)
+        .bind(kind.key_public)
+        .bind(kind.allowed_tenants)
+        .bind(kind.any_tenant)
         .execute(connection(uow)?)
         .await;
         match inserted {
@@ -264,6 +381,7 @@ impl ProviderStore for PgProviderStore {
         let state = provider.snapshot();
         let version =
             i32::try_from(state.version).map_err(|_| corrupted("version out of range"))?;
+        let kind = kind_columns(state);
         // The alias and the kind never change, so they are not written.
         let updated = sqlx::query(
             "UPDATE federation.identity_provider
@@ -275,7 +393,10 @@ impl ProviderStore for PgProviderStore {
                  directory_name_attribute = $17,
                  saml_single_sign_on_address = $18, saml_certificate = $19,
                  saml_email_attribute = $20, saml_name_attribute = $21,
-                 claim_attributes = $22, custom_attributes = $23
+                 claim_attributes = $22, custom_attributes = $23,
+                 apple_team_id = $24, apple_key_id = $25, apple_key_version = $26,
+                 apple_key_provider = $27, apple_key_material = $28, apple_key_public = $29,
+                 microsoft_allowed_tenants = $30, microsoft_any_tenant = $31
              WHERE tenant_id = $1 AND id = $2 AND version = $12",
         )
         .bind(tenant.as_uuid())
@@ -319,6 +440,14 @@ impl ProviderStore for PgProviderStore {
         .bind(saml_part(state, |s| &s.name_attribute))
         .bind(claim_attributes_of(state))
         .bind(Json(&state.settings.custom_attributes))
+        .bind(kind.team_id)
+        .bind(kind.key_id)
+        .bind(kind.key_version)
+        .bind(kind.key_provider)
+        .bind(kind.key_material)
+        .bind(kind.key_public)
+        .bind(kind.allowed_tenants)
+        .bind(kind.any_tenant)
         .execute(connection(uow)?)
         .await
         .map_err(|e| database_error(&e))?;
@@ -344,7 +473,10 @@ impl ProviderStore for PgProviderStore {
                     directory_base, directory_filter, directory_subject_attribute,
                     directory_email_attribute, directory_name_attribute,
                     saml_single_sign_on_address, saml_certificate, saml_email_attribute,
-                    saml_name_attribute, claim_attributes, custom_attributes
+                    saml_name_attribute, claim_attributes, custom_attributes,
+                    apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
+                    apple_key_material, apple_key_public, microsoft_allowed_tenants,
+                    microsoft_any_tenant
              FROM federation.identity_provider
              WHERE tenant_id = $1 AND id = $2",
         )
@@ -370,7 +502,10 @@ impl ProviderStore for PgProviderStore {
                     directory_base, directory_filter, directory_subject_attribute,
                     directory_email_attribute, directory_name_attribute,
                     saml_single_sign_on_address, saml_certificate, saml_email_attribute,
-                    saml_name_attribute, claim_attributes, custom_attributes
+                    saml_name_attribute, claim_attributes, custom_attributes,
+                    apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
+                    apple_key_material, apple_key_public, microsoft_allowed_tenants,
+                    microsoft_any_tenant
              FROM federation.identity_provider
              WHERE tenant_id = $1 AND alias = $2",
         )
@@ -392,7 +527,10 @@ impl ProviderStore for PgProviderStore {
                     directory_base, directory_filter, directory_subject_attribute,
                     directory_email_attribute, directory_name_attribute,
                     saml_single_sign_on_address, saml_certificate, saml_email_attribute,
-                    saml_name_attribute, claim_attributes, custom_attributes
+                    saml_name_attribute, claim_attributes, custom_attributes,
+                    apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
+                    apple_key_material, apple_key_public, microsoft_allowed_tenants,
+                    microsoft_any_tenant
              FROM federation.identity_provider
              WHERE tenant_id = $1 ORDER BY alias COLLATE \"C\"",
         )
@@ -598,8 +736,9 @@ impl PendingAuthorizationStore for PgPendingAuthorizationStore {
                  link_user_id = EXCLUDED.link_user_id,
                  nonce = EXCLUDED.nonce, code_verifier = EXCLUDED.code_verifier,
                  redirect_uri = EXCLUDED.redirect_uri, expires_at = EXCLUDED.expires_at,
-                 saml_subject = NULL, saml_email = NULL, saml_name = NULL,
-                 saml_refusal = NULL, saml_receipt_hash = NULL, saml_claims = NULL",
+                 answer_subject = NULL, answer_email = NULL, answer_name = NULL,
+                 answer_refusal = NULL, receipt_hash = NULL, answer_claims = NULL,
+                 answer_email_verified = NULL",
         )
         .bind(tenant.as_uuid())
         .bind(pending.transaction_id.as_uuid())
@@ -638,8 +777,9 @@ impl PendingAuthorizationStore for PgPendingAuthorizationStore {
             "DELETE FROM federation.pending_authorization
              WHERE tenant_id = $1 AND transaction_id = $2
              RETURNING transaction_id, provider_id, state_hash, nonce, code_verifier,
-                       redirect_uri, expires_at, saml_subject, saml_email, saml_name,
-                       saml_refusal, saml_receipt_hash, saml_claims, link_user_id",
+                       redirect_uri, expires_at, answer_subject, answer_email, answer_name,
+                       answer_refusal, receipt_hash, answer_claims, link_user_id,
+                       answer_email_verified",
         )
         .bind(tenant.as_uuid())
         .bind(transaction_id.as_uuid())
@@ -662,12 +802,13 @@ impl PendingAuthorizationStore for PgPendingAuthorizationStore {
         // claims the pending authorization and gets it back.
         let row = sqlx::query(
             "UPDATE federation.pending_authorization
-             SET saml_receipt_hash = $5
+             SET receipt_hash = $5
              WHERE tenant_id = $1 AND provider_id = $2 AND state_hash = $3
-               AND expires_at > $4 AND saml_receipt_hash IS NULL
+               AND expires_at > $4 AND receipt_hash IS NULL
              RETURNING transaction_id, provider_id, state_hash, nonce, code_verifier,
-                       redirect_uri, expires_at, saml_subject, saml_email, saml_name,
-                       saml_refusal, saml_receipt_hash, saml_claims, link_user_id",
+                       redirect_uri, expires_at, answer_subject, answer_email, answer_name,
+                       answer_refusal, receipt_hash, answer_claims, link_user_id,
+                       answer_email_verified",
         )
         .bind(tenant.as_uuid())
         .bind(provider_id.as_uuid())
@@ -686,32 +827,34 @@ impl PendingAuthorizationStore for PgPendingAuthorizationStore {
         provider_id: ProviderId,
         state_hash: [u8; 32],
         receipt_hash: [u8; 32],
-        answer: &SamlAnswer,
+        answer: &KeptAnswer,
     ) -> Result<bool, DomainError> {
         let tenant = uow.tenant().tenant_id();
-        let (subject, email, name, claims, refusal) = match answer {
-            SamlAnswer::Verified {
+        let (subject, email, email_verified, name, claims, refusal) = match answer {
+            KeptAnswer::Verified {
                 subject,
                 email,
+                email_verified,
                 name,
                 claims,
             } => (
                 Some(subject.expose()),
                 email.as_deref(),
+                Some(*email_verified),
                 name.as_deref(),
                 Some(Json(claims)),
                 None,
             ),
-            SamlAnswer::Refused { reason } => (None, None, None, None, Some(*reason)),
+            KeptAnswer::Refused { reason } => (None, None, None, None, None, Some(*reason)),
         };
         // Only the response that claimed it answers it, and once.
         let kept = sqlx::query(
             "UPDATE federation.pending_authorization
-             SET saml_subject = $5, saml_email = $6, saml_name = $7, saml_refusal = $8,
-                 saml_claims = $9
+             SET answer_subject = $5, answer_email = $6, answer_name = $7, answer_refusal = $8,
+                 answer_claims = $9, answer_email_verified = $10
              WHERE tenant_id = $1 AND provider_id = $2 AND state_hash = $3
-               AND saml_receipt_hash = $4
-               AND saml_subject IS NULL AND saml_refusal IS NULL",
+               AND receipt_hash = $4
+               AND answer_subject IS NULL AND answer_refusal IS NULL",
         )
         .bind(tenant.as_uuid())
         .bind(provider_id.as_uuid())
@@ -722,6 +865,7 @@ impl PendingAuthorizationStore for PgPendingAuthorizationStore {
         .bind(name)
         .bind(refusal)
         .bind(claims)
+        .bind(email_verified)
         .execute(connection(uow)?)
         .await
         .map_err(|e| database_error(&e))?;
