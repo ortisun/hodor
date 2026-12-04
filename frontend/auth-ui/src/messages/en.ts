@@ -233,7 +233,6 @@ export const en = {
   attributeAtMost: (characters: number) => `At most ${characters} characters.`,
   attributeBetween: (minimum: string, maximum: string) => `A whole number from ${minimum} to ${maximum}.`,
   attributeWholeNumber: "A whole number.",
-  attributeDate: "Written YYYY-MM-DD, such as 2026-03-02.",
   attributeYes: "Yes",
   attributeNo: "No",
   attributeInvalid: (label: string) => `${label}: this cannot be kept.`,

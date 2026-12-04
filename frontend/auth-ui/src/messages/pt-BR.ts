@@ -232,7 +232,6 @@ export const ptBR: Messages = {
   attributeAtMost: (characters: number) => `No máximo ${characters} caracteres.`,
   attributeBetween: (minimum: string, maximum: string) => `Um número inteiro de ${minimum} a ${maximum}.`,
   attributeWholeNumber: "Um número inteiro.",
-  attributeDate: "No formato AAAA-MM-DD, como 2026-03-02.",
   attributeYes: "Sim",
   attributeNo: "Não",
   attributeInvalid: (label: string) => `${label}: isto não pode ser guardado.`,

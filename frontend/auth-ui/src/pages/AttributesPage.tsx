@@ -1,4 +1,3 @@
-import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type FormEvent, useEffect, useState } from "react";
 import type { CustomAttribute, Failure } from "../client";
@@ -6,6 +5,7 @@ import { describe, type Messages } from "../messages";
 import { Field } from "../parts/Field";
 import { Form } from "../parts/Form";
 import { Frame } from "../parts/Frame";
+import { ChoiceField, InputField } from "../parts/NativeField";
 import { Notice } from "../parts/Notice";
 import { Submit } from "../parts/Submit";
 import { PageLink, Ways, Words } from "../parts/Words";
@@ -47,12 +47,71 @@ function hintOf(attribute: CustomAttribute, text: Messages): string | undefined 
       );
       break;
     case "date":
-      hints.push(text.attributeDate);
       break;
     case "boolean":
       break;
   }
   return hints.length > 0 ? hints.join(" ") : undefined;
+}
+
+/**
+ * The field of an attribute the person may change, by its type: a list to
+ * choose from for a text with allowed values and for a boolean, each with
+ * an empty choice; a number field within the bounds; a date field; a text
+ * field otherwise.
+ */
+function AttributeField({
+  attribute,
+  error,
+  text,
+  onChange,
+}: {
+  attribute: CustomAttribute;
+  error: string | null;
+  text: Messages;
+  onChange: (value: string) => void;
+}) {
+  const common = {
+    label: attribute.displayName,
+    hint: hintOf(attribute, text),
+    error,
+    name: attribute.name,
+    value: attribute.value,
+    onChange,
+  };
+  const empty = { value: "", label: text.attributeNotSet };
+  switch (attribute.type) {
+    case "boolean":
+      return (
+        <ChoiceField
+          {...common}
+          required={attribute.required}
+          choices={[empty, { value: "true", label: text.attributeYes }, { value: "false", label: text.attributeNo }]}
+        />
+      );
+    case "integer":
+      return (
+        <InputField
+          {...common}
+          required={attribute.required}
+          type="number"
+          min={attribute.minimum ?? undefined}
+          max={attribute.maximum ?? undefined}
+        />
+      );
+    case "date":
+      return <InputField {...common} required={attribute.required} type="date" />;
+    case "text":
+      return attribute.allowedValues.length > 0 ? (
+        <ChoiceField
+          {...common}
+          required={attribute.required}
+          choices={[empty, ...attribute.allowedValues.map((value) => ({ value, label: value }))]}
+        />
+      ) : (
+        <Field {...common} autoComplete="off" verbatim />
+      );
+  }
 }
 
 /** A value as the page shows it, for an attribute the person cannot change. */
@@ -172,25 +231,12 @@ export function AttributesPage({ tenant, client, text, go, path }: PageProps) {
                       ? text.attributeMissing(attribute.displayName)
                       : text.attributeInvalid(attribute.displayName)
                     : null;
-                return attribute.type === "boolean" ? (
-                  <VStack gap={1} key={attribute.name}>
-                    <CheckboxInput
-                      label={attribute.displayName}
-                      value={attribute.value === "true"}
-                      onChange={(checked: boolean) => change(attribute.name, checked ? "true" : "false")}
-                    />
-                    {error !== null ? <Words>{error}</Words> : null}
-                  </VStack>
-                ) : (
-                  <Field
+                return (
+                  <AttributeField
                     key={attribute.name}
-                    label={attribute.displayName}
-                    hint={hintOf(attribute, text)}
-                    name={attribute.name}
-                    autoComplete="off"
-                    verbatim
-                    value={attribute.value}
+                    attribute={attribute}
                     error={error}
+                    text={text}
                     onChange={(value) => change(attribute.name, value)}
                   />
                 );

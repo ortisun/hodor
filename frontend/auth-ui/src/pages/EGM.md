@@ -178,8 +178,12 @@ address.
   `client.attributes()`. Those the person may not edit are a list of the
   display name and the value (`text.attributeNotSet` when none, yes or no
   for a boolean) with `text.attributeKeptByOrganization`; those they may
-  are one form, a checkbox for a boolean and a field otherwise, with a
-  hint of the bounds (`hintOf`). Saving calls
+  are one form, each field by its type (`AttributeField`): a list to choose
+  from, with an empty choice (`text.attributeNotSet`), for a text with
+  allowed values and for a boolean (yes or no), so a boolean left empty is
+  sent unset; a number field with the bounds as `min` and `max`; a date
+  field; a text field otherwise. Each has a hint of the bounds
+  (`hintOf`), `Required.` when it is required. Saving calls
   `client.saveAttributes(attributes)` and says `text.attributesSaved`.
   `identity.attribute_invalid`, `identity.attribute_required` and
   `identity.attribute_not_editable` mark the attribute the problem's
