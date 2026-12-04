@@ -10,6 +10,8 @@ import type { Messages } from "../messages";
 /** What every screen is given. */
 export interface ScreenProps {
   client: Client;
+  /** The tenant's slug: what a form of the tenant's settings of level 2 and above asks to be typed. */
+  tenant: string;
   me: Me;
   text: Messages;
   /** Opens another screen of the console. */

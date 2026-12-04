@@ -408,7 +408,7 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
   }
 
   const screen = place.screen;
-  const props = { client, me, text, go, path, say };
+  const props = { client, tenant, me, text, go, path, say };
   const allowed = (needs: Permission) => me.permissions.includes(needs);
   // The start opens the first screen the person may; any other screen, only for those who may open it.
   const opens = (shown: Screen) => {

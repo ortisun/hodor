@@ -5,11 +5,13 @@ import type { Messages } from "./en";
 import { ptBRAuthorization, ptBRAuthorizationInvalid } from "./pt-BR-authorization";
 import { ptBRClients, ptBRClientsInvalid } from "./pt-BR-clients";
 import { ptBROAuth, ptBROAuthInvalid } from "./pt-BR-oauth";
+import { ptBRPolicies, ptBRPoliciesInvalid } from "./pt-BR-policies";
 
 export const ptBR: Messages = {
   ...ptBRClients,
   ...ptBROAuth,
   ...ptBRAuthorization,
+  ...ptBRPolicies,
   locale: "pt-BR",
 
   product: "Hodor",
@@ -1121,5 +1123,6 @@ export const ptBR: Messages = {
     ...ptBRClientsInvalid,
     ...ptBROAuthInvalid,
     ...ptBRAuthorizationInvalid,
+    ...ptBRPoliciesInvalid,
   },
 };

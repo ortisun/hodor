@@ -6,11 +6,13 @@
 import { enAuthorization, enAuthorizationInvalid } from "./en-authorization";
 import { enClients, enClientsInvalid } from "./en-clients";
 import { enOAuth, enOAuthInvalid } from "./en-oauth";
+import { enPolicies, enPoliciesInvalid } from "./en-policies";
 
 export const en = {
   ...enClients,
   ...enOAuth,
   ...enAuthorization,
+  ...enPolicies,
   locale: "en",
 
   product: "Hodor",
@@ -1121,6 +1123,7 @@ export const en = {
     ...enClientsInvalid,
     ...enOAuthInvalid,
     ...enAuthorizationInvalid,
+    ...enPoliciesInvalid,
   } as Record<string, string>,
 };
 
