@@ -1,0 +1,38 @@
+# The session aggregates: a single sign-on session with its client sessions, and
+# a trusted device, with their fields and operations.
+# Shown in docs/architecture/domain-model.md.
+...@../../site/diagrams/style.d2
+
+direction: down
+
+sso: SsoSession {
+  class: record
+  id: SessionId
+  user: UserId
+  authTime: Timestamp
+  acr: Acr
+  amr: "Amr[]"
+  lastActivity: Timestamp
+  absoluteExpiry: Timestamp
+  device: DeviceInfo
+  "touch()": ""
+  "elevate(acr, amr)": ""
+  "revoke(reason)": ""
+}
+
+client: ClientSession {
+  class: record
+  client: ClientId
+  startedAt: Timestamp
+  sid: string
+}
+
+device: TrustedDevice {
+  class: record
+  id: DeviceId
+  user: UserId
+  token: TokenHash
+  expiresAt: Timestamp
+}
+
+sso -> client: "holds any\nnumber of" {class: flow}

@@ -97,6 +97,21 @@ test("approves the newest request of the suite's client through the operation, v
   assert.ok(admin.seen.every((seen) => !JSON.stringify(seen).includes("what-the-client-holds")));
 });
 
+test("answers for each of the suite's clients when it has two, never for another", async (t) => {
+  const admin = await fakeAdmin({
+    waiting: [request("r-other", "another-client"), request("r-second", "second-client"), request("r-first", SUITE_CLIENT)],
+  });
+  const helper = await helperFor(admin, { clientId: `${SUITE_CLIENT},second-client` });
+  t.after(() => {
+    admin.server.close();
+    helper.server.close();
+  });
+
+  const answer = await fetch(`${helper.base}/ciba?auth_req_id=x&action=allow`);
+  assert.equal(answer.status, 200);
+  assert.equal(admin.seen.at(-1).path, "/backchannel-authentication-requests/r-second:approve");
+});
+
 test("denies through the operation, also answering a GET", async (t) => {
   const admin = await fakeAdmin({ waiting: [request("r-1", SUITE_CLIENT)] });
   const helper = await helperFor(admin);

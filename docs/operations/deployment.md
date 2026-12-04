@@ -36,15 +36,15 @@ How Hodor is meant to run, and where that is heading. To install it as it is tod
 | Service mesh | `mesh.provider`, `istio` or `linkerd`, injects the proxy, keeps the health checks on the operations port out of it, trusts the local proxy and its identity header, and reads a forwarded address only from the ingress gateways of `gatewayIdentities`: [inside a service mesh](install-on-kubernetes.md#inside-a-service-mesh). Checking tokens and asking decisions at the proxies: [the service mesh guide](service-mesh.md) |
 | Caller's identity | Off unless `clientIdentityHeader` names the header the proxy in front of Hodor writes the caller's certificate or identity into: `client-cert`, `x-forwarded-client-cert` or `l5d-client-id`. Read only from the proxies of `trustedProxies`: [the identity of a workload](install-on-kubernetes.md#the-identity-of-a-workload) |
 | Shutdown | On SIGTERM: fail readiness, wait for the load balancer, drain in-flight requests, stop; workers finish or release the current job |
-| Network policy | Ingress to `:8080` only from the gateway; `:9090` only from monitoring; Open Policy Agent reachable only on localhost; egress restricted to database, Redis, key management service, collector and an egress proxy for identity providers and webhooks |
+| Network policy | Ingress to `:8080` only from the gateway; `:9090` only from monitoring; Open Policy Agent reachable only on localhost; egress restricted to database, Redis, key management service, collector and an egress proxy for identity providers, webhooks and the [list of breached passwords](../architecture/contexts/credential.md#passwords-found-in-breach-lists) |
 | Pod security | Non-root, no privilege escalation, all capabilities dropped, read-only filesystem, seccomp default |
 | Resources | Memory limit sized for password hashing: `HODOR_PASSWORD_HASH_CONCURRENCY` times `HODOR_PASSWORD_HASH_MEMORY_KIBIBYTES` must fit under the limit, with room for the rest of the server. With the defaults on 4 cores that is 4 × 19 MiB |
 
 ## The worker
 
-`hodor-worker` runs background work: delivering outbox events to their handlers ([Decision 0003](../decisions/0003-context-communication.md)), delivering queued messages to the mail server ([the notification context](../architecture/contexts/notification.md)), the cleanup jobs, rotating the tenants' signing keys ([the keys context](../architecture/contexts/keys.md#rotation)), sending webhooks ([the webhooks context](../architecture/contexts/webhooks.md)), sending logout tokens to the clients of a session that ended ([back-channel logout](../architecture/contexts/oauth.md#back-channel-logout)), fetching the bundles of the tenants' trust domains from their endpoints again ([trust domains](../architecture/contexts/keys.md#keeping-a-fetched-bundle-current)), and checking, testing and simulating policy versions for Open Policy Agent ([the policy lifecycle](../architecture/contexts/authorization.md#the-policy-lifecycle)).
+`hodor-worker` runs background work: delivering outbox events to their handlers ([Decision 0003](../decisions/0003-context-communication.md)), delivering queued messages to the mail server ([the notification context](../architecture/contexts/notification.md)), the cleanup jobs, rotating the tenants' signing keys ([the keys context](../architecture/contexts/keys.md#rotation)), sending webhooks ([the webhooks context](../architecture/contexts/webhooks.md)), sending logout tokens to the clients of a session that ended ([back-channel logout](../architecture/contexts/oauth.md#back-channel-logout)), notifying a client of the ping or push mode that a backchannel authentication request was answered, and sending it its tokens in push mode ([ping and push](../architecture/contexts/oauth.md#ping-and-push)), fetching the bundles of the tenants' trust domains from their endpoints again ([trust domains](../architecture/contexts/keys.md#keeping-a-fetched-bundle-current)), purging the tenants past their deletion date ([deletion and the purge](../architecture/contexts/tenant.md#deletion-and-the-purge)), and checking, testing and simulating policy versions for Open Policy Agent ([the policy lifecycle](../architecture/contexts/authorization.md#the-policy-lifecycle)).
 
-Two handlers hear every event. The [audit log](../architecture/contexts/audit.md) makes every event an audit record; the [webhooks context](../architecture/contexts/webhooks.md#how-an-event-reaches-an-endpoint) makes one delivery for each endpoint subscribed to the event's type. A third hears `session.revoked` only: the [OAuth context](../architecture/contexts/oauth.md#which-sessions-which-clients) makes one logout delivery for each client signed in to with the session. All three write in the transaction that marks the event dispatched. An installation without a running worker loses nothing, but its audit log, its webhooks and its logout tokens fall behind until a worker runs.
+Two handlers hear every event. The [audit log](../architecture/contexts/audit.md) makes every event an audit record; the [webhooks context](../architecture/contexts/webhooks.md#how-an-event-reaches-an-endpoint) makes one delivery for each endpoint subscribed to the event's type. A third hears `session.revoked` only: the [OAuth context](../architecture/contexts/oauth.md#which-sessions-which-clients) makes one logout delivery for each client signed in to with the session. A fourth hears `oauth.backchannel_authentication_approved` and `oauth.backchannel_authentication_denied` only: the OAuth context makes [one notification](../architecture/contexts/oauth.md#when-a-client-is-notified) for a request of the ping or push mode. All four write in the transaction that marks the event dispatched. An installation without a running worker loses nothing, but its audit log, its webhooks, its logout tokens and its notifications fall behind until a worker runs.
 
 Delivering events and messages works the same way:
 
@@ -68,6 +68,16 @@ Key rotation runs only when `HODOR_SECRET_KEYS` is set, with the same keys as th
 |---|---|---|
 | `hodor.keys.rotation.passes` | Counter | `outcome`: `ok`, `skipped` (another worker held the lock), `error` |
 | `hodor.keys.rotation.changes` | Counter | `change`: `created`, `activated`, `retired` |
+
+The purge of deleted tenants runs only when `HODOR_SECRET_KEYS` is set, since it signs each report with the system tenant's key; without it the worker says so once, and tenants past their deletion date wait, refusing every request. It needs the system tenant, which every installation creates. Like rotation, a pass holds an advisory lock, so one worker purges at a time; a pass purges up to ten tenants, one after the other, every `HODOR_TENANT_PURGE_INTERVAL_MS` (a minute unless told otherwise), and a purge that stops in the middle goes on at the next pass. Each table is emptied of the tenant in one transaction: a tenant with millions of audit records makes one long transaction of `audit.record`, which locks only that tenant's rows. When a tenant's signing keys were made in OpenBao, its report names them: Hodor cannot delete a key there, so delete them in OpenBao once the report is written ([delete a tenant](../guide/tenants/delete-a-tenant.md)).
+
+| Metric | Kind | Labels |
+|---|---|---|
+| `hodor.tenant.purge.passes` | Counter | `outcome`: `ok`, `skipped` (another worker held the lock), `error` |
+| `hodor.tenant.purge.tenants` | Counter | `outcome`: `purged`, `failed` |
+| `hodor.tenant.purge.rows` | Counter | — |
+
+A purge that keeps failing logs `tenant purge failed` with the tenant and the code of the error, and is tried again at each pass.
 
 Policy checks run only when `HODOR_OPEN_POLICY_AGENT_BINARY` is set; the image sets it to the `opa` 1.10.1 binary it carries ([Decision 0026](../decisions/0026-policy-checks-in-a-sandbox.md)). The worker refuses to start with a binary of another version, or of another SHA-256 than `HODOR_OPEN_POLICY_AGENT_BINARY_SHA256` when that is set. Without the binary the worker says so once, versions wait, and none can be published. Like rotation, a pass holds an advisory lock, so only one worker checks at a time. Each run is a child process with an empty environment, a directory of its own and a time limit (`HODOR_POLICY_CHECK_TIME_LIMIT_SECONDS`); its memory is bounded only softly (`HODOR_POLICY_CHECK_MEMORY_MEBIBYTES`), so give the worker container a memory limit, as the chart does, and no route out of its network beyond the database, the mail server and the telemetry collector.
 
@@ -103,13 +113,54 @@ Logout tokens are sent the same way, by a loop of their own, only when both `HOD
 
 A growing count of `set_aside` means a client's back-channel logout address keeps failing; `oauth.backchannel_logout_set_aside` in the audit log names the client, and the `last_error` column of `oauth.logout_delivery` says why.
 
+The notifications of backchannel authentication are sent by a loop of their own beside it, with the same settings, under the same conditions, and with the same route out: a client's notification endpoint is on the internet too. In push mode the worker issues the client's tokens itself, with the tenant's keys, as the server's token endpoint would ([push](../architecture/contexts/oauth.md#push)). A notification that a client refuses, with a redirect or a status from `400` to `499` but `408` and `429`, is set aside at once, not tried again.
+
+| Metric | Kind | Labels |
+|---|---|---|
+| `hodor.backchannel_notification.attempts` | Counter | `outcome`: `delivered`, `retrying`, `set_aside`, `skipped` |
+| `hodor.backchannel_notification.passes` | Counter | `outcome`: `ok`, `error` |
+
+`oauth.backchannel_notification_set_aside` in the audit log names the client and the request, and the `last_error` column of `oauth.backchannel_notification` says why.
+
+### The hashes of the audit log kept outside
+
+A tenant's audit records are chained, and the head of the chain lives in the same database. Someone who can write to the database could remove the newest records, or rewrite the whole chain with new hashes, and the chain alone would not show it. So the worker writes the latest hash of each tenant's chain somewhere the database cannot reach, and `hodor-cli audit verify --anchors` compares a chain or an export with what it wrote ([hashes kept outside](../architecture/contexts/audit.md#hashes-kept-outside), [Decision 0112](../decisions/0112-the-audit-log-searched-kept-and-exported.md)).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HODOR_AUDIT_ANCHOR_URL` | empty | Where the hashes go. `file:///path/to/file`: one JSON line is added to the file per tenant whose chain moved, the file made when missing and written to disk before the write counts. `https://…`: the same lines in one `POST` of `application/x-ndjson`, answered with any status from 200 to 299 within 10 seconds. `http://` only to `localhost`, `127.0.0.1` or `[::1]`, for development. Empty: nothing is written, and the worker says so once when it starts |
+| `HODOR_AUDIT_ANCHOR_INTERVAL_SECONDS` | `3600` | How often the hashes are written, 60 to 86400 |
+
+Every worker writes, each for itself: with several workers, the same head is written once by each, which does no harm. After a restart a worker writes every tenant's head once, then only those that moved. A write that fails is logged and tried again at the next interval with every head not yet written. The worker refuses to start with an address of another kind, or an interval outside its range.
+
+#### Where to point it
+
+The hashes protect the audit log only from someone who cannot also change them. Point `HODOR_AUDIT_ANCHOR_URL` at a place that the database's users, its administrators and its backups cannot write to, and that keeps what it was given:
+
+| Choice | Set | Why it fits |
+|---|---|---|
+| A log service that only appends, run by another team or account | `https://logs.example.com/ingest/hodor-audit` | The worker posts each write; nobody who runs the database can remove a line |
+| A small service in front of a bucket that keeps every version of an object, or that locks objects for a time | `https://anchors.example.com/hodor` | A rewritten object leaves the earlier version behind |
+| A file on a disk the worker writes and a separate process ships elsewhere, such as to a log service | `file:///var/lib/hodor/audit-anchors.ndjson` | Simple; it protects only as well as the shipping does, since a file on the worker's own machine can be changed by whoever controls that machine |
+
+Avoid a file on the database's machine, a table in the same database, or a service whose credentials the database's administrators hold: whoever can rewrite the chain could then rewrite the hashes as well, and `hodor-cli audit verify --anchors` would find nothing. For development, `http://localhost:…` or a `file://` path is enough.
+
+Keep what is written as long as the audit records it protects, and give it to `hodor-cli audit verify --anchors` as one file of JSON lines: a service's records are exported to such a file first.
+
+| Metric | Kind | Labels |
+|---|---|---|
+| `hodor.audit.anchor.writes` | Counter | `outcome`: `ok`, `error` |
+| `hodor.audit.anchor.heads` | Counter | — |
+
+A count of `error` that grows means the newest records are protected only by the database; the worker's log says why.
+
 ### Cleanup
 
 Many rows are only useful for a while: a session that ended, a link that was used, a code that expired. The worker removes them, so that the database does not grow forever and holds no more personal data than it needs. Every kind of row below has a **retention**: how long it is kept after it stopped being useful. Then it is removed.
 
 | Kind | Stops being useful when | Retention | What removing it also removes |
 |---|---|---|---|
-| `sessions` | It was ended, or it expired, idle or absolute | 7 days | — |
+| `sessions` | It was ended, or it expired, idle or absolute | 7 days, or the tenant's own [retention of ended sessions](../architecture/contexts/tenant.md#retention-policy) | — |
 | `sign_ins` | The sign-in in progress expired | 1 day | — |
 | `verification_tokens` | The registration or recovery link was used, replaced or expired | 7 days | — |
 | `email_sign_ins` | The code or the link to sign in by email expired. A used one expires ten minutes after it was made, at the latest | 1 day | — |
@@ -128,17 +179,21 @@ Many rows are only useful for a while: a session that ended, a link that was use
 | `frontchannel_logouts` | The [frames kept for a signed-out page](../architecture/contexts/oauth.md#kept-on-the-server) expired, 120 seconds after the session ended | 0 | — |
 | `dpop_proofs` | The remembered `jti` of a [DPoP proof](../architecture/contexts/oauth.md#dpop) expired, 60 seconds after the proof's `iat` | 0 | — |
 | `backchannel_authentication_requests` | The [backchannel authentication request](../architecture/contexts/oauth.md#client-initiated-backchannel-authentication) expired, whatever its state | 1 day | — |
+| `request_counters` | The window of a [counter of requests](../architecture/contexts/tenant.md#limits-on-requests) ended, one minute after it started | 0 | — |
+| `idempotency_keys` | The [`Idempotency-Key`](../api/admin-conventions.md#repeating-a-request-safely) of a request to the administration interface passed its 24 hours | 0 | Its kept answer, sealed |
+| `resource_locks` | The [lock of a resource](../api/admin-conventions.md#one-change-at-a-time) passed its 30 seconds without being given back, because its server stopped | 0 | — |
 | `pending_authorizations` | A sign-in that left for an identity provider never came back | 0, fixed | — |
 | `access_tokens` | The access token recorded in the register expired | 0, fixed | — |
+| `audit_records` | It is older than the tenant's [retention of audit records](../architecture/contexts/tenant.md#retention-policy). Only tenants that set one; removed from the start of the chain, with [an anchor](../architecture/contexts/audit.md#retention-and-the-anchor) recorded where it is cut | The tenant's, 30 to 3650 days | — |
 
 Removing a row never changes an answer Hodor gives:
 
 - **Nothing that can still be used is removed.** A row is removed only after it stopped being useful, so a retention of 0 removes it at the next pass and no sooner.
 - **A row that is gone answers like one that was refused.** A code, a refresh token, a link or a session that is no longer stored is refused as unknown. An access token whose record is gone is [not in force](../architecture/contexts/oauth.md#the-register-of-access-tokens).
 - **What is longer means more is remembered.** While a revoked refresh token family is kept, presenting one of its tokens again is recognized as reuse. After that it is simply unknown, and refused all the same.
-- **The audit log, the history of consents and the record of decisions are never removed by this job.** The record of decisions has [its own retention](../architecture/contexts/authorization.md#the-record-of-decisions).
+- **The audit log is removed only where a tenant asked for it**, by `audit_records`, from the start of its chain and through [one function](../architecture/contexts/audit.md#how-a-record-is-removed) that never removes a record younger than the tenant's retention or 30 days. The history of consents is never removed by this job. The record of decisions has [its own retention](../architecture/contexts/authorization.md#the-record-of-decisions).
 
-A retention is changed with `HODOR_CLEANUP_RETENTION_DAYS`, as `kind=days` pairs separated by commas, such as `sessions=30,messages=90`. A kind it does not name keeps its default. The worker refuses to start with a kind it does not know, a kind given twice, a number that is not a whole number of days from 0 to 3650, or a retention for `pending_authorizations` or `access_tokens`.
+A retention is changed with `HODOR_CLEANUP_RETENTION_DAYS`, as `kind=days` pairs separated by commas, such as `sessions=30,messages=90`. A kind it does not name keeps its default. The worker refuses to start with a kind it does not know, a kind given twice, a number that is not a whole number of days from 0 to 3650, or a retention for `pending_authorizations`, `access_tokens` or `audit_records`, whose retention is each tenant's. A tenant's own retention of `sessions` replaces the installation's for that tenant's sessions.
 
 Each kind is a job of its own, run like the others: it finds the tenants that have something to remove through the platform connection, then removes at most `HODOR_CLEANUP_BATCH_SIZE` rows in each tenant as the application role. A pass that removed a full batch is followed by another at once. Workers need no leader: the rows a pass removes are locked with `FOR UPDATE SKIP LOCKED`, so two workers never remove the same row and each skips what the other holds.
 
@@ -187,6 +242,7 @@ The server checks the schema version at startup and refuses to run against a sch
 | Item | Approach |
 |---|---|
 | Database | Continuous write-ahead log archiving and daily base backups; restore rehearsed on a schedule (Requirement-Operations-02) |
+| Deleted tenants | A purge removes a tenant from the database, not from its backups: the tenant's rows, its wrapped keys among them, stay in every backup taken before the purge until that backup expires. Keep backups no longer than the promise made to tenants about deletion, and never restore a backup over a database that has purged tenants since, which would bring them back; restore it apart and copy out what is needed |
 | Keys | Local provider: wrapped keys are in the database backup; the root key is backed up separately and offline. OpenBao: the database holds only each key's name and public key; the keys are in OpenBao's own backups, and a key lost there cannot sign again |
 | Redis | Not backed up; it is rebuildable |
 | Policy bundles | Rebuildable from `policy_version`; kept in the database |
@@ -207,4 +263,5 @@ The server checks the schema version at startup and refuses to run against a sch
 - The server is stateless; any node serves any request. In-memory caches are bounded and invalidated by events (through Redis pub/sub when present, by short time to live otherwise).
 - Workers coordinate through `FOR UPDATE SKIP LOCKED`; there is no leader election. Cleanup jobs lock the rows they remove the same way. Key rotation and policy checks need one worker at a time and take a database advisory lock.
 - The first bottleneck is password hashing CPU, then database connections. Scale servers for the former, the pooler for the latter.
+- Every request of a [limited endpoint](../architecture/contexts/tenant.md#limits-on-requests) costs one more short transaction, which updates the tenant's counter of that endpoint: the requests of one tenant to one endpoint wait on that row in turn. Watch `hodor.http.request_limit.refused` for bounds reached, and raise a ceiling with `HODOR_REQUEST_LIMITS` when people behind one address, such as a company's network, share a bound per address ([Decision 0105](../decisions/0105-limits-on-requests.md)).
 - Open Policy Agent sidecars scale with the server. Bundle downloads are conditional requests, so thousands of instances are cheap.

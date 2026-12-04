@@ -1,0 +1,19 @@
+# The core tables of roles, policies and keys, and how their rows relate: each
+# arrow goes from a row to the rows it has, and says how many. Shown in
+# docs/architecture/database.md.
+...@../../site/diagrams/style.d2
+
+direction: down
+
+role: role {class: box}
+role_permission: role_permission {class: box}
+role_assignment: role_assignment {class: box}
+policy: policy {class: box}
+policy_version: policy_version {class: box}
+key_set: key_set {class: box}
+key_version: key_version {class: box}
+
+role -> role_permission: "grants any\nnumber of" {class: flow}
+role -> role_assignment: "assigned through\nany number of" {class: flow}
+policy -> policy_version: "has any\nnumber of" {class: flow}
+key_set -> key_version: "has any\nnumber of" {class: flow}

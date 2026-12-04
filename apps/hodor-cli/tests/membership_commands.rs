@@ -105,6 +105,32 @@ async fn groups_and_organizations_are_managed_from_the_command_line() {
     assert!(String::from_utf8_lossy(&cycle.stderr).contains("identity.group_cycle"));
     let listed = said(&run(&database, &["group", "list", "--tenant", "acme"]));
     assert_eq!(listed.lines().count(), 2, "{listed}");
+    // The options of the list: a search, a filter, an order.
+    let list = |options: &[&str]| {
+        let mut arguments = vec!["group", "list", "--tenant", "acme"];
+        arguments.extend_from_slice(options);
+        said(&run(&database, &arguments))
+    };
+    assert_eq!(list(&["--search", "PAY"]), format!("{payables} payables"));
+    assert_eq!(
+        list(&["--filter", "name=Finance"]),
+        format!("{finance} finance")
+    );
+    assert_eq!(
+        list(&["--sort=-name"]),
+        format!("{payables} payables\n{finance} finance")
+    );
+    let wrong = run(
+        &database,
+        &["group", "list", "--tenant", "acme", "--sort", "size"],
+    );
+    assert!(!wrong.status.success(), "an order the list does not have");
+    let said_wrong = String::from_utf8_lossy(&wrong.stderr);
+    assert!(said_wrong.contains("request.query_invalid"), "{said_wrong}");
+    assert!(
+        said_wrong.contains("name, created_at, updated_at"),
+        "{said_wrong}"
+    );
     said(&run(
         &database,
         &[

@@ -9,25 +9,7 @@ The specification uses *tenant* and *organization* in overlapping ways and also 
 - **Cross-tenant access** is federation: tenant A registers tenant B as an OpenID Connect identity provider. No row is ever shared across tenants.
 - The **`system` tenant** holds platform administrators. Platform operations (create tenant, suspend tenant, platform health) are a separate API with separate permissions; a platform administrator has no standing access to a tenant's data and gains it only through an audited, time-boxed support grant issued by that tenant or by break-glass.
 
-```mermaid
-flowchart TB
-    subgraph platform["Hodor installation"]
-        systemTenant["system tenant<br/>platform admins"]
-        subgraph tenantAcme["Tenant acme"]
-            acmeUsers["Users"]
-            contoso["Organization: Contoso"]
-            fabrikam["Organization: Fabrikam"]
-            acmeConfiguration["Clients, identity providers, policies, keys"]
-        end
-        subgraph tenantGlobex["Tenant globex"]
-            globexUsers["Users"]
-            globexConfiguration["Clients, identity providers, policies, keys"]
-        end
-    end
-    acmeUsers --- contoso
-    acmeUsers --- fabrikam
-    tenantGlobex -. "federation: globex trusts acme as identity provider" .-> tenantAcme
-```
+![What one Hodor installation holds: the system tenant, with the platform administrators; tenant globex, with its users and its clients, identity providers, policies and keys; and tenant acme, with its users, who are members of the organizations Contoso and Fabrikam, and its own clients, identity providers, policies and keys. A dashed arrow from globex to acme is federation: globex trusts acme as an identity provider](../images/diagrams/tenants-in-an-installation.svg)
 
 ## Tenant resolution
 
@@ -88,20 +70,9 @@ Large or regulated customers who need physical isolation get a dedicated Hodor d
 
 ## Tenant lifecycle
 
-```mermaid
-stateDiagram-v2
-    [*] --> Provisioning: create
-    Provisioning --> Active: keys generated, admin invited, default flow and roles seeded
-    Active --> Suspended: operator or billing action
-    Suspended --> Active: reactivate
-    Active --> PendingDeletion: delete requested
-    Suspended --> PendingDeletion: delete requested
-    PendingDeletion --> Suspended: cancelled within the grace period
-    PendingDeletion --> Deleted: grace period over, rows purged, keys destroyed
-    Deleted --> [*]
-```
+![The states of a tenant. Create makes it Provisioning. It becomes Active once its keys are made, its first administrator is invited and its default flow and roles are seeded. An operator or billing action makes an Active tenant Suspended, and reactivating makes it Active again. A delete request makes an Active or Suspended tenant Pending deletion; cancelling within the grace period makes it Suspended, and the end of the grace period makes it Deleted, which is the end](../images/diagrams/tenant-lifecycle.svg)
 
-The exact rules of each transition are in [the tenant context](contexts/tenant.md#lifecycle). A suspended tenant keeps its data but refuses authentication, token issuance and API calls with a distinct error. Deletion is a worker job that purges table by table, destroys the tenant's keys and leaves a tombstone audit record in the `system` tenant.
+The exact rules of each transition are in [the tenant context](contexts/tenant.md#lifecycle). A suspended tenant keeps its data but refuses authentication, token issuance and API calls with a distinct error. Deletion is a worker job that purges table by table, taking the tables from the catalog, destroys the tenant's keys and leaves a tombstone audit record and a signed report in the `system` tenant ([deletion and the purge](contexts/tenant.md#deletion-and-the-purge)).
 
 ## Validation
 
@@ -129,6 +100,7 @@ Every case has the same shape. First something is shown to work in the tenant it
 | A second factor begun at the enrollment step of one tenant's sign-in: the sign-in's cookie and CSRF token on the other tenant's enrollment step; the code of the authenticator application's secret, and a security key's answer to the first tenant's options, presented to the other tenant's own sign-in at that step | No such sign-in; rejected. Each tenant then has the person set up a factor of its own, and asks for that one at the next sign-in |
 | The identifier of a user or of a session, asked for by the other tenant's own administrator | No such user, no such session |
 | The identifier of a person, to read or replace their standard claims, by the other tenant's own administrator; a session cookie of one tenant on the other's routes of the person's profile | No such user; not authenticated. Each tenant's person keeps their own claims |
+| A custom attribute of one tenant's schema, read, replaced or removed by the other tenant's own administrator; the identifier of a person, to replace their custom attributes, by the other tenant's administrator; a session cookie of one tenant on the other's routes of the person's attributes | No such attribute; no such user; not authenticated. Two tenants with an attribute of the same name each keep their own definition and values |
 | A code of the person's authenticator application, and one of their recovery codes | Rejected, as any wrong code; both still work where they belong |
 | A passkey, in place of the identifier | Rejected: the credential is unknown there |
 | A security key's answer to the other tenant's challenge | Rejected; the challenge names only the other tenant's own keys |

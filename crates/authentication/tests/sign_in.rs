@@ -4,7 +4,8 @@
 use hodor_authentication::api::{
     AttemptGuard, AuthFlow, AuthTransaction, AuthenticationService, Authenticator,
     AuthenticatorTraits, Condition, ExternalInput, Factor, FlowEngine, IdentifierAuthenticator,
-    PasswordAuthenticator, Requirement, SignIn, StepInput, StepOutcome, TransactionId,
+    NEW_PASSWORD, PasswordAuthenticator, Requirement, SignIn, StepInput, StepOutcome,
+    TransactionId,
 };
 use hodor_authentication::testing::{
     InMemoryAttempts, InMemoryTransactions, TestSecondFactor, TransactionPorts,
@@ -69,6 +70,7 @@ struct World {
     users: InMemoryUsers,
     sessions: SessionService,
     identity: IdentityService,
+    credentials: CredentialService,
     clock: Arc<FixedClock>,
     units_of_work: InMemoryUnitOfWorkFactory,
     tenant: TenantContext,
@@ -197,6 +199,8 @@ async fn world_with_flow(
             min_length: 12,
             max_length: 128,
             history_depth: 5,
+            reject_breached: false,
+            refuse_when_unreachable: false,
         },
         own_names: &[],
     };
@@ -210,6 +214,7 @@ async fn world_with_flow(
         users,
         sessions,
         identity,
+        credentials,
         clock,
         units_of_work,
         tenant,
@@ -222,6 +227,20 @@ async fn world_with_flow(
 
 async fn world() -> World {
     world_with(false).await
+}
+
+fn rules(password: &Secret<String>) -> NewPassword<'_> {
+    NewPassword {
+        password,
+        rules: PasswordRules {
+            min_length: 12,
+            max_length: 128,
+            history_depth: 5,
+            reject_breached: false,
+            refuse_when_unreachable: false,
+        },
+        own_names: &[],
+    }
 }
 
 impl World {
@@ -303,6 +322,47 @@ impl World {
             .change_settings(&self.tenant, settings, Caller::system())
             .await
             .expect("settings changed");
+    }
+
+    /// Gives Ana a password marked temporary, as an administrator does.
+    async fn give_temporary_password(&self, typed: &str) {
+        let password = Secret::from(typed.to_owned());
+        self.credentials
+            .set_password(
+                &self.tenant,
+                self.ana,
+                rules(&password),
+                true,
+                Caller::system(),
+            )
+            .await
+            .expect("temporary password");
+    }
+
+    /// Sets the new password of a sign-in waiting for one and completes
+    /// it, as the interaction interface does.
+    async fn choose_new_password(
+        &self,
+        id: TransactionId,
+        typed: &str,
+    ) -> Result<SignIn, DomainError> {
+        let user = self
+            .service
+            .awaiting_new_password(&self.tenant, id, &self.secret(id))
+            .await?;
+        let password = Secret::from(typed.to_owned());
+        self.credentials
+            .set_password(
+                &self.tenant,
+                user,
+                rules(&password),
+                false,
+                Caller::system(),
+            )
+            .await?;
+        self.service
+            .complete_with_new_password(&self.tenant, id, &self.secret(id))
+            .await
     }
 
     fn events_since(&self, count: usize) -> Vec<String> {
@@ -628,6 +688,7 @@ async fn a_service_account_or_an_agent_never_signs_in_whatever_its_steps_say() {
             status_reason: None,
             profile: Profile::default(),
             claims: Default::default(),
+            attributes: Default::default(),
             identifiers: vec![LoginIdentifier {
                 id: IdentifierId::generate(),
                 value: NormalizedIdentifier::parse(IdentifierKind::Username, name)
@@ -844,4 +905,178 @@ async fn the_policy_turned_on_during_a_sign_in_applies_at_its_completion() {
         matches!(outcome, SignIn::Completed { .. }),
         "with the policy off again nothing has changed: {outcome:?}"
     );
+}
+
+const TEMPORARY: &str = "temporary password given";
+const CHOSEN: &str = "a password of my own choosing";
+
+#[tokio::test]
+async fn a_temporary_password_waits_for_a_new_one_before_any_session() {
+    let world = world().await;
+    world.give_temporary_password(TEMPORARY).await;
+    let id = world.start().await;
+    world.identifier(id, "ana@example.com").await;
+
+    let outcome = world.password(id, TEMPORARY).await.expect("answered");
+
+    assert_eq!(pending_step(&outcome), NEW_PASSWORD);
+    let sessions = world
+        .sessions
+        .list_for_user(&world.tenant, world.ana)
+        .await
+        .expect("sessions");
+    assert!(sessions.is_empty(), "no session started yet");
+    let described = world
+        .service
+        .describe(&world.tenant, id, &world.secret(id))
+        .await
+        .expect("described");
+    assert_eq!(pending_step(&described), NEW_PASSWORD);
+    let error = world
+        .password(id, TEMPORARY)
+        .await
+        .expect_err("no step but a new password");
+    assert_eq!(error.code(), "authentication.unexpected_step");
+
+    let before = world.units_of_work.committed_events().len();
+    let completed = world
+        .choose_new_password(id, CHOSEN)
+        .await
+        .expect("completed");
+
+    let SignIn::Completed { session, .. } = completed else {
+        panic!("the sign-in completes once the password is chosen: {completed:?}");
+    };
+    assert_eq!(session.snapshot().user_id, world.ana);
+    assert_eq!(
+        world.events_since(before),
+        [
+            "credential.password_set",
+            "authentication.temporary_password_replaced",
+            "session.started",
+            "authentication.succeeded",
+        ]
+    );
+    // The new password is the person's, and asks for nothing more.
+    let again = world.start().await;
+    world.identifier(again, "ana@example.com").await;
+    let outcome = world.password(again, CHOSEN).await.expect("answered");
+    assert!(matches!(outcome, SignIn::Completed { .. }), "{outcome:?}");
+}
+
+#[tokio::test]
+async fn the_temporary_password_is_not_accepted_as_the_new_one() {
+    let world = world().await;
+    world.give_temporary_password(TEMPORARY).await;
+    let id = world.start().await;
+    world.identifier(id, "ana@example.com").await;
+    world.password(id, TEMPORARY).await.expect("answered");
+
+    let error = world
+        .choose_new_password(id, TEMPORARY)
+        .await
+        .expect_err("reused");
+    assert_eq!(error.code(), "credential.password_reused");
+    let error = world
+        .choose_new_password(id, "short")
+        .await
+        .expect_err("too short");
+    assert_eq!(error.code(), "credential.password_too_short");
+
+    // The sign-in still waits, unharmed.
+    let described = world
+        .service
+        .describe(&world.tenant, id, &world.secret(id))
+        .await
+        .expect("described");
+    assert_eq!(pending_step(&described), NEW_PASSWORD);
+    assert!(matches!(
+        world.choose_new_password(id, CHOSEN).await,
+        Ok(SignIn::Completed { .. })
+    ));
+}
+
+#[tokio::test]
+async fn the_new_password_is_asked_after_the_second_factor() {
+    let world = world_with_flow(false, Some(WHEN_NOT_REACHED)).await;
+    world.second_factor.enroll(world.ana);
+    world
+        .require_second_factor(SecondFactorPolicy::Required)
+        .await;
+    world.give_temporary_password(TEMPORARY).await;
+    let id = world.start().await;
+    world.identifier(id, "ana@example.com").await;
+
+    let after_password = world.password(id, TEMPORARY).await.expect("answered");
+    assert_eq!(pending_step(&after_password), "second-factor");
+    let error = world
+        .service
+        .awaiting_new_password(&world.tenant, id, &world.secret(id))
+        .await
+        .expect_err("the second factor comes first");
+    assert_eq!(error.code(), "authentication.unexpected_step");
+
+    let after_factor = world
+        .second_factor(id, TestSecondFactor::CODE)
+        .await
+        .expect("answered");
+    assert_eq!(pending_step(&after_factor), NEW_PASSWORD);
+    let completed = world.choose_new_password(id, CHOSEN).await.expect("done");
+    let SignIn::Completed { session, .. } = completed else {
+        panic!("{completed:?}");
+    };
+    assert_eq!(session.snapshot().assurance, Assurance::MultiFactor);
+}
+
+#[tokio::test]
+async fn a_sign_in_that_does_not_wait_for_a_new_password_is_not_given_one() {
+    let world = world().await;
+    let id = world.start().await;
+    world.identifier(id, "ana@example.com").await;
+
+    let error = world
+        .choose_new_password(id, CHOSEN)
+        .await
+        .expect_err("waits for the password step");
+
+    assert_eq!(error.code(), "authentication.unexpected_step");
+}
+
+#[tokio::test]
+async fn a_sign_in_waiting_for_a_new_password_belongs_to_its_tenant() {
+    let world = world().await;
+    world.give_temporary_password(TEMPORARY).await;
+    let id = world.start().await;
+    world.identifier(id, "ana@example.com").await;
+    world.password(id, TEMPORARY).await.expect("answered");
+    let elsewhere = TenantContext::assume(TenantId::generate());
+
+    let error = world
+        .service
+        .complete_with_new_password(&elsewhere, id, &world.secret(id))
+        .await
+        .expect_err("another tenant");
+
+    assert_eq!(error.code(), "authentication.transaction_not_found");
+}
+
+#[tokio::test]
+async fn a_person_suspended_while_choosing_does_not_sign_in() {
+    let world = world().await;
+    world.give_temporary_password(TEMPORARY).await;
+    let id = world.start().await;
+    world.identifier(id, "ana@example.com").await;
+    world.password(id, TEMPORARY).await.expect("answered");
+    world
+        .identity
+        .suspend(&world.tenant, world.ana, "review", Caller::system())
+        .await
+        .expect("suspended");
+
+    let outcome = world
+        .choose_new_password(id, CHOSEN)
+        .await
+        .expect("answered");
+
+    assert!(matches!(outcome, SignIn::Failed), "{outcome:?}");
 }

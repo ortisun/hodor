@@ -132,6 +132,11 @@ export function describe(failure: Failure, text: Messages): string {
       return text.spiffeIdTaken;
     case "oauth.client_linkerd_identity_taken":
       return text.linkerdIdentityTaken;
+    case "oauth.client_security_profile_unkept":
+      // The server names the rule; without it, the sentence that says one is broken.
+      return failure.detail === null
+        ? (text.valueInvalid[failure.code] ?? text.somethingWrong)
+        : text.securityProfileUnkept(failure.detail);
     default:
       if (failure.code !== null && text.valueInvalid[failure.code] !== undefined) {
         return text.valueInvalid[failure.code] ?? text.somethingWrong;

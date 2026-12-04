@@ -441,6 +441,9 @@ export const ptBR: Messages = {
   frontchannelLogoutUriHint:
     "Opcional. Carregado num quadro oculto do navegador da pessoa quando ela sai por ali, no site de um dos endereços de retorno. Uma sessão que um administrador encerra não tem navegador para carregá-lo: a aplicação só é avisada pelo seu endereço de saída entre servidores.",
   frontchannelLogoutSessionRequiredLabel: "Exige iss e sid nesse endereço",
+  allowedOriginsLabel: "Origens permitidas",
+  allowedOriginsHint:
+    "Opcional. Uma por linha. As origens de onde um programa que roda no navegador chama o endpoint de tokens, a revogação e o UserInfo: um esquema, um host e uma porta, sem caminho, como https://app.example.com.",
   allowedScopesLabel: "Escopos que pode pedir",
   allowedScopesHint: "Separados por espaços, como openid email.",
   pkceLabel: "Desafio de código (PKCE)",
@@ -508,6 +511,52 @@ export const ptBR: Messages = {
   introspectionAlgorithmLabel: "Respostas de introspecção assinadas",
   introspectionAlgorithmHint:
     "O algoritmo com que o Hodor assina as respostas de introspecção quando o cliente as pede assinadas. ES256 se nenhum for escolhido; um cliente sujeito ao FAPI 2.0 Security Profile não usa RS256.",
+  dpopBoundLabel: "Vincular seus tokens a uma chave com DPoP",
+  dpopBoundHint:
+    "Cada requisição de token deve vir com uma prova DPoP da chave do cliente, e seus tokens só valem com uma prova nova da mesma chave.",
+  dpopBoundTitle: "Tokens vinculados a uma chave",
+  dpopBound: "Vinculados a uma chave com DPoP",
+  dpopNotBound: "Não vinculados a uma chave",
+  pushedRequestsLabel: "Exige requisições enviadas antes",
+  pushedRequestsHint:
+    "Cada requisição de autorização do cliente é enviada antes, pela sua própria conexão, e uma requisição que vem só pelo navegador é recusada.",
+  pushedRequestsTitle: "Requisições de autorização",
+  pushedRequired: "Sempre enviadas antes",
+  pushedNotRequired: "Enviadas antes ou pelo navegador",
+  securityProfileLabel: "Perfil de segurança",
+  securityProfiles: {
+    none: "Nenhum",
+    fapi2_security: "FAPI 2.0 Security Profile",
+    fapi2_message_signing: "FAPI 2.0 Message Signing",
+    fapi1_advanced: "FAPI 1.0 Advanced",
+    fapi_ciba: "FAPI-CIBA",
+  },
+  securityProfileHints: {
+    none: "O cliente segue as regras de todo cliente, e nada mais.",
+    fapi2_security:
+      "Requisições enviadas antes com PKCE, só o código, tokens vinculados por DPoP ou ao seu certificado, uma asserção assinada ou o seu certificado para provar quem é, e PS256, ES256 ou EdDSA em toda assinatura.",
+    fapi2_message_signing:
+      "Toda regra do FAPI 2.0 Security Profile, e cada requisição enviada antes um objeto de requisição assinado com aud, exp e nbf.",
+    fapi1_advanced:
+      "Um objeto de requisição assinado em toda requisição, code id_token ou uma resposta assinada, tokens vinculados ao seu certificado, uma asserção assinada ou o seu certificado para provar quem é, e PS256 ou ES256 em toda assinatura.",
+    fapi_ciba:
+      "Só autenticação pelo canal de retorno, consultada ou avisada, toda requisição assinada com PS256 ou ES256, tokens vinculados ao seu certificado, uma asserção assinada ou o seu certificado para provar quem é, e PS256 ou ES256 em toda assinatura.",
+  },
+  encryptionTitle: "Criptografia",
+  encryptionLead:
+    "O Hodor criptografa estas respostas para uma chave do próprio cliente, de uso enc: adicione a chave na página do cliente antes. Criptografar seus objetos de requisição faz o Hodor recusar todo objeto de requisição do cliente que não venha criptografado assim para o tenant.",
+  encryptionKinds: {
+    id_token: "tokens de ID",
+    userinfo: "respostas do UserInfo",
+    authorization: "respostas de autorização assinadas",
+    introspection: "respostas de introspecção assinadas",
+    request_object: "objetos de requisição que envia",
+  },
+  notEncrypted: "Sem criptografia",
+  encryptionLabel: (kind) => `Criptografia de ${kind}`,
+  contentEncryptionLabel: (kind) => `Criptografia do conteúdo de ${kind}`,
+  securityProfileUnkept: (rule) =>
+    `Esta mudança quebra uma regra do perfil de segurança do cliente. O servidor a descreve em inglês: ${rule}.`,
 
   // A secret shown once
   nameLabel: "Nome",
@@ -960,18 +1009,25 @@ export const ptBR: Messages = {
       "Escolha ao menos uma permissão. Credenciais do cliente são só para clientes confidenciais, e o token de renovação vem com o código de autorização.",
     "oauth.client_redirect_uri_invalid":
       "Um endereço de retorno é HTTPS, HTTP simples para 127.0.0.1 ou [::1] ou, para um cliente público, um esquema como com.example.app:/callback; sem fragmento.",
+    "oauth.client_allowed_origin_invalid":
+      "Uma origem permitida é https:// e um host, com ou sem porta, ou HTTP simples para 127.0.0.1 ou [::1]; sem caminho, nem mesmo /, e sem *; no máximo 10.",
     "oauth.client_scope_invalid": "Um escopo é escrito sem espaços, aspas duplas ou barras invertidas; no máximo 50.",
     "oauth.client_pkce_required": "Um cliente público sempre usa PKCE.",
     "oauth.client_introspection_algorithm_invalid":
       "As respostas de introspecção são assinadas com ES256, RS256, PS256 ou EdDSA.",
     "oauth.client_security_profile_unkept":
       "Esta mudança quebra uma regra do perfil de segurança do cliente; a interface de administração nomeia a regra.",
+    "oauth.client_security_profile_invalid": "Um cliente segue o FAPI 2.0 Security Profile, o FAPI 2.0 Message Signing, o FAPI 1.0 Advanced, o FAPI-CIBA, ou nenhum.",
+    "oauth.client_encryption_invalid":
+      "Uma criptografia é um dos algoritmos oferecidos, e só um cliente confidencial tem uma.",
+    "oauth.client_encryption_key_required":
+      "O cliente não tem chave própria para a qual criptografar com este algoritmo. Adicione uma chave de uso enc na página dele, ou escolha outro algoritmo.",
     "oauth.token_policy_invalid":
       "Tokens de acesso e ID tokens duram de 1 minuto a 1 hora; um token de renovação, de 1 hora a 365 dias.",
     "oauth.client_secret_not_allowed": "Este cliente prova quem é sem segredo, então não tem nenhum.",
     "oauth.client_key_invalid":
       "Esta não é uma chave pública que o Hodor aceita: EC P-256 ou P-384, RSA de 2048 bits ou mais, ou Ed25519, com kid e sem parte privada.",
-    "oauth.client_key_not_allowed": "Só um cliente que prova quem é com sua própria chave tem chaves.",
+    "oauth.client_key_not_allowed": "Só um cliente de private_key_jwt, self_signed_tls_client_auth ou tls_client_auth tem chaves de assinatura; outro cliente confidencial só tem chaves de cifragem.",
     "oauth.audience_invalid": "A audiência é um endereço https:// ou urn: sem fragmento, com no máximo 255 caracteres.",
     "oauth.resource_scope_invalid":
       "Cada escopo aparece uma vez, sem espaços, e não é um dos do OpenID Connect; sua descrição tem no máximo 200 caracteres.",

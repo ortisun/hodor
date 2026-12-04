@@ -287,6 +287,12 @@ impl FlowEngine {
                     format!("this sign-in is waiting for the `{}` step", step.key),
                 ));
             }
+            (None, None) if transaction.snapshot().new_password_required => {
+                return Err(DomainError::invalid(
+                    "authentication.unexpected_step",
+                    "this sign-in is waiting for the `new_password` step",
+                ));
+            }
             (None, None) => {
                 return Err(DomainError::conflict(
                     "authentication.no_step_pending",
@@ -332,6 +338,10 @@ impl FlowEngine {
             StepOutcome::Proven if !is_alternative => {
                 transaction.record_satisfied(authenticator.traits().method);
             }
+            StepOutcome::ProvenWithTemporaryPassword if !is_alternative => {
+                transaction.record_satisfied(authenticator.traits().method);
+                transaction.record_new_password_required();
+            }
             StepOutcome::Enrolled(put_in_use) if !is_alternative => {
                 transaction.record_satisfied(authenticator.traits().method);
                 enrolled = Some(put_in_use);
@@ -339,6 +349,7 @@ impl FlowEngine {
             StepOutcome::Authenticated { .. }
             | StepOutcome::Identified { .. }
             | StepOutcome::Proven
+            | StepOutcome::ProvenWithTemporaryPassword
             | StepOutcome::Enrolled(_) => return Err(misbehaved()),
         }
         let must_reach = flow.minimum_assurance.max(demanded);

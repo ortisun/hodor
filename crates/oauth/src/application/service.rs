@@ -1,6 +1,8 @@
 //! The use cases of applications, clients and resource servers.
 
-use crate::application::ports::{ApplicationStore, ClientStore, ResourceServerStore};
+use crate::application::ports::{
+    ApplicationStore, ClientRegistrationStore, ClientStore, ResourceServerStore,
+};
 use crate::domain::application::{
     Application, ApplicationId, ApplicationSettings, MAX_APPLICATIONS, Status,
 };
@@ -12,6 +14,8 @@ use crate::domain::key::ClientKey;
 use crate::domain::pairwise::{
     MAX_SECTOR_DOCUMENT_BYTES, SECTOR_DOCUMENT_TIME_LIMIT, SubjectType, check_sector_document,
 };
+use crate::domain::profile::profile_unkept;
+use crate::domain::registration::RegistrationWay;
 use crate::domain::resource_server::{
     Audience, ResourceServer, ResourceServerId, ResourceServerSettings,
 };
@@ -99,6 +103,27 @@ fn refused_address(error: DomainError) -> DomainError {
         ),
         "http.unreachable" => DomainError::invalid(
             "oauth.client_backchannel_logout_uri_unresolvable",
+            "the address's name does not resolve to any address",
+        ),
+        _ => error,
+    }
+}
+
+/// What the guarded client said of a notification endpoint of
+/// backchannel authentication, in the OAuth context's words.
+fn refused_notification_endpoint(error: DomainError) -> DomainError {
+    match error.code() {
+        "http.url_invalid" => DomainError::invalid(
+            "oauth.client_backchannel_notification_endpoint_invalid",
+            "a notification endpoint is an HTTPS address of at most 2000 characters, with a host \
+             and without a name and password or a fragment",
+        ),
+        "http.destination_forbidden" => DomainError::invalid(
+            "oauth.client_backchannel_notification_endpoint_forbidden",
+            "the address leads somewhere Hodor may not call: it must be public",
+        ),
+        "http.unreachable" => DomainError::invalid(
+            "oauth.client_backchannel_notification_endpoint_unresolvable",
             "the address's name does not resolve to any address",
         ),
         _ => error,
@@ -220,6 +245,7 @@ pub struct ApplicationService {
     clock: Arc<dyn Clock>,
     destinations: Option<Arc<dyn DestinationCheck>>,
     sector_documents: Option<Arc<dyn HttpClient>>,
+    registration: Option<Arc<dyn ClientRegistrationStore>>,
 }
 
 impl std::fmt::Debug for ApplicationService {
@@ -267,7 +293,48 @@ impl ApplicationService {
             clock: ports.clock,
             destinations: None,
             sector_documents: None,
+            registration: None,
         }
+    }
+
+    /// Reads the tenant's registration settings through `registration`, to
+    /// refuse a client held to a security profile while they allow open
+    /// registration (Decision 0102). Without it, they are not read.
+    #[must_use]
+    pub fn with_registration_settings(
+        mut self,
+        registration: Arc<dyn ClientRegistrationStore>,
+    ) -> Self {
+        self.registration = Some(registration);
+        self
+    }
+
+    /// Refuses `settings` that hold a client to a security profile while
+    /// the tenant's registration is on and allows `open`: open registration
+    /// stops beside a client of a profile. See
+    /// `docs/architecture/contexts/oauth.md`, "Security profiles".
+    async fn check_open_registration(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        settings: &ClientSettings,
+    ) -> Result<(), DomainError> {
+        let Some(registration) = &self.registration else {
+            return Ok(());
+        };
+        if settings.security_profile.is_none() {
+            return Ok(());
+        }
+        let open = registration.get(uow).await?.is_some_and(|stored| {
+            let settings = stored.settings();
+            settings.enabled && settings.allows(RegistrationWay::Open)
+        });
+        if open {
+            return Err(profile_unkept(
+                "a client is held to a security profile only while the tenant's \
+                 registration does not allow open registration",
+            ));
+        }
+        Ok(())
     }
 
     /// Checks back-channel logout addresses through `destinations`, the
@@ -359,6 +426,22 @@ impl ApplicationService {
         destinations.check(url).await.map_err(refused_address)
     }
 
+    /// Whether a notification endpoint of backchannel authentication could
+    /// be called now. See `docs/architecture/contexts/oauth.md`, "The
+    /// notification endpoint".
+    async fn check_notification_endpoint(&self, url: &str) -> Result<(), DomainError> {
+        let Some(destinations) = &self.destinations else {
+            return Err(DomainError::invalid(
+                "oauth.client_backchannel_notification_endpoint_forbidden",
+                "this installation cannot check a notification endpoint, so it accepts none",
+            ));
+        };
+        destinations
+            .check(url)
+            .await
+            .map_err(refused_notification_endpoint)
+    }
+
     /// Checks the addresses Hodor will call that a change of a client
     /// makes new, from `before` to `after`: an address the client already
     /// had is not checked again, so a name that leads elsewhere since does
@@ -372,6 +455,11 @@ impl ApplicationService {
             && before.backchannel_logout_uri.as_deref() != Some(url)
         {
             self.check_backchannel_address(url).await?;
+        }
+        if let Some(url) = after.backchannel_notification_endpoint.as_deref()
+            && before.backchannel_notification_endpoint.as_deref() != Some(url)
+        {
+            self.check_notification_endpoint(url).await?;
         }
         // Only a request object address new to the client is checked.
         let new_addresses: Vec<&String> = after
@@ -550,6 +638,22 @@ impl ApplicationService {
         self.applications.list(uow.as_mut()).await
     }
 
+    /// The page of the tenant's applications a list's query asks for: its
+    /// filters, its search and its order
+    /// ([`APPLICATIONS`](crate::api::APPLICATIONS)).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn find_applications(
+        &self,
+        tenant: &TenantContext,
+        query: &hodor_kernel::list::ListQuery,
+    ) -> Result<hodor_kernel::Page<Application>, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.applications.find(uow.as_mut(), query).await
+    }
+
     // Clients.
 
     /// The service account a workload's identity names in the tenant: the
@@ -611,6 +715,9 @@ impl ApplicationService {
         if let Some(url) = client.backchannel_logout_uri() {
             self.check_backchannel_address(url).await?;
         }
+        if let Some(url) = client.backchannel_notification_endpoint() {
+            self.check_notification_endpoint(url).await?;
+        }
         if let Some(url) = client.jwks_uri() {
             self.check_jwks_address(url).await?;
         }
@@ -629,6 +736,8 @@ impl ApplicationService {
         {
             return Err(application_not_found());
         }
+        self.check_open_registration(uow.as_mut(), &client.snapshot().settings)
+            .await?;
         let existing = self
             .clients
             .list_for_application(uow.as_mut(), command.application_id)
@@ -697,6 +806,11 @@ impl ApplicationService {
         let settings = settings.checked(current.client_type())?;
         self.check_changed_addresses(&current.snapshot().settings, &settings)
             .await?;
+        {
+            let mut uow = self.units_of_work.begin(tenant).await?;
+            self.check_open_registration(uow.as_mut(), &settings)
+                .await?;
+        }
         let now = self.clock.now();
         self.change_client_with(tenant, id, caller, |client| {
             Ok(((), client.change(settings, now)?))
@@ -896,6 +1010,40 @@ impl ApplicationService {
         Ok((application, resource_server))
     }
 
+    /// Whether an enabled client of an enabled application of the tenant
+    /// lists `origin`, exactly as a browser sends it, among its allowed
+    /// origins: what the token endpoint, the revocation endpoint and
+    /// UserInfo answer a browser on another origin by (Decision 0106).
+    /// Nothing is authenticated and no secret is read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn is_allowed_origin(
+        &self,
+        tenant: &TenantContext,
+        origin: &str,
+    ) -> Result<bool, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        for client in self
+            .clients
+            .with_allowed_origin(uow.as_mut(), origin)
+            .await?
+        {
+            if !client.is_enabled() {
+                continue;
+            }
+            let application = self
+                .applications
+                .get(uow.as_mut(), client.application_id())
+                .await?;
+            if application.is_some_and(|application| application.is_enabled()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The clients of the tenant marked for access tokens through the
     /// browser, enabled or not, the one marked longest first: what the
     /// security posture finds of them.
@@ -939,6 +1087,33 @@ impl ApplicationService {
         }
         self.clients
             .list_for_application(uow.as_mut(), application_id)
+            .await
+    }
+
+    /// The page of an application's clients a list's query asks for: its
+    /// filters, its search and its order ([`CLIENTS`](crate::api::CLIENTS)).
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` with code `oauth.application_not_found` when the
+    /// application is not one of the tenant's.
+    pub async fn find_clients(
+        &self,
+        tenant: &TenantContext,
+        application_id: ApplicationId,
+        query: &hodor_kernel::list::ListQuery,
+    ) -> Result<hodor_kernel::Page<Client>, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        if self
+            .applications
+            .get(uow.as_mut(), application_id)
+            .await?
+            .is_none()
+        {
+            return Err(application_not_found());
+        }
+        self.clients
+            .find_for_application(uow.as_mut(), application_id, query)
             .await
     }
 

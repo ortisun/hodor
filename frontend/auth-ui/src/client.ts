@@ -234,9 +234,77 @@ export type ClaimField = (typeof CLAIM_FIELDS)[number];
 /** What the account page shows and changes of the person. */
 export interface Profile {
   displayName: string;
+  /** The account's address, which changes only through a link sent to the new one; `null` when it has none. */
+  email: string | null;
   claims: Record<ClaimField, string>;
   /** Whether someone vouched for the telephone number. The person cannot. */
   phoneNumberVerified: boolean;
+}
+
+/**
+ * One of the tenant's custom attributes, as the account page shows it: its
+ * definition, whether the person may change it, and their value. A value
+ * is text here, as the person types it; an empty one is no value.
+ */
+export interface CustomAttribute {
+  name: string;
+  displayName: string;
+  type: "text" | "integer" | "boolean" | "date";
+  maxLength: number | null;
+  allowedValues: string[];
+  minimum: number | null;
+  maximum: number | null;
+  required: boolean;
+  editable: boolean;
+  value: string;
+}
+
+function attributesOf(body: Record<string, unknown>): CustomAttribute[] {
+  const listed = Array.isArray(body["attributes"]) ? (body["attributes"] as Record<string, unknown>[]) : [];
+  const types = ["text", "integer", "boolean", "date"] as const;
+  return listed.flatMap((item) => {
+    const name = text(item["name"]);
+    const type = types.find((kind) => kind === item["type"]);
+    if (name === null || type === undefined) {
+      return [];
+    }
+    const number = (value: unknown) => (typeof value === "number" ? value : null);
+    const value = item["value"];
+    return [
+      {
+        name,
+        displayName: text(item["display_name"]) ?? name,
+        type,
+        maxLength: number(item["max_length"]),
+        allowedValues: Array.isArray(item["allowed_values"])
+          ? (item["allowed_values"] as unknown[]).filter((each): each is string => typeof each === "string")
+          : [],
+        minimum: number(item["minimum"]),
+        maximum: number(item["maximum"]),
+        required: item["required"] === true,
+        editable: item["editable"] === true,
+        value: value === null || value === undefined ? "" : String(value),
+      },
+    ];
+  });
+}
+
+/** The value of an attribute as the server takes it: its type's, or `null` for none. */
+function attributeValue(attribute: CustomAttribute): string | number | boolean | null {
+  const typed = attribute.value.trim();
+  if (typed === "") {
+    return null;
+  }
+  switch (attribute.type) {
+    case "integer":
+      // Sent as written when it is not a whole number, so that the server
+      // refuses it by name.
+      return /^-?\d+$/.test(typed) ? Number(typed) : typed;
+    case "boolean":
+      return typed === "true";
+    default:
+      return typed;
+  }
 }
 
 function profileOf(body: Record<string, unknown>): Profile {
@@ -254,6 +322,7 @@ function profileOf(body: Record<string, unknown>): Profile {
   ) as Record<ClaimField, string>;
   return {
     displayName: text(body["display_name"]) ?? "",
+    email: text(body["email"]),
     claims,
     phoneNumberVerified: given["phone_number_verified"] === true,
   };
@@ -501,6 +570,11 @@ export class Client {
     return this.#signIn(await this.#send("POST", "/sign-in/steps/password", { password }));
   }
 
+  /** Sends the password the person chose in place of the temporary one an administrator gave. */
+  async submitNewPassword(password: string): Promise<SignInAnswer> {
+    return this.#signIn(await this.#send("POST", "/sign-in/steps/new_password", { password }));
+  }
+
   /** Sends a code of the person's authenticator application. */
   async submitTotp(code: string): Promise<SignInAnswer> {
     return this.#signIn(await this.#send("POST", "/sign-in/steps/totp", { code }));
@@ -726,6 +800,24 @@ export class Client {
     return profileOf(reply.body);
   }
 
+  /** The tenant's custom attributes, with the person's values. */
+  async attributes(): Promise<CustomAttribute[]> {
+    const reply = await this.#send("GET", "/attributes");
+    return attributesOf(reply.body);
+  }
+
+  /**
+   * Replaces the values of the attributes the person may change. Those
+   * they may not are left out: the server keeps them.
+   */
+  async saveAttributes(attributes: CustomAttribute[]): Promise<CustomAttribute[]> {
+    const values = Object.fromEntries(
+      attributes.filter((attribute) => attribute.editable).map((attribute) => [attribute.name, attributeValue(attribute)]),
+    );
+    const reply = await this.#send("PUT", "/attributes", { attributes: values });
+    return attributesOf(reply.body);
+  }
+
   /** The sign-ins applications asked for through the backchannel, waiting for the person signed in, newest first. */
   async backchannelRequests(): Promise<BackchannelRequest[]> {
     const reply = await this.#send("GET", "/backchannel-requests");
@@ -817,6 +909,29 @@ export class Client {
       ...(password === undefined ? {} : { password }),
       ...(name === "" ? {} : { display_name: name }),
     });
+  }
+
+  /** Changes the signed-in person's password; their other sessions end. */
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    await this.#send("PUT", "/password", { current_password: currentPassword, new_password: newPassword });
+  }
+
+  /**
+   * Asks for a link to a new address. The answer is the same whatever the
+   * address: the account keeps its address until the link is followed.
+   */
+  async askToChangeEmail(email: string, locale: string): Promise<void> {
+    await this.#send("POST", "/email", { email, locale });
+  }
+
+  /** Follows the link sent to a new address, and answers the account's address now. */
+  async confirmEmail(token: string): Promise<string> {
+    const reply = await this.#send("POST", "/email/confirm", { token });
+    const email = text(reply.body["email"]);
+    if (email === null) {
+      throw new Failure(null, reply.status);
+    }
+    return email;
   }
 
   async askToRecover(email: string, locale: string): Promise<void> {

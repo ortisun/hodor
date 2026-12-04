@@ -4,6 +4,7 @@
 //! them. Settings are validated as a whole: a tenant never holds a partly
 //! valid policy.
 
+use crate::domain::limits::RequestLimitPolicy;
 use hodor_kernel::DomainError;
 use serde::{Deserialize, Serialize};
 use time::Duration;
@@ -27,6 +28,22 @@ pub struct PasswordPolicy {
     pub history_depth: u8,
     /// Whether passwords found in breach lists are rejected.
     pub reject_breached: bool,
+    /// What happens to a new password when the list of breached passwords
+    /// cannot be read. Settings stored before it read as `Allow`.
+    #[serde(default)]
+    pub breached_unreachable: BreachedUnreachable,
+}
+
+/// What happens to a new password when the list of breached passwords
+/// cannot be read. Either way the audit log records it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BreachedUnreachable {
+    /// The password is accepted as if it were not in the list.
+    #[default]
+    Allow,
+    /// The password is refused, and the person can try again.
+    Refuse,
 }
 
 impl Default for PasswordPolicy {
@@ -36,6 +53,7 @@ impl Default for PasswordPolicy {
             max_length: 128,
             history_depth: 5,
             reject_breached: true,
+            breached_unreachable: BreachedUnreachable::Allow,
         }
     }
 }
@@ -559,6 +577,44 @@ impl Default for BackchannelAuthenticationPolicy {
     }
 }
 
+/// How long a tenant keeps its audit records and its ended sessions:
+/// `docs/architecture/contexts/tenant.md`, "Retention policy".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct RetentionPolicy {
+    /// Days an audit record is kept after it was recorded; `None`, the
+    /// default, keeps it forever.
+    pub audit_records_days: Option<u32>,
+    /// Days an ended session is kept after it ended or expired; `None`,
+    /// the default, follows the installation's retention of `sessions`.
+    pub sessions_days: Option<u32>,
+}
+
+impl RetentionPolicy {
+    /// The fewest days an audit record is kept.
+    pub const SHORTEST_AUDIT_RECORDS_DAYS: u32 = 30;
+    /// The most days a tenant may keep anything for.
+    pub const LONGEST_DAYS: u32 = 3650;
+
+    fn validate(&self) -> Result<(), DomainError> {
+        if self.audit_records_days.is_some_and(|days| {
+            !(Self::SHORTEST_AUDIT_RECORDS_DAYS..=Self::LONGEST_DAYS).contains(&days)
+        }) {
+            return Err(invalid(
+                "audit records are kept between 30 and 3650 days, or forever",
+            ));
+        }
+        if self
+            .sessions_days
+            .is_some_and(|days| days > Self::LONGEST_DAYS)
+        {
+            return Err(invalid(
+                "ended sessions are kept between 0 and 3650 days, or as the installation keeps them",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// All the policies of one tenant.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct TenantSettings {
@@ -600,6 +656,16 @@ pub struct TenantSettings {
     /// off.
     #[serde(default)]
     pub backchannel_authentication: BackchannelAuthenticationPolicy,
+    /// The tenant's own bounds on requests, within the installation's
+    /// ceilings. Settings stored before this policy existed read as the
+    /// default, none.
+    #[serde(default)]
+    pub request_limits: RequestLimitPolicy,
+    /// How long audit records and ended sessions are kept. Settings
+    /// stored before this policy existed read as the default: records
+    /// forever, sessions as the installation keeps them.
+    #[serde(default)]
+    pub retention: RetentionPolicy,
 }
 
 impl TenantSettings {
@@ -615,6 +681,8 @@ impl TenantSettings {
         self.groups.validate()?;
         self.pushed_requests.validate()?;
         self.backchannel_authentication.validate()?;
+        self.request_limits.validate()?;
+        self.retention.validate()?;
         self.authentication.assurance_levels.validate()
     }
 }
@@ -630,6 +698,10 @@ mod tests {
         assert_eq!(settings.password.max_length, 128);
         assert_eq!(settings.password.history_depth, 5);
         assert!(settings.password.reject_breached);
+        assert_eq!(
+            settings.password.breached_unreachable,
+            BreachedUnreachable::Allow
+        );
         assert_eq!(settings.session.idle_timeout(), Duration::minutes(30));
         assert_eq!(settings.session.absolute_timeout(), Duration::hours(12));
         assert_eq!(settings.lockout.max_failures, 5);
@@ -653,6 +725,24 @@ mod tests {
             .remove("authentication");
         let read: TenantSettings = serde_json::from_value(stored).expect("still reads");
         assert_eq!(read, TenantSettings::default());
+    }
+
+    #[test]
+    fn a_password_policy_stored_before_the_breach_choice_allows_when_unreachable() {
+        let mut stored = serde_json::to_value(TenantSettings::default()).expect("serializes");
+        stored["password"]
+            .as_object_mut()
+            .expect("an object")
+            .remove("breached_unreachable");
+        stored["password"]["reject_breached"] = serde_json::json!(false);
+        let read: TenantSettings = serde_json::from_value(stored).expect("still reads");
+        assert!(!read.password.reject_breached);
+        assert_eq!(
+            read.password.breached_unreachable,
+            BreachedUnreachable::Allow
+        );
+        let refusing = serde_json::to_value(BreachedUnreachable::Refuse).expect("serializes");
+        assert_eq!(refusing, serde_json::json!("refuse"));
     }
 
     #[test]
@@ -1065,5 +1155,35 @@ mod tests {
         assert_eq!(json["session"]["idle_timeout_seconds"], 1800);
         let back: TenantSettings = serde_json::from_value(json).expect("deserializable");
         assert_eq!(back, settings);
+    }
+
+    #[test]
+    fn retention_reads_as_forever_when_stored_before_it_and_keeps_its_bounds() {
+        let mut stored = serde_json::to_value(TenantSettings::default()).expect("serializes");
+        stored
+            .as_object_mut()
+            .expect("an object")
+            .remove("retention");
+        let read: TenantSettings = serde_json::from_value(stored).expect("still reads");
+        assert_eq!(read.retention, RetentionPolicy::default());
+        assert_eq!(read.retention.audit_records_days, None);
+
+        for (audit, sessions, valid) in [
+            (Some(30), Some(0), true),
+            (Some(3650), Some(3650), true),
+            (None, None, true),
+            (Some(29), None, false),
+            (Some(3651), None, false),
+            (None, Some(3651), false),
+        ] {
+            let settings = TenantSettings {
+                retention: RetentionPolicy {
+                    audit_records_days: audit,
+                    sessions_days: sessions,
+                },
+                ..TenantSettings::default()
+            };
+            assert_eq!(settings.validate().is_ok(), valid, "{audit:?} {sessions:?}");
+        }
     }
 }

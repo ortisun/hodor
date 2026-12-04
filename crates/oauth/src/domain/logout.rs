@@ -21,6 +21,9 @@ pub const MAX_LOGOUT_STATE_LENGTH: usize = 1024;
 pub const MAX_LOGOUT_LOCALES_LENGTH: usize = 255;
 /// The largest `id_token_hint` that is read at all.
 const MAX_HINT_BYTES: usize = 16 * 1024;
+/// The largest `id_token_hint` encrypted to the tenant that is decrypted.
+/// What it holds is held to [`MAX_HINT_BYTES`] as any hint.
+pub(crate) const MAX_ENCRYPTED_HINT_BYTES: usize = 32 * 1024;
 
 /// The codes of the page a refused logout request is answered with.
 pub mod refusal {

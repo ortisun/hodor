@@ -102,6 +102,9 @@ pub fn authorization_api_routes(state: AuthorizationApiState) -> Router {
         .route("/batch", post(batch))
         .route("/simulate", post(simulate))
         .route("/openapi.json", get(openapi))
+        .layer(axum::middleware::from_fn(
+            crate::request::fapi_interaction_id,
+        ))
         .with_state(state)
 }
 

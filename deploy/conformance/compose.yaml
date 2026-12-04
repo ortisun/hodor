@@ -12,12 +12,17 @@
 # Two names reach this stack, from a browser on this machine and from inside
 # it alike:
 #   https://hodor.localhost:8453        Hodor, behind a web server with its own certificate
+#   https://mtls.hodor.localhost:8454   Hodor's address for mutual TLS, where the same web
+#                                       server asks for client certificates
 #   https://localhost.emobix.co.uk:8443 the suite (a public name that points to 127.0.0.1)
 #
 # Inside it, the worker sends logout tokens to the suite through
 # `suite-relay`, at http://suite-relay:8080, and `hodor-cli` reads the
 # sector identifier document of a pairwise client from `sector-document`,
-# at http://sector-document:8080. Inside it too, the suite's name leads to
+# at http://sector-document:8080; the suite approves backchannel
+# authentication requests through `ciba-approver`, at
+# http://ciba-approver:8090, which `run.mjs` starts for the FAPI-CIBA plan.
+# Inside it too, the suite's name leads to
 # `suite-for-hodor`, a web server whose certificate Hodor trusts, so that
 # Hodor can fetch what the suite publishes for the clients it registers.
 
@@ -82,11 +87,50 @@ services:
       # key sets, request objects and sector identifier documents. Hodor
       # reaches them at a private address, which only this exception
       # allows, and over HTTPS behind `suite-for-hodor`, whose authority
-      # is the only one it trusts here. Never anywhere real.
-      HODOR_OUTBOUND_DEVELOPMENT_HOSTS: localhost.emobix.co.uk:8443
+      # is the only one it trusts here. The ping clients of the FAPI-CIBA
+      # plan are notified through `suite-relay`, whose address the server
+      # checks when such a client is made. Never anywhere real.
+      HODOR_OUTBOUND_DEVELOPMENT_HOSTS: localhost.emobix.co.uk:8443,suite-relay:8080
       SSL_CERT_FILE: /suite-trust/root.crt
+      # The second address, where the web server asks for client
+      # certificates: discovery names it as `mtls_endpoint_aliases`. Hodor
+      # reads the certificate it forwards in `Client-Cert` from the web
+      # server alone, which is on the stack's private network.
+      HODOR_MTLS_PUBLIC_URL: https://mtls.hodor.localhost:8454
+      HODOR_CLIENT_IDENTITY_HEADER: client-cert
+      HODOR_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      # Every request of the suite comes from one address, the web
+      # server's, and a plan sends more in a minute than some default
+      # ceilings allow, such as 30 registrations per address: a test
+      # answered 429 fails. Every ceiling per address and per client is
+      # raised far above what a plan sends; those per tenant keep their
+      # defaults. docs/operations/conformance.md, "How it runs".
+      HODOR_REQUEST_LIMITS: >-
+        token.address=100000,
+        token.client=100000,
+        pushed_request.address=100000,
+        pushed_request.client=100000,
+        backchannel_authentication.address=100000,
+        backchannel_authentication.client=100000,
+        revocation.address=100000,
+        revocation.client=100000,
+        introspection.address=100000,
+        introspection.client=100000,
+        authorization.address=100000,
+        authorization.client=100000,
+        registration.address=100000,
+        registration.client=100000,
+        authorization_api.address=100000,
+        interaction.address=100000,
+        identity_provider.address=100000
+      # The development stack's short list of breached passwords, read in
+      # place of the range service over the network, so that a run asks no
+      # service outside and gives the same answer every time. The suite's
+      # person's password is not in it.
+      HODOR_BREACHED_PASSWORDS_FILE: /etc/hodor/breached-passwords.txt
     volumes:
       - suite-trust:/suite-trust:ro
+      - ../docker/breached-passwords.txt:/etc/hodor/breached-passwords.txt:ro
     depends_on:
       system-tenant:
         condition: service_completed_successfully
@@ -120,15 +164,22 @@ services:
 
   # HTTPS in front of Hodor, as the installation packages put it: the
   # session cookies are `Secure`, and the suite expects an issuer over HTTPS.
+  # The second name, `mtls.hodor.localhost:8454`, asks for client
+  # certificates and forwards them in `Client-Cert`, for the FAPI plans;
+  # Caddyfile says how each name is set.
   https:
     image: caddy:2.10-alpine
-    command: ["caddy", "reverse-proxy", "--from", "https://hodor.localhost:8453", "--to", "hodor:8080", "--internal-certs"]
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
       - "127.0.0.1:8453:8453"
+      - "127.0.0.1:8454:8454"
     networks:
       default:
         aliases:
           - hodor.localhost
+          - mtls.hodor.localhost
     depends_on:
       hodor:
         condition: service_healthy
@@ -143,6 +194,50 @@ services:
     command: ["caddy", "reverse-proxy", "--from", "http://:8080", "--to", "https://localhost.emobix.co.uk:8443", "--change-host-header", "--insecure"]
     depends_on:
       - suite-https
+
+  # The tenant's authentication device service for the FAPI-CIBA plan: the
+  # address the suite calls as `automated_ciba_approval_url`, at
+  # http://ciba-approver:8090/ciba. It answers the person's requests
+  # through Hodor's administration interface, with the key of a service
+  # account `run.mjs` makes, for the clients it makes, so it starts only
+  # when `run.mjs` starts it, with those values, for that plan.
+  ciba-approver:
+    image: node:24-alpine
+    profiles: ["ciba"]
+    command: ["node", "/approver/ciba-approver.mjs"]
+    volumes:
+      - ./ciba-approver.mjs:/approver/ciba-approver.mjs:ro
+    environment:
+      HODOR_ADMIN_URL: http://hodor:8080/t/conformance-ciba/api/v1/admin
+      HODOR_DEVICE_SERVICE_KEY: ${CIBA_DEVICE_SERVICE_KEY:-}
+      CIBA_USER_ID: ${CIBA_USER_ID:-}
+      CIBA_CLIENT_ID: ${CIBA_CLIENT_ID:-}
+      CIBA_APPROVER_PORT: "8090"
+    depends_on:
+      hodor:
+        condition: service_healthy
+
+  # The protected resource of the FAPI 2.0 plans of client credentials
+  # whose tokens are bound to the certificate, which the suite calls with no
+  # body: a resource server of the harness, not of Hodor (Decision 0114), at
+  # https://mtls.hodor.localhost:8454/fapi-resource/accounts through the web
+  # server, which forwards the certificate. It introspects each token with a
+  # client `run.mjs` makes, so it starts only when `run.mjs` starts it, with
+  # that client's credentials.
+  fapi-resource:
+    image: node:24-alpine
+    profiles: ["fapi-resource"]
+    command: ["node", "/resource/fapi-resource.mjs"]
+    volumes:
+      - ./fapi-resource.mjs:/resource/fapi-resource.mjs:ro
+    environment:
+      HODOR_INTROSPECTION_URL: http://hodor:8080/t/conformance-fapi/oauth2/introspect
+      FAPI_RESOURCE_CLIENT_ID: ${FAPI_RESOURCE_CLIENT_ID:-}
+      FAPI_RESOURCE_CLIENT_SECRET: ${FAPI_RESOURCE_CLIENT_SECRET:-}
+      FAPI_RESOURCE_PORT: "8091"
+    depends_on:
+      hodor:
+        condition: service_healthy
 
   # The sector identifier address of the second pairwise client: the JSON
   # array of the suite's redirect address, whatever the path. Its host,

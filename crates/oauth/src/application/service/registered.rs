@@ -88,11 +88,13 @@ fn addresses_of(client: &Client) -> Vec<&str> {
         .chain(&settings.request_uris)
         .map(String::as_str)
         .chain(settings.backchannel_logout_uri.as_deref())
+        .chain(settings.backchannel_notification_endpoint.as_deref())
         .chain(settings.frontchannel_logout_uri.as_deref())
         .chain(settings.jwks_uri.as_deref())
         .chain(settings.sector_identifier_uri.as_deref())
         .chain(settings.display_uris().into_iter().map(|(_, uri)| uri))
         .chain(settings.initiate_login_uri.as_deref())
+        .chain(settings.allowed_origins.iter().map(String::as_str))
         .collect()
 }
 
@@ -241,6 +243,9 @@ impl ApplicationService {
         // Only now that the caller may register are its addresses called.
         if let Some(url) = client.backchannel_logout_uri() {
             self.check_backchannel_address(url).await?;
+        }
+        if let Some(url) = client.backchannel_notification_endpoint() {
+            self.check_notification_endpoint(url).await?;
         }
         if let Some(url) = client.jwks_uri() {
             self.check_jwks_address(url).await?;

@@ -1,0 +1,35 @@
+# Tenants
+
+A tenant is one customer, product or environment of a Hodor installation: its own address, issuer, people, applications, keys and audit log, kept apart from every other tenant by the database itself. Operators create, suspend and delete tenants; the people who run a tenant configure it from inside. This guide is for operators and for the platform's administrators, the administrators of the system tenant.
+
+**Topics**
+
+- [Delete a tenant](delete-a-tenant.md)
+
+The other pages of this guide, how tenants work, their concepts, getting started, creating and suspending a tenant, their settings, security, limits and troubleshooting, are not written yet. Until they are, [the tenant context](../../architecture/contexts/tenant.md) specifies all of it, and [your first tenant and administrator](../../examples/first-tenant-and-administrator.md) creates one.
+
+## Features of tenants
+
+**Tenants kept apart**
+:   Every tenant has its own address, `https://host/t/{slug}`, its own issuer and keys, and rows the database shows to no other tenant. [Multi-tenancy](../../architecture/multi-tenancy.md)
+
+**A lifecycle with a grace period**
+:   A tenant is suspended and reactivated, and its deletion is scheduled with a grace period during which it can be cancelled. [Lifecycle](../../architecture/contexts/tenant.md#lifecycle)
+
+**Deletion that can be proved**
+:   After the grace period the worker removes every row of the tenant, its audit log and keys included, and leaves a report signed with the system tenant's key. [Delete a tenant](delete-a-tenant.md)
+
+**Policies of its own**
+:   Each tenant sets its password, session, second factor, registration and other policies. [Settings](../../architecture/contexts/tenant.md#settings)
+
+## Common uses
+
+- Give each of your customers a tenant of its own, with its own sign-in page and people.
+- Keep a test environment in a tenant beside production, on the same installation.
+- Stop a customer who did not pay by suspending their tenant, and bring them back by reactivating it.
+- Remove a customer who left, with a signed report that their data is gone.
+
+## Related
+
+- [Applications](../applications/README.md)
+- [The tenant context](../../architecture/contexts/tenant.md)

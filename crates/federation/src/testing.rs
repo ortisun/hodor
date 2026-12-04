@@ -130,6 +130,27 @@ impl ProviderStore for InMemoryFederation {
         found.sort_by(|a, b| a.alias().cmp(b.alias()));
         Ok(found)
     }
+
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &hodor_kernel::list::ListQuery,
+    ) -> Result<hodor_kernel::Page<IdentityProvider>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let providers: Vec<IdentityProvider> = self
+            .providers()
+            .iter()
+            .filter(|((owner, _), _)| *owner == tenant)
+            .map(|(_, row)| IdentityProvider::from_snapshot(row.clone()))
+            .collect();
+        Ok(query.select(
+            providers,
+            crate::api::provider_value,
+            crate::api::provider_matches,
+            crate::api::provider_named,
+            |provider| provider.id().to_string(),
+        ))
+    }
 }
 
 #[async_trait::async_trait]
@@ -356,6 +377,7 @@ fn provider(alias: &str, issuer: &str) -> IdentityProvider {
             trusts_email: false,
             directory: None,
             saml: None,
+            custom_attributes: Default::default(),
         },
         SealedSecret::from_stored(vec![0, 159, 146, 150, 255]),
         &[],

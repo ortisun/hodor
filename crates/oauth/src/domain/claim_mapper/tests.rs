@@ -257,6 +257,7 @@ fn a_source_is_read_as_the_interface_writes_it() {
         ClaimSource::GroupMember(group),
         ClaimSource::Organization(OrganizationAttribute::Name),
         ClaimSource::Constant(json!({"tier": "gold", "seats": 5})),
+        ClaimSource::CustomAttribute("department".to_owned()),
     ] {
         assert_eq!(
             ClaimSource::from_json(&source.to_json()),
@@ -271,6 +272,9 @@ fn a_source_is_read_as_the_interface_writes_it() {
         json!({"kind": "groups", "group_id": group.to_string()}),
         json!({"kind": "group_member", "group_id": "finance"}),
         json!({"kind": "organization", "attribute": "description"}),
+        json!({"kind": "custom_attribute"}),
+        json!({"kind": "custom_attribute", "attribute": "Department"}),
+        json!({"kind": "custom_attribute", "attribute": "department", "value": 1}),
     ] {
         assert_eq!(
             ClaimSource::from_json(&bad).expect_err("refused").code(),
@@ -285,6 +289,11 @@ fn each_source_has_a_largest_value() {
     let worst = |source: ClaimSource| settings("c", &[ClaimTarget::IdToken], source).worst_case();
     // A name of one character, its quotes, the colon and a comma.
     let around = 5;
+    // Whatever the schema says: 200 characters of four bytes with quotes.
+    assert_eq!(
+        worst(ClaimSource::CustomAttribute("department".to_owned())),
+        802 + around
+    );
     assert_eq!(
         worst(ClaimSource::Attribute(PersonAttribute::DisplayName)),
         802 + around
@@ -512,6 +521,7 @@ fn each_source_writes_what_the_person_has_and_leaves_out_what_they_do_not() {
             locale: Some("pt-BR".to_owned()),
             claims: Default::default(),
             updated_at: None,
+            custom: Default::default(),
         },
         groups: vec![finance, other],
         organization: Some(organization),
@@ -727,6 +737,63 @@ fn only_what_the_mappers_read_is_read() {
             ..Needs::default()
         }
     );
+    let custom = [mapper(
+        "department",
+        &[ClaimTarget::IdToken],
+        ClaimSource::CustomAttribute("department".to_owned()),
+    )];
+    assert_eq!(
+        needs(&custom, &[ClaimTarget::IdToken], &[]),
+        Needs {
+            attributes: true,
+            ..Needs::default()
+        }
+    );
+}
+
+#[test]
+fn a_custom_attribute_is_written_as_the_person_holds_it_and_left_out_when_they_have_none() {
+    let target = [ClaimTarget::IdToken];
+    let mappers = [
+        mapper(
+            "department",
+            &target,
+            ClaimSource::CustomAttribute("department".to_owned()),
+        ),
+        mapper(
+            "badge",
+            &target,
+            ClaimSource::CustomAttribute("badge_number".to_owned()),
+        ),
+        mapper(
+            "contractor",
+            &target,
+            ClaimSource::CustomAttribute("contractor".to_owned()),
+        ),
+        mapper(
+            "missing",
+            &target,
+            ClaimSource::CustomAttribute("cost_center".to_owned()),
+        ),
+    ];
+    let facts = PersonFacts {
+        attributes: PersonAttributes {
+            custom: [
+                ("department".to_owned(), json!("Sales")),
+                ("badge_number".to_owned(), json!(4512)),
+                ("contractor".to_owned(), json!(false)),
+            ]
+            .into_iter()
+            .collect(),
+            ..PersonAttributes::default()
+        },
+        ..PersonFacts::default()
+    };
+    let claims = mapped_claims(&mappers, ClaimTarget::IdToken, &[], &facts);
+    assert_eq!(claims["department"], "Sales");
+    assert_eq!(claims["badge"], 4512);
+    assert_eq!(claims["contractor"], false);
+    assert!(!claims.contains_key("missing"));
 }
 
 #[test]

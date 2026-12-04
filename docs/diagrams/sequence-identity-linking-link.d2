@@ -1,0 +1,27 @@
+# Identity linking, second part: Hodor refuses an outside identity that is
+# linked to another user, or links it and tells the person. The numbers are
+# the steps of the numbered list under the diagram. Shown in
+# docs/protocols/sequences.md, section "5. Identity linking".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+browser: Browser {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+server: hodor-server {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+federation: federation {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+identity: identity {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+notification: notification {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+
+federation -> identity: "① linked to another user?" {class: flow}
+
+elsewhere: "Linked elsewhere" {
+  class: sequence-group
+  server -> browser: "② 409, already linked" {class: reply}
+}
+free: "Free" {
+  class: sequence-group
+  federation -> identity: "③ link the outside identity" {class: flow}
+  identity."queue the event\nExternalIdentityLinked" {class: note}
+  server -> notification: "④ tell the user by email" {class: flow}
+  server -> browser: "⑤ linked" {class: reply}
+}

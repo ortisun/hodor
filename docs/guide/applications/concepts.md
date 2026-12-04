@@ -53,6 +53,12 @@ Addresses where a person is sent after signing out are a list of their own, with
 
 See [redirect addresses](../../architecture/contexts/oauth.md#redirect-addresses).
 
+## Allowed origin
+
+An allowed origin is a site a program running in a browser calls Hodor from: a scheme, a host and a port, such as `https://billing.example.com`, with no path. A client lists at most 10. The token endpoint, the revocation endpoint and UserInfo let a page read their answers only when it runs on an origin a client of the tenant listed; discovery and the key set may be read from any origin.
+
+See [calls from a browser on another origin](../../architecture/contexts/oauth.md#calls-from-a-browser-on-another-origin).
+
 ## Scopes
 
 A scope names what a client asks for. A client may ask only for the scopes it is registered with, at most 50. These are the scopes it may be registered with:
@@ -122,7 +128,7 @@ A confidential client proves who it is at the token endpoint, and at the pushed 
 | `client_secret_basic` | Its `client_id` and secret in the `Authorization: Basic` header. The default for a confidential client |
 | `client_secret_post` | Its `client_id` and secret in the form |
 | `private_key_jwt` | An assertion it signed with its own private key; Hodor keeps the public key, or reads it at the client's own address |
-| `tls_client_auth`, `self_signed_tls_client_auth` | Its certificate, in mutual TLS through the proxy in front of Hodor |
+| `tls_client_auth`, `self_signed_tls_client_auth` | Its certificate, in mutual TLS through the proxy in front of Hodor. A client of `tls_client_auth` may keep keys too, which check only the request objects it signs and never prove who it is ([Decision 0103](../../decisions/0103-what-the-fapi-plans-asked-of-hodor.md)) |
 | `spiffe_jwt`, `spiffe_x509`, `linkerd_identity` | The identity its service mesh or SPIRE gives a workload |
 | `none` | Its `client_id` alone. The only method of a public client |
 

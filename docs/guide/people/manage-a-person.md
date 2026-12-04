@@ -1,0 +1,68 @@
+# Manage a person
+
+Suspend a person who must not sign in for now, let them back in, change their name or username, or remove them for good. Removing and suspending end the person's sessions and tokens at once.
+
+## Before you begin
+
+- The person's identifier, from `GET /users` of [the administration interface](../../api/admin-api.md#listing-users).
+- A token of an administrator whose role holds `users:write`.
+- To avoid overwriting another administrator's change, read the person first and send their `ETag` back in `If-Match` ([the conventions of the interface](../../api/admin-conventions.md#changing-what-someone-else-changed)).
+
+## To suspend a person
+
+```bash
+curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a:suspend \
+  -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
+  -d '{"reason": "on leave until March"}'
+```
+
+The answer is the person, with `"status": "suspended"` and the reason. Every session of theirs has ended, and every token issued to an application on their behalf stopped working: a refresh is refused, introspection says the token is not active, UserInfo refuses it.
+
+## To let a person back in
+
+```bash
+curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a:reactivate \
+  -H "Authorization: Bearer <the token>"
+```
+
+The answer is the person, `"status": "active"`. Reactivating works for a suspended person and for one a SCIM client deactivated. The person signs in again: nothing that the suspension ended comes back.
+
+## To change a person's name, language or username
+
+```bash
+curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a \
+  -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
+  -H 'If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"' \
+  -d '{"display_name": "Ana Souza", "username": "ana.souza"}'
+```
+
+Only what you send changes; `null` removes the name, the language or the username. A new username replaces the old one at once, and the person signs in with it from then on. The email address has [its own task](change-an-email-address.md).
+
+## To remove a person
+
+```bash
+curl -s -X DELETE http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a \
+  -H "Authorization: Bearer <the token>"
+```
+
+The answer is `204`. The person's address, username, name and claims are erased, they leave every group and organization, and their sessions and tokens end. Only their identifier is kept, so that the audit log still reads.
+
+> [!IMPORTANT]
+> Removing cannot be undone. Suspend a person who may come back.
+
+A service account or an agent is not removed here: delete it with `DELETE /service-accounts/{id}` or `DELETE /agents/{id}`, which also revokes its API keys.
+
+## What changes
+
+| Task | The audit log records, with you as the actor |
+|---|---|
+| Suspend | `identity.user_suspended`, `session.revoked` for each session, `oauth.grant_revoked` for each grant |
+| Reactivate | `identity.user_reactivated`, or `identity.user_restored` for a deactivated person |
+| Change | `identity.profile_changed`, `identity.identifier_added` and `identity.identifier_removed` |
+| Remove | `identity.user_deactivated`, `identity.user_deleted`, the groups and organizations left, and what ended |
+
+## Related
+
+- [A user's life](../../api/admin-api.md#a-users-life) in the administration interface
+- [Removing and suspending a person](../../architecture/contexts/identity.md#removing-and-suspending-a-person)
+- [Troubleshooting](troubleshooting.md)

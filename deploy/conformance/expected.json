@@ -123,5 +123,78 @@
       "plans": ["rp-initiated", "rp-initiated-id-token", "rp-initiated-code-id-token", "rp-initiated-id-token-token",
         "rp-initiated-code-token", "rp-initiated-code-id-token-token"]
     }
+  },
+  "fapi2-security-profile-final-test-claims-parameter-identity-claims": {
+    "WARNING": {
+      "why": "Every ID token of Hodor carries `sid`, the session's identifier of OpenID Connect Front-Channel and Back-Channel Logout, which is not on the suite's list of the claims an ID token may hold; the suite warns of a claim it does not know. Every claim the test asked for is in the ID token.",
+      "plans": ["fapi2-private-key-dpop", "fapi2-private-key-mtls", "fapi2-mtls-dpop", "fapi2-mtls-mtls", "fapi2-message-signing", "fapi2-message-signing-jarm"]
+    }
+  },
+  "fapi2-security-profile-final-par-attempt-reuse-request_uri": {
+    "REVIEW": {
+      "why": "A pushed request's reference is used once: brought again after the person signed in, it is refused with `invalid_request_uri`, and the suite keeps a screenshot of the page the browser rests on for a person to look at.",
+      "plans": ["fapi2-private-key-dpop", "fapi2-private-key-mtls", "fapi2-mtls-dpop", "fapi2-mtls-mtls", "fapi2-message-signing", "fapi2-message-signing-jarm"]
+    }
+  },
+  "fapi2-security-profile-final-par-attempt-to-use-request_uri-for-different-client": {
+    "REVIEW": {
+      "why": "A reference brought by another client is refused with Hodor's own error page; the suite keeps a screenshot of that page for a person to look at.",
+      "plans": ["fapi2-message-signing", "fapi2-message-signing-jarm"]
+    }
+  },
+  "fapi2-security-profile-final-ensure-holder-of-key-required-at-non-alias-token-endpoint": {
+    "SKIPPED": {
+      "why": "The test presents a certificate at the token endpoint's address that is not for mutual TLS, and runs only when the client proves who it is or binds its tokens with a certificate; a client of `private_key_jwt` with DPoP uses none.",
+      "plans": ["fapi2-private-key-dpop", "fapi2-client-credentials-private-key-dpop", "fapi2-message-signing", "fapi2-message-signing-jarm"]
+    }
+  },
+  "fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds": {
+    "WARNING": {
+      "why": "A pushed request's reference is used once, whatever comes after it, as RFC 9126, section 7.3, recommends: the second visit is answered `invalid_request_uri` at the client's redirect address with its `state`, in the mode the pushed request named, which the test accepts with a warning, since FAPI 2.0 only recommends accepting it until the person has signed in.",
+      "plans": ["fapi2-private-key-dpop", "fapi2-private-key-mtls", "fapi2-mtls-dpop", "fapi2-mtls-mtls", "fapi2-message-signing", "fapi2-message-signing-jarm"]
+    }
+  },
+  "fapi2-security-profile-final-happy-flow": {
+    "WARNING": {
+      "why": "The client credentials plans ask for the scope of their protected resource, `authz:evaluate` of the Authorization API with DPoP and `accounts:read` of the stack's resource server with mutual TLS. A tenant's discovery names the scopes of OpenID Connect in `scopes_supported`, never those of its resource servers, which the suite allows and warns of. The flow passes.",
+      "plans": ["fapi2-client-credentials-private-key-dpop", "fapi2-client-credentials-private-key-mtls", "fapi2-client-credentials-mtls-dpop", "fapi2-client-credentials-mtls-mtls"]
+    }
+  },
+  "fapi1-advanced-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds": {
+    "WARNING": {
+      "why": "A pushed request's reference is used once, whatever comes after it, as RFC 9126, section 7.3, recommends: the second visit is answered `invalid_request_uri` at the client's redirect address, in JARM for a client answered in it, which the test accepts with a warning.",
+      "plans": ["fapi1-private-key-pushed-plain", "fapi1-private-key-pushed-jarm", "fapi1-mtls-pushed-plain", "fapi1-mtls-pushed-jarm"]
+    }
+  },
+  "fapi1-advanced-final-par-attempt-reuse-request_uri": {
+    "REVIEW": {
+      "why": "A pushed request's reference is used once: brought again after the person signed in, it is refused with `invalid_request_uri`, and the suite keeps a screenshot of the page the browser rests on for a person to look at.",
+      "plans": ["fapi1-private-key-pushed-plain", "fapi1-private-key-pushed-jarm", "fapi1-mtls-pushed-plain", "fapi1-mtls-pushed-jarm"]
+    }
+  },
+  "fapi1-advanced-final-ensure-registered-redirect-uri": {
+    "REVIEW": {
+      "why": "Hodor shows its own error page and never sends the browser to an address that is not registered; the suite keeps a screenshot of that page for a person to look at. Pushed, the request is refused at the pushed request endpoint instead, and the test passes.",
+      "plans": ["fapi1-private-key-by-value-plain", "fapi1-private-key-by-value-jarm", "fapi1-mtls-by-value-plain", "fapi1-mtls-by-value-jarm"]
+    }
+  },
+  "fapi1-advanced-final-ensure-request-object-without-redirect-uri-fails": {
+    "REVIEW": {
+      "why": "The request object is the request, and one without `redirect_uri` names no address Hodor may send the browser to, whatever is written outside it: Hodor shows its own error page, and the suite keeps a screenshot of that page for a person to look at.",
+      "plans": ["fapi1-private-key-by-value-plain", "fapi1-private-key-by-value-jarm", "fapi1-mtls-by-value-plain", "fapi1-mtls-by-value-jarm"]
+    }
+  },
+  "fapi1-advanced-final-ensure-redirect-uri-in-authorization-request": {
+    "REVIEW": {
+      "why": "A request that names no redirect address, for a client that registered two, names no address Hodor may send the browser to: Hodor shows its own error page, and the suite keeps a screenshot of that page for a person to look at.",
+      "plans": ["fapi1-private-key-by-value-plain", "fapi1-private-key-by-value-jarm", "fapi1-mtls-by-value-plain", "fapi1-mtls-by-value-jarm"]
+    }
+  }
+,
+  "fapi-ciba-id1": {
+    "WARNING": {
+      "why": "The flow passes. The clients ask for `offline_access`, which the refresh tokens of a device service's approval need (Decision 0100); a tenant's discovery names in `scopes_supported` the scopes of OpenID Connect that carry claims, not `offline_access`, which the suite allows and warns of.",
+      "plans": ["fapi-ciba-poll-private-key", "fapi-ciba-ping-private-key", "fapi-ciba-poll-mtls", "fapi-ciba-ping-mtls"]
+    }
   }
 }

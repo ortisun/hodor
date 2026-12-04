@@ -97,6 +97,11 @@ address.
   - An answer with `recoveryCodes` shows only them (`text.codesTitle`,
     `text.codesLead`), until `text.codesKept` is pressed; the answer then goes
     on as any other (`keeping`).
+  - `new_password` - the person signed in with a temporary password:
+    `text.newPasswordStepLead`, one `PasswordField` (`text.newPasswordLabel`,
+    `autocomplete="new-password"`) sent with `client.submitNewPassword`,
+    `text.chooseNewPassword`, and "start again". A password problem of
+    `fieldProblem` is shown next to the field and the step stays.
   - Any other step - `text.unknownStep` and "start again".
   - Answer `completed` means `go("account")`; `failed` shows `signInEnded`;
     `rejected` shows `rejected` and `attemptsLeft`. "Start again" and "use
@@ -137,14 +142,22 @@ address.
   (`consentWithdrawn`), and, for one with a `signInUri`, a link
   (`signInAt`) that opens it in a new tab without a referrer to start a
   sign-in at the application (Issue-134), links to the
-  profile page (`text.profileLink`) and the security page, and a sign-out `Action` that calls
+  profile page (`text.profileLink`), the attributes page (`text.attributesLink`) and the security page, and a sign-out `Action` that calls
   `client.signOut()`, then `client.signedOutFrames()` (a failure counts
   as none): with frames it `leave`s to `/t/{tenant}/account/signed-out`,
   whose frames tell the session's applications before it goes on to the
   sign-in page; without, it goes straight to `go("sign-in", "signed-out")`.
-- `ProfilePage.tsx:ProfilePage(PageProps)` - the person's display name and
-  standard claims. `client.session()` (none means `go("sign-in")`), then
-  `client.profile()`. One form: the display name (`autocomplete="name"`),
+- `ProfilePage.tsx:ProfilePage({ ...PageProps, reauthenticate })` - the
+  person's email address, display name and standard claims.
+  `client.session()` (none means `go("sign-in")`), then `client.profile()`.
+  First the address: `text.emailNow(email)` or `text.emailNone`, and an
+  `Action` `text.changeEmail` that opens a form with one field
+  (`text.newEmailLabel`, `type="email"`, `autocomplete="email"`) sent with
+  `client.askToChangeEmail(email, text.locale)`; any answer it takes shows
+  `text.emailChangeSent`, whatever the address, and the address shown stays.
+  `authentication.recent_sign_in_required` shows `text.emailSignInAgainLead`
+  and an `Action` that calls `reauthenticate`; `identity.email_invalid` and
+  `identity.identifier_duplicate` are said next to the field. Then one form: the display name (`autocomplete="name"`),
   then the claims of `CLAIM_FIELDS` in five `fieldset`s with a `legend`
   (`GROUPS`: names, about the person, pages and picture, telephone, postal
   address), each field labelled `text.claimLabel(field)`, with the hint
@@ -159,6 +172,24 @@ address.
   display name; a 401 means `go("sign-in")`; any other failure is
   described. A link goes back to the account page. Nothing on the page is
   required.
+- `AttributesPage.tsx:AttributesPage(PageProps)` - what the person's
+  organization keeps about them: the tenant's custom attributes.
+  `client.session()` (none means `go("sign-in")`), then
+  `client.attributes()`. Those the person may not edit are a list of the
+  display name and the value (`text.attributeNotSet` when none, yes or no
+  for a boolean) with `text.attributeKeptByOrganization`; those they may
+  are one form, each field by its type (`AttributeField`): a list to choose
+  from, with an empty choice (`text.attributeNotSet`), for a text with
+  allowed values and for a boolean (yes or no), so a boolean left empty is
+  sent unset; a number field with the bounds as `min` and `max`; a date
+  field; a text field otherwise. Each has a hint of the bounds
+  (`hintOf`), `Required.` when it is required. Saving calls
+  `client.saveAttributes(attributes)` and says `text.attributesSaved`.
+  `identity.attribute_invalid`, `identity.attribute_required` and
+  `identity.attribute_not_editable` mark the attribute the problem's
+  `detail` names in its first word (`refusedAttribute`); a 401 means
+  `go("sign-in")`; any other failure is described. With no attribute it
+  says `text.attributesNone`. A link goes back to the account page.
 - `ConsentPage.tsx:ConsentPage(PageProps)` - `client.session()`: none means
   `go("sign-in")`; then `client.consentQuestion()`: none is the "nothing to
   answer" frame with a link to the account page. Otherwise the heading
@@ -195,6 +226,12 @@ address.
   server, never from the page's own address.
 - `SecurityPage.tsx:SecurityPage({ ...PageProps, reauthenticate })` -
   `client.session()` (none means `go("sign-in")`), then `client.factors()`.
+  Its last section changes the password, whether or not the sign-in is
+  recent: two `PasswordField`s, `text.currentPasswordLabel`
+  (`autocomplete="current-password"`) and `text.newPasswordLabel`
+  (`"new-password"`), sent with `client.changePassword`; a wrong current
+  password and a refused new one are said next to their fields; once
+  changed, both are emptied and `text.passwordChangedHere` is shown.
   Changes are offered only while `recentSignInUntil` is in the future;
   otherwise a notice and a "sign in again" `Action` that calls
   `reauthenticate`. Views: the overview; setting up an application (`QrCode`
@@ -213,6 +250,13 @@ address.
   `completed` means `go("account")` (or `leave(continueTo)`), `pending`, a
   second factor asked next, `go("sign-in")` with no notice, anything else
   `go("sign-in", "provider-refused")`.
+- `ConfirmEmailPage.tsx:ConfirmEmailPage({ ...PageProps, token })` - the
+  page the link sent to a new address opens, signed in or not. Without a
+  token it says `text.linkInvalid` and sends nothing; otherwise
+  `client.confirmEmail(token)` at once: the address it answers is shown in
+  `text.emailConfirmed(email)`; `404`, `409` and `422` say `text.linkInvalid`
+  whatever the reason; other failures are described. A link goes to the
+  account page.
 
 ## Invariants
 

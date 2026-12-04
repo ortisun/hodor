@@ -8,7 +8,7 @@
 use crate::domain::authorization::{AuthorizationParameters, Given};
 use crate::domain::client::{Client, EncryptionChoice, RequestObjectAlgorithm};
 use crate::domain::key::ClientKey;
-use crate::domain::profile::LONGEST_REQUEST_OBJECT_SPAN;
+use crate::domain::profile::{LONGEST_REQUEST_OBJECT_SPAN, SecurityProfile};
 use crate::domain::response::same_response_type;
 use crate::domain::token::{CLOCK_ALLOWANCE, KeyChoice, client_key_for, decode_json};
 use base64::Engine as _;
@@ -238,11 +238,18 @@ fn check_claims(
     if from.is_some_and(|from| from > check.now + CLOCK_ALLOWANCE) {
         return Err(invalid("the request object is not valid yet"));
     }
-    if client
+    if let Some(profile) = client
         .security_profile()
-        .is_some_and(|profile| profile.requires_request_objects())
+        .filter(|profile| profile.requires_request_objects())
     {
         check_bounds(claims, expires, from, check.now)?;
+        // FAPI 1.0 Advanced, Part 2, section 5.2.3, clause 8: every
+        // parameter is in the object, the scope among them (Decision 0103).
+        if profile == SecurityProfile::Fapi1Advanced && !claims.contains_key("scope") {
+            return Err(invalid(
+                "this client's security profile asks for scope in its request objects",
+            ));
+        }
     }
     Ok(())
 }
@@ -250,7 +257,8 @@ fn check_claims(
 /// The bounds a client's security profile sets on its request objects:
 /// `exp`, `nbf` and `aud` given, `exp` at most 60 minutes after `nbf`, and
 /// `nbf` at most 60 minutes before `now`, without the allowance for
-/// clocks (FAPI 1.0 Advanced, section 5.2.2, clauses 13, 15 and 17).
+/// clocks (FAPI 1.0 Advanced, section 5.2.2, clauses 13, 15 and 17, and
+/// FAPI 2.0 Message Signing; Decisions 0098 and 0099).
 fn check_bounds(
     claims: &Map<String, Value>,
     expires: Option<Timestamp>,

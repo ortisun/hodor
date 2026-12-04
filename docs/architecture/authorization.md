@@ -110,40 +110,21 @@ Native relationship-based access control is optional. A full Zanzibar implementa
 
 ## Evaluation sequence
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Application as Application (policy enforcement point)
-    participant Server as hodor-server
-    participant Authorization as authorization
-    participant AttributeSource as SubjectAttributeSource
-    participant Engine as Engine (native or Open Policy Agent adapter)
-    participant PolicyAgent as Open Policy Agent
-    participant Database as PostgreSQL
+![How Hodor answers an authorization request, as messages over time between the application acting as the policy enforcement point, hodor-server, the authorization context, the subject attribute source, the engine (native or the Open Policy Agent adapter), Open Policy Agent and PostgreSQL. The application asks hodor-server to evaluate, with an access token; hodor-server authenticates the caller and passes the request to the authorization context, which chooses the engine and asks the subject attribute source for roles, groups and attributes. If the engine is native, it reads roles, access control list entries and tuples from PostgreSQL. If the engine is Open Policy Agent, the adapter checks that its circuit is closed, sends a decision request to Open Policy Agent, receives the result and checks the bundle revision. If the engine fails, times out or its circuit is open, it returns an error and the context applies the failure policy. The context then builds the decision and records it in PostgreSQL, and hodor-server returns the decision to the application](../images/diagrams/authorization-evaluation.svg)
 
-    Application->>Server: POST /t/acme/api/v1/authorization/evaluate + access token
-    Server->>Server: authenticate caller, require scope authz:evaluate, derive TenantContext
-    Server->>Authorization: Evaluate(tenant, request)
-    Authorization->>Authorization: validate request, resolve EngineBinding for the namespace
-    Authorization->>AttributeSource: resolve subject roles, groups, attributes (cached)
-    alt native engine
-        Authorization->>Engine: evaluate
-        Engine->>Database: role closure, access control list, tuples (cached)
-    else Open Policy Agent engine
-        Authorization->>Engine: evaluate
-        Engine->>Engine: circuit breaker closed?
-        Engine->>PolicyAgent: POST /v1/data/{tenant package}/decision {input}, timeout 200 ms
-        PolicyAgent-->>Engine: {result, decision_id}
-        Engine->>Engine: check bundle revision matches the published one
-    end
-    alt engine error, timeout or open circuit
-        Engine-->>Authorization: error
-        Authorization->>Authorization: apply failure policy: fail-closed gives Indeterminate
-    end
-    Authorization->>Authorization: build decision, filter explanation by caller privilege
-    Authorization->>Database: outbox DecisionRecorded (sampled or full, per tenant)
-    Server-->>Application: 200 {decision, decision_id, engine, policy_version, reason}
-```
+The messages, in order:
+
+- **Evaluate, with an access token**: the application, the policy enforcement point, calls `POST /t/acme/api/v1/authorization/evaluate` with an access token.
+- **Authenticate the caller**: `hodor-server` authenticates the caller, requires the scope `authz:evaluate` and derives the `TenantContext`.
+- **Evaluate for the tenant**: `hodor-server` calls `Evaluate(tenant, request)` in the `authorization` context.
+- **Choose the engine**: the context validates the request and resolves the `EngineBinding` of the namespace.
+- **Roles, groups, attributes**: the context asks the `SubjectAttributeSource` for the subject's roles, groups and attributes, which are cached.
+- **If the engine is native**: the native engine reads the role closure, the access control list and the relationship tuples from PostgreSQL, through its caches.
+- **If the engine is Open Policy Agent**: the adapter checks that its circuit breaker is closed, sends `POST /v1/data/{tenant package}/decision` with the `input` and a timeout of 200 milliseconds, receives the `result` and a `decision_id`, and checks that the bundle revision matches the published one.
+- **If the engine fails, times out or its circuit is open**: the engine returns an error and the context applies the failure policy; with `fail_closed` the decision is `Indeterminate`.
+- **Build the decision**: the context builds the decision and filters its explanation by the caller's privilege.
+- **Record the decision**: the context writes `DecisionRecorded` to the outbox, sampled or in full, as the tenant chose.
+- **The decision**: `hodor-server` answers `200` with `decision`, `decision_id`, `engine`, `policy_version` and `reason`.
 
 ## Open Policy Agent integration
 
@@ -160,26 +141,9 @@ Only Open Policy Agent's official integration surfaces are used. Hodor does not 
 | Health | Hodor → Open Policy Agent | `GET /health?bundles` |
 | Validation and tests | Worker | `opa check`, `opa test` and `opa build` run in a sandboxed job, or a compile request to a staging Open Policy Agent; chosen by spike |
 
-```mermaid
-flowchart LR
-    subgraph hodor["Hodor"]
-        policyLifecycle["Policy lifecycle<br/>authorization"]
-        builder["Bundle builder<br/>hodor-worker"]
-        serviceApi["Open Policy Agent service API<br/>bundles, logs, status"]
-        adapter["OpaAuthorizationAdapter<br/>timeout, retry, breaker"]
-        store[("policy_version, policy_bundle,<br/>decision_log, opa_instance_status")]
-    end
-    policyAgent["Open Policy Agent instance"]
+![How Hodor and an Open Policy Agent instance work together. Inside Hodor, the policy lifecycle of the authorization context stores policy versions in PostgreSQL; the bundle builder of hodor-worker reads the versions and stores signed bundles and their revision; the Open Policy Agent service interface stores the logs and status it receives. Outside Hodor, the Open Policy Agent instance polls the service interface for its bundle and sends it decision logs and status, and the Open Policy Agent adapter sends decision requests to the instance](../images/diagrams/open-policy-agent-bundles-and-logs.svg)
 
-    policyLifecycle --> store
-    store --> builder
-    builder -->|"signed bundle + revision"| store
-    policyAgent -->|"poll bundle (ETag)"| serviceApi
-    policyAgent -->|"decision logs"| serviceApi
-    policyAgent -->|"status"| serviceApi
-    serviceApi --> store
-    adapter -->|"POST /v1/data"| policyAgent
-```
+The tables in PostgreSQL are `policy_version`, `policy_bundle`, `decision_log` and `opa_instance_status`. The instance polls for its bundle with the bundle's `ETag`. The adapter is `OpaAuthorizationAdapter`; it sends `POST /v1/data` with a timeout, a retry and a circuit breaker, as [failure handling](#failure-handling) describes.
 
 ### Deployment modes
 
@@ -229,21 +193,9 @@ Open Policy Agent cannot limit the built-ins of a running instance, so the capab
 
 ## Rego policy lifecycle
 
-```mermaid
-stateDiagram-v2
-    [*] --> Draft: create or edit
-    Draft --> Draft: edit
-    Draft --> Validated: syntax + capabilities check passes
-    Validated --> Draft: edit
-    Validated --> Tested: rego tests pass
-    Tested --> Draft: edit
-    Tested --> Published: publish (four-eyes optional), bundle built and signed
-    Published --> Active: all instances report the new revision
-    Active --> Superseded: a newer revision becomes active
-    Superseded --> Active: rollback (republishes the old version as a new revision)
-    Published --> Failed: instances report activation errors
-    Failed --> Active: automatic rollback to the previous revision
-```
+![The states of a Rego policy version. Create makes a Draft, and an edit keeps it a Draft. Draft becomes Validated when the syntax and capabilities checks pass, and Validated becomes Tested when the Rego tests pass; an edit returns Validated or Tested to Draft. Publishing a Tested version, optionally approved by a second person, builds and signs its bundle and makes it Published. Published becomes Active when every instance reports the new revision, or Failed when instances report activation errors; Failed returns to Active by an automatic roll back to the previous revision. Active becomes Superseded when a newer revision becomes active, and Superseded returns to Active by a roll back, which republishes the old version as a new revision](../images/diagrams/policy-lifecycle.svg)
+
+Publishing may require the approval of a second person. A roll back republishes the old version as a new revision.
 
 | Step | What happens | Stored |
 |---|---|---|

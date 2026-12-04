@@ -494,6 +494,7 @@ async fn the_policy_bounds_the_hosts_of_every_address() {
             "request_uris",
             json!(["https://elsewhere.example/requests/"]),
         ),
+        ("allowed_origins", json!(["https://elsewhere.example"])),
     ] {
         let error = world
             .register(&acme, None, with(member, address))
@@ -984,4 +985,71 @@ async fn a_client_registers_a_front_channel_logout_address_on_its_own_site() {
         .await
         .expect_err("another site");
     assert_eq!(error.code(), "oauth.client_frontchannel_logout_uri_invalid");
+}
+
+#[tokio::test]
+async fn a_client_registers_the_origins_it_calls_from() {
+    let world = world();
+    let acme = tenant();
+    world.turned_on(&acme, &[RegistrationWay::Open]).await;
+    let (client, _) = world
+        .register(
+            &acme,
+            None,
+            json!({
+                "redirect_uris": [CALLBACK],
+                "allowed_origins": ["HTTPS://Portal.Partner.Example:443", "http://127.0.0.1:5173"]
+            }),
+        )
+        .await
+        .expect("registered");
+    assert_eq!(
+        client.allowed_origins(),
+        ["https://portal.partner.example", "http://127.0.0.1:5173"],
+        "kept as a browser writes them"
+    );
+    let answer = hodor_oauth::api::registration_answer(&client, None, None);
+    assert_eq!(
+        answer["allowed_origins"],
+        json!(["https://portal.partner.example", "http://127.0.0.1:5173"])
+    );
+
+    // A client that names none has none, and is answered without them.
+    let (plain, _) = world
+        .register(&acme, None, json!({ "redirect_uris": [CALLBACK] }))
+        .await
+        .expect("registered");
+    assert!(plain.allowed_origins().is_empty());
+    assert!(
+        hodor_oauth::api::registration_answer(&plain, None, None)
+            .get("allowed_origins")
+            .is_none()
+    );
+
+    // A wildcard, a path or something that is not a list is refused, and
+    // nothing is stored.
+    for origins in [
+        json!(["https://*.partner.example"]),
+        json!(["https://portal.partner.example/"]),
+        json!("https://portal.partner.example"),
+        json!([7]),
+    ] {
+        let error = world
+            .register(
+                &acme,
+                None,
+                json!({ "redirect_uris": [CALLBACK], "allowed_origins": origins }),
+            )
+            .await
+            .expect_err("refused");
+        assert!(
+            [
+                "oauth.client_allowed_origin_invalid",
+                "oauth.client_metadata_invalid"
+            ]
+            .contains(&error.code()),
+            "{origins}: {}",
+            error.code()
+        );
+    }
 }

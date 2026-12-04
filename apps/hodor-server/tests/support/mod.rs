@@ -28,6 +28,16 @@ const READY_WITHIN: Duration = Duration::from_secs(30);
 const LINES_KEPT: usize = 200;
 const LINES_SHOWN: usize = 40;
 
+/// The list of breached passwords the server reads in the tests. Among
+/// them is [`BREACHED_PASSWORD`].
+pub(crate) const BREACHED_PASSWORDS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/support/breached-passwords.txt"
+);
+
+/// A password of [`BREACHED_PASSWORDS`].
+pub(crate) const BREACHED_PASSWORD: &str = "a breached password of the tests";
+
 pub(crate) struct Server {
     process: Child,
     /// Where the public listener answers.
@@ -36,6 +46,19 @@ pub(crate) struct Server {
     readers: Vec<JoinHandle<()>>,
     /// Whether a panic already showed what the server wrote.
     shown: bool,
+}
+
+impl Server {
+    /// The last lines the server wrote, on both of its outputs.
+    pub(crate) fn lines(&self) -> Vec<String> {
+        self.output
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .lines
+            .iter()
+            .cloned()
+            .collect()
+    }
 }
 
 impl Drop for Server {
@@ -125,8 +148,19 @@ pub(crate) async fn start_server_with(
     database: &TestDatabase,
     settings: &[(&str, &str)],
 ) -> Server {
-    let mut process = Command::new(env!("CARGO_BIN_EXE_hodor-server"))
-        .envs(settings.iter().copied())
+    // The tests' own short list of breached passwords, never a service
+    // outside; a test that names it empty asks a range service instead.
+    let (list, settings): (Vec<_>, Vec<_>) = settings
+        .iter()
+        .copied()
+        .partition(|(name, _)| *name == "HODOR_BREACHED_PASSWORDS_FILE");
+    let list = list.first().map_or(BREACHED_PASSWORDS, |(_, value)| *value);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hodor-server"));
+    if !list.is_empty() {
+        command.env("HODOR_BREACHED_PASSWORDS_FILE", list);
+    }
+    let mut process = command
+        .envs(settings)
         .env("HODOR_DATABASE_URL", database.app_url())
         .env("HODOR_LISTEN_ADDR", "127.0.0.1:0")
         .env("HODOR_OPS_ADDR", "127.0.0.1:0")
@@ -582,4 +616,54 @@ impl DpopKey {
     pub(crate) const fn jwk(&self) -> &serde_json::Value {
         &self.jwk
     }
+}
+
+/// `token`, an `id_token_hint`, encrypted by `josekit` to the key of `alg`
+/// `algorithm` that the tenant `slug` publishes, as a client whose ID
+/// tokens come encrypted sends it back: `A128CBC-HS256`, `cty` `JWT`.
+pub(crate) async fn encrypted_to_tenant(
+    server: &Server,
+    slug: &str,
+    algorithm: &str,
+    token: &str,
+) -> String {
+    use josekit::jwe::{self, JweHeader};
+    use josekit::jwk::Jwk;
+    let set: serde_json::Value = reqwest::get(format!("{}/t/{slug}/oauth2/jwks", server.base))
+        .await
+        .expect("key set")
+        .json()
+        .await
+        .expect("JSON");
+    let key = set["keys"]
+        .as_array()
+        .expect("keys")
+        .iter()
+        .find(|key| key["use"] == "enc" && key["alg"] == algorithm)
+        .expect("a key of the algorithm");
+    let serde_json::Value::Object(map) = key.clone() else {
+        panic!("a key is an object")
+    };
+    let key = Jwk::from_map(map).expect("josekit reads it");
+    let mut header = JweHeader::new();
+    header.set_content_encryption("A128CBC-HS256");
+    header.set_content_type("JWT");
+    header.set_key_id(key.key_id().expect("a kid"));
+    let encrypter: Box<dyn jwe::JweEncrypter> = match algorithm {
+        "RSA-OAEP-256" => Box::new(jwe::RSA_OAEP_256.encrypter_from_jwk(&key).expect("key")),
+        "ECDH-ES" => Box::new(jwe::ECDH_ES.encrypter_from_jwk(&key).expect("key")),
+        other => panic!("not a tenant's algorithm: {other}"),
+    };
+    jwe::serialize_compact(token.as_bytes(), &header, encrypter.as_ref()).expect("encrypted")
+}
+
+/// `compact` with a byte of its ciphertext changed.
+pub(crate) fn tampered(compact: &str) -> String {
+    let mut parts: Vec<String> = compact.split('.').map(str::to_owned).collect();
+    // The first character carries six bits of the first byte, never
+    // padding.
+    let ciphertext = &mut parts[3];
+    let first = ciphertext.remove(0);
+    ciphertext.insert(0, if first == 'A' { 'B' } else { 'A' });
+    parts.join(".")
 }

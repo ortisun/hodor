@@ -1,6 +1,6 @@
 //! Passwords: what is acceptable, and what is kept about them.
 
-use hodor_kernel::{DomainError, Secret, Timestamp, UserId};
+use hodor_kernel::{DomainError, ErrorKind, Secret, Timestamp, UserId};
 use std::fmt;
 
 /// Longest password accepted at all, in bytes, whatever the policy says.
@@ -18,6 +18,13 @@ pub struct PasswordRules {
     pub max_length: u16,
     /// How many previous passwords cannot be reused.
     pub history_depth: u8,
+    /// Whether a password found in a list of breached passwords is
+    /// refused.
+    pub reject_breached: bool,
+    /// Whether a password is refused when the list of breached passwords
+    /// cannot be read; otherwise it is accepted. Either way it is
+    /// recorded.
+    pub refuse_when_unreachable: bool,
 }
 
 /// Checks a new password against the rules that need no stored data:
@@ -63,6 +70,27 @@ pub fn check_acceptable(
         ));
     }
     Ok(())
+}
+
+/// The refusal of a password found in a list of breached passwords. It
+/// does not say how often.
+#[must_use]
+pub fn password_breached() -> DomainError {
+    DomainError::invalid(
+        "credential.password_breached",
+        "this password appears in a list of breached passwords; choose another",
+    )
+}
+
+/// The refusal of a password that could not be looked up, when the tenant
+/// refuses in that case.
+#[must_use]
+pub fn breach_check_unavailable() -> DomainError {
+    DomainError::new(
+        ErrorKind::Unavailable,
+        "credential.breach_check_unavailable",
+        "the password could not be checked against a list of breached passwords; try again in a moment",
+    )
 }
 
 /// A stored password hash: algorithm, parameters, salt and hash in the
@@ -238,6 +266,8 @@ mod tests {
         min_length: 12,
         max_length: 128,
         history_depth: 5,
+        reject_breached: false,
+        refuse_when_unreachable: false,
     };
 
     fn secret(value: &str) -> Secret<String> {
@@ -373,7 +403,7 @@ mod tests {
         /// within the rules and it is not one of the user's names.
         #[test]
         fn acceptance_depends_only_on_length_and_own_names(password in "\\PC{0,40}", min in 8_u16..16, extra in 0_u16..20) {
-            let rules = PasswordRules { min_length: min, max_length: min + extra, history_depth: 0 };
+            let rules = PasswordRules { min_length: min, max_length: min + extra, history_depth: 0, reject_breached: false, refuse_when_unreachable: false };
             let length = password.chars().count();
             let expected = (usize::from(rules.min_length)..=usize::from(rules.max_length)).contains(&length);
             prop_assert_eq!(check_acceptable(&secret(&password), &rules, &[]).is_ok(), expected);

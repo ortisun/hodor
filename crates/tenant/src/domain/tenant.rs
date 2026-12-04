@@ -3,7 +3,7 @@
 use crate::domain::event::TenantEvent;
 use crate::domain::settings::TenantSettings;
 use crate::domain::slug::Slug;
-use hodor_kernel::{DomainError, TenantId, Timestamp};
+use hodor_kernel::{Actor, DomainError, TenantId, Timestamp};
 use time::Duration;
 
 /// Where a tenant is in its life.
@@ -80,6 +80,9 @@ pub struct TenantSnapshot {
     pub settings: TenantSettings,
     /// Set only while deletion is pending.
     pub deletion_scheduled_for: Option<Timestamp>,
+    /// Who scheduled the deletion: set while deletion is pending and once
+    /// the tenant is deleted.
+    pub deletion_requested_by: Option<Actor>,
     /// When it was created.
     pub created_at: Timestamp,
     /// When it was last changed.
@@ -105,6 +108,8 @@ impl Tenant {
     pub const DEFAULT_DELETION_GRACE: Duration = Duration::days(30);
     /// Shortest grace period a caller may ask for.
     pub const MIN_DELETION_GRACE: Duration = Duration::days(1);
+    /// Longest grace period a caller may ask for: ten years.
+    pub const MAX_DELETION_GRACE: Duration = Duration::days(3650);
 
     /// Creates a tenant in `Provisioning` with default settings.
     ///
@@ -139,6 +144,7 @@ impl Tenant {
                 status_reason: None,
                 settings: TenantSettings::default(),
                 deletion_scheduled_for: None,
+                deletion_requested_by: None,
                 created_at: now,
                 updated_at: now,
                 version: 0,
@@ -169,6 +175,12 @@ impl Tenant {
     #[must_use]
     pub const fn status(&self) -> TenantStatus {
         self.state.status
+    }
+
+    /// Whether this is the system tenant, which is never deleted.
+    #[must_use]
+    pub fn is_system(&self) -> bool {
+        self.state.slug.is_system()
     }
 
     /// Finishes provisioning.
@@ -221,18 +233,22 @@ impl Tenant {
         })
     }
 
-    /// Schedules deletion after a grace period.
+    /// Schedules deletion after a grace period, keeping who asked.
     ///
     /// # Errors
     ///
-    /// Returns a `Conflict` error unless the tenant is `Active` or
-    /// `Suspended`, and an `Invalid` error if the grace period is shorter
-    /// than one day.
+    /// Returns a `Conflict` error for the system tenant and unless the
+    /// tenant is `Active` or `Suspended`, and an `Invalid` error if the
+    /// grace period is shorter than one day or longer than ten years.
     pub fn schedule_deletion(
         &mut self,
         grace: Option<Duration>,
+        requested_by: Actor,
         now: Timestamp,
     ) -> Result<TenantEvent, DomainError> {
+        if self.is_system() {
+            return Err(system_tenant_protected());
+        }
         self.require(
             &[TenantStatus::Active, TenantStatus::Suspended],
             "scheduled for deletion",
@@ -244,9 +260,16 @@ impl Tenant {
                 "the grace period before deletion must be at least one day",
             ));
         }
+        if grace > Self::MAX_DELETION_GRACE {
+            return Err(DomainError::invalid(
+                "tenant.deletion_grace_too_long",
+                "the grace period before deletion is at most 3650 days",
+            ));
+        }
         let deletion_date = now + grace;
         self.transition(TenantStatus::PendingDeletion, now);
         self.state.deletion_scheduled_for = Some(deletion_date);
+        self.state.deletion_requested_by = Some(requested_by);
         Ok(TenantEvent::DeletionScheduled {
             tenant_id: self.state.id,
             deletion_date,
@@ -263,19 +286,24 @@ impl Tenant {
         self.require(&[TenantStatus::PendingDeletion], "restored")?;
         self.transition(TenantStatus::Suspended, now);
         self.state.deletion_scheduled_for = None;
+        self.state.deletion_requested_by = None;
         self.state.status_reason = Some("deletion cancelled".to_owned());
         Ok(TenantEvent::DeletionCancelled {
             tenant_id: self.state.id,
         })
     }
 
-    /// Marks the tenant deleted, once its deletion date has passed.
+    /// Marks the tenant deleted, once its deletion date has passed. Who
+    /// asked for the deletion is kept, for the purge's report.
     ///
     /// # Errors
     ///
-    /// Returns a `Conflict` error unless deletion is pending and the
-    /// deletion date has passed.
+    /// Returns a `Conflict` error for the system tenant, and unless
+    /// deletion is pending and the deletion date has passed.
     pub fn mark_deleted(&mut self, now: Timestamp) -> Result<TenantEvent, DomainError> {
+        if self.is_system() {
+            return Err(system_tenant_protected());
+        }
         self.require(&[TenantStatus::PendingDeletion], "deleted")?;
         if self
             .state
@@ -291,6 +319,8 @@ impl Tenant {
         self.state.deletion_scheduled_for = None;
         Ok(TenantEvent::Deleted {
             tenant_id: self.state.id,
+            slug: self.state.slug.as_str().to_owned(),
+            deletion_requested_by: self.state.deletion_requested_by.unwrap_or(Actor::System),
         })
     }
 
@@ -341,9 +371,18 @@ impl Tenant {
     }
 }
 
+/// The refusal to delete the system tenant.
+pub(crate) fn system_tenant_protected() -> DomainError {
+    DomainError::conflict(
+        "tenant.system_tenant_protected",
+        "the system tenant cannot be deleted",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hodor_kernel::Actor;
     use hodor_kernel::DomainEvent as _;
     use proptest::prelude::*;
 
@@ -407,7 +446,9 @@ mod tests {
         assert_eq!(tenant.status(), TenantStatus::Active);
         assert_eq!(tenant.snapshot().status_reason, None);
 
-        let scheduled = tenant.schedule_deletion(None, NOW).expect("schedule");
+        let scheduled = tenant
+            .schedule_deletion(None, Actor::System, NOW)
+            .expect("schedule");
         assert_eq!(scheduled.event_type(), "tenant.deletion_scheduled");
         assert_eq!(
             tenant.snapshot().deletion_scheduled_for,
@@ -420,7 +461,7 @@ mod tests {
         assert_eq!(tenant.snapshot().deletion_scheduled_for, None);
 
         tenant
-            .schedule_deletion(Some(Duration::days(2)), NOW)
+            .schedule_deletion(Some(Duration::days(2)), Actor::System, NOW)
             .expect("schedule again");
         let early = tenant
             .mark_deleted(NOW + Duration::days(1))
@@ -441,9 +482,65 @@ mod tests {
     #[test]
     fn the_grace_period_cannot_be_shorter_than_a_day() {
         let error = active()
-            .schedule_deletion(Some(Duration::hours(23)), NOW)
+            .schedule_deletion(Some(Duration::hours(23)), Actor::System, NOW)
             .expect_err("must fail");
         assert_eq!(error.code(), "tenant.deletion_grace_too_short");
+    }
+
+    #[test]
+    fn the_grace_period_cannot_be_longer_than_ten_years() {
+        let error = active()
+            .schedule_deletion(Some(Duration::days(3651)), Actor::System, NOW)
+            .expect_err("must fail");
+        assert_eq!(error.code(), "tenant.deletion_grace_too_long");
+        assert!(
+            active()
+                .schedule_deletion(Some(Duration::days(3650)), Actor::System, NOW)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn the_system_tenant_cannot_be_scheduled_for_deletion() {
+        let mut system = Tenant::create(Slug::system(), "System", NOW)
+            .expect("create")
+            .0;
+        system.activate(NOW).expect("activate");
+        let before = system.clone();
+        let error = system
+            .schedule_deletion(None, Actor::System, NOW)
+            .expect_err("must fail");
+        assert_eq!(error.code(), "tenant.system_tenant_protected");
+        assert_eq!(system, before);
+    }
+
+    #[test]
+    fn who_asked_for_the_deletion_is_kept_until_the_tenant_is_deleted() {
+        let administrator = Actor::User(hodor_kernel::UserId::generate());
+        let mut tenant = active();
+        tenant
+            .schedule_deletion(Some(Duration::days(1)), administrator, NOW)
+            .expect("schedule");
+        assert_eq!(tenant.snapshot().deletion_requested_by, Some(administrator));
+
+        tenant.cancel_deletion(NOW).expect("cancel");
+        assert_eq!(tenant.snapshot().deletion_requested_by, None);
+
+        tenant
+            .schedule_deletion(Some(Duration::days(1)), administrator, NOW)
+            .expect("schedule again");
+        let deleted = tenant
+            .mark_deleted(NOW + Duration::days(1))
+            .expect("delete");
+        assert_eq!(tenant.snapshot().deletion_requested_by, Some(administrator));
+        assert_eq!(
+            deleted,
+            TenantEvent::Deleted {
+                tenant_id: tenant.id(),
+                slug: "acme".to_owned(),
+                deletion_requested_by: administrator,
+            }
+        );
     }
 
     #[test]
@@ -522,7 +619,7 @@ mod tests {
                     Action::Activate => tenant.activate(later),
                     Action::Suspend => tenant.suspend("reason", later),
                     Action::Reactivate => tenant.reactivate(later),
-                    Action::ScheduleDeletion => tenant.schedule_deletion(None, NOW),
+                    Action::ScheduleDeletion => tenant.schedule_deletion(None, Actor::System, NOW),
                     Action::CancelDeletion => tenant.cancel_deletion(later),
                     Action::MarkDeleted => tenant.mark_deleted(later),
                 };
@@ -540,6 +637,10 @@ mod tests {
                 prop_assert_eq!(
                     tenant.snapshot().deletion_scheduled_for.is_some(),
                     tenant.status() == TenantStatus::PendingDeletion
+                );
+                prop_assert_eq!(
+                    tenant.snapshot().deletion_requested_by.is_some(),
+                    matches!(tenant.status(), TenantStatus::PendingDeletion | TenantStatus::Deleted)
                 );
             }
         }

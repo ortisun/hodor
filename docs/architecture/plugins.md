@@ -73,19 +73,7 @@ There is no filesystem, socket, environment or process access.
 
 ### Lifecycle
 
-```mermaid
-stateDiagram-v2
-    [*] --> Uploaded: package uploaded
-    Uploaded --> Verified: signature, digest, manifest and API version checked
-    Verified --> Approved: administrator reviews and grants capabilities
-    Approved --> Enabled: bound to extension points, configuration set
-    Enabled --> Disabled: administrator action or repeated failures
-    Disabled --> Enabled: re-enabled
-    Enabled --> Upgrading: new version uploaded
-    Upgrading --> Enabled: new capabilities approved, switched atomically
-    Disabled --> Removed: uninstalled, stored state purged
-    Removed --> [*]
-```
+![The states of a plugin. Uploading the package makes it Uploaded. It becomes Verified once its signature, digest, manifest and interface version are checked, Approved once an administrator reviews it and grants its capabilities, and Enabled once it is bound to extension points and its configuration is set. An administrator action or repeated failures make an Enabled plugin Disabled, and re-enabling makes it Enabled again. Uploading a new version makes an Enabled plugin Upgrading; once the new capabilities are approved it is switched atomically and is Enabled again. Uninstalling a Disabled plugin purges its stored state and makes it Removed, which is the end](../images/diagrams/plugin-lifecycle.svg)
 
 - Installation and capability approval are per tenant. A platform operator can restrict which plugins tenants may install.
 - A capability increase in a new version requires a new approval.

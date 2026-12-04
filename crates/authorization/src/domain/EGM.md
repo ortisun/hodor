@@ -22,6 +22,7 @@ reach other crates through `hodor_authorization::api`.
   | `SessionsRead` | `sessions:read` |
   | `SessionsRevoke` | `sessions:revoke` |
   | `AuditRead` | `audit:read` |
+  | `AuditWrite` | `audit:write` |
   | `IdentityProvidersRead` | `identity-providers:read` |
   | `IdentityProvidersWrite` | `identity-providers:write` |
   | `KeysRead` | `keys:read` |
@@ -54,8 +55,10 @@ reach other crates through `hodor_authorization::api`.
   | `CertificateAuthorityWrite` | `certificate-authority:write` |
   | `CertificateAuthoritySign` | `certificate-authority:sign` |
   | `BackchannelAuthenticationAnswer` | `backchannel-authentication:answer` |
+  | `TenantsRead` | `tenants:read` |
+  | `TenantsWrite` | `tenants:write` |
 
-  `Permission::ALL` lists all thirty-seven, `certificate-authority:read`, `certificate-authority:write`, `certificate-authority:sign` and `backchannel-authentication:answer` the last; `from_name(name) -> Option<Permission>`.
+  `Permission::ALL` lists all forty, `backchannel-authentication:answer`, `tenants:read` and `tenants:write` the last; the two of tenants are served only in the system tenant (Decision 0110); `from_name(name) -> Option<Permission>`.
   The auditor holds every permission that ends in `:read`, and nothing else.
 - `AUTHORIZATION_API_SCOPES` (`authz:evaluate`, `authz:simulate`, `authz:explain`) and `check_key_scopes(scopes, names_application)`: the rule every interface that makes an API key follows; a scope is a `Permission` name or one of those three (`authorization.scope_unknown`), and a scope of the Authorization API comes with an application, which comes with one (`authorization.scope_needs_application`, `authorization.application_without_scope`).
 - `Role` (`role.rs:Role`): `TenantAdministrator` (`tenant_administrator`),
@@ -160,7 +163,11 @@ reach other crates through `hodor_authorization::api`.
   (`MIN_RETENTION_DAYS`, `MAX_RETENTION_DAYS`); `Default` is `Full`, no
   mask, 30 days. `reduced_input(request, subject_attributes,
   asserted_trusted)` gives the stored input and the masks that erased
-  something.
+  something. Of the subject's resolved attributes it keeps only those
+  Hodor resolves itself, `RESOLVED_SUBJECT_ATTRIBUTES` (`status`, `kind`,
+  `groups`, `organizations`, `application`, `client_type`, `enabled`,
+  `principal`): a tenant's custom attributes are read by conditions and
+  never recorded, whatever the mode or the masks.
 - `DecisionRecord::of(settings, request, subject_attributes, decision)`;
   `DecisionFilter { from, to, effect, namespace, subject }` with `matches`.
 - Every refusal of a setting is `authorization.decision_log_invalid`.

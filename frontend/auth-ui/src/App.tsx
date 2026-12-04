@@ -5,8 +5,10 @@ import { AccountPage } from "./pages/AccountPage";
 import { AskPage } from "./pages/AskPage";
 import { ComingBackPage } from "./pages/ComingBackPage";
 import { AcceptInvitationPage } from "./pages/AcceptInvitationPage";
+import { ConfirmEmailPage } from "./pages/ConfirmEmailPage";
 import { ConsentPage } from "./pages/ConsentPage";
 import { FinishPage } from "./pages/FinishPage";
+import { AttributesPage } from "./pages/AttributesPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { SecurityPage } from "./pages/SecurityPage";
 import { SignInLinkPage } from "./pages/SignInLinkPage";
@@ -37,7 +39,7 @@ export interface AppProps {
   loginHint?: string | null;
   /** Where a completed sign-in goes when nothing else is said. */
   afterSignIn?: PageName;
-  /** Sends the person to sign in again and come back to the security page. */
+  /** Sends the person to sign in again and come back to the security or the profile page. */
   reauthenticate?: () => void;
   /** The signed-out page goes on to the finish of an application's request to sign out. */
   continuesLogout?: boolean;
@@ -91,13 +93,17 @@ export function App({
     case "security":
       return <SecurityPage {...page} reauthenticate={reauthenticate} />;
     case "profile":
-      return <ProfilePage {...page} />;
+      return <ProfilePage {...page} reauthenticate={reauthenticate} />;
+    case "attributes":
+      return <AttributesPage {...page} />;
     case "consent":
       return <ConsentPage {...page} />;
     case "accept-invitation":
       return <AcceptInvitationPage {...page} token={token} />;
     case "sign-in-link":
       return <SignInLinkPage {...page} token={token} />;
+    case "confirm-email":
+      return <ConfirmEmailPage {...page} token={token} />;
     case "provider-callback":
       return <ComingBackPage {...page} provider={place.provider ?? ""} answer={providerAnswer} />;
     default:

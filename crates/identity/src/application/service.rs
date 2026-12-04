@@ -2,11 +2,14 @@
 
 use crate::application::groups::leave_every_group;
 use crate::application::organizations::leave_every_organization;
-use crate::application::ports::{GroupRepository, OrganizationRepository, UserRepository};
+use crate::application::ports::{
+    GroupRepository, OrganizationRepository, PersonAccess, UserRepository,
+};
 use crate::domain::claims::StandardClaims;
 use crate::domain::event::UserEvent;
 use crate::domain::identifier::{IdentifierId, IdentifierKind, NormalizedIdentifier};
-use crate::domain::user::{Profile, User, UserKind};
+use crate::domain::user::{Profile, User, UserKind, UserStatus};
+use hodor_kernel::list::ListQuery;
 use hodor_kernel::{
     Caller, Clock, Cursor, DomainError, EventEnvelope, EventMetadata, Page, PageRequest,
     TenantContext, UnitOfWork, UnitOfWorkFactory, UserId,
@@ -26,6 +29,24 @@ pub struct CreateUser {
     pub confirmed: bool,
 }
 
+/// The reason given for what ends when an administrator suspends a person.
+pub const USER_SUSPENDED: &str = "user_suspended";
+
+/// The reason given for what ends when an administrator removes a person.
+pub const USER_REMOVED: &str = "user_removed";
+
+/// What an administrator changes of a person at once. `None` leaves a part
+/// as it is; `Some(None)` removes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PersonChanges {
+    /// The name shown for the person.
+    pub display_name: Option<Option<String>>,
+    /// The language tag of the person's messages.
+    pub locale: Option<Option<String>>,
+    /// The person's primary username, as typed.
+    pub username: Option<Option<String>>,
+}
+
 /// The use cases of the identity context.
 #[derive(Clone)]
 pub struct IdentityService {
@@ -34,6 +55,7 @@ pub struct IdentityService {
     clock: Arc<dyn Clock>,
     groups: Option<Arc<dyn GroupRepository>>,
     organizations: Option<Arc<dyn OrganizationRepository>>,
+    access: Option<Arc<dyn PersonAccess>>,
 }
 
 impl std::fmt::Debug for IdentityService {
@@ -56,7 +78,17 @@ impl IdentityService {
             clock,
             groups: None,
             organizations: None,
+            access: None,
         }
+    }
+
+    /// Ends a person's sessions and grants when they are suspended or
+    /// removed. Without it, as in a test that gives none, the transitions
+    /// are made and nothing else ends.
+    #[must_use]
+    pub fn with_person_access(mut self, access: Arc<dyn PersonAccess>) -> Self {
+        self.access = Some(access);
+        self
     }
 
     /// Ends every membership of a user of organizations when the user is
@@ -218,6 +250,21 @@ impl IdentityService {
         self.clock.now()
     }
 
+    /// The page of the tenant's users a list's query asks for: its
+    /// filters, its search and its order ([`USERS`](crate::api::USERS)).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn find(
+        &self,
+        tenant: &TenantContext,
+        query: &ListQuery,
+    ) -> Result<Page<User>, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.users.find(uow.as_mut(), query).await
+    }
+
     /// Returns the tenant's users in the order they were created, a page
     /// at a time.
     ///
@@ -289,7 +336,8 @@ impl IdentityService {
             .await
     }
 
-    /// Blocks a user, recording why.
+    /// Blocks a user, recording why, and ends every session and grant of
+    /// theirs in the same unit of work.
     ///
     /// # Errors
     ///
@@ -303,10 +351,166 @@ impl IdentityService {
         caller: Caller,
     ) -> Result<User, DomainError> {
         let now = self.clock.now();
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        let user = self
+            .change_in(uow.as_mut(), id, caller, |user| {
+                Ok(vec![user.suspend(reason, now)?])
+            })
+            .await?;
+        self.end_access(uow.as_mut(), id, USER_SUSPENDED, caller)
+            .await?;
+        uow.commit().await?;
+        Ok(user)
+    }
+
+    /// Lets a person sign in again: reactivates a Suspended user, or
+    /// restores a Deactivated one. Nothing that ended comes back.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Conflict` with `identity.invalid_transition` unless the
+    /// user is Suspended or Deactivated, and `Invalid` with
+    /// `identity.identifier_required` for a Deactivated person with no
+    /// login identifier left.
+    pub async fn reactivate_person(
+        &self,
+        tenant: &TenantContext,
+        id: UserId,
+        caller: Caller,
+    ) -> Result<User, DomainError> {
+        let now = self.clock.now();
         self.change(tenant, id, caller, |user| {
-            Ok(vec![user.suspend(reason, now)?])
+            if user.status() == UserStatus::Deactivated {
+                Ok(vec![user.restore(now)?])
+            } else {
+                Ok(vec![user.reactivate(now)?])
+            }
         })
         .await
+    }
+
+    /// Removes a person for good: deactivates them if they are not, marks
+    /// them Deleted, takes them out of every group and organization, and
+    /// ends every session and grant of theirs, in one unit of work.
+    /// Removing a Deleted person changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` if the tenant has no such user, and `Invalid`
+    /// with `identity.workload_removal_refused` for a service account or
+    /// an agent, which is deleted by its own use case.
+    pub async fn remove_person(
+        &self,
+        tenant: &TenantContext,
+        id: UserId,
+        caller: Caller,
+    ) -> Result<User, DomainError> {
+        let now = self.clock.now();
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        let user = self.load(uow.as_mut(), id).await?;
+        if user.kind().is_workload() {
+            return Err(DomainError::invalid(
+                "identity.workload_removal_refused",
+                "a service account or an agent is deleted by its own operation",
+            ));
+        }
+        if user.status() == UserStatus::Deleted {
+            return Ok(user);
+        }
+        if user.status() != UserStatus::Deactivated {
+            self.change_in(uow.as_mut(), id, caller, |user| {
+                Ok(vec![user.deactivate(now)?])
+            })
+            .await?;
+        }
+        let user = self.mark_deleted_in(uow.as_mut(), id, caller).await?;
+        self.end_access(uow.as_mut(), id, USER_REMOVED, caller)
+            .await?;
+        uow.commit().await?;
+        Ok(user)
+    }
+
+    /// Changes a person's display name, locale and username together, in
+    /// one unit of work; what `changes` leaves out stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` if a value breaks its rule, or with
+    /// `identity.workload_identifier_refused` for a username of a service
+    /// account or an agent; `Conflict` with `identity.identifier_taken` if
+    /// another user has the username, with `identity.last_identifier` if
+    /// removing it leaves no login identifier, and if the user is deleted.
+    pub async fn change_person(
+        &self,
+        tenant: &TenantContext,
+        id: UserId,
+        changes: PersonChanges,
+        caller: Caller,
+    ) -> Result<User, DomainError> {
+        let username = match changes.username {
+            Some(Some(typed)) => Some(Some(NormalizedIdentifier::parse(
+                IdentifierKind::Username,
+                &typed,
+            )?)),
+            Some(None) => Some(None),
+            None => None,
+        };
+        let now = self.clock.now();
+        self.change(tenant, id, caller, |user| {
+            let mut events = Vec::new();
+            if changes.display_name.is_some() || changes.locale.is_some() {
+                let before = user.snapshot().profile.clone();
+                let profile = Profile {
+                    display_name: changes.display_name.unwrap_or(before.display_name.clone()),
+                    locale: changes.locale.unwrap_or(before.locale.clone()),
+                };
+                if user.snapshot().status == UserStatus::Deleted || profile != before {
+                    events.push(user.change_profile(profile, now)?);
+                }
+            }
+            if let Some(username) = username {
+                events.extend(user.replace_username(username, now)?);
+            }
+            Ok(events)
+        })
+        .await
+    }
+
+    /// Makes `email` the person's verified primary email address in place
+    /// of the previous one ([`User::replace_email`]), in the caller's unit
+    /// of work: for the authentication context, once the person proved the
+    /// address through its mailbox.
+    ///
+    /// # Errors
+    ///
+    /// As [`User::replace_email`], `Invalid` with `identity.email_invalid`
+    /// for a value that is not an address, and `Conflict` with
+    /// `identity.identifier_taken` if another user of the tenant has it.
+    /// After an error the unit of work must be abandoned.
+    pub async fn replace_email_in(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: UserId,
+        email: &str,
+        caller: Caller,
+    ) -> Result<User, DomainError> {
+        let email = NormalizedIdentifier::parse(IdentifierKind::Email, email)?;
+        let now = self.clock.now();
+        self.change_in(uow, id, caller, |user| user.replace_email(email, now))
+            .await
+    }
+
+    async fn end_access(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: UserId,
+        reason: &'static str,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        match &self.access {
+            Some(access) => access.revoke_access(uow, id, reason, caller).await,
+            None => Ok(()),
+        }
     }
 
     /// Unblocks a suspended user.

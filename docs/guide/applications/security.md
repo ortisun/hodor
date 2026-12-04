@@ -41,6 +41,10 @@ Every event of the OAuth context is listed in [the OAuth context](../../architec
 
 A client, a code, a token and a secret belong to one tenant. A client is looked up only in the tenant the address of the request names, so a client of another tenant is unknown there. Each tenant signs with its own keys under its own issuer, so a token of one tenant fails the signature and issuer checks of another. The [demonstration of Milestone 3](../../operations/quick-start.md#the-demonstration-of-milestone-3) shows a client, a code, an access token and a secret of one tenant refused by another. The threats are Threat-Tenancy-02 and Threat-Tenancy-03 of [the threat model](../../security/threat-model.md#multi-tenancy).
 
+## Limits on requests
+
+Every endpoint an application calls is limited per address, per client and per tenant, across every server of the installation, before any secret is hashed or any request read: a flood of guesses or of load is refused with `429` and costs Hodor no work ([requests a minute](quotas.md#requests-a-minute), Threat-OpenID-83). A tenant's counters are its own, so another tenant's traffic never spends its bounds. The client counted is the one a request names before it proves anything, so someone who knows a client's identifier can spend that client's bound from many addresses (Threat-OpenID-84); the first refusal of each minute is in the audit log as `tenant.request_limit_reached`.
+
 ## What an administrator should do
 
 - [ ] Register each redirect address exactly, over HTTPS. Hodor compares them character for character, and a code sent to a wrong address is handed to whoever is there.
@@ -48,9 +52,11 @@ A client, a code, a token and a secret belong to one tenant. A client is looked 
 - [ ] Keep PKCE on for confidential clients. It is on unless turned off, and always on for public clients.
 - [ ] Prefer `private_key_jwt` or mutual TLS to a secret for a confidential client, as Threat-OAuth-08 does: Hodor keeps only the public key, and nothing the client sends can be replayed as its credential.
 - [ ] Rotate each secret before it expires, and end the previous one once the application uses the new one ([rotate a client's secret](rotate-a-client-secret.md)).
+- [ ] List only the origins an application's pages really run on among its client's allowed origins, and never a site you do not control: the origins of every enabled client of the tenant are answered at the token endpoint, the revocation endpoint and UserInfo (Threat-OpenID-86 and Threat-OpenID-87 of [the threat model](../../security/threat-model.md#openid-certification-profiles)).
 - [ ] Make an application first party only when the tenant runs it: people are not asked for consent for it.
 - [ ] Keep access token lifetimes short, and let a resource server that must see a revocation at once use introspection.
 - [ ] Disable clients and applications that are no longer used.
+- [ ] Set the tenant's own bounds on requests below the installation's when its applications need less, with `PUT /request-limits` ([the administration interface](../../api/admin-api.md#request-limits)), and watch the audit log for `tenant.request_limit_reached`.
 - [ ] Read the security posture, `GET /posture/findings` ([the administration interface](../../api/admin-api.md#the-security-posture)): it names every client marked for access tokens through the browser.
 
 ## Related

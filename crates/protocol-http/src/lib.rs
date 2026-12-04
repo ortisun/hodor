@@ -19,6 +19,7 @@ mod check_session;
 mod claims;
 mod client_address;
 mod consent;
+mod cross_origin;
 mod form_post;
 mod forwarded_identity;
 mod health;
@@ -32,6 +33,7 @@ mod policy_agent;
 mod problem;
 mod registration;
 mod request;
+mod request_limits;
 mod scim;
 mod server;
 mod signed_out;
@@ -39,8 +41,9 @@ mod tenant;
 mod token;
 
 pub use admin::{
-    ADMIN_OPENAPI, ADMIN_OPERATIONS, AdminState, CERTIFICATE_AUTHORITY_AUDIENCE,
-    CONSOLE_SESSION_HOURS, ConsoleState, admin_routes, console_routes,
+    ADMIN_CHANGES_WITHOUT_A_READ, ADMIN_CONDITIONAL_CHANGES, ADMIN_LISTS, ADMIN_OPENAPI,
+    ADMIN_OPERATIONS, AdminState, CERTIFICATE_AUTHORITY_AUDIENCE, CONSOLE_SESSION_HOURS,
+    ConsoleState, IfMatch, admin_routes, console_routes,
 };
 pub use authority_bundle::authority_bundle_routes;
 pub use authorization_api::{
@@ -55,6 +58,7 @@ pub use client_address::{
     TrustedProxies, parse_gateways, parse_ranges,
 };
 pub use consent::{ConsentState, consent_routes};
+pub use cross_origin::{PREFLIGHT_MAX_AGE_SECONDS, with_cross_origin};
 pub use forwarded_identity::IdentityHeader;
 pub use health::{Health, ReadinessCheck, ops_router};
 pub use interaction::{InteractionState, interaction_routes};
@@ -70,8 +74,9 @@ pub use policy_agent::policy_agent_routes;
 pub use problem::Problem;
 pub use registration::{RegistrationState, registration_routes};
 pub use request::ClientAddress;
+pub use request_limits::RequestLimiting;
 pub use scim::{SCIM_AUDIENCE, SCIM_MEDIA_TYPE, SCIM_SCOPE, ScimState, scim_routes};
-pub use server::{Limits, public_router, public_router_behind, serve};
+pub use server::{Limits, public_router, public_router_behind, public_router_limited, serve};
 pub use signed_out::{FrontChannel, SIGNED_OUT_PAGE};
 pub use tenant::{ResolvedTenant, TenantResolver, TenantSlug, TenantStatus};
 pub use token::{TokenState, token_routes};

@@ -5,6 +5,7 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { HStack } from "@astryxdesign/core/HStack";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Selector } from "@astryxdesign/core/Selector";
 import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
@@ -12,7 +13,15 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type FormEvent, useState } from "react";
 import { isIdentifier } from "../address";
-import type { ApplicationClient, ClientSettings, Failure } from "../client";
+import {
+  DEFAULT_CONTENT_ENCRYPTION,
+  ENCRYPTED,
+  type ApplicationClient,
+  type ClientSettings,
+  type Encrypted,
+  type Encryption,
+  type Failure,
+} from "../client";
 import { describe, named, type Messages } from "../messages";
 import { Ladder } from "../parts/Confirm";
 import { asFailure } from "../parts/Loaded";
@@ -24,6 +33,22 @@ const GRANTS = ["authorization_code", "refresh_token", "client_credentials", BAC
 const CONFIDENTIAL_GRANTS: readonly string[] = ["client_credentials", BACKCHANNEL_GRANT];
 /** How Hodor may sign a client's introspection answers; the first unless chosen. */
 const INTROSPECTION_ALGORITHMS = ["ES256", "RS256", "PS256", "EdDSA"] as const;
+/** The security profiles a confidential client may be held to, after none. */
+const SECURITY_PROFILES = [
+  "none",
+  "fapi2_security",
+  "fapi2_message_signing",
+  "fapi1_advanced",
+  "fapi_ciba",
+] as const;
+/** How Hodor may encrypt an answer to a client's key. */
+const ANSWER_ENCRYPTIONS = ["RSA-OAEP", "RSA-OAEP-256", "ECDH-ES", "ECDH-ES+A128KW", "ECDH-ES+A256KW"] as const;
+/** How a client may encrypt its request objects: one of the tenant's two keys decrypts each. */
+const REQUEST_OBJECT_ENCRYPTIONS = ["RSA-OAEP-256", "ECDH-ES"] as const;
+/** The content encryptions, the default first. */
+const CONTENT_ENCRYPTIONS = [DEFAULT_CONTENT_ENCRYPTION, "A256CBC-HS512", "A128GCM", "A256GCM"] as const;
+/** The value of the selector that means not encrypted. */
+const NOT_ENCRYPTED = "none";
 const CONFIDENTIAL_METHODS = [
   "client_secret_basic",
   "client_secret_post",
@@ -66,6 +91,14 @@ export function linesOf(typed: string): string[] {
     .filter((line) => line !== "");
 }
 
+const NO_ENCRYPTION: Record<Encrypted, Encryption | null> = {
+  id_token: null,
+  userinfo: null,
+  authorization: null,
+  introspection: null,
+  request_object: null,
+};
+
 interface Props {
   /** The client being changed; `null` to create one. */
   current: ApplicationClient | null;
@@ -90,6 +123,7 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
   const [afterLogout, setAfterLogout] = useState((current?.postLogoutRedirectUris ?? []).join("\n"));
   const [frontchannel, setFrontchannel] = useState(current?.frontchannelLogoutUri ?? "");
   const [frontchannelSession, setFrontchannelSession] = useState(current?.frontchannelLogoutSessionRequired ?? false);
+  const [origins, setOrigins] = useState((current?.allowedOrigins ?? []).join("\n"));
   const [scopes, setScopes] = useState((current?.allowedScopes ?? ["openid"]).join(" "));
   const [principal, setPrincipal] = useState(current?.principal ?? "");
   const [chosenIdentity, setChosenIdentity] = useState<IdentityKind>(
@@ -99,6 +133,12 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
   const [linkerdIdentity, setLinkerdIdentity] = useState(current?.linkerdIdentity ?? "");
   const [bound, setBound] = useState(current?.certificateBoundAccessTokens ?? false);
   const [introspection, setIntrospection] = useState(current?.introspectionAlgorithm ?? "ES256");
+  const [dpop, setDpop] = useState(current?.dpopBoundAccessTokens ?? false);
+  const [pushed, setPushed] = useState(current?.requirePushedRequests ?? false);
+  const [profile, setProfile] = useState<string>(current?.securityProfile ?? "none");
+  const [encryption, setEncryption] = useState<Record<Encrypted, Encryption | null>>(
+    current?.encryption ?? NO_ENCRYPTION,
+  );
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [notPrincipal, setNotPrincipal] = useState(false);
@@ -112,12 +152,31 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
     ofWorkload ? grant === "client_credentials" : !(isPublic && CONFIDENTIAL_GRANTS.includes(grant)),
   );
   const chosenGrants = offered.filter((grant) => grants.includes(grant));
+  // Only a request for a code may be pushed.
+  const mayPush = chosenGrants.includes("authorization_code");
   const filled =
     name.trim() !== "" &&
     chosenGrants.length > 0 &&
     (!ofWorkload || principal.trim() !== "") &&
     (identity !== "spiffe" || spiffeId.trim() !== "") &&
     (identity !== "linkerd" || linkerdIdentity.trim() !== "");
+
+  function chooseEncryption(what: Encrypted, algorithm: string) {
+    setEncryption((before) => ({
+      ...before,
+      [what]:
+        algorithm === NOT_ENCRYPTED
+          ? null
+          : { algorithm, content: before[what]?.content ?? DEFAULT_CONTENT_ENCRYPTION },
+    }));
+  }
+
+  function chooseContent(what: Encrypted, content: string) {
+    setEncryption((before) => {
+      const chosen = before[what];
+      return chosen === null ? before : { ...before, [what]: { ...chosen, content } };
+    });
+  }
 
   function chooseMethod(chosen: string) {
     setMethod(chosen);
@@ -149,6 +208,7 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
         postLogoutRedirectUris: ofWorkload ? [] : linesOf(afterLogout),
         frontchannelLogoutUri: ofWorkload || frontchannel.trim() === "" ? null : frontchannel,
         frontchannelLogoutSessionRequired: frontchannelSession,
+        allowedOrigins: linesOf(origins),
         allowedScopes: scopesOf(scopes),
         principal: ofWorkload ? principal : null,
         spiffeId: identity === "spiffe" ? spiffeId : null,
@@ -156,6 +216,11 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
         certificateBoundAccessTokens: mayBind && bound,
         // A public client may not introspect: it sends none.
         introspectionAlgorithm: isPublic ? null : introspection,
+        dpopBoundAccessTokens: dpop,
+        requirePushedRequests: mayPush && pushed,
+        securityProfile: isPublic || profile === "none" ? null : profile,
+        // A public client has no keys to encrypt to: it sends none.
+        encryption: isPublic ? null : encryption,
       });
     } catch (thrown) {
       setFailure(asFailure(thrown));
@@ -304,6 +369,14 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
               )}
             </>
           )}
+          <TextArea
+            label={text.allowedOriginsLabel}
+            description={text.allowedOriginsHint}
+            value={origins}
+            onChange={setOrigins}
+            rows={2}
+            width="100%"
+          />
           <TextInput
             label={text.allowedScopesLabel}
             description={text.allowedScopesHint}
@@ -339,6 +412,68 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
               </Text>
             </VStack>
           ) : null}
+          <VStack gap={1}>
+            <Switch label={text.dpopBoundLabel} value={dpop} onChange={setDpop} />
+            <Text type="supporting" color="secondary">
+              {text.dpopBoundHint}
+            </Text>
+          </VStack>
+          {mayPush ? (
+            <VStack gap={1}>
+              <Switch label={text.pushedRequestsLabel} value={pushed} onChange={setPushed} />
+              <Text type="supporting" color="secondary">
+                {text.pushedRequestsHint}
+              </Text>
+            </VStack>
+          ) : null}
+          {isPublic ? null : (
+            <RadioList label={text.securityProfileLabel} value={profile} onChange={setProfile} size="sm">
+              {SECURITY_PROFILES.map((value) => (
+                <RadioListItem
+                  key={value}
+                  value={value}
+                  label={named(text.securityProfiles, value)}
+                  description={named(text.securityProfileHints, value)}
+                />
+              ))}
+            </RadioList>
+          )}
+          {isPublic ? null : (
+            <VStack gap={2}>
+              <Text>{text.encryptionTitle}</Text>
+              <Text type="supporting" color="secondary">
+                {text.encryptionLead}
+              </Text>
+              {ENCRYPTED.map((what) => {
+                const kind = named(text.encryptionKinds, what);
+                const chosen = encryption[what];
+                const algorithms = what === "request_object" ? REQUEST_OBJECT_ENCRYPTIONS : ANSWER_ENCRYPTIONS;
+                return (
+                  <HStack key={what} gap={2}>
+                    <Selector
+                      label={text.encryptionLabel(kind)}
+                      value={chosen?.algorithm ?? NOT_ENCRYPTED}
+                      onChange={(value) => chooseEncryption(what, value)}
+                      options={[
+                        { value: NOT_ENCRYPTED, label: text.notEncrypted },
+                        ...algorithms.map((algorithm) => ({ value: algorithm, label: algorithm })),
+                      ]}
+                      width="50%"
+                    />
+                    {chosen === null ? null : (
+                      <Selector
+                        label={text.contentEncryptionLabel(kind)}
+                        value={chosen.content}
+                        onChange={(value) => chooseContent(what, value)}
+                        options={CONTENT_ENCRYPTIONS.map((content) => ({ value: content, label: content }))}
+                        width="50%"
+                      />
+                    )}
+                  </HStack>
+                );
+              })}
+            </VStack>
+          )}
           <HStack gap={2} justify="end">
             <Button label={text.cancel} onClick={onClose} />
             <Button

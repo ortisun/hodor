@@ -34,10 +34,15 @@ pub mod api {
     };
     pub use crate::domain::event::FederationEvent;
     pub use crate::domain::link::{ExternalIdentity, Subject};
+    pub use crate::domain::lists::{
+        PROVIDER_KINDS, PROVIDER_STATUSES, PROVIDERS, provider_matches, provider_named,
+        provider_value,
+    };
     pub use crate::domain::pending_authorization::{PendingAuthorization, SamlAnswer};
     pub use crate::domain::provider::{
-        Alias, ClaimAttributes, DirectorySettings, IdentityProvider, LONGEST_CLAIM_VALUE,
-        ProviderId, ProviderKind, ProviderSettings, ProviderSnapshot, ProviderStatus, SamlSettings,
-        claims_from, directory_host,
+        Alias, ClaimAttributes, CustomAttributes, DirectorySettings, IdentityProvider,
+        LONGEST_CLAIM_VALUE, MAX_CUSTOM_ATTRIBUTES, ProviderId, ProviderKind, ProviderSettings,
+        ProviderSnapshot, ProviderStatus, SamlSettings, claims_from, custom_values_from,
+        directory_host,
     };
 }

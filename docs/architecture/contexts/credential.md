@@ -4,7 +4,7 @@ The `credential` context owns what a user proves their identity with. It stores 
 
 It does not decide whether a sign-in succeeds. That belongs to the `authentication` context, which also counts failed attempts and locks accounts. The credential context only says whether a secret is right.
 
-This page specifies passwords (Milestone 1), access tokens, authenticator applications, security keys, passkeys and recovery codes (Milestone 4), and the API keys of service accounts and agents (Milestone 8, Issue-94).
+This page specifies passwords (Milestone 1), access tokens, authenticator applications, security keys, passkeys and recovery codes (Milestone 4), the API keys of service accounts and agents (Milestone 8, Issue-94), the refusal of passwords found in breach lists (Milestone 20, Issue-161), and temporary passwords and the ways a password is given (Milestone 21, Issue-164).
 
 ## Passwords
 
@@ -14,7 +14,7 @@ A user has at most one password.
 |---|---|
 | The hash of the password | To check a typed password without being able to recover it |
 | When it was last changed | For display and for policies about age |
-| Whether it must be changed at the next sign-in | Set when an administrator chooses a password for someone |
+| Whether it must be changed at the next sign-in | Set when an administrator gives someone a [temporary password](#temporary-passwords) |
 | The hashes of the previous passwords, up to the history depth | To refuse reusing a recent password |
 
 The password itself is never stored, logged, placed in an event or returned by any operation. In memory it is held in a type that cannot be printed and is wiped when dropped.
@@ -29,9 +29,61 @@ The rules come from the tenant's [password policy](tenant.md#password-policy). T
 | No composition rules | No required digits, symbols or mixed case. Length is what makes a password strong, and composition rules push people toward predictable patterns |
 | Not one of the user's own names | A password equal to one of the user's login identifiers, ignoring letter case, is refused |
 | Not a recent password | A password equal to the current one or to one in the history is refused |
+| Not in a list of breached passwords | When the tenant's policy says so; see [passwords found in breach lists](#passwords-found-in-breach-lists) |
 | Any character is allowed | Including spaces and characters outside the Latin alphabet. Nothing is trimmed or altered: the password is hashed exactly as typed |
 
 A password longer than 4,096 bytes is refused before any other work is done, whatever the policy says, so that an oversized input cannot be used to exhaust the server.
+
+### Passwords found in breach lists
+
+A password that appears in a public list of breached passwords is the first one an attacker tries, whatever its length. When the tenant's policy says so, `reject_breached`, on by default, a new password is looked up in such a list and refused if it is there ([Decision 0107](../../decisions/0107-breached-passwords.md)).
+
+| Aspect | Rule |
+|---|---|
+| When | Every time a password is given: at registration, on accepting an invitation, at recovery, when the person changes it, and when an administrator sets it. All of them reach the credential context's set, change or check of a new password, which looks it up |
+| In what order | After the length and the person's own names, before the history: a password refused here costs no hash |
+| What the lookup is given | The SHA-1 of the password's UTF-8 bytes, in upper-case hexadecimal, computed in Hodor. SHA-1 is the key of the list, nothing more |
+| The answer | `credential.password_breached` (`422`): "this password appears in a list of breached passwords; choose another". It does not say how often |
+| Not checked | Passwords already stored. Hodor cannot read them |
+
+The installation reads one source, which the operator chooses:
+
+| Source | Chosen by | How a password is looked up |
+|---|---|---|
+| The range service, by default | `HODOR_BREACHED_PASSWORDS_RANGE_URL`, `https://api.pwnedpasswords.com/range/` when not set | `GET` of the address followed by the first five characters of the hash, with `Add-Padding: true`, through the [guarded outbound client](../../security/outbound-http.md), within 3 seconds. Each line of the answer is `SUFFIX:COUNT`; the other 35 characters are compared in Hodor, and a line of count zero is padding, never a match. Nothing else is sent: no person, no tenant, no more of the hash |
+| A list file, for an installation without outbound access | `HODOR_BREACHED_PASSWORDS_FILE` | The file holds one hash a line, in upper-case hexadecimal, followed or not by `:COUNT`, in ascending order, as the Pwned Passwords downloader writes it. Hodor searches it by halves, a few reads from the disk for each password, and never loads it. The server does not start if the file cannot be opened or its first line has another shape |
+
+When the source cannot be read, because the service does not answer in time, answers with an error or is refused by the guarded client, or the file cannot be read, the tenant's `breached_unreachable` decides:
+
+| Choice | What happens |
+|---|---|
+| `allow`, the default | The password is accepted as if it were not in the list |
+| `refuse` | The password is refused with `credential.breach_check_unavailable` (`503`), and the person can try again |
+
+Either way the event `credential.breach_check_unavailable` is recorded and reaches the audit log. A check made before a token is used up, which stores nothing, records it only when it refuses; the step that stores the password records the one that allows. A password is recorded once.
+
+Nothing of the password reaches a log: not the password, not its hash, not the five characters, and not the address of the request, whose path holds them. A failure is logged with the kind of source and the error's code.
+
+### Who gives a password
+
+Every way a password reaches a user ends in this context, which judges it by the same rules each time, the list of breached passwords included ([Decision 0111](../../decisions/0111-managing-people.md)):
+
+| Who | Through | Use case | Marked temporary |
+|---|---|---|---|
+| The person, registering or accepting an invitation | [The hosted pages](../hosted-pages.md#registering-and-recovering) | Check password, then set password | No |
+| The person, recovering | The link sent to their address | Check new password, then set password | No |
+| The person, on the account page | [`PUT /interaction/password`](../../api/interaction-api.md#changing-ones-password), with the current password | Change password | No |
+| The person, at a sign-in that proved a temporary password | [The `new_password` step](authentication.md#choosing-a-new-password-at-a-sign-in) | Set password | No |
+| An administrator | [`PUT /users/{user_id}/password`](../../api/admin-api.md#giving-a-temporary-password) | Set password | Always |
+
+### Temporary passwords
+
+A **temporary password** is one an administrator gave, which the person must replace. It is a password like any other, hashed and checked the same way, with the mark `must_change` set:
+
+- **Only an administrator sets the mark**, and an administrator never gives a password without it. There is no way to give a person a password that someone else keeps knowing.
+- **Verifying answers the mark**: a right password is `verified`, with whether it must be changed. The [authentication context](authentication.md#choosing-a-new-password-at-a-sign-in) acts on it: the sign-in waits for a new password before any session starts.
+- **Any other password clears it**: setting one without the mark, or the person changing their own, replaces the record and its mark together.
+- **The temporary password is the current one**, so the history refuses it as the new one, `credential.password_reused`, whatever the history depth.
 
 ### How a password is hashed
 
@@ -327,9 +379,10 @@ Removing takes away the user's set. The credential context does not remove a set
 
 | Use case | What it does |
 |---|---|
-| Set password | Gives a user a password without asking for the current one: at registration, at recovery, or when an administrator resets it. Checks the rules, moves the current hash to the history, stores the new one |
+| Set password | Gives a user a password without asking for the current one: at registration, at recovery, at a sign-in that proved a temporary one, or, marked temporary, when an administrator gives one. Checks the rules, moves the current hash to the history, stores the new one with its mark |
 | Check new password | Says whether a password would be accepted for a user, by the same rules as setting it, without storing anything. Lets a caller refuse a password before doing something that cannot be undone, such as using up a recovery token |
-| Change password | The user replaces their own password: the current one must verify first |
+| Check password | The same for a person not created yet, at registration and on accepting an invitation: every rule but the history |
+| Change password | The user replaces their own password: the current one must verify first, or `credential.current_password_wrong`. The new one carries no mark |
 | Issue access token | Makes a token for a user with a lifetime and a note of what it is for, and returns it once |
 | Authenticate access token | Says which user and token a presented token belongs to, or nothing |
 | Revoke access token | Ends a token |
@@ -368,9 +421,10 @@ Removing takes away the user's set. The credential context does not remove a set
 
 | Event type | When |
 |---|---|
-| `credential.password_set` | A password was set or reset; says whether it must be changed at the next sign-in |
+| `credential.password_set` | A password was set or reset; says whether it must be changed at the next sign-in, `must_change`, which is true exactly when an administrator gave a temporary password |
 | `credential.password_changed` | A user changed their own password |
 | `credential.password_removed` | A password was removed |
+| `credential.breach_check_unavailable` | The list of breached passwords could not be read for a new password; carries the user, when there is one, and whether the password was refused or allowed |
 | `credential.access_token_issued` | An access token was issued; carries the user, the token's identifier and when it expires |
 | `credential.access_token_revoked` | An access token was revoked; carries the user and the token's identifier |
 | `credential.api_key_created` | An API key was made; carries the holder, the key's identifier, its scopes and when it expires |
@@ -397,6 +451,7 @@ Events carry the user's identifier and nothing derived from the password, from a
 | `PasswordStore` | Store and load a user's password record and history, with optimistic locking |
 | `AccessTokenStore` | Store access tokens, find one by the hash of its token, mark one revoked |
 | `ApiKeyStore` | Store API keys, find one by its hash, list a holder's, count a holder's that work, store a change, and record a use at most once a minute in one statement |
+| `BreachedPasswords` | Say whether a password is in a list of breached passwords, or that the list cannot be read. Optional: without one, nothing is looked up, which only tests use; the server always has one, the range service or a list file |
 | `PasswordHasher` | Hash a password, verify a password against a stored hash and say whether the hash should be renewed, and perform a discarded computation of equal cost |
 | `TotpStore` | Store a user's authenticator application and the enrollment waiting to be confirmed; put one in use; mark a step used only if it is later than the last one, in one statement |
 | `HmacSha1` | Compute HMAC-SHA-1, from which the codes are made |
@@ -525,7 +580,6 @@ The design's data model has a general `credential` table with one row per creden
 
 | Item | Planned in |
 |---|---|
-| Refusing passwords found in breach lists. The tenant setting exists and is stored, but nothing checks it yet | Later in Phase 1 |
 | A secret key mixed into every hash, kept outside the database | With the keys context, Phase 2 |
 | HOTP, the counter-based codes of RFC 4226, and codes sent by email or text message | Phase 4, outside the plan of 0.2.0 |
 | A relying party of each tenant's own, so that a browser offers only that tenant's passkeys | With custom domains for tenants, Phase 3 |

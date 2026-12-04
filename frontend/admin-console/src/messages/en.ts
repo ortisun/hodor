@@ -451,6 +451,9 @@ export const en = {
   frontchannelLogoutUriHint:
     "Optional. Loaded in a hidden frame of the person's browser when they sign out there, on the site of one of the redirect addresses. A session an administrator ends has no browser to load it in: the application is then told only through its back-channel logout address.",
   frontchannelLogoutSessionRequiredLabel: "Requires iss and sid in that address",
+  allowedOriginsLabel: "Allowed origins",
+  allowedOriginsHint:
+    "Optional. One per line. The origins a program running in a browser calls the token endpoint, revocation and UserInfo from: a scheme, a host and a port, with no path, such as https://app.example.com.",
   allowedScopesLabel: "Scopes it may ask for",
   allowedScopesHint: "Separated by spaces, such as openid email.",
   pkceLabel: "Code challenge (PKCE)",
@@ -517,6 +520,51 @@ export const en = {
   introspectionAlgorithmLabel: "Signed introspection answers",
   introspectionAlgorithmHint:
     "The algorithm Hodor signs its introspection answers with when it asks for them signed. ES256 unless chosen; a client held to the FAPI 2.0 Security Profile does not use RS256.",
+  dpopBoundLabel: "Bind its tokens to a key with DPoP",
+  dpopBoundHint:
+    "Every token request must come with a DPoP proof of the client's key, and its tokens are good only with a fresh proof of the same key.",
+  dpopBoundTitle: "Tokens bound to a key",
+  dpopBound: "Bound to a key with DPoP",
+  dpopNotBound: "Not bound to a key",
+  pushedRequestsLabel: "Requires pushed requests",
+  pushedRequestsHint:
+    "Every authorization request of the client is pushed first, over its own connection, and a request sent through the browser alone is refused.",
+  pushedRequestsTitle: "Authorization requests",
+  pushedRequired: "Always pushed first",
+  pushedNotRequired: "Pushed or sent through the browser",
+  securityProfileLabel: "Security profile",
+  securityProfiles: {
+    none: "None",
+    fapi2_security: "FAPI 2.0 Security Profile",
+    fapi2_message_signing: "FAPI 2.0 Message Signing",
+    fapi1_advanced: "FAPI 1.0 Advanced",
+    fapi_ciba: "FAPI-CIBA",
+  } as Record<string, string>,
+  securityProfileHints: {
+    none: "The client keeps the rules of every client, and no more.",
+    fapi2_security:
+      "Pushed requests with PKCE, the code alone, tokens bound by DPoP or to its certificate, a signed assertion or its certificate to prove who it is, and PS256, ES256 or EdDSA for every signature.",
+    fapi2_message_signing:
+      "Every rule of the FAPI 2.0 Security Profile, and each pushed request a signed request object with aud, exp and nbf.",
+    fapi1_advanced:
+      "A signed request object at every request, code id_token or a signed answer, tokens bound to its certificate, a signed assertion or its certificate to prove who it is, and PS256 or ES256 for every signature.",
+    fapi_ciba:
+      "Backchannel authentication alone, polled or pinged, every request signed with PS256 or ES256, tokens bound to its certificate, a signed assertion or its certificate to prove who it is, and PS256 or ES256 for every signature.",
+  } as Record<string, string>,
+  encryptionTitle: "Encryption",
+  encryptionLead:
+    "Hodor encrypts these answers to a key of the client's own, of use enc: add the key on the client's page first. Encrypting its request objects makes Hodor refuse every request object of the client that is not encrypted to the tenant so.",
+  encryptionKinds: {
+    id_token: "ID tokens",
+    userinfo: "UserInfo answers",
+    authorization: "signed authorization answers",
+    introspection: "signed introspection answers",
+    request_object: "request objects it sends",
+  } as Record<string, string>,
+  notEncrypted: "Not encrypted",
+  encryptionLabel: (kind: string) => `Encryption of ${kind}`,
+  contentEncryptionLabel: (kind: string) => `Content encryption of ${kind}`,
+  securityProfileUnkept: (rule: string) => `This change breaks a rule of the client's security profile: ${rule}.`,
 
   // Groups and organizations alike
   nameLabel: "Name",
@@ -959,17 +1007,24 @@ export const en = {
       "Choose at least one grant. Client credentials is for confidential clients, and a refresh token comes with the authorization code.",
     "oauth.client_redirect_uri_invalid":
       "A redirect address is HTTPS, plain HTTP to 127.0.0.1 or [::1], or for a public client a scheme such as com.example.app:/callback; without a fragment.",
+    "oauth.client_allowed_origin_invalid":
+      "An allowed origin is https:// and a host, with a port or without one, or plain HTTP to 127.0.0.1 or [::1]; with no path, not even /, and no *; at most 10.",
     "oauth.client_scope_invalid": "A scope is written without spaces, double quotes or backslashes; at most 50.",
     "oauth.client_pkce_required": "A public client always uses PKCE.",
     "oauth.client_introspection_algorithm_invalid":
       "Introspection answers are signed with ES256, RS256, PS256 or EdDSA.",
     "oauth.client_security_profile_unkept":
       "This change breaks a rule of the client's security profile; the administration interface names the rule.",
+    "oauth.client_security_profile_invalid": "A client is held to the FAPI 2.0 Security Profile, to FAPI 2.0 Message Signing, to FAPI 1.0 Advanced, to FAPI-CIBA, or to none.",
+    "oauth.client_encryption_invalid":
+      "An encryption is one of the algorithms offered, and only a confidential client has one.",
+    "oauth.client_encryption_key_required":
+      "The client has no key of its own to encrypt to with this algorithm. Add a key of use enc on its page, or choose another algorithm.",
     "oauth.token_policy_invalid":
       "Access and ID tokens live 1 minute to 1 hour; a refresh token 1 hour to 365 days.",
     "oauth.client_secret_not_allowed": "This client proves itself without a secret, so it has none.",
     "oauth.client_key_invalid": "This is not a public key Hodor accepts: EC P-256 or P-384, RSA of 2048 bits or more, or Ed25519, with a kid and no private part.",
-    "oauth.client_key_not_allowed": "Only a client that proves itself with its own key has keys.",
+    "oauth.client_key_not_allowed": "Only a client of private_key_jwt, self_signed_tls_client_auth or tls_client_auth has signing keys; another confidential client has encryption keys only.",
     "oauth.audience_invalid": "The audience is an https:// or urn: address without a fragment, at most 255 characters.",
     "oauth.resource_scope_invalid":
       "Each scope is named once, without spaces, and is not one of OpenID Connect's; its description is at most 200 characters.",

@@ -2,6 +2,7 @@
 
 use crate::domain::application::{ApplicationId, Status, stored_data_invalid};
 use crate::domain::backchannel::check_backchannel_logout_uri;
+use crate::domain::backchannel_notification::check_notification_endpoint;
 use crate::domain::browser_access::{BrowserAccessTokens, mark_invalid};
 use crate::domain::client_certificate::{CertificateSubject, subject_invalid};
 use crate::domain::consent::{
@@ -12,6 +13,7 @@ use crate::domain::forwarded::{LinkerdIdentity, WorkloadIdentity, linkerd_identi
 use crate::domain::frontchannel::check_frontchannel_logout_uri;
 use crate::domain::key::{ClientKey, MAX_KEYS, recipient_among};
 use crate::domain::key_set::{check_jwks_uri, jwks_uri_not_allowed};
+use crate::domain::origin::read_allowed_origins;
 use crate::domain::pairwise::{
     SubjectType, check_sector_identifier_uri, sector_of, sector_required, sector_uri_invalid,
     subject_type_invalid,
@@ -635,6 +637,18 @@ impl AuthenticationMethod {
     pub const fn uses_keys(self) -> bool {
         matches!(self, Self::PrivateKeyJwt | Self::SelfSignedTlsClientAuth)
     }
+
+    /// Whether a client of the method keeps keys it signs with: those it
+    /// proves who it is with, for `private_key_jwt` and
+    /// `self_signed_tls_client_auth`, and for `tls_client_auth` those of its
+    /// request objects alone, which FAPI 1.0 Advanced and FAPI 2.0 Message
+    /// Signing ask a client of mutual TLS to sign. Such keys never prove
+    /// who a client of `tls_client_auth` is: its certificate does
+    /// (Decision 0103).
+    #[must_use]
+    pub const fn keeps_signing_keys(self) -> bool {
+        self.uses_keys() || matches!(self, Self::TlsClientAuth)
+    }
 }
 
 fn spiffe_id_required(reason: &'static str) -> DomainError {
@@ -768,22 +782,46 @@ pub const TOKEN_EXCHANGE_GRANT: &str = "urn:ietf:params:oauth:grant-type:token-e
 pub const CIBA_GRANT: &str = "urn:openid:params:grant-type:ciba";
 
 /// How a client of the backchannel authentication grant gets its tokens,
-/// its `backchannel_token_delivery_mode`. Only poll is built; ping and push
-/// are Issue-156. See `docs/architecture/contexts/oauth.md`, "Which
-/// clients".
+/// its `backchannel_token_delivery_mode`. See
+/// `docs/architecture/contexts/oauth.md`, "Which clients" and "Ping and
+/// push".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackchannelDeliveryMode {
     /// The client polls the token endpoint.
     Poll,
+    /// Hodor tells the client that the person answered; the client then
+    /// asks the token endpoint.
+    Ping,
+    /// Hodor sends the client its tokens.
+    Push,
 }
 
 impl BackchannelDeliveryMode {
+    /// Every mode, as discovery lists them.
+    pub const ALL: [Self; 3] = [Self::Poll, Self::Ping, Self::Push];
+
     /// The name the specification gives it, which is also the stored name.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Poll => "poll",
+            Self::Ping => "ping",
+            Self::Push => "push",
         }
+    }
+
+    /// Whether the client of this mode is called at its notification
+    /// endpoint, and so has one.
+    #[must_use]
+    pub const fn notifies(self) -> bool {
+        matches!(self, Self::Ping | Self::Push)
+    }
+
+    /// Whether the client of this mode asks the token endpoint for its
+    /// tokens: every mode but push (section 10.1 of the specification).
+    #[must_use]
+    pub const fn polls(self) -> bool {
+        matches!(self, Self::Poll | Self::Ping)
     }
 
     /// Reads the name the specification gives it.
@@ -791,17 +829,14 @@ impl BackchannelDeliveryMode {
     /// # Errors
     ///
     /// Returns `oauth.client_backchannel_authentication_invalid` for any
-    /// other name, `ping` and `push` among them.
+    /// other name.
     pub fn parse(value: &str) -> Result<Self, DomainError> {
-        match value {
-            "poll" => Ok(Self::Poll),
-            "ping" | "push" => Err(backchannel_authentication_invalid(
-                "only the poll mode of backchannel authentication is offered",
-            )),
-            _ => Err(backchannel_authentication_invalid(
-                "the delivery mode is not one Hodor knows",
-            )),
-        }
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.as_str() == value)
+            .ok_or_else(|| {
+                backchannel_authentication_invalid("the delivery mode is not one Hodor knows")
+            })
     }
 }
 
@@ -865,7 +900,8 @@ pub(crate) fn backchannel_authentication_invalid(reason: &'static str) -> Domain
     DomainError::invalid(
         "oauth.client_backchannel_authentication_invalid",
         "only a confidential client with the backchannel authentication grant has a delivery \
-         mode, `poll`, and a request signing algorithm, `ES256`, `RS256` or `PS256`",
+         mode, `poll`, `ping` or `push`, a notification endpoint with `ping` or `push` alone, \
+         and a request signing algorithm, `ES256`, `RS256` or `PS256`",
     )
     .with_detail(reason)
 }
@@ -1058,6 +1094,10 @@ pub struct ClientSettings {
     /// `backchannel_token_delivery_mode`: `poll` for a client with the
     /// grant, none without it.
     pub backchannel_delivery_mode: Option<BackchannelDeliveryMode>,
+    /// Where it is notified, or sent its tokens, in the ping and push
+    /// modes: its `backchannel_client_notification_endpoint`. Required with
+    /// those modes and allowed with no other.
+    pub backchannel_notification_endpoint: Option<String>,
     /// The algorithm every backchannel authentication request of it is
     /// signed with, its `backchannel_authentication_request_signing_alg`,
     /// if it named one: its requests must then be signed.
@@ -1078,6 +1118,10 @@ pub struct ClientSettings {
     /// Whether it needs `iss` and `sid` in the address of its frame. Every
     /// frame carries them; this records what the client relies on.
     pub frontchannel_logout_session_required: bool,
+    /// The origins a program running in a browser calls the token
+    /// endpoint, the revocation endpoint and UserInfo from, each as a
+    /// browser writes it.
+    pub allowed_origins: Vec<String>,
     /// How it knows a person: by the user identifier, or by an identifier
     /// of its sector alone.
     pub subject_type: SubjectType,
@@ -1380,12 +1424,14 @@ impl ClientSettings {
             request_object_encryption: None,
             require_pushed_requests: false,
             backchannel_delivery_mode,
+            backchannel_notification_endpoint: None,
             backchannel_signing_algorithm: None,
             request_uris: Vec::new(),
             backchannel_logout_uri: None,
             backchannel_logout_session_required: false,
             frontchannel_logout_uri: None,
             frontchannel_logout_session_required: false,
+            allowed_origins: Vec::new(),
             subject_type: SubjectType::Public,
             sector_identifier_uri: None,
             jwks_uri: None,
@@ -1475,6 +1521,34 @@ impl ClientSettings {
                 ));
             }
         };
+        // The notification endpoint goes with the ping and push modes, and
+        // only with them.
+        match (
+            backchannel_delivery_mode.is_some_and(BackchannelDeliveryMode::notifies),
+            &self.backchannel_notification_endpoint,
+        ) {
+            (true, Some(endpoint)) => check_notification_endpoint(endpoint)?,
+            (true, None) => {
+                return Err(backchannel_authentication_invalid(
+                    "a client of the ping or push mode has a notification endpoint",
+                ));
+            }
+            (false, Some(_)) => {
+                return Err(backchannel_authentication_invalid(
+                    "only a client of the ping or push mode has a notification endpoint",
+                ));
+            }
+            (false, None) => {}
+        }
+        // Pushed tokens are issued without a request of the client, so
+        // there is nothing to bind them to.
+        if backchannel_delivery_mode == Some(BackchannelDeliveryMode::Push)
+            && (self.certificate_bound_access_tokens || self.dpop_bound_access_tokens)
+        {
+            return Err(backchannel_authentication_invalid(
+                "a client whose access tokens are bound may not have the push mode",
+            ));
+        }
         if !backchannel && self.backchannel_signing_algorithm.is_some() {
             return Err(backchannel_authentication_invalid(
                 "a client without the backchannel authentication grant has no request signing \
@@ -1743,6 +1817,7 @@ impl ClientSettings {
         {
             return Err(certificate_bound_invalid());
         }
+        let allowed_origins = read_allowed_origins(self.allowed_origins)?;
         let default_acr_values = without_repeats(self.default_acr_values);
         check_sign_in_defaults(
             has_code,
@@ -1779,12 +1854,14 @@ impl ClientSettings {
             request_object_encryption: self.request_object_encryption,
             require_pushed_requests: self.require_pushed_requests,
             backchannel_delivery_mode,
+            backchannel_notification_endpoint: self.backchannel_notification_endpoint,
             backchannel_signing_algorithm: self.backchannel_signing_algorithm,
             request_uris,
             backchannel_logout_uri: self.backchannel_logout_uri,
             backchannel_logout_session_required: self.backchannel_logout_session_required,
             frontchannel_logout_uri: self.frontchannel_logout_uri,
             frontchannel_logout_session_required: self.frontchannel_logout_session_required,
+            allowed_origins,
             subject_type: self.subject_type,
             sector_identifier_uri: self.sector_identifier_uri,
             jwks_uri: self.jwks_uri,
@@ -2141,10 +2218,27 @@ impl Client {
         self.state.settings.backchannel_logout_uri.as_deref()
     }
 
+    /// Where it is told of an answered backchannel authentication request,
+    /// for a client of the ping or push mode.
+    #[must_use]
+    pub fn backchannel_notification_endpoint(&self) -> Option<&str> {
+        self.state
+            .settings
+            .backchannel_notification_endpoint
+            .as_deref()
+    }
+
     /// Where the client publishes its keys itself, if it does.
     #[must_use]
     pub fn jwks_uri(&self) -> Option<&str> {
         self.state.settings.jwks_uri.as_deref()
+    }
+
+    /// The origins a program running in a browser calls Hodor from, each
+    /// as a browser writes it.
+    #[must_use]
+    pub fn allowed_origins(&self) -> &[String] {
+        &self.state.settings.allowed_origins
     }
 
     /// The address the signed-out page loads in a frame to tell it, if any.
@@ -2319,7 +2413,7 @@ impl Client {
             ));
         }
         let method = settings.authentication_method;
-        let keeps = |key: &ClientKey| method.uses_keys() || key.is_for_encryption_only();
+        let keeps = |key: &ClientKey| method.keeps_signing_keys() || key.is_for_encryption_only();
         if check_keys {
             let kept: Vec<ClientKey> = self
                 .state
@@ -2457,25 +2551,27 @@ impl Client {
         })
     }
 
-    /// Adds a public key: of any use for `private_key_jwt`, of `use` `enc`
+    /// Adds a public key: of any use for `private_key_jwt`,
+    /// `self_signed_tls_client_auth` and `tls_client_auth`, of `use` `enc`
     /// for any other confidential client.
     ///
     /// # Errors
     ///
     /// Returns `oauth.client_key_not_allowed` for a public client and for
-    /// a key that is not of `use` `enc` on a client that does not use
-    /// `private_key_jwt`, `oauth.client_keys_at_address` for one with
+    /// a key that is not of `use` `enc` on a client that uses none of those
+    /// methods, `oauth.client_keys_at_address` for one with
     /// a key set address, `oauth.client_key_taken` if it has a key
     /// with the same `kid`, and `oauth.client_too_many_keys` if it has 5.
     pub fn add_key(&mut self, key: ClientKey, now: Timestamp) -> Result<OauthEvent, DomainError> {
         let method = self.state.settings.authentication_method;
-        let allowed = method.uses_keys()
+        let allowed = method.keeps_signing_keys()
             || (self.state.client_type == ClientType::Confidential && key.is_for_encryption_only());
         if !allowed {
             return Err(DomainError::invalid(
                 "oauth.client_key_not_allowed",
-                "a client using `private_key_jwt` or `self_signed_tls_client_auth` has keys, and \
-                 another confidential client only keys of `use` `enc`",
+                "a client using `private_key_jwt`, `self_signed_tls_client_auth` or \
+                 `tls_client_auth` has keys, and another confidential client only keys of `use` \
+                 `enc`",
             ));
         }
         if self.state.settings.jwks_uri.is_some() {
@@ -2670,8 +2766,9 @@ mod tests {
             "oauth.client_grants_invalid"
         );
 
-        // Ping and push wait for Issue-156; `none` is never an algorithm.
-        for mode in ["ping", "push", "Poll"] {
+        // Only the three modes, named as written; `none` is never an
+        // algorithm.
+        for mode in ["pull", "PING", "Poll"] {
             assert_eq!(
                 BackchannelDeliveryMode::parse(mode)
                     .expect_err("refused")
@@ -4270,6 +4367,42 @@ mod tests {
             "oauth.client_key_not_found"
         );
         assert_eq!(client.snapshot().keys.len(), 4);
+    }
+
+    #[test]
+    fn a_client_of_tls_client_auth_keeps_the_keys_it_signs_its_requests_with() {
+        // Decision 0103: FAPI 1.0 Advanced and FAPI 2.0 Message Signing ask
+        // a client of mutual TLS to sign its requests.
+        let key = ClientKey::parse(
+            r#"{"kty":"OKP","crv":"Ed25519","kid":"requests","x":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"}"#,
+            NOW,
+        )
+        .expect("key");
+        let mut mutual = web();
+        mutual.authentication_method = AuthenticationMethod::TlsClientAuth;
+        mutual.certificate_subject = Some(
+            crate::domain::client_certificate::CertificateSubject::parse(
+                crate::domain::client_certificate::SubjectKind::SubjectDn,
+                "CN=billing,O=Example Corp,C=GB",
+            )
+            .expect("a name"),
+        );
+        let (mut client, _) = create(ClientType::Confidential, mutual.clone()).expect("valid");
+        client
+            .add_key(key, NOW)
+            .expect("a client of `tls_client_auth` keeps a key");
+        assert_eq!(client.snapshot().keys.len(), 1);
+        // A change that keeps the method keeps the key; moving to a secret
+        // drops it, as it drops the keys of `private_key_jwt`.
+        mutual.name = "Billing".to_owned();
+        client.change(mutual, NOW).expect("changed");
+        assert_eq!(client.snapshot().keys.len(), 1);
+        client.change(web(), NOW).expect("changed");
+        assert!(client.snapshot().keys.is_empty());
+        assert!(AuthenticationMethod::TlsClientAuth.keeps_signing_keys());
+        assert!(!AuthenticationMethod::TlsClientAuth.uses_keys());
+        assert!(!AuthenticationMethod::SpiffeX509.keeps_signing_keys());
+        assert!(!AuthenticationMethod::ClientSecretBasic.keeps_signing_keys());
     }
 
     #[test]

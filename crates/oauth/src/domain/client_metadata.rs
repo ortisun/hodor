@@ -293,6 +293,9 @@ pub fn read_client_metadata(
     settings.post_logout_redirect_uris = members
         .texts("post_logout_redirect_uris")?
         .unwrap_or_default();
+    // Hodor's own member: the origins a program running in a browser calls
+    // the token endpoint, revocation and UserInfo from (Decision 0106).
+    settings.allowed_origins = members.texts("allowed_origins")?.unwrap_or_default();
     settings.allowed_scopes = match members.text("scope")? {
         None => policy.scopes.clone(),
         Some(scope) => scope
@@ -405,6 +408,8 @@ pub fn read_client_metadata(
     if let Some(name) = members.text("backchannel_token_delivery_mode")? {
         settings.backchannel_delivery_mode = Some(BackchannelDeliveryMode::parse(&name)?);
     }
+    settings.backchannel_notification_endpoint =
+        members.text("backchannel_client_notification_endpoint")?;
     settings.backchannel_signing_algorithm = members
         .text("backchannel_authentication_request_signing_alg")?
         .map(|name| BackchannelSigningAlgorithm::parse(&name))
@@ -533,6 +538,11 @@ pub fn registration_answer(
         json!(settings.sector_identifier_uri),
     );
     put("request_uris", json!(settings.request_uris));
+    // Answered only when the client has some: it is not a member of the
+    // registration specifications.
+    if !settings.allowed_origins.is_empty() {
+        put("allowed_origins", json!(settings.allowed_origins));
+    }
     put(
         "require_pushed_authorization_requests",
         json!(settings.require_pushed_requests),
@@ -619,6 +629,10 @@ pub fn registration_answer(
                 .backchannel_delivery_mode
                 .map(BackchannelDeliveryMode::as_str)
         ),
+    );
+    put(
+        "backchannel_client_notification_endpoint",
+        json!(settings.backchannel_notification_endpoint),
     );
     put(
         "backchannel_authentication_request_signing_alg",

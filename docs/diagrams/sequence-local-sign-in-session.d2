@@ -1,0 +1,29 @@
+# Local authentication, second part, after the password is verified: a second
+# factor when one is required, then the session. The numbers are the steps of
+# the numbered list under the diagram. Shown in docs/protocols/sequences.md,
+# section "1. Local authentication with conditional multi-factor
+# authentication".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+browser: Browser and hosted pages {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+server: hodor-server {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+authentication: authentication {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+credential: credential {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+session: session {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+database: PostgreSQL {class: [actor; participant]; icon: ../../site/diagrams/icons/postgresql.svg}
+
+authentication."evaluate the risk" {class: note}
+
+second: "Multi-factor authentication required\nby policy, risk or the requested level" {
+  class: sequence-group
+  server -> browser: "① next step: a second factor" {class: reply}
+  browser -> server: "② send the TOTP code" {class: flow}
+  authentication -> credential: "③ verify the TOTP code" {class: flow}
+}
+
+authentication -> session: "④ start a session" {class: flow}
+session -> database: "⑤ insert the session" {class: flow}
+authentication -> database: "⑥ delete the transaction,\nqueue the event" {class: flow}
+server -> browser: "⑦ signed in, with the cookie" {class: reply}

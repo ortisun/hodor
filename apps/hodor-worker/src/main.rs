@@ -1,36 +1,55 @@
 //! Background jobs composition root.
 //!
 //! The worker delivers outbox events to their handlers, the audit log, the
-//! fan-out of webhooks and the fan-out of back-channel logout, delivers
-//! queued messages to the mail server, sends webhooks and logout tokens,
+//! fan-out of webhooks, the fan-out of back-channel logout and that of the
+//! notifications of backchannel authentication, delivers queued messages to
+//! the mail server, sends webhooks, logout tokens and notifications,
 //! fetches the bundles of trust domains from their endpoints, runs the
-//! cleanup jobs, rotates the tenants' signing keys, and checks,
+//! cleanup jobs, cuts each tenant's audit chain to its retention, writes
+//! the latest hashes of the audit chains outside the database, rotates the
+//! tenants' signing keys, and checks,
 //! tests and simulates policy versions with the `opa` binary. See
 //! `docs/operations/deployment.md`, "The worker".
 
+mod audit_anchor;
+// What the OAuth context asks of a person, over the session and identity
+// contexts: the server's own code, so that a pushed token says what a
+// polled one does.
+#[path = "../../hodor-server/src/standing.rs"]
+mod standing;
+
 use clap::{Parser, ValueEnum};
 use hodor_adapters_crypto::{
-    AwsLcHmacSha256, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest,
+    AwsLcHmacSha256, AwsLcVerifier, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest,
 };
 use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient};
 use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_policy_check::{OpaProcessChecker, RunLimits};
 use hodor_adapters_postgres::{
-    AccessTokenCleanup, CleanupReport, Database, DecisionLogMaintenance, ExpiredKind,
-    ExpiredRowCleanup, KeyRotationJob, OutboxDispatcher, PendingAuthorizationCleanup, PgAuditLog,
-    PgBundleStore, PgDeliveryStore, PgDueDeliveries, PgEndpointStore, PgInstanceStatusStore,
-    PgInstanceStore, PgKeyStore, PgMessageQueue, PgPendingMessages, PgPolicyVersionStore, PgPool,
-    PgPublicationStore, PgSealingStateStore, PgSimulationStore, PgUploadedDecisionStore,
-    PolicyCheckJob, connect_pool, ping_pool,
+    AccessTokenCleanup, AuditChainHeads, AuditRetention, CleanupReport, Database,
+    DecisionLogMaintenance, ExpiredKind, ExpiredRowCleanup, KeyRotationJob, OutboxDispatcher,
+    PendingAuthorizationCleanup, PgAuditLog, PgBundleStore, PgDeliveryStore, PgDueDeliveries,
+    PgEndpointStore, PgInstanceStatusStore, PgInstanceStore, PgKeyStore, PgMessageQueue,
+    PgPendingMessages, PgPolicyVersionStore, PgPool, PgPublicationStore, PgSealingStateStore,
+    PgSimulationStore, PgUploadedDecisionStore, PolicyCheckJob, connect_pool, ping_pool,
 };
 use hodor_adapters_postgres::{
-    PgApplicationStore, PgClientStore, PgDueLogoutDeliveries, PgLogoutDeliveryStore,
-    PgPairwiseSecretStore, PgSessionClients, PgTenantDirectory, PgTenantRepository,
+    KeyReportSigner, PgApplicationStore, PgClientStore, PgDueLogoutDeliveries,
+    PgLogoutDeliveryStore, PgPairwiseSecretStore, PgSessionClients, PgTenantDirectory,
+    PgTenantPurgeStore, PgTenantRepository, TENANTS_PER_PASS, TenantPurgeJob,
+};
+use hodor_adapters_postgres::{
+    PgAccessTokenRecordStore, PgAuthorizationCodeStore, PgAuthorizationRequestStore,
+    PgBackchannelNotificationStore, PgBackchannelRequestStore, PgClaimMapperStore,
+    PgClientAssertionStore, PgDueBackchannelNotifications, PgGrantStore, PgGroupRepository,
+    PgOrganizationRepository, PgRefreshTokenStore, PgResourceServerStore, PgSessionStore,
+    PgUserRepository,
 };
 use hodor_adapters_postgres::{PgDueRefreshes, PgTrustDomainStore};
 use hodor_adapters_smtp::SmtpSender;
 use hodor_audit::api::{AuditHandler, AuditService};
 use hodor_authorization_opa::api::{BundleService, PolicyService};
+use hodor_identity::api::IdentityService;
 use hodor_kernel::{
     Clock as _, DomainError, HttpClient, Secret, SystemClock, TenantContext, Timestamp,
 };
@@ -40,17 +59,22 @@ use hodor_keys::api::{
 };
 use hodor_notification::api::DeliveryService;
 use hodor_oauth::api::{
-    BackChannelLogoutFanOut, BackChannelLogoutSender, LogoutDeliverySettings, LogoutRetryPolicy,
-    LogoutSenderPorts, PairwisePorts, PairwiseSubjects, TenantIssuer,
+    AuthorizationCodePorts, AuthorizationCodeService, BackChannelLogoutFanOut,
+    BackChannelLogoutSender, BackchannelNotificationFanOut, BackchannelNotificationSender,
+    BackchannelPorts, ClaimMapping, LogoutDeliverySettings, LogoutRetryPolicy, LogoutSenderPorts,
+    NotificationSenderPorts, PairwisePorts, PairwiseSubjects, TenantIssuer, TokenPorts,
+    TokenService,
 };
 use hodor_observability::{LogFormat, Telemetry};
 use hodor_protocol_http::{Health, ReadinessCheck, ops_router, serve};
-use hodor_tenant::api::TenantService;
+use hodor_session::api::SessionService;
+use hodor_tenant::api::{PurgePorts, TenantPurgeService, TenantService};
 use hodor_webhooks::api::{
     DeliverySettings, RetryPolicy, SenderPorts, WebhookFanOut, WebhookSender,
 };
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::Counter;
+use standing::{ServerClaimSources, ServerMemberships, ServerStanding};
 use std::collections::HashMap;
 use std::error::Error;
 use std::net::SocketAddr;
@@ -130,6 +154,20 @@ struct Config {
     #[arg(long, env = "HODOR_CLEANUP_RETENTION_DAYS", default_value = "")]
     cleanup_retention_days: String,
 
+    /// Where the latest hash of each tenant's audit chain is written:
+    /// `file:///path`, `https://…`, or `http://` on this machine. Empty
+    /// writes nothing.
+    #[arg(long, env = "HODOR_AUDIT_ANCHOR_URL", default_value = "")]
+    audit_anchor_url: String,
+
+    /// How often those hashes are written, 60 to 86400 seconds.
+    #[arg(
+        long,
+        env = "HODOR_AUDIT_ANCHOR_INTERVAL_SECONDS",
+        default_value_t = 3600
+    )]
+    audit_anchor_interval_seconds: u64,
+
     /// The keys that wrap the tenants' signing keys: the same as the
     /// server's. Unset: keys do not rotate, and no tenant gets one.
     #[arg(long, env = "HODOR_SECRET_KEYS", hide_env_values = true)]
@@ -154,6 +192,10 @@ struct Config {
         default_value_t = 600_000
     )]
     key_rotation_interval_ms: u64,
+
+    /// Pause between passes of the purge of deleted tenants.
+    #[arg(long, env = "HODOR_TENANT_PURGE_INTERVAL_MS", default_value_t = 60_000)]
+    tenant_purge_interval_ms: u64,
 
     /// The `opa` binary that checks, tests and simulates policy versions.
     /// Unset, no version is checked, and so none can be published.
@@ -355,6 +397,8 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         time::Duration::hours(config.key_overlap_hours),
     )?;
     let retentions = cleanup_retentions(&config.cleanup_retention_days)?;
+    let anchor_destination = audit_anchor::Destination::read(&config.audit_anchor_url)?;
+    let anchor_interval = audit_anchor::interval(config.audit_anchor_interval_seconds)?;
     let root_keys = config
         .secret_keys
         .clone()
@@ -405,6 +449,22 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         Arc::new(Sha256Digest),
         Arc::new(SystemClock),
     );
+    // Each tenant's retention of audit records, cut from the start of its
+    // chain through the function that records the anchor.
+    let audit_retention =
+        CleanupJob::AuditRecords(AuditRetention::new(platform.clone(), audit.clone()));
+    let anchor_writer = match anchor_destination {
+        Some(destination) => Some(audit_anchor::AnchorWriter::new(
+            AuditChainHeads::new(platform.clone()),
+            destination,
+        )?),
+        None => {
+            tracing::warn!(
+                "HODOR_AUDIT_ANCHOR_URL is not set: the hashes of the audit log are not written outside the database"
+            );
+            None
+        }
+    };
     let pending_cleanup = CleanupJob::PendingAuthorizations(PendingAuthorizationCleanup::new(
         platform.clone(),
         database.clone(),
@@ -446,6 +506,24 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         )?)),
         None => None,
     };
+    // Notifications open what their requests sealed, and push tokens
+    // signed with the tenant's key, naming its issuer.
+    let notification_sender = match (&root_keys, &config.public_url) {
+        (Some(root), Some(public_url)) => Some(Arc::new(notification_sender(
+            development_hosts.clone(),
+            &database,
+            &platform,
+            root,
+            public_url,
+            logout_settings,
+        )?)),
+        _ => {
+            tracing::warn!(
+                "HODOR_SECRET_KEYS or HODOR_PUBLIC_URL is not set: no notification of backchannel authentication is sent, and notifications wait"
+            );
+            None
+        }
+    };
     // Logout tokens are signed with the tenant's key and name its issuer.
     let logout_sender = match (&root_keys, &config.public_url) {
         (Some(root), Some(public_url)) => Some(Arc::new(logout_sender(
@@ -463,7 +541,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             None
         }
     };
-    let rotation = match root_keys {
+    let (rotation, purge) = match root_keys {
         Some(root) => {
             let keys = KeyService::new(
                 Arc::new(database.clone()),
@@ -471,13 +549,20 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
                 key_provider(root)?,
                 Arc::new(SystemClock),
             );
-            Some(KeyRotationJob::new(platform.clone(), keys, rotation_policy))
+            (
+                Some(KeyRotationJob::new(
+                    platform.clone(),
+                    keys.clone(),
+                    rotation_policy,
+                )),
+                Some(tenant_purge(&platform, &database, keys)),
+            )
         }
-        None => None,
+        None => (None, None),
     };
     if rotation.is_none() {
         tracing::warn!(
-            "HODOR_SECRET_KEYS is not set: keys do not rotate, no tenant gets one, and no webhook is sent"
+            "HODOR_SECRET_KEYS is not set: keys do not rotate, no tenant gets one, no webhook is sent, and no deleted tenant is purged"
         );
     }
     let policy_checks = match &config.open_policy_agent_binary {
@@ -522,6 +607,13 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         Arc::new(PgLogoutDeliveryStore),
         Arc::new(SystemClock),
     );
+    // Nor does the fan-out of the notifications of backchannel
+    // authentication: every answer of a ping or push request makes one.
+    let notification_fan_out = BackchannelNotificationFanOut::new(
+        Arc::new(PgBackchannelRequestStore),
+        Arc::new(PgBackchannelNotificationStore),
+        Arc::new(SystemClock),
+    );
     let dispatcher = OutboxDispatcher::new(
         platform,
         database,
@@ -529,6 +621,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             Arc::new(AuditHandler::new(audit)),
             Arc::new(fan_out),
             Arc::new(logout_fan_out),
+            Arc::new(notification_fan_out),
         ],
     );
 
@@ -584,6 +677,13 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             Duration::from_millis(config.backchannel_logout_poll_interval_ms),
             stopped.clone(),
         ),
+        sending_loop(
+            notification_sender,
+            &NOTIFICATIONS,
+            LogoutDeliverySettings::CONCURRENCY as usize,
+            Duration::from_millis(config.backchannel_logout_poll_interval_ms),
+            stopped.clone(),
+        ),
         cleanup_loop(
             std::slice::from_ref(&pending_cleanup),
             config.cleanup_batch_size,
@@ -603,6 +703,13 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             stopped.clone(),
         ),
         cleanup_loop(
+            std::slice::from_ref(&audit_retention),
+            config.cleanup_batch_size,
+            Duration::from_millis(config.cleanup_interval_ms),
+            stopped.clone(),
+        ),
+        audit_anchor::anchor_loop(anchor_writer, anchor_interval, stopped.clone()),
+        cleanup_loop(
             &expired_rows,
             config.cleanup_batch_size,
             Duration::from_millis(config.cleanup_interval_ms),
@@ -611,6 +718,11 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         rotation_loop(
             rotation.as_ref(),
             Duration::from_millis(config.key_rotation_interval_ms),
+            stopped.clone(),
+        ),
+        purge_loop(
+            purge.as_ref(),
+            Duration::from_millis(config.tenant_purge_interval_ms),
             stopped.clone(),
         ),
         policy_check_loop(
@@ -636,6 +748,9 @@ enum CleanupJob {
     DecisionLog(DecisionLogMaintenance),
     /// Rows of one kind that stopped being useful, past their retention.
     Expired(ExpiredRowCleanup),
+    /// Audit records past their tenant's retention, from the start of each
+    /// chain.
+    AuditRecords(AuditRetention),
 }
 
 impl CleanupJob {
@@ -646,6 +761,7 @@ impl CleanupJob {
             Self::AccessTokens(_) => "access_tokens",
             Self::DecisionLog(_) => "decision_log",
             Self::Expired(job) => job.kind().name(),
+            Self::AuditRecords(_) => "audit_records",
         }
     }
 
@@ -654,6 +770,20 @@ impl CleanupJob {
             Self::PendingAuthorizations(job) => job.run(now, batch).await,
             Self::AccessTokens(job) => job.run(now, batch).await,
             Self::Expired(job) => job.run(now, batch).await,
+            Self::AuditRecords(job) => {
+                let report = job.run(now, batch).await?;
+                if report.refused > 0 {
+                    tracing::warn!(
+                        tenants = report.refused,
+                        "the database refused to cut the audit chain of some tenants: their \
+                         retention changed during the pass"
+                    );
+                }
+                Ok(CleanupReport {
+                    tenants: report.tenants,
+                    removed: report.removed,
+                })
+            }
             Self::DecisionLog(job) => {
                 let report = job.run(now, batch).await?;
                 if report.created > 0 || report.dropped > 0 {
@@ -764,6 +894,13 @@ fn cleanup_retentions(setting: &str) -> Result<HashMap<ExpiredKind, u32>, String
             return Err(format!(
                 "HODOR_CLEANUP_RETENTION_DAYS: the retention of `{kind}` is fixed at 0"
             ));
+        }
+        if kind == "audit_records" {
+            return Err(
+                "HODOR_CLEANUP_RETENTION_DAYS: the retention of `audit_records` is each tenant's, \
+                 set with its retention policy"
+                    .to_owned(),
+            );
         }
         let kind: ExpiredKind = kind
             .parse()
@@ -941,6 +1078,92 @@ async fn rotation_loop(
     }
 }
 
+/// The purge of deleted tenants: it signs each report with the system
+/// tenant's key, so it needs the root keys.
+fn tenant_purge(platform: &PgPool, database: &Database, keys: KeyService) -> TenantPurgeJob {
+    let purge = TenantPurgeService::new(PurgePorts {
+        units_of_work: Arc::new(database.clone()),
+        tenants: Arc::new(PgTenantRepository),
+        directory: Arc::new(PgTenantDirectory::new(database.clone())),
+        store: Arc::new(PgTenantPurgeStore::new(platform.clone())),
+        signer: Arc::new(KeyReportSigner::new(keys, database.clone())),
+        verifier: Arc::new(AwsLcVerifier),
+        digest: Arc::new(Sha256Digest),
+        clock: Arc::new(SystemClock),
+    });
+    TenantPurgeJob::new(platform.clone(), purge)
+}
+
+/// Purges the tenants past their deletion date until asked to stop. A pass
+/// that purged as many tenants as it may is followed at once by another.
+async fn purge_loop(
+    purge: Option<&TenantPurgeJob>,
+    interval: Duration,
+    mut stopped: watch::Receiver<bool>,
+) {
+    let Some(purge) = purge else {
+        return;
+    };
+    let meter = opentelemetry::global::meter("hodor.worker");
+    let passes: Counter<u64> = meter
+        .u64_counter("hodor.tenant.purge.passes")
+        .with_description("Passes of the purge of deleted tenants, by outcome")
+        .build();
+    let tenants: Counter<u64> = meter
+        .u64_counter("hodor.tenant.purge.tenants")
+        .with_description("Tenants whose purge finished or failed, by outcome")
+        .build();
+    let rows: Counter<u64> = meter
+        .u64_counter("hodor.tenant.purge.rows")
+        .with_description("Rows of deleted tenants removed by the purge")
+        .build();
+
+    while !*stopped.borrow() {
+        let pause = match purge.run().await {
+            Ok(pass) if pass.skipped => {
+                passes.add(1, &[KeyValue::new("outcome", "skipped")]);
+                Some(interval)
+            }
+            Ok(pass) => {
+                passes.add(1, &[KeyValue::new("outcome", "ok")]);
+                let run = &pass.run;
+                rows.add(run.removed, &[]);
+                tenants.add(run.finished, &[KeyValue::new("outcome", "purged")]);
+                let failed = u64::try_from(run.failures.len()).unwrap_or(u64::MAX);
+                tenants.add(failed, &[KeyValue::new("outcome", "failed")]);
+                if run.finished > 0 {
+                    tracing::info!(
+                        tenants = run.finished,
+                        rows = run.removed,
+                        "deleted tenants purged"
+                    );
+                }
+                for (tenant, error) in &run.failures {
+                    tracing::warn!(
+                        %tenant,
+                        code = error.code(),
+                        detail = ?error.detail(),
+                        "tenant purge failed"
+                    );
+                }
+                let full = run.tenants >= u64::from(TENANTS_PER_PASS);
+                (!full || !run.failures.is_empty()).then_some(interval)
+            }
+            Err(error) => {
+                passes.add(1, &[KeyValue::new("outcome", "error")]);
+                tracing::warn!(code = error.code(), detail = ?error.detail(), "tenant purge pass failed");
+                Some(interval.max(MIN_ERROR_PAUSE))
+            }
+        };
+        if let Some(pause) = pause {
+            tokio::select! {
+                () = tokio::time::sleep(pause) => {}
+                _ = stopped.changed() => {}
+            }
+        }
+    }
+}
+
 /// Reads the settings of webhook delivery. A value out of its bounds stops
 /// the worker from starting.
 fn webhook_settings(config: &Config) -> Result<DeliverySettings, Box<dyn Error>> {
@@ -1076,6 +1299,19 @@ impl LeasedSends for BackChannelLogoutSender {
 }
 
 #[async_trait::async_trait]
+impl LeasedSends for BackchannelNotificationSender {
+    type Lease = hodor_oauth::api::NotificationLease;
+
+    async fn lease_due(&self, limit: u32) -> Result<Vec<Self::Lease>, DomainError> {
+        Self::lease_due(self, limit).await
+    }
+
+    async fn send_one(&self, lease: Self::Lease) -> Result<&'static str, DomainError> {
+        self.send(lease).await.map(|outcome| outcome.as_str())
+    }
+}
+
+#[async_trait::async_trait]
 impl LeasedSends for BundleRefresher {
     type Lease = hodor_keys::api::RefreshLease;
 
@@ -1114,6 +1350,12 @@ const LOGOUT_TOKENS: LoopNames = LoopNames {
     attempts: "hodor.backchannel_logout.attempts",
     passes: "hodor.backchannel_logout.passes",
     what: "logout token",
+};
+
+const NOTIFICATIONS: LoopNames = LoopNames {
+    attempts: "hodor.backchannel_notification.attempts",
+    passes: "hodor.backchannel_notification.passes",
+    what: "backchannel notification",
 };
 
 /// Counts what one send did, and says what went wrong.
@@ -1287,22 +1529,13 @@ fn logout_sender(
         key_provider(root.clone())?,
         Arc::new(SystemClock),
     );
-    let tenants = TenantService::new(
-        Arc::new(database.clone()),
-        Arc::new(PgTenantRepository),
-        Arc::new(PgTenantDirectory::new(database.clone())),
-        Arc::new(SystemClock),
-    );
     Ok(BackChannelLogoutSender::new(
         LogoutSenderPorts {
             units_of_work: Arc::new(database.clone()),
             clients: Arc::new(PgClientStore),
             deliveries: Arc::new(PgLogoutDeliveryStore),
             due: Arc::new(PgDueLogoutDeliveries::new(platform.clone())),
-            issuers: Arc::new(TenantIssuers {
-                tenants,
-                public_url: public_url.to_owned(),
-            }),
+            issuers: Arc::new(tenant_issuers(database, public_url)),
             keys,
             http: Arc::new(http),
             random: Arc::new(OsRandom),
@@ -1313,21 +1546,158 @@ fn logout_sender(
     // A pairwise client is told of the person and the session as it knows
     // them, with the tenant's pairwise secret, opened with the same root
     // keys as the server's.
-    .with_pairwise_subjects(PairwiseSubjects::new(PairwisePorts {
+    .with_pairwise_subjects(pairwise_subjects(database, root)))
+}
+
+/// The issuers of the tenants, under `public_url`.
+fn tenant_issuers(database: &Database, public_url: &str) -> TenantIssuers {
+    TenantIssuers {
+        tenants: TenantService::new(
+            Arc::new(database.clone()),
+            Arc::new(PgTenantRepository),
+            Arc::new(PgTenantDirectory::new(database.clone())),
+            Arc::new(SystemClock),
+        ),
+        public_url: public_url.to_owned(),
+    }
+}
+
+/// The tenants' secrets, sealed and opened with the same root keys as the
+/// server's.
+fn secret_box(database: &Database, root: &Arc<SecretKeys>) -> TenantSecretBox {
+    TenantSecretBox::new(
+        Arc::new(database.clone()),
+        Arc::new(PgKeyStore),
+        Arc::new(LocalKeyProvider::new(root.clone())),
+        Arc::new(PgSealingStateStore),
+        Some(root.clone()),
+        Arc::new(SystemClock),
+    )
+}
+
+/// The person and the session as a pairwise client knows them, with the
+/// tenant's pairwise secret.
+fn pairwise_subjects(database: &Database, root: &Arc<SecretKeys>) -> PairwiseSubjects {
+    PairwiseSubjects::new(PairwisePorts {
         units_of_work: Arc::new(database.clone()),
         secrets: Arc::new(PgPairwiseSecretStore),
-        secret_box: Arc::new(TenantSecretBox::new(
-            Arc::new(database.clone()),
-            Arc::new(PgKeyStore),
-            Arc::new(LocalKeyProvider::new(root.clone())),
-            Arc::new(PgSealingStateStore),
-            Some(root.clone()),
-            Arc::new(SystemClock),
-        )),
+        secret_box: Arc::new(secret_box(database, root)),
         mac: Arc::new(AwsLcHmacSha256),
         random: Arc::new(OsRandom),
         clock: Arc::new(SystemClock),
-    })))
+    })
+}
+
+/// The token service that issues the tokens of a push, built as the
+/// server's is for the tokens of a poll: the person's standing,
+/// memberships and claims are read from the session and identity contexts
+/// with the server's own code, and the tokens are signed with the tenant's
+/// keys. It is given nothing a push does not use: no proof of possession,
+/// trust domain or client key set.
+fn push_tokens(database: &Database, keys: KeyService, root: &Arc<SecretKeys>) -> TokenService {
+    let units = || -> Arc<dyn hodor_kernel::UnitOfWorkFactory> { Arc::new(database.clone()) };
+    let clock = Arc::new(SystemClock);
+    let memberships = || Arc::new(ServerMemberships::over(database, clock.clone()));
+    let standing = ServerStanding {
+        sessions: SessionService::new(
+            units(),
+            Arc::new(PgSessionStore),
+            Arc::new(Sha256Digest),
+            Arc::new(OsRandom),
+            clock.clone(),
+        ),
+        identity: IdentityService::new(units(), Arc::new(PgUserRepository), clock.clone())
+            .with_groups(Arc::new(PgGroupRepository))
+            .with_organizations(Arc::new(PgOrganizationRepository)),
+    };
+    let codes = AuthorizationCodeService::new(AuthorizationCodePorts {
+        units_of_work: units(),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        requests: Arc::new(PgAuthorizationRequestStore),
+        grants: Arc::new(PgGrantStore),
+        memberships: memberships(),
+        codes: Arc::new(PgAuthorizationCodeStore),
+        verifier: Arc::new(AwsLcVerifier),
+        digest: Arc::new(Sha256Digest),
+        random: Arc::new(OsRandom),
+        clock: clock.clone(),
+    });
+    TokenService::new(TokenPorts {
+        units_of_work: units(),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        grants: Arc::new(PgGrantStore),
+        assertions: Arc::new(PgClientAssertionStore),
+        refresh_tokens: Arc::new(PgRefreshTokenStore),
+        access_tokens: Arc::new(PgAccessTokenRecordStore),
+        standing: Arc::new(standing.clone()),
+        memberships: memberships(),
+        mapping: ClaimMapping::new(
+            units(),
+            Arc::new(PgClaimMapperStore),
+            memberships(),
+            Arc::new(ServerClaimSources::over(database, clock.clone())),
+        ),
+        secrets: Arc::new(secret_box(database, root)),
+        codes,
+        keys,
+        verifier: Arc::new(AwsLcVerifier),
+        digest: Arc::new(Sha256Digest),
+        random: Arc::new(OsRandom),
+        clock,
+    })
+    .with_pairwise_subjects(pairwise_subjects(database, root))
+    .with_backchannel_authentication(BackchannelPorts {
+        requests: Arc::new(PgBackchannelRequestStore),
+        persons: Arc::new(standing),
+        issuers: None,
+        notices: None,
+    })
+}
+
+/// What sends the notifications of backchannel authentication: the guarded
+/// outbound client as for logout tokens, the sealed values of the requests
+/// opened, and the tokens of a push issued by a token service of the
+/// worker's own.
+fn notification_sender(
+    development_hosts: Vec<String>,
+    database: &Database,
+    platform: &PgPool,
+    root: &Arc<SecretKeys>,
+    public_url: &str,
+    settings: LogoutDeliverySettings,
+) -> Result<BackchannelNotificationSender, Box<dyn Error>> {
+    let http = GuardedHttpClient::new(OutboundPolicy {
+        timeout: settings.time_limit,
+        connect_timeout: settings.time_limit.min(Duration::from_secs(5)),
+        max_response_bytes: 64 * 1024,
+        development_hosts,
+    })?;
+    let keys = KeyService::new(
+        Arc::new(database.clone()),
+        Arc::new(PgKeyStore),
+        key_provider(root.clone())?,
+        Arc::new(SystemClock),
+    );
+    Ok(BackchannelNotificationSender::new(
+        NotificationSenderPorts {
+            units_of_work: Arc::new(database.clone()),
+            clients: Arc::new(PgClientStore),
+            applications: Arc::new(PgApplicationStore),
+            requests: Arc::new(PgBackchannelRequestStore),
+            notifications: Arc::new(PgBackchannelNotificationStore),
+            due: Arc::new(PgDueBackchannelNotifications::new(platform.clone())),
+            issuers: Arc::new(tenant_issuers(database, public_url)),
+            secrets: Arc::new(secret_box(database, root)),
+            pushed: Arc::new(push_tokens(database, keys, root)),
+            http: Arc::new(http),
+            clock: Arc::new(SystemClock),
+        },
+        settings,
+    ))
 }
 
 /// Sets up the mail server, if one is configured.
@@ -1548,6 +1918,7 @@ mod cleanup_retention_tests {
             "sessions=1,sessions=2",
             "pending_authorizations=1",
             "access_tokens=0",
+            "audit_records=365",
         ] {
             assert!(
                 cleanup_retentions(setting).is_err(),

@@ -1,0 +1,78 @@
+# The identity aggregates: a user with its identifiers, external identities and
+# groups, and an organization with its units, memberships and invitations, with
+# their fields and operations. Shown in docs/architecture/domain-model.md.
+...@../../site/diagrams/style.d2
+
+direction: down
+
+user: User {
+  class: record
+  id: UserId
+  kind: UserKind
+  status: UserStatus
+  profile: Profile
+  attributes: Attributes
+  "activate()": ""
+  "suspend(reason)": ""
+  "deactivate()": ""
+}
+
+identifier: Identifier {
+  class: record
+  kind: IdentifierKind
+  value: NormalizedValue
+  verified: bool
+  primary: bool
+}
+
+external: ExternalIdentity {
+  class: record
+  provider: ProviderId
+  subject: ExternalSubject
+  linkedAt: Timestamp
+  method: LinkMethod
+}
+
+group: Group {
+  class: record
+  id: GroupId
+  name: Name
+  parent: GroupId
+}
+
+organization: Organization {
+  class: record
+  id: OrganizationId
+  name: Name
+  status: OrgStatus
+}
+
+unit: OrganizationUnit {
+  class: record
+  id: UnitId
+  parent: UnitId
+}
+
+membership: Membership {
+  class: record
+  user: UserId
+  organization: OrganizationId
+  unit: UnitId
+  status: MembershipStatus
+}
+
+invitation: Invitation {
+  class: record
+  id: InvitationId
+  email: Email
+  token: TokenHash
+  expiresAt: Timestamp
+}
+
+user -> identifier: "holds any\nnumber of" {class: flow}
+user -> external: "holds any\nnumber of" {class: flow}
+user -- group: "member of,\nmany to many" {class: flow}
+organization -> unit: "holds any\nnumber of" {class: flow}
+organization -> membership: "has any\nnumber of" {class: flow}
+organization -> invitation: "has any\nnumber of" {class: flow}
+membership -> user: "refers to\nexactly one" {class: flow}

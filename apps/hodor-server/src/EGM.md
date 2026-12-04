@@ -45,6 +45,8 @@ Configuration (`Config`, clap, command name `hodor-server`):
 | `--password-hash-lanes` | `HODOR_PASSWORD_HASH_LANES` | 1 |
 | `--password-hash-concurrency` | `HODOR_PASSWORD_HASH_CONCURRENCY` | `HashingLimits::for_this_machine()` |
 | `--password-hash-queue` | `HODOR_PASSWORD_HASH_QUEUE` | four times the concurrency |
+| `--breached-passwords-range-url` | `HODOR_BREACHED_PASSWORDS_RANGE_URL` | `https://api.pwnedpasswords.com/range/` (`DEFAULT_RANGE_ADDRESS`) |
+| `--breached-passwords-file` | `HODOR_BREACHED_PASSWORDS_FILE` | unset; set and not empty, `BreachedPasswordFile::open` must succeed or the server does not start, and the range service is not asked |
 
 Routers, as assembled in `run`:
 
@@ -129,6 +131,11 @@ Routers, as assembled in `run`:
   ends a deprovisioned person's sessions (`SessionService::revoke_all_for_user_in`)
   and grants (`AuthorizationCodeService::revoke_grants_of_in`) in the
   provisioning context's unit of work. `access_revoker` builds it.
+- The same `ServerAccessRevoker` implements `hodor_identity::api::PersonAccess`
+  for the `IdentityService` of `administration`: a suspended or removed person
+  loses their sessions and grants, as a deprovisioned one does. The
+  `AccountService` of `interaction` is handed to `administration` for the
+  address and password operations of the administration interface.
 - The same `ServerAccessRevoker` implements `hodor_identity::api::WorkloadAccess`
   for the `WorkloadService` of `administration`: a disabled or deleted service
   account or agent loses its sessions and grants, if any, and every access
@@ -182,13 +189,18 @@ Adapters implemented here:
   name `database`, calling `Database::ping`.
 - `TenantLockout` implements `hodor_federation::api::LockoutPolicy`, reading
   the tenant's lockout settings into `LockoutRules`.
+- `custom_attributes(database, identity)` builds the `AttributeService` on
+  `PgAttributeSchemaRepository`, given to the interaction and
+  administration states, to `ExternalSignIn::with_attributes` and to
+  `ProvisioningService::with_attributes`.
 - `ServerSubjects` (`subjects.rs`) implements
   `hodor_authorization::api::SubjectAttributeSource`: a user's `status`,
   `kind`, `groups` and `organizations` in one transaction of its
   `units_of_work`, through `IdentityService::get_in`,
   `GroupService::effective_groups_in` and
   `OrganizationService::organizations_of_in`, never kept between
-  decisions; a client's `application`, `client_type` and `enabled` through
+  decisions, then the person's custom attributes by their names, which
+  cannot be any of those four; a client's `application`, `client_type` and `enabled` through
   `ApplicationService::client`, and its
   `principal` only when it is bound to one; an identifier that does not
   parse or is not found has no attributes.

@@ -338,6 +338,26 @@ async fn the_in_memory_store_passes_the_contract() {
 }
 
 #[tokio::test]
+async fn the_in_memory_store_of_notifications_passes_the_contract() {
+    let units = InMemoryUnitOfWorkFactory::default();
+    let stores = InMemoryStores::default();
+    let requests = InMemoryBackchannelRequests::default();
+    let notifications =
+        hodor_oauth::testing::InMemoryBackchannelNotifications::new(&stores.clients);
+    hodor_oauth::testing::run_backchannel_notification_contract(
+        hodor_oauth::testing::BackchannelNotificationStorePorts {
+            units_of_work: &units,
+            applications: &stores.applications,
+            clients: &stores.clients,
+            requests: &requests,
+            notifications: &notifications,
+            due: &notifications,
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn a_client_gets_the_tokens_once_the_person_approved_and_only_once() {
     let world = world();
     let tenant = TenantContext::assume(TenantId::generate());
@@ -363,7 +383,7 @@ async fn a_client_gets_the_tokens_once_the_person_approved_and_only_once() {
     .await
     .expect("accepted");
     assert_eq!(answer.expires_in, 60);
-    assert_eq!(answer.interval, 5);
+    assert_eq!(answer.interval, Some(5));
     let id = answer.auth_req_id.expose().to_owned();
 
     assert_eq!(

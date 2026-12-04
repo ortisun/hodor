@@ -53,6 +53,18 @@ import {
 
 afterEach(cleanup);
 
+/** What the client's form sends for a client bound to no key, held to no profile and encrypted nothing. */
+const UNPROTECTED = {
+  dpop_bound_access_tokens: false,
+  require_pushed_authorization_requests: false,
+  security_profile: null,
+  id_token_encrypted_response_alg: null,
+  userinfo_encrypted_response_alg: null,
+  authorization_encrypted_response_alg: null,
+  introspection_encrypted_response_alg: null,
+  request_object_encryption_alg: null,
+};
+
 const USERS = "GET /console/api/users?limit=50";
 const twoUsers = () =>
   json(200, { items: [userBody(ANA, "ana@example.com"), userBody(BIA, "bia@example.com", { display_name: "Bia Souza" })] });
@@ -466,7 +478,7 @@ describe("the applications", () => {
   it("are listed, each a link to its page, and an auditor may not register one", async () => {
     show("/t/acme/console/applications", {
       "GET /console/api/me": [json(200, meBody(["applications:read"], ["tenant_auditor"]))],
-      "GET /console/api/applications": [json(200, { items: [applicationBody()] })],
+      "GET /console/api/applications?limit=100": [json(200, { items: [applicationBody()] })],
     });
     const billing = await screen.findByRole("link", { name: "Billing" });
     expect(billing.getAttribute("href")).toBe(`/t/acme/console/applications/${BILLING}`);
@@ -477,7 +489,7 @@ describe("the applications", () => {
   it("are registered with a form that says whether people are asked for consent", async () => {
     const { sent, go, user } = show("/t/acme/console/applications", {
       "GET /console/api/me": [json(200, meBody())],
-      "GET /console/api/applications": [json(200, { items: [] })],
+      "GET /console/api/applications?limit=100": [json(200, { items: [] })],
       "POST /console/api/applications": [json(201, applicationBody({ first_party: false }))],
     });
     expect(await screen.findByText(en.noApplications)).toBeTruthy();
@@ -516,6 +528,8 @@ describe("the applications", () => {
       "https://billing.example.com/frontchannel-logout",
     );
     await user.click(within(dialog).getByRole("switch", { name: en.frontchannelLogoutSessionRequiredLabel }));
+    expect(within(dialog).getByText(en.allowedOriginsHint)).toBeTruthy();
+    await user.type(within(dialog).getByLabelText(en.allowedOriginsLabel), "https://billing.example.com");
     expect(within(dialog).getByText(en.introspectionAlgorithmHint)).toBeTruthy();
     await user.click(within(dialog).getByRole("radio", { name: "PS256" }));
     await user.click(within(dialog).getByRole("button", { name: en.addClient }));
@@ -531,9 +545,11 @@ describe("the applications", () => {
       post_logout_redirect_uris: ["https://billing.example.com/signed-out"],
       frontchannel_logout_uri: "https://billing.example.com/frontchannel-logout",
       frontchannel_logout_session_required: true,
+      allowed_origins: ["https://billing.example.com"],
       allowed_scopes: ["openid"],
       tls_client_certificate_bound_access_tokens: false,
       introspection_signed_response_alg: "PS256",
+      ...UNPROTECTED,
     });
     await user.click(screen.getByRole("button", { name: en.secretKept }));
     await waitFor(() => expect(go).toHaveBeenCalledWith({ name: "client", id: WEB }));
@@ -559,6 +575,10 @@ describe("the applications", () => {
     expect(within(dialog).queryByText(en.grants["client_credentials"] ?? "")).toBeNull();
     // A public client may not introspect: no algorithm to choose.
     expect(within(dialog).queryByText(en.introspectionAlgorithmLabel)).toBeNull();
+    // It may bind its tokens to a key, and has no profile and no key to encrypt to.
+    expect(within(dialog).getByRole("switch", { name: en.dpopBoundLabel })).toBeTruthy();
+    expect(within(dialog).queryByText(en.securityProfileLabel)).toBeNull();
+    expect(within(dialog).queryByText(en.encryptionTitle)).toBeNull();
     expect(within(dialog).queryByText(backchannel)).toBeNull();
   });
 
@@ -731,11 +751,107 @@ describe("the page of a client", () => {
       post_logout_redirect_uris: [],
       frontchannel_logout_uri: null,
       frontchannel_logout_session_required: false,
+      allowed_origins: [],
       allowed_scopes: ["openid"],
       principal: EXPORT,
       spiffe_id: SPIFFE_ID,
       tls_client_certificate_bound_access_tokens: false,
       introspection_signed_response_alg: "ES256",
+      ...UNPROTECTED,
+    });
+  });
+
+  it("shows whether its tokens are bound to a key, whether it pushes, its security profile and its encryption", async () => {
+    show(`/t/acme/console/clients/${WEB}`, {
+      "GET /console/api/me": [json(200, meBody())],
+      [`GET /console/api/clients/${WEB}`]: [
+        json(
+          200,
+          clientBody({
+            authentication_method: "private_key_jwt",
+            secrets: [],
+            dpop_bound_access_tokens: true,
+            require_pushed_authorization_requests: true,
+            security_profile: "fapi2_security",
+            id_token_encrypted_response_alg: "RSA-OAEP-256",
+            id_token_encrypted_response_enc: "A256GCM",
+          }),
+        ),
+      ],
+    });
+    expect(await screen.findByText(en.dpopBound)).toBeTruthy();
+    expect(screen.getByText(en.pushedRequired)).toBeTruthy();
+    expect(screen.getByText(en.securityProfiles["fapi2_security"] ?? "")).toBeTruthy();
+    expect(screen.getByText("RSA-OAEP-256, A256GCM")).toBeTruthy();
+    // The four others are not encrypted.
+    expect(screen.getAllByText(en.notEncrypted).length).toBe(4);
+  });
+
+  it("is held to a security profile with its tokens bound by DPoP and its ID tokens encrypted, told the rule it breaks", async () => {
+    const RULE = "a client held to the FAPI 2.0 Security Profile requires pushed authorization requests";
+    const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
+      "GET /console/api/me": [json(200, meBody())],
+      [`GET /console/api/clients/${WEB}`]: [json(200, clientBody({ authentication_method: "private_key_jwt", secrets: [] }))],
+      [`PATCH /console/api/clients/${WEB}`]: [
+        json(422, { code: "oauth.client_security_profile_unkept", detail: RULE, request_id: "request-1" }),
+        problem(422, "oauth.client_encryption_key_required"),
+        json(
+          200,
+          clientBody({
+            authentication_method: "private_key_jwt",
+            secrets: [],
+            dpop_bound_access_tokens: true,
+            require_pushed_authorization_requests: true,
+            security_profile: "fapi2_security",
+            id_token_encrypted_response_alg: "RSA-OAEP-256",
+            id_token_encrypted_response_enc: "A256GCM",
+          }),
+        ),
+      ],
+    });
+    await user.click(await screen.findByRole("button", { name: en.changeSettings }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("switch", { name: en.dpopBoundLabel }));
+    // Every profile the server holds a client to is offered.
+    for (const profile of ["none", "fapi2_security", "fapi2_message_signing", "fapi1_advanced", "fapi_ciba"]) {
+      expect(within(dialog).getByRole("radio", { name: en.securityProfiles[profile] ?? "" })).toBeTruthy();
+    }
+    await user.click(within(dialog).getByRole("radio", { name: en.securityProfiles["fapi2_security"] ?? "" }));
+    const save = within(dialog).getByRole("button", { name: en.saveClient });
+    await user.click(save);
+    expect(await within(dialog).findByText(en.securityProfileUnkept(RULE))).toBeTruthy();
+
+    await user.click(within(dialog).getByRole("switch", { name: en.pushedRequestsLabel }));
+    const idTokens = en.encryptionKinds["id_token"] ?? "";
+    // No content encryption to choose until an algorithm is.
+    expect(within(dialog).queryByRole("combobox", { name: en.contentEncryptionLabel(idTokens) })).toBeNull();
+    await user.click(within(dialog).getByRole("combobox", { name: en.encryptionLabel(idTokens) }));
+    await user.click(await screen.findByRole("option", { name: "RSA-OAEP-256" }));
+    await user.click(within(dialog).getByRole("combobox", { name: en.contentEncryptionLabel(idTokens) }));
+    await user.click(await screen.findByRole("option", { name: "A256GCM" }));
+    await user.click(save);
+    expect(await within(dialog).findByText(en.valueInvalid["oauth.client_encryption_key_required"] ?? "")).toBeTruthy();
+    await user.click(save);
+    expect(await screen.findByText("RSA-OAEP-256, A256GCM")).toBeTruthy();
+    expect(screen.getByText(en.dpopBound)).toBeTruthy();
+    expect(sent.at(-1)?.body).toEqual({
+      name: "Billing web site",
+      authentication_method: "private_key_jwt",
+      grant_types: ["authorization_code"],
+      redirect_uris: ["https://billing.example.com/callback"],
+      post_logout_redirect_uris: [],
+      frontchannel_logout_uri: null,
+      frontchannel_logout_session_required: false,
+      allowed_origins: [],
+      allowed_scopes: ["openid"],
+      tls_client_certificate_bound_access_tokens: false,
+      introspection_signed_response_alg: "ES256",
+      ...UNPROTECTED,
+      dpop_bound_access_tokens: true,
+      require_pushed_authorization_requests: true,
+      security_profile: "fapi2_security",
+      id_token_encrypted_response_alg: "RSA-OAEP-256",
+      id_token_encrypted_response_enc: "A256GCM",
     });
   });
 
@@ -788,11 +904,13 @@ describe("the page of a client", () => {
       post_logout_redirect_uris: [],
       frontchannel_logout_uri: null,
       frontchannel_logout_session_required: false,
+      allowed_origins: [],
       allowed_scopes: ["openid"],
       principal: EXPORT,
       linkerd_identity: LINKERD,
       tls_client_certificate_bound_access_tokens: true,
       introspection_signed_response_alg: "ES256",
+      ...UNPROTECTED,
     });
   });
 });

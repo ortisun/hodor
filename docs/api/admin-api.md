@@ -4,6 +4,8 @@ The administration interface is how the people who run a tenant, and the program
 
 All paths are relative to the tenant: `https://{host}/t/{slug}/api/v1/admin`. Requests and responses are JSON and follow the [conventions for the JSON APIs](api-spec.md#conventions-for-the-json-apis). Errors are problem documents.
 
+Every operation follows [the conventions of the interface](admin-conventions.md): the read of a resource answers its version in `ETag`, a change sent with `If-Match` is made only on that version and refused with `412` otherwise, and every `POST` takes an `Idempotency-Key` that makes a repeat answer the first answer. `PUT /assurance-levels`, `PUT /request-limits` and `PUT /client-registration` require `If-Match`. The lists of users, groups, organizations, applications, clients, service accounts, agents and identity providers are [filtered, searched and sorted](admin-conventions.md#lists) with `filter[<field>]`, `search` and `sort`, and read a page at a time.
+
 The same interface is described for programs in an OpenAPI document, served at `GET /api/v1/admin/openapi.json` without authentication. The document and this page must say the same thing; a test checks that every route the server answers is in the document and that every route in the document is answered.
 
 ## Who may call it
@@ -66,10 +68,20 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | Method and path | Permission | Purpose |
 |---|---|---|
 | `POST /users` | `users:write` | Create a user |
-| `GET /users` | `users:read` | List users |
+| `GET /users` | `users:read` | List users, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `GET /users/{user_id}` | `users:read` | Read one user |
 | `POST /users/{user_id}:suspend` | `users:write` | Suspend a user |
+| `PATCH /users/{user_id}` | `users:write` | Change a person's display name, locale or username |
+| `DELETE /users/{user_id}` | `users:write` | Remove a person: erase them and end their sessions and grants |
+| `POST /users/{user_id}:reactivate` | `users:write` | Let a suspended or deactivated person sign in again |
+| `POST /users/{user_id}:change-email` | `users:write` | Send a link to a new address, which replaces the person's once followed |
+| `PUT /users/{user_id}/password` | `credentials:write` | Give a person a temporary password, which they replace at their next sign-in |
 | `PUT /users/{user_id}/claims` | `users:write` | Replace a person's standard claims |
+| `PUT /users/{user_id}/attributes` | `users:write` | Replace a person's custom attributes |
+| `GET /custom-attributes` | `users:read` | List the tenant's custom attributes, its schema, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
+| `GET /custom-attributes/{name}` | `users:read` | Read one custom attribute |
+| `PUT /custom-attributes/{name}` | `users:write` | Add a custom attribute to the schema, or replace it |
+| `DELETE /custom-attributes/{name}` | `users:write` | Remove a custom attribute, with every person's value of it |
 | `GET /users/{user_id}/sessions` | `sessions:read` | List a user's active sessions |
 | `GET /users/{user_id}/factors` | `credentials:read` | List a user's second factors and how many recovery codes are left |
 | `DELETE /users/{user_id}/factors/authenticator-application` | `credentials:write` | Remove a user's authenticator application |
@@ -78,9 +90,11 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `DELETE /sessions/{session_id}` | `sessions:revoke` | End a session |
 | `GET /users/{user_id}/consents` | `users:read` | List the consents a user gave that stand |
 | `DELETE /users/{user_id}/consents/{client_id}` | `users:write` | Withdraw a user's consent for a client |
-| `GET /audit-records` | `audit:read` | Read the audit log |
+| `GET /audit-records` | `audit:read` | Search the audit log |
+| `GET /audit-records/export` | `audit:read` | Export a run of the audit log as NDJSON |
+| `GET /audit-chain` | `audit:read` | Read the chain head and the latest anchor of the audit log |
 | `GET /posture/findings` | `audit:read` | Read the findings of the tenant's security posture |
-| `GET /identity-providers` | `identity-providers:read` | List the tenant's identity providers |
+| `GET /identity-providers` | `identity-providers:read` | List the tenant's identity providers, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `POST /identity-providers` | `identity-providers:write` | Add an identity provider |
 | `GET /identity-providers/{provider_id}` | `identity-providers:read` | Read one identity provider |
 | `PATCH /identity-providers/{provider_id}` | `identity-providers:write` | Change an identity provider's settings |
@@ -103,13 +117,13 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `GET /certificate-authority/intermediates` | `certificate-authority:read` | List the intermediates the authority signed |
 | `GET /certificate-authority/intermediates/{intermediate_id}` | `certificate-authority:read` | Read one |
 | `POST /certificate-authority/intermediates/{intermediate_id}:withdraw` | `certificate-authority:write` | Withdraw it, with every intermediate of the same key: Hodor stops trusting it at once |
-| `GET /applications` | `applications:read` | List the tenant's applications |
+| `GET /applications` | `applications:read` | List the tenant's applications, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `POST /applications` | `applications:write` | Register an application |
 | `GET /applications/{application_id}` | `applications:read` | Read one application |
 | `PATCH /applications/{application_id}` | `applications:write` | Change its name or whether it is first party |
 | `POST /applications/{application_id}:disable` | `applications:write` | Stop its clients from getting tokens |
 | `POST /applications/{application_id}:enable` | `applications:write` | Let its clients get tokens again |
-| `GET /applications/{application_id}/clients` | `applications:read` | List an application's clients |
+| `GET /applications/{application_id}/clients` | `applications:read` | List an application's clients, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `POST /applications/{application_id}/clients` | `applications:write` | Create a client of an application |
 | `GET /clients/{client_id}` | `applications:read` | Read one client |
 | `PATCH /clients/{client_id}` | `applications:write` | Change a client's settings |
@@ -117,7 +131,7 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `POST /clients/{client_id}:enable` | `applications:write` | Let a client get tokens again |
 | `POST /clients/{client_id}/secrets` | `applications:write` | Give a client a new secret |
 | `DELETE /clients/{client_id}/secrets/{secret_id}` | `applications:write` | End one of its secrets at once |
-| `POST /clients/{client_id}/keys` | `applications:write` | Add a public key for `private_key_jwt` |
+| `POST /clients/{client_id}/keys` | `applications:write` | Add a public key for `private_key_jwt`, `self_signed_tls_client_auth` or `tls_client_auth` |
 | `DELETE /clients/{client_id}/keys/{key_id}` | `applications:write` | Remove one of its keys |
 | `GET /clients/{client_id}/claim-mappers` | `applications:read` | List a client's claim mappers |
 | `POST /clients/{client_id}/claim-mappers` | `applications:write` | Add a claim mapper to a client |
@@ -144,6 +158,16 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PATCH /resource-servers/{resource_server_id}` | `applications:write` | Change its name or its scopes |
 | `GET /scim-deprovisioning` | `users:read` | Read the tenant's SCIM deprovisioning policy |
 | `PUT /scim-deprovisioning` | `users:write` | Set it |
+| `GET /password-policy` | `users:read` | Read the tenant's password policy: lengths and history |
+| `PUT /password-policy` | `users:write` | Set it |
+| `GET /session-policy` | `users:read` | Read how long the tenant's sessions last |
+| `PUT /session-policy` | `users:write` | Set it |
+| `GET /second-factor-policy` | `users:read` | Read whether every sign-in to the tenant must prove a second factor |
+| `PUT /second-factor-policy` | `users:write` | Set it |
+| `GET /registration-policy` | `users:read` | Read whether anyone may register |
+| `PUT /registration-policy` | `users:write` | Set it |
+| `GET /breached-passwords` | `users:read` | Read whether new passwords found in breach lists are refused, and what happens when the list cannot be read |
+| `PUT /breached-passwords` | `users:write` | Set it |
 | `GET /email-sign-in` | `users:read` | Read whether people of the tenant may sign in with a code or a link by email |
 | `PUT /email-sign-in` | `users:write` | Set it |
 | `GET /pushed-authorization-requests` | `applications:read` | Read how long a pushed authorization request lives and whether every client must push its requests |
@@ -154,6 +178,10 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /session-management` | `applications:write` | Set it |
 | `GET /backchannel-authentication` | `applications:read` | Read whether the tenant offers client-initiated backchannel authentication, and its bounds |
 | `PUT /backchannel-authentication` | `applications:write` | Set it |
+| `GET /request-limits` | `applications:read` | Read the tenant's own bounds on requests and every bound in force, with the installation's ceiling |
+| `PUT /request-limits` | `applications:write` | Replace the tenant's own bounds on requests |
+| `GET /retention` | `audit:read` | Read how long the tenant keeps its audit records and ended sessions |
+| `PUT /retention` | `audit:write` | Replace how long the tenant keeps its audit records and ended sessions |
 | `GET /users/{user_id}/backchannel-authentication-requests` | `backchannel-authentication:answer` | List the backchannel authentication requests waiting for a person |
 | `POST /backchannel-authentication-requests/{request_id}:approve` | `backchannel-authentication:answer` | Approve one on the person's behalf, vouching for an assurance |
 | `POST /backchannel-authentication-requests/{request_id}:deny` | `backchannel-authentication:answer` | Deny one on the person's behalf |
@@ -190,7 +218,7 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `POST /policy-versions/{number}/simulations` | `policies:write` | Ask for a version to be simulated on given inputs |
 | `GET /policy-simulations/{simulation_id}` | `policies:read` | Read a simulation and its answers |
 | `GET /policy-status` | `policies:read` | Read what is published and what each instance runs |
-| `GET /groups` | `groups:read` | List the tenant's groups |
+| `GET /groups` | `groups:read` | List the tenant's groups, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `POST /groups` | `groups:write` | Create a group |
 | `GET /groups/{group_id}` | `groups:read` | Read one group |
 | `PATCH /groups/{group_id}` | `groups:write` | Change its name or description |
@@ -199,7 +227,7 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `POST /groups/{group_id}/members` | `groups:write` | Add a user or a group |
 | `POST /groups/{group_id}/members:remove` | `groups:write` | Take a user or a group out |
 | `GET /users/{user_id}/groups` | `groups:read` | List the groups a user is in, directly or through others |
-| `GET /organizations` | `organizations:read` | List the tenant's organizations |
+| `GET /organizations` | `organizations:read` | List the tenant's organizations, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `POST /organizations` | `organizations:write` | Create an organization |
 | `GET /organizations/{organization_id}` | `organizations:read` | Read one organization |
 | `PATCH /organizations/{organization_id}` | `organizations:write` | Change its name or description |
@@ -215,14 +243,14 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `POST /organizations/{organization_id}/invitations` | `organizations:write` | Invite an email address |
 | `DELETE /organizations/{organization_id}/invitations/{invitation_id}` | `organizations:write` | Withdraw a pending invitation |
 | `GET /users/{user_id}/organizations` | `organizations:read` | List the organizations a user is in, with their units |
-| `GET /service-accounts` | `workloads:read` | List the tenant's service accounts |
+| `GET /service-accounts` | `workloads:read` | List the tenant's service accounts, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `POST /service-accounts` | `workloads:write` | Create a service account |
 | `GET /service-accounts/{service_account_id}` | `workloads:read` | Read one service account |
 | `PATCH /service-accounts/{service_account_id}` | `workloads:write` | Rename it, or replace its owners |
 | `POST /service-accounts/{service_account_id}:disable` | `workloads:write` | Disable it: its clients get no tokens and its tokens stop at once |
 | `POST /service-accounts/{service_account_id}:enable` | `workloads:write` | Enable it again |
 | `DELETE /service-accounts/{service_account_id}` | `workloads:write` | Delete it |
-| `GET /agents` | `workloads:read` | List the tenant's agents |
+| `GET /agents` | `workloads:read` | List the tenant's agents, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `POST /agents` | `workloads:write` | Create an agent |
 | `GET /agents/{agent_id}` | `workloads:read` | Read one agent |
 | `PATCH /agents/{agent_id}` | `workloads:write` | Rename it, or replace its owners |
@@ -246,6 +274,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `POST /agents/{agent_id}/api-keys` | `workloads:write` | Make an API key for it, shown once |
 | `POST /agents/{agent_id}/api-keys/{api_key_id}:rotate` | `workloads:write` | Replace a key with a new one, shown once; the old one keeps working for an overlap |
 | `DELETE /agents/{agent_id}/api-keys/{api_key_id}` | `workloads:write` | Revoke a key at once |
+| `DELETE /tenants/{slug}` | `tenants:write` | Schedule another tenant's deletion. Routed only in the system tenant |
+| `GET /tenants/{slug}/purge-report` | `tenants:read` | Read the signed report of a deleted tenant's purge. Routed only in the system tenant |
 
 ### A user
 
@@ -268,12 +298,13 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
     "phone_number_verified": false,
     "address": { "locality": "São Paulo", "country": "BR" }
   },
+  "attributes": { "department": "Sales", "badge_number": 4512 },
   "created_at": "2026-11-20T14:03:11Z",
   "updated_at": "2026-11-20T14:03:11Z"
 }
 ```
 
-`claims` holds the person's [standard claims](../architecture/contexts/identity.md#standard-claims) that have a value, and `phone_number_verified` always; `address` only the parts there are. A service account or an agent has `{}`.
+`claims` holds the person's [standard claims](../architecture/contexts/identity.md#standard-claims) that have a value, and `phone_number_verified` always; `address` only the parts there are. `attributes` holds the person's [custom attributes](../architecture/contexts/identity.md#custom-attributes) that have a value, each as its type writes it. A service account or an agent has `{}` for both.
 
 ### Creating a user
 
@@ -285,7 +316,7 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 
 `username`, `display_name` and `locale` are optional. A username is a second login identifier, primary of its kind, with the [rules of usernames](../architecture/contexts/identity.md#normalization), and what UserInfo answers as `preferred_username`. The answer is `201` with the user.
 
-The user is created active, with the address not yet verified and without a password. The person chooses a password by [recovering it](interaction-api.md#registering-and-recovering-a-password), which also verifies the address. An administrator never knows or sets anyone's password.
+The user is created active, with the address not yet verified and without a password. The person chooses a password by [recovering it](interaction-api.md#registering-and-recovering-a-password), which also verifies the address, or an administrator [gives a temporary one](#giving-a-temporary-password), which the person replaces at their first sign-in. An administrator never knows the password a person uses.
 
 An address or a username that already has an account is refused with `409` and `identity.identifier_taken`. This interface may say so: its caller is allowed to see the tenant's users.
 
@@ -316,6 +347,74 @@ Every member is optional, and one left out, `null` or empty removes the claim; `
 
 The audit log records `identity.profile_changed`, with the user and never a value.
 
+### A user's custom attributes
+
+`PUT /users/{user_id}/attributes` replaces the person's [custom attributes](../architecture/contexts/identity.md#custom-attributes) with those of the body, written as an answer writes `attributes`:
+
+```json
+{ "department": "Sales", "badge_number": 4512, "contractor": false, "start_date": "2026-03-02" }
+```
+
+Each value is in its type's own JSON form: a text or a date a string, an integer a number, a boolean `true` or `false`. One left out, `null` or an empty text is removed. Every attribute may be set here, whoever the schema lets edit it. The answer is `200` with the user. It takes the user's tag in `If-Match`.
+
+| Situation | Status | Code |
+|---|---|---|
+| A value breaks its attribute, or is not of its type; the message names the attribute, never the value | `422` | `identity.attribute_invalid` |
+| A name the schema does not have | `422` | `identity.attribute_unknown` |
+| A required attribute is left without a value | `422` | `identity.attribute_required` |
+| The user is a service account or an agent | `422` | `identity.workload_attributes_refused` |
+| The user is marked Deleted | `409` | `identity.invalid_transition` |
+| No such user | `404` | `identity.user_not_found` |
+| Someone else changed the user at the same moment | `409` | `identity.user_modified_concurrently` |
+
+The audit log records `identity.attributes_changed`, with the user and never a name or a value.
+
+### Custom attributes
+
+The tenant's schema: the attributes it defines for its people, specified in [custom attributes](../architecture/contexts/identity.md#the-schema).
+
+```json
+{
+  "name": "department",
+  "display_name": "Department",
+  "type": "text",
+  "max_length": 100,
+  "allowed_values": ["Sales", "Support", "Engineering"],
+  "minimum": null,
+  "maximum": null,
+  "required": true,
+  "editable_by": "administrators",
+  "scim_attribute": "department",
+  "created_at": "2026-12-03T14:03:11Z",
+  "updated_at": "2026-12-03T14:03:11Z"
+}
+```
+
+`PUT /custom-attributes/{name}` takes the whole definition but its name, and adds it to the schema or replaces it:
+
+```json
+{ "type": "integer", "display_name": "Badge number", "minimum": 1, "maximum": 99999, "editable_by": "person" }
+```
+
+`type` is required, and is `text`, `integer`, `boolean` or `date`. `display_name` is the name unless given; `max_length` is 200 for a `text` unless given; `allowed_values`, `minimum`, `maximum` and `scim_attribute` are absent unless given, and are refused for a type that does not take them; `required` is `false` and `editable_by` `administrators` unless given. The answer is `201` with the attribute when it is new, `200` when it replaced one. Replacing one takes its tag in `If-Match`; adding one has no version to match.
+
+`DELETE /custom-attributes/{name}` removes the attribute and every person's value of it, and answers `204`.
+
+`GET /custom-attributes` answers a page of the schema, in the order it was made unless `sort` says otherwise, with [the list's filters](admin-conventions.md#the-fields-of-each-list): `type`, `editable_by` and `required`. A tenant has at most 50.
+
+| Situation | Status | Code |
+|---|---|---|
+| A name, display name, bound or SCIM attribute that breaks its rule, or a bound the type does not take | `422` | `identity.attribute_definition_invalid` |
+| A name Hodor resolves of a subject itself: `status`, `kind`, `groups`, `organizations` | `422` | `identity.attribute_name_reserved` |
+| A replacement that gives another type | `409` | `identity.attribute_type_fixed` |
+| A bound narrowed below a value some person holds; the message says the attribute and how many people | `409` | `identity.attribute_values_out_of_bounds` |
+| Another attribute names the same SCIM attribute | `409` | `identity.attribute_scim_attribute_taken` |
+| The tenant already has 50 | `409` | `identity.too_many_attributes` |
+| No such attribute | `404` | `identity.attribute_not_found` |
+| Someone else changed the attribute at the same moment | `409` | `identity.attribute_modified_concurrently` |
+
+The audit log records `identity.attribute_defined`, `identity.attribute_changed` and `identity.attribute_removed`, with the name.
+
 ### Listing users
 
 `GET /users?limit=50&cursor=…` answers with users in the order they were created, oldest first:
@@ -326,9 +425,99 @@ The audit log records `identity.profile_changed`, with the user and never a valu
 
 `limit` is 50 unless given, and at most 200. `next_cursor` is absent on the last page; otherwise it is passed back as `cursor` to get the next one. A cursor that is not one this interface gave out is refused with `422`.
 
-### Suspending a user
+### A user's life
 
-`POST /users/{user_id}:suspend` with `{ "reason": "left the company" }` answers `200` with the user. A suspended user cannot sign in, and their sessions end with the next request each one makes. A reason is required. Suspending a user who is not active is refused with `409`.
+An administrator suspends, reactivates and removes a person ([the identity context](../architecture/contexts/identity.md#removing-and-suspending-a-person), [Decision 0111](../decisions/0111-managing-people.md)). Each change takes `If-Match` with the user's tag, and is in the audit log with the administrator as the actor.
+
+**Suspending.** `POST /users/{user_id}:suspend` with `{ "reason": "left the company" }` answers `200` with the user. A suspended person cannot sign in, and, in the same change, every session of theirs ends and every grant is revoked, with the refresh tokens and access tokens issued from it. A reason is required, `422` and `identity.suspension_reason_missing` without one. Suspending a user who is not active is refused with `409` and `identity.invalid_transition`.
+
+**Reactivating.** `POST /users/{user_id}:reactivate`, without a body, answers `200` with the user, now active. It lets a Suspended person sign in again, or restores a Deactivated one, such as a person a SCIM client deactivated. Nothing comes back: the sessions and grants the suspension ended stay ended, and the person signs in again.
+
+| Situation | Status | Code |
+|---|---|---|
+| The user is Pending, Active or Deleted | `409` | `identity.invalid_transition` |
+| A Deactivated person has no login identifier left | `422` | `identity.identifier_required` |
+| No such user | `404` | `identity.user_not_found` |
+
+**Removing.** `DELETE /users/{user_id}` answers `204`. The person is deactivated if they were not, and marked Deleted at once: their login identifiers, display name, locale and standard claims are erased, they leave every group and organization, and only their identifier remains, so that the audit log and other references stay readable. In the same change every session of theirs ends and every grant is revoked: their refresh tokens are refused at once, their access tokens are no longer in force for introspection and UserInfo, and their tokens of this interface are refused. A removal cannot be undone; suspend a person who may come back. Removing a person who is already Deleted answers `204` and changes nothing.
+
+| Situation | Status | Code |
+|---|---|---|
+| The user is a service account or an agent, which is deleted by [its own operation](#service-accounts-and-agents) | `422` | `identity.workload_removal_refused` |
+| No such user | `404` | `identity.user_not_found` |
+
+The audit log records `identity.user_deactivated` and `identity.user_deleted`, the groups and organizations left, and the session and OAuth contexts' events of what ended, each with the administrator as the actor.
+
+### Changing a person
+
+`PATCH /users/{user_id}` changes a person's display name, locale and username:
+
+```json
+{ "display_name": "Ana Souza", "locale": "en", "username": "ana.souza" }
+```
+
+Each member is optional, and one left out stays as it was. `null` removes the display name, the locale or the username. A username given replaces the person's username, or adds one when they have none; it is a login identifier with the [rules of usernames](../architecture/contexts/identity.md#normalization), and what UserInfo answers as `preferred_username`. The email address is changed by [its own operation](#changing-a-persons-email-address), which proves it first. The answer is `200` with the user, and its new `ETag`.
+
+| Situation | Status | Code |
+|---|---|---|
+| A display name of more than 200 characters, or a locale that is not a language tag | `422` | `identity.display_name_invalid`, `identity.locale_invalid` |
+| A username that breaks its rules | `422` | `identity.username_invalid` |
+| Another user of the tenant has the username | `409` | `identity.identifier_taken` |
+| Removing the username of a person who has no other login identifier | `409` | `identity.last_identifier` |
+| A username for a service account or an agent | `422` | `identity.workload_identifier_refused` |
+| The user is marked Deleted | `409` | `identity.invalid_transition` |
+| No such user | `404` | `identity.user_not_found` |
+
+The audit log records `identity.profile_changed` for the name and the locale, and `identity.identifier_added` and `identity.identifier_removed` for the username, with the user and never a value.
+
+### Changing a person's email address
+
+`POST /users/{user_id}:change-email` with the new address:
+
+```json
+{ "email": "ana.souza@example.com" }
+```
+
+answers `202`:
+
+```json
+{ "email": "ana.souza@example.com", "expires_at": "2026-12-04T10:00:00Z" }
+```
+
+A link is sent to the new address, in the person's language, and nothing else changes yet: the new address is [not a login identifier](../architecture/contexts/identity.md#changing-a-persons-email-address) until the person follows the link, within 24 hours. Following it makes the new address the person's verified primary address in place of the previous one, which is told. A newer request replaces the earlier link. The user's tag does not change until the link is followed, so this operation takes no `If-Match`.
+
+| Situation | Status | Code |
+|---|---|---|
+| Not an email address | `422` | `identity.email_invalid` |
+| Another user of the tenant has the address | `409` | `identity.identifier_taken` |
+| It is the person's address already | `409` | `identity.identifier_duplicate` |
+| The user is a service account or an agent | `422` | `identity.workload_identifier_refused` |
+| The user is marked Deleted | `409` | `identity.invalid_transition` |
+| No such user | `404` | `identity.user_not_found` |
+
+The audit log records `authentication.email_change_requested` with the administrator as the actor, and, when the person follows the link, `authentication.email_changed` and the identity context's events of the new and the previous address, with the person as the actor. Neither address is in any event.
+
+### Giving a temporary password
+
+`PUT /users/{user_id}/password` gives a person a [temporary password](../architecture/contexts/credential.md#temporary-passwords), for a person who cannot recover their password by email:
+
+```json
+{ "password": "correct horse battery staple" }
+```
+
+answers `204`. The password is checked as any new password is, by the tenant's [password policy](../architecture/contexts/tenant.md#password-policy), the list of breached passwords and the person's history, and stored marked temporary. Every session of the person ends, and a message tells them, at their primary address, that their password was changed. At their next sign-in with it, after their second factor if they have one, they [choose a new password](../architecture/contexts/authentication.md#choosing-a-new-password-at-a-sign-in) before any session starts. There is no way to give a password that is not temporary. The password is never in an answer, an event or a log; no read shows it, so this operation takes no `If-Match`.
+
+| Situation | Status | Code |
+|---|---|---|
+| The password breaks the policy | `422` | `credential.password_too_short`, `credential.password_too_long`, `credential.password_is_own_name`, `credential.password_reused` |
+| The password is in the list of breached passwords | `422` | `credential.password_breached` |
+| The list could not be read and the tenant refuses then | `503` | `credential.breach_check_unavailable` |
+| The user is a service account or an agent | `422` | `authentication.workload_password_refused` |
+| The user is marked Deleted | `409` | `identity.invalid_transition` |
+| No such user | `404` | `identity.user_not_found` |
+| The server is too busy to hash it | `503`, with `Retry-After` when known | `credential.hashing_overloaded` |
+
+The audit log records `credential.password_set`, with `must_change`, and `authentication.temporary_password_given`, with the administrator as the actor.
 
 ### Sessions
 
@@ -373,7 +562,11 @@ The tenant's second factor policy does not refuse an administrator's removal, an
 
 ### The audit log
 
-`GET /audit-records?limit=50&cursor=…` answers with the tenant's [audit records](../architecture/contexts/audit.md) in the order they were recorded, oldest first:
+`GET /audit-records` answers the tenant's [audit records](../architecture/contexts/audit.md) in the order of the chain, oldest first unless asked otherwise, narrowed by [filters](../architecture/contexts/audit.md#searching):
+
+```
+GET /t/acme/api/v1/admin/audit-records?filter[actor]=user:0193f1c2-…&filter[action]=identity.*&filter[since]=2026-11-01T00:00:00Z&sort=-sequence&limit=50
+```
 
 ```json
 {
@@ -385,18 +578,61 @@ The tenant's second factor policy does not refuse an administrator's removal, an
       "recorded_at": "2026-11-20T14:03:11.731002Z",
       "actor": { "kind": "user", "id": "0193f1c2-…" },
       "correlation_id": "0193f1d0-…",
+      "client": null,
+      "address": "203.0.113.7",
       "details": { "user_id": "0193f1c4-…", "reason": "left the company" },
       "previous_hash": "9a41…",
       "hash": "c07e…"
     }
   ],
-  "next_cursor": "42"
+  "next_cursor": "-42"
 }
 ```
 
-The cursor is the sequence of the last record returned. Hashes are written in hexadecimal, so that a reader can check the chain for themselves.
+The query follows [the grammar of lists](admin-conventions.md#lists), with the audit log's own fields:
 
-What an administrator does through this interface is itself recorded: the actor of those records is the token's user.
+| Parameter | What it does |
+|---|---|
+| `filter[actor]` | `user:<identifier>`, `client:<identifier>`, `system` or `anonymous` |
+| `filter[action]` | An event type, such as `identity.user_suspended`, or every event type of a context, such as `identity.*` |
+| `filter[target]` | An identifier the record's details name, in any field whose name ends in `_id`, such as a user's or a session's |
+| `filter[client]` | A client's `client_id` |
+| `filter[address]` | An address, such as `203.0.113.7`, or a network, such as `203.0.113.0/24` or `2001:db8::/32` |
+| `filter[since]`, `filter[until]` | RFC 3339 times: records that occurred at or after `since`, and before `until` |
+| `sort` | `sequence`, oldest first, the default, or `-sequence`, newest first |
+| `limit`, `cursor` | 1 to 200 records a page, 50 by default, and the `next_cursor` of the page before |
+
+Several filters keep the records that match each. The audit log has no names, so it takes no `search`. The cursor is the sequence of the last record of the page, with `-` before it when the order is newest first; a cursor of one order sent with the other is refused. The filters are not in the cursor: send the same ones with each page.
+
+`client` is the client the record is about or that acted, and `address` the address the request came from; either is `null` when the event knew none, as for everything the worker and `hodor-cli` do and for records written before Milestone 21. Hashes are written in hexadecimal, so that a reader can check the chain for themselves.
+
+| Situation | Status | Code |
+|---|---|---|
+| A filter or an order the audit log does not have, a value it cannot hold (an actor not written as above, an address or a network that does not read, a time that is not RFC 3339), a field filtered twice, `search`, or a limit outside 1 to 200 | `422` | `request.query_invalid` |
+| A cursor of the other order, or that is not a cursor | `422` | `request.cursor_invalid` |
+
+A search runs under row-level security in the tenant's unit of work: no filter and no cursor reaches another tenant's record.
+
+#### Exporting the audit log
+
+`GET /audit-records/export?from=<sequence>&to=<sequence>` answers a run of the chain without gaps as NDJSON (`Content-Type: application/x-ndjson`), in [the format of an export](../architecture/contexts/audit.md#exporting): a first line naming the tenant and what the run follows, one line per record, and a last line with the count and the last hash. `from` defaults to the first record kept and `to` to the last; both are kept within the chain. At most 100,000 records are answered; when the run asked for is longer, the last line's `next` says where the next part starts. The answer is `Content-Disposition: attachment` with a file name such as `audit-acme-100-4210.ndjson`.
+
+It takes no filter: an export is a run of the chain, so that it verifies, and a search leaves records out. A `from` or `to` that is not a whole number, or a `from` after `to`, is `422` with `request.query_invalid`. A tenant with no record answers the first and last lines alone.
+
+`hodor-cli audit verify --file <export>` checks it without the database ([verifying](../architecture/contexts/audit.md#verifying)).
+
+#### The chain head and its anchor
+
+`GET /audit-chain` answers the end of the tenant's chain and the anchor of the last cut of [retention](../architecture/contexts/audit.md#retention-and-the-anchor), `null` when the chain was never cut:
+
+```json
+{
+  "head": { "sequence": 4210, "hash": "9a41…" },
+  "anchor": { "sequence": 99, "hash": "5d1c…", "removed": 99, "cut_at": "2026-12-01T03:00:00Z" }
+}
+```
+
+What an administrator does through this interface is itself recorded: the actor of those records is the token's user, and their address the administrator's.
 
 ### The security posture
 
@@ -438,6 +674,7 @@ An identity provider:
   "scopes": ["openid", "email", "profile"],
   "creates_users": true,
   "trusts_email": false,
+  "custom_attributes": { "department": "dept" },
   "status": "enabled",
   "callback_address": "https://auth.example.com/t/acme/account/providers/google/callback",
   "created_at": "2026-11-21T14:03:11Z",
@@ -493,11 +730,11 @@ For a SAML provider, `issuer` is the identity provider's entity identifier, `cli
 }
 ```
 
-`kind` is `openid_connect` unless given; the others are `github`, for which `issuer` may be left out, `ldap`, which needs `directory` with at least `base` and `filter`, and `saml`, which needs `saml` with at least `single_sign_on_address` and `certificate` and takes neither `client_id` nor `client_secret`. The attribute names are `entryUUID`, `mail` and `cn` for a directory, `email` and `name` for a SAML provider, unless given. `claim_attributes` names which attribute gives which [standard claim](../architecture/contexts/federation.md#claim-attributes) of a person the provider creates, and is `{}` unless given; a `PATCH` that gives it replaces it whole. A certificate that cannot be used is refused with `422` and `federation.saml_invalid`; the problem's `detail` names the reason, such as `key_too_short`. A directory whose host and port are not on the installation's list is refused with `403` and `federation.directory_not_allowed`. `scopes`, `creates_users` and `trusts_email` are optional. The answer is `201` with the provider, enabled.
+`kind` is `openid_connect` unless given; the others are `github`, for which `issuer` may be left out, `ldap`, which needs `directory` with at least `base` and `filter`, and `saml`, which needs `saml` with at least `single_sign_on_address` and `certificate` and takes neither `client_id` nor `client_secret`. The attribute names are `entryUUID`, `mail` and `cn` for a directory, `email` and `name` for a SAML provider, unless given. `claim_attributes` names which attribute gives which [standard claim](../architecture/contexts/federation.md#claim-attributes) of a person the provider creates, and is `{}` unless given; a `PATCH` that gives it replaces it whole. `custom_attributes`, of a provider of any kind, names which claim or attribute of the provider gives which of the tenant's [custom attributes](../architecture/contexts/federation.md#custom-attributes-from-a-provider), and is `{}` unless given; a `PATCH` that gives it replaces it whole, and one that breaks its rules is refused with `422` and `federation.custom_attributes_invalid`. A certificate that cannot be used is refused with `422` and `federation.saml_invalid`; the problem's `detail` names the reason, such as `key_too_short`. A directory whose host and port are not on the installation's list is refused with `403` and `federation.directory_not_allowed`. `scopes`, `creates_users` and `trusts_email` are optional. The answer is `201` with the provider, enabled.
 
 `trusts_email` is a statement about the provider that is easy to get wrong; read [what it means](../architecture/contexts/federation.md#when-a-provider-does-not-say-whether-it-vouches) before setting it.
 
-`PATCH /identity-providers/{provider_id}` takes any of `display_name`, `issuer`, `client_id`, `scopes`, `creates_users`, `trusts_email`, for a directory `directory` with any of its fields, and for a SAML provider `saml` with any of its fields, such as a new `certificate` when the identity provider changes its keys; what is left out stays as it is. Neither the alias nor the kind can be changed: the alias is part of the callback address, and another kind is another provider. The answer is `200` with the provider.
+`PATCH /identity-providers/{provider_id}` takes any of `display_name`, `issuer`, `client_id`, `scopes`, `creates_users`, `trusts_email`, `custom_attributes`, for a directory `directory` with any of its fields, and for a SAML provider `saml` with any of its fields, such as a new `certificate` when the identity provider changes its keys; what is left out stays as it is. Neither the alias nor the kind can be changed: the alias is part of the callback address, and another kind is another provider. The answer is `200` with the provider.
 
 `PUT /identity-providers/{provider_id}/client-secret` with `{ "client_secret": "…" }` answers `204`. A SAML provider has no secret: `422` with `federation.client_secret_invalid`.
 
@@ -806,6 +1043,7 @@ A client:
   "backchannel_logout_session_required": false,
   "frontchannel_logout_uri": "https://billing.example.com/frontchannel-logout",
   "frontchannel_logout_session_required": false,
+  "allowed_origins": [],
   "subject_type": "public",
   "sector_identifier_uri": null,
   "jwks_uri": null,
@@ -824,6 +1062,7 @@ A client:
   "tls_client_certificate_bound_access_tokens": false,
   "dpop_bound_access_tokens": false,
   "backchannel_token_delivery_mode": null,
+  "backchannel_client_notification_endpoint": null,
   "backchannel_authentication_request_signing_alg": null,
   "security_profile": null,
   "application_type": null,
@@ -864,15 +1103,15 @@ A client:
 }
 ```
 
-`name`, `type` and `grant_types` are required. `authentication_method` is `client_secret_basic` for a confidential client and `none` for a public one unless given; `response_types`, what the authorization endpoint may answer the client with ([response types of a client](../architecture/contexts/oauth.md#response-types-of-a-client)), is `["code"]` for a client with `authorization_code` and empty for one without it unless given: any of `code`, `id_token`, `code id_token` and `none`, the words of a type in any order, at least one with `authorization_code` and none without it, otherwise `oauth.client_response_types_invalid`; `token`, `id_token token`, `code token` and `code id_token token`, the types that return an access token, are allowed only beside `browser_access_tokens`, otherwise the same code; `browser_access_tokens`, `null` unless given, is the [mark for access tokens through the browser](../architecture/contexts/oauth.md#the-mark-for-access-tokens-through-the-browser), given as `{ "scopes": ["invoices:read"] }` with the scopes the access token through the browser may carry beyond `openid`, `profile`, `email`, `address` and `phone`, at most 50, never `offline_access`, only for a client with `authorization_code` and never with `tls_client_certificate_bound_access_tokens` or `dpop_bound_access_tokens`, otherwise `oauth.client_browser_access_tokens_invalid`; `dpop_bound_access_tokens`, `false` unless given, makes every token request of the client come with a [DPoP](../architecture/contexts/oauth.md#dpop) proof; the answer writes it as `{ "scopes": […], "marked_by": { "kind": "user", "id": "…" }, "marked_at": "…" }`, who set it being the administrator who called and when, and the client is a finding of [the security posture](#the-security-posture) for as long as it is marked; `security_profile`, `null` unless given, holds the client to a [security profile](../architecture/contexts/oauth.md#security-profiles), `fapi2_security` for the FAPI 2.0 Security Profile or `fapi1_advanced` for [FAPI 1.0 Advanced](../architecture/contexts/oauth.md#fapi-10-advanced), another value being refused with `oauth.client_security_profile_invalid`, and a client that would break one of its rules with `oauth.client_security_profile_unkept`, whose detail names the rule; `redirect_uris`, `post_logout_redirect_uris` and `allowed_scopes` are empty, `require_pkce` is `true`, `id_token_signed_response_alg` is `ES256` (or `RS256`, `PS256` or `EdDSA`; how its [ID tokens](../architecture/contexts/oauth.md#the-id-token) are signed; another value, `none` among them, is refused with `oauth.client_id_token_algorithm_invalid`), `userinfo_signed_response_alg` is `null` (or `ES256`, `RS256`, `PS256` or `EdDSA`; with `null` UserInfo answers the client in JSON, with an algorithm in a JSON Web Token signed with it, [signed UserInfo answers](../architecture/contexts/oauth.md#signed-userinfo-answers); another value, `none` among them, is refused with `oauth.client_userinfo_algorithm_invalid`), `authorization_signed_response_alg` is `ES256` (or `RS256`, `PS256` or `EdDSA`; how the authorization endpoint's [signed answers](../architecture/contexts/oauth.md#signed-answers) to the client are signed when a request asks for a mode of JARM; another value, `none` among them, is refused with `oauth.client_authorization_algorithm_invalid`), `introspection_signed_response_alg` is `ES256` (or `RS256`, `PS256` or `EdDSA`; how its [signed introspection answers](../architecture/contexts/oauth.md#signed-introspection-answers) are signed when it asks for one; another value, `none` among them, is refused with `oauth.client_introspection_algorithm_invalid`), `request_object_signing_alg` is `null` (or `ES256`, `RS256`, `PS256` or `none`; how it signs its [request objects](../architecture/contexts/oauth.md#request-objects): `null` accepts an object signed with any of the three by one of its keys, one of them only that one, and `none` only unsigned objects; another value is refused with `oauth.client_request_object_algorithm_invalid`), `id_token_encrypted_response_alg`, `userinfo_encrypted_response_alg`, `authorization_encrypted_response_alg` and `introspection_encrypted_response_alg` are `null` (or `RSA-OAEP`, `RSA-OAEP-256`, `ECDH-ES`, `ECDH-ES+A128KW` or `ECDH-ES+A256KW`, with `id_token_encrypted_response_enc`, `userinfo_encrypted_response_enc`, `authorization_encrypted_response_enc` and `introspection_encrypted_response_enc` `A128CBC-HS256` unless given, `A256CBC-HS512`, `A128GCM` or `A256GCM`: its ID tokens, UserInfo answers, [signed authorization answers](../architecture/contexts/oauth.md#signed-answers) and [signed introspection answers](../architecture/contexts/oauth.md#signed-introspection-answers) [encrypted](../architecture/contexts/oauth.md#encrypted-answers) to a key of its own, which it must have among its `keys`, fitting the algorithm, or at its `jwks_uri`, otherwise `oauth.client_encryption_key_required`), `request_object_encryption_alg` is `null` (or `RSA-OAEP-256` or `ECDH-ES`, with `request_object_encryption_enc` as the other two: its request objects are then refused unless [encrypted to the tenant](../architecture/contexts/oauth.md#encrypted-request-objects) with them); another name, or an `_enc` without its `_alg`, is refused with `oauth.client_encryption_invalid`, whose detail names the member, and a public client asking for any is refused the same; `require_pushed_authorization_requests` is `false` (`true` has every request of the client [pushed](../architecture/contexts/oauth.md#pushed-authorization-requests) first, and refuses any other), `request_uris` is empty, `backchannel_logout_uri` is `null` and `backchannel_logout_session_required` `false`, `frontchannel_logout_uri` is `null` and `frontchannel_logout_session_required` `false`, and `token_policy` is the default of the OAuth context unless given, and `token_policy` may give any of its four fields. `principal`, the identifier of a service account or an agent, binds the client to it ([clients that act as a workload](../architecture/contexts/oauth.md#clients-that-act-as-a-workload)); it is `null` unless given, and a client with one has `client_credentials` and, for an agent, may have `urn:ietf:params:oauth:grant-type:token-exchange` besides. `exchange_rules`, a list of `{ "subject_audience": "…", "audience": "…" }`, is the [token exchange](../architecture/contexts/oauth.md#token-exchange) policy of an agent's client with that grant, and is empty otherwise. `spiffe_id`, `null` unless given, is the one SPIFFE identifier of a client using `spiffe_jwt`, such as `spiffe://cluster.local/ns/payroll/sa/nightly-export`, whose JWT-SVIDs then prove who the client is ([the SPIFFE identifier of a client](../architecture/contexts/oauth.md#the-spiffe-identifier-of-a-client)), or using `spiffe_x509`, whose X509-SVID a trusted proxy forwards ([an identity forwarded by a proxy](../architecture/contexts/oauth.md#an-identity-forwarded-by-a-proxy)): it is required with those methods, allowed with `tls_client_auth` and refused with any other, and the client's `principal` must then be a service account. An identifier that does not follow the SPIFFE rules, or ends in `/*`, is refused with `oauth.client_spiffe_id_invalid`, and one already bound to another client of the tenant with `oauth.client_spiffe_id_taken`. `linkerd_identity`, `null` unless given, is the one Linkerd identity of a client using `linkerd_identity`, such as `web.shop.serviceaccount.identity.linkerd.cluster.local`, which Linkerd's proxy forwards: it is required with that method, allowed with `tls_client_auth` and refused with any other, the client's `principal` must then be a service account, one that does not read is refused with `oauth.client_linkerd_identity_invalid`, and one already bound to another client of the tenant with `oauth.client_linkerd_identity_taken`. A client using `tls_client_auth` has exactly one of the two, or instead one of `tls_client_auth_subject_dn`, `tls_client_auth_san_dns`, `tls_client_auth_san_uri`, `tls_client_auth_san_ip` and `tls_client_auth_san_email`, each `null` unless given, which makes it a client of the tenant's [authorities for client certificates](#authorities-for-client-certificates) with no principal needed; it is refused with `oauth.client_spiffe_id_invalid` with neither, and with `oauth.client_certificate_subject_invalid` for a value that breaks [its member's rule](../architecture/contexts/oauth.md#the-certificate-of-a-client-of-mutual-tls), for two members, or for a member with an identity or with another method. A client using `self_signed_tls_client_auth` has none of them: its certificate holds one of its keys, given as for `private_key_jwt`. These methods are for a confidential client, which then has no secret. `tls_client_certificate_bound_access_tokens`, `false` unless given, is the client metadata of RFC 8705: `true` asks for every access token of the client to be bound to the certificate the proxy in front of Hodor forwards with its request, and for a public client its refresh tokens too ([certificate-bound access tokens](../architecture/contexts/oauth.md#certificate-bound-access-tokens)); such a client is then refused a token when its request comes with no certificate. It is refused with `linkerd_identity`, whose proxy forwards no certificate, with `oauth.client_certificate_bound_access_tokens_invalid`. `backchannel_logout_uri` is where Hodor sends a logout token when a session the client signed a person in with ends ([back-channel logout](../architecture/contexts/oauth.md#back-channel-logout)): an HTTPS address, only for a client with `authorization_code`, and checked when it is given as [a webhook endpoint's address](../architecture/contexts/oauth.md#the-back-channel-logout-address) is: one that leads to a private network is refused with `oauth.client_backchannel_logout_uri_forbidden`, a name that resolves to nothing with `oauth.client_backchannel_logout_uri_unresolvable`, and one that is not HTTPS or cannot be read with `oauth.client_backchannel_logout_uri_invalid`. `backchannel_logout_session_required` may be `true` only with an address; Hodor puts `sid` in every logout token whatever it says. `frontchannel_logout_uri` is the address Hodor's signed-out page loads in a hidden frame, with `iss` and `sid`, when a session the client signed a person in with ends in the person's browser ([front-channel logout](../architecture/contexts/oauth.md#front-channel-logout)): only for a client with `authorization_code`, checked as [a redirect address](../architecture/contexts/oauth.md#the-front-channel-logout-address) is, HTTPS or plain HTTP to `127.0.0.1` or `[::1]`, and on the scheme, host and port of one of the client's redirect addresses; otherwise it is refused with `oauth.client_frontchannel_logout_uri_invalid`. Hodor never calls it, so it is not resolved. `frontchannel_logout_session_required` records that the client needs `iss` and `sid` in the frame's address, which every frame carries; `true` needs an address. A session ended by an administrator has no browser to load frames in: such a client is told only through back-channel logout. `request_uris`, at most 10 and only for a client with `authorization_code`, are where the client keeps [request objects](../architecture/contexts/oauth.md#request-objects-at-a-clients-address) that Hodor fetches when a request names one of them, or an address that starts with one ([request object addresses](../architecture/contexts/oauth.md#request-object-addresses)): each an HTTPS address with a path, at least `/`, without a fragment, otherwise `oauth.client_request_uri_invalid`, and checked when it is given as a back-channel logout address is: one that leads to a private network is refused with `oauth.client_request_uri_forbidden`, a name that resolves to nothing with `oauth.client_request_uri_unresolvable`. `subject_type` is `public` unless given, or `pairwise`, only for a client with `authorization_code`, otherwise `oauth.client_subject_type_invalid`: a pairwise client knows each person by an identifier of its sector alone, in its ID tokens, access tokens, UserInfo, introspection and logout tokens ([pairwise subject identifiers](../architecture/contexts/oauth.md#pairwise-subject-identifiers)). Its sector is the host of `sector_identifier_uri` when it has one, or the one host of its redirect addresses; with redirect addresses of several hosts, or a private-use scheme, it needs `sector_identifier_uri`, otherwise `oauth.client_sector_identifier_uri_required`. `sector_identifier_uri`, `null` unless given and only for a pairwise client, is an HTTPS address that Hodor fetches when it is set, which must answer a JSON array holding every redirect address of the client ([the sector identifier address](../architecture/contexts/oauth.md#the-sector-identifier-address)): one that leads to a private network is refused with `oauth.client_sector_identifier_uri_forbidden`, a name that resolves to nothing with `oauth.client_sector_identifier_uri_unresolvable`, one that does not answer in time, answers another status or too much with `oauth.client_sector_identifier_uri_unreachable`, an answer that is not a JSON array of strings with `oauth.client_sector_identifier_uri_document_invalid`, a redirect address missing from it with `oauth.client_sector_identifier_uri_mismatch`, and an address that is not HTTPS or cannot be read with `oauth.client_sector_identifier_uri_invalid`. `jwks_uri`, `null` unless given and only for a confidential client, is the address where the client publishes its keys as a JSON Web Key Set, in place of keys added one by one ([keys at the client's address](../architecture/contexts/oauth.md#keys-at-the-clients-address)): Hodor fetches it when it checks an assertion or a request object of the client, or encrypts an answer to it, keeps what it answered for an hour at most, and fetches it again for a `kid` it does not know at most once a minute. It is checked when it is given and nothing is fetched then: one that leads to a private network is refused with `oauth.client_jwks_uri_forbidden`, a name that resolves to nothing with `oauth.client_jwks_uri_unresolvable`, and one that is not HTTPS, cannot be read, or is given to a public client with `oauth.client_jwks_uri_invalid`; a client that uses neither `private_key_jwt` nor `self_signed_tls_client_auth` reads only the keys of `use` `enc` there. `default_max_age`, `default_acr_values` and `require_auth_time` are the client's [defaults for a sign-in](../architecture/contexts/oauth.md#defaults-for-a-sign-in), its metadata of the same names in OpenID Connect Registration, only for a client with `authorization_code`: `default_max_age`, `null` unless given, is the `max_age` in seconds, 0 to 31 536 000, of a request that names none, otherwise `oauth.client_default_max_age_invalid`; `default_acr_values`, empty unless given, is the `acr_values` of a request that names none, at most 10 names of 1 to 128 printable characters without spaces and at most 255 characters together, otherwise `oauth.client_default_acr_values_invalid`; `require_auth_time`, `false` unless given, records that the client needs `auth_time` in its ID tokens, which every ID token has, and `true` on a client without `authorization_code` is `oauth.client_require_auth_time_invalid`. `backchannel_token_delivery_mode` is the client's [backchannel token delivery mode](../architecture/contexts/oauth.md#which-clients), `poll` for a client with the grant `urn:openid:params:grant-type:ciba` and `null` for one without it unless given; `poll` is the only mode, and only a confidential client without a principal has the grant. `backchannel_authentication_request_signing_alg`, `null` unless given, is `ES256`, `RS256` or `PS256`, the algorithm every [backchannel authentication request](../architecture/contexts/oauth.md#signed-requests) of the client is signed with, only with the grant. A mode or an algorithm that breaks these rules, `ping`, `push` and `none` among them, is refused with `oauth.client_backchannel_authentication_invalid`. `secret_lifetime_days`, from 1 to 730, is how long the first secret lives; 365 unless given. The answer is `201` with the client. **A client with a secret method also has `client_secret` in this answer, once**: the secret itself, which no other answer holds and which Hodor cannot show again.
+`name`, `type` and `grant_types` are required. `authentication_method` is `client_secret_basic` for a confidential client and `none` for a public one unless given; `response_types`, what the authorization endpoint may answer the client with ([response types of a client](../architecture/contexts/oauth.md#response-types-of-a-client)), is `["code"]` for a client with `authorization_code` and empty for one without it unless given: any of `code`, `id_token`, `code id_token` and `none`, the words of a type in any order, at least one with `authorization_code` and none without it, otherwise `oauth.client_response_types_invalid`; `token`, `id_token token`, `code token` and `code id_token token`, the types that return an access token, are allowed only beside `browser_access_tokens`, otherwise the same code; `browser_access_tokens`, `null` unless given, is the [mark for access tokens through the browser](../architecture/contexts/oauth.md#the-mark-for-access-tokens-through-the-browser), given as `{ "scopes": ["invoices:read"] }` with the scopes the access token through the browser may carry beyond `openid`, `profile`, `email`, `address` and `phone`, at most 50, never `offline_access`, only for a client with `authorization_code` and never with `tls_client_certificate_bound_access_tokens` or `dpop_bound_access_tokens`, otherwise `oauth.client_browser_access_tokens_invalid`; `dpop_bound_access_tokens`, `false` unless given, makes every token request of the client come with a [DPoP](../architecture/contexts/oauth.md#dpop) proof; the answer writes it as `{ "scopes": […], "marked_by": { "kind": "user", "id": "…" }, "marked_at": "…" }`, who set it being the administrator who called and when, and the client is a finding of [the security posture](#the-security-posture) for as long as it is marked; `security_profile`, `null` unless given, holds the client to a [security profile](../architecture/contexts/oauth.md#security-profiles), `fapi2_security` for the FAPI 2.0 Security Profile, `fapi2_message_signing` for [FAPI 2.0 Message Signing](../architecture/contexts/oauth.md#fapi-20-message-signing) or `fapi1_advanced` for [FAPI 1.0 Advanced](../architecture/contexts/oauth.md#fapi-10-advanced) or `fapi_ciba` for [FAPI-CIBA](../architecture/contexts/oauth.md#fapi-ciba), another value being refused with `oauth.client_security_profile_invalid`, and a client that would break one of its rules with `oauth.client_security_profile_unkept`, whose detail names the rule, as is a client held to a profile while the tenant's [client registration](#client-registration) is on and allows `open` ([no open registration beside a profile](../architecture/contexts/oauth.md#security-profiles)); `redirect_uris`, `post_logout_redirect_uris` and `allowed_scopes` are empty, `require_pkce` is `true`, `id_token_signed_response_alg` is `ES256` (or `RS256`, `PS256` or `EdDSA`; how its [ID tokens](../architecture/contexts/oauth.md#the-id-token) are signed; another value, `none` among them, is refused with `oauth.client_id_token_algorithm_invalid`), `userinfo_signed_response_alg` is `null` (or `ES256`, `RS256`, `PS256` or `EdDSA`; with `null` UserInfo answers the client in JSON, with an algorithm in a JSON Web Token signed with it, [signed UserInfo answers](../architecture/contexts/oauth.md#signed-userinfo-answers); another value, `none` among them, is refused with `oauth.client_userinfo_algorithm_invalid`), `authorization_signed_response_alg` is `ES256` (or `RS256`, `PS256` or `EdDSA`; how the authorization endpoint's [signed answers](../architecture/contexts/oauth.md#signed-answers) to the client are signed when a request asks for a mode of JARM; another value, `none` among them, is refused with `oauth.client_authorization_algorithm_invalid`), `introspection_signed_response_alg` is `ES256` (or `RS256`, `PS256` or `EdDSA`; how its [signed introspection answers](../architecture/contexts/oauth.md#signed-introspection-answers) are signed when it asks for one; another value, `none` among them, is refused with `oauth.client_introspection_algorithm_invalid`), `request_object_signing_alg` is `null` (or `ES256`, `RS256`, `PS256` or `none`; how it signs its [request objects](../architecture/contexts/oauth.md#request-objects): `null` accepts an object signed with any of the three by one of its keys, one of them only that one, and `none` only unsigned objects; another value is refused with `oauth.client_request_object_algorithm_invalid`), `id_token_encrypted_response_alg`, `userinfo_encrypted_response_alg`, `authorization_encrypted_response_alg` and `introspection_encrypted_response_alg` are `null` (or `RSA-OAEP`, `RSA-OAEP-256`, `ECDH-ES`, `ECDH-ES+A128KW` or `ECDH-ES+A256KW`, with `id_token_encrypted_response_enc`, `userinfo_encrypted_response_enc`, `authorization_encrypted_response_enc` and `introspection_encrypted_response_enc` `A128CBC-HS256` unless given, `A256CBC-HS512`, `A128GCM` or `A256GCM`: its ID tokens, UserInfo answers, [signed authorization answers](../architecture/contexts/oauth.md#signed-answers) and [signed introspection answers](../architecture/contexts/oauth.md#signed-introspection-answers) [encrypted](../architecture/contexts/oauth.md#encrypted-answers) to a key of its own, which it must have among its `keys`, fitting the algorithm, or at its `jwks_uri`, otherwise `oauth.client_encryption_key_required`), `request_object_encryption_alg` is `null` (or `RSA-OAEP-256` or `ECDH-ES`, with `request_object_encryption_enc` as the other two: its request objects are then refused unless [encrypted to the tenant](../architecture/contexts/oauth.md#encrypted-request-objects) with them); another name, or an `_enc` without its `_alg`, is refused with `oauth.client_encryption_invalid`, whose detail names the member, and a public client asking for any is refused the same; `require_pushed_authorization_requests` is `false` (`true` has every request of the client [pushed](../architecture/contexts/oauth.md#pushed-authorization-requests) first, and refuses any other), `request_uris` is empty, `backchannel_logout_uri` is `null` and `backchannel_logout_session_required` `false`, `frontchannel_logout_uri` is `null` and `frontchannel_logout_session_required` `false`, and `token_policy` is the default of the OAuth context unless given, and `token_policy` may give any of its four fields. `principal`, the identifier of a service account or an agent, binds the client to it ([clients that act as a workload](../architecture/contexts/oauth.md#clients-that-act-as-a-workload)); it is `null` unless given, and a client with one has `client_credentials` and, for an agent, may have `urn:ietf:params:oauth:grant-type:token-exchange` besides. `exchange_rules`, a list of `{ "subject_audience": "…", "audience": "…" }`, is the [token exchange](../architecture/contexts/oauth.md#token-exchange) policy of an agent's client with that grant, and is empty otherwise. `spiffe_id`, `null` unless given, is the one SPIFFE identifier of a client using `spiffe_jwt`, such as `spiffe://cluster.local/ns/payroll/sa/nightly-export`, whose JWT-SVIDs then prove who the client is ([the SPIFFE identifier of a client](../architecture/contexts/oauth.md#the-spiffe-identifier-of-a-client)), or using `spiffe_x509`, whose X509-SVID a trusted proxy forwards ([an identity forwarded by a proxy](../architecture/contexts/oauth.md#an-identity-forwarded-by-a-proxy)): it is required with those methods, allowed with `tls_client_auth` and refused with any other, and the client's `principal` must then be a service account. An identifier that does not follow the SPIFFE rules, or ends in `/*`, is refused with `oauth.client_spiffe_id_invalid`, and one already bound to another client of the tenant with `oauth.client_spiffe_id_taken`. `linkerd_identity`, `null` unless given, is the one Linkerd identity of a client using `linkerd_identity`, such as `web.shop.serviceaccount.identity.linkerd.cluster.local`, which Linkerd's proxy forwards: it is required with that method, allowed with `tls_client_auth` and refused with any other, the client's `principal` must then be a service account, one that does not read is refused with `oauth.client_linkerd_identity_invalid`, and one already bound to another client of the tenant with `oauth.client_linkerd_identity_taken`. A client using `tls_client_auth` has exactly one of the two, or instead one of `tls_client_auth_subject_dn`, `tls_client_auth_san_dns`, `tls_client_auth_san_uri`, `tls_client_auth_san_ip` and `tls_client_auth_san_email`, each `null` unless given, which makes it a client of the tenant's [authorities for client certificates](#authorities-for-client-certificates) with no principal needed; it is refused with `oauth.client_spiffe_id_invalid` with neither, and with `oauth.client_certificate_subject_invalid` for a value that breaks [its member's rule](../architecture/contexts/oauth.md#the-certificate-of-a-client-of-mutual-tls), for two members, or for a member with an identity or with another method. A client using `self_signed_tls_client_auth` has none of them: its certificate holds one of its keys, given as for `private_key_jwt`. These methods are for a confidential client, which then has no secret. `tls_client_certificate_bound_access_tokens`, `false` unless given, is the client metadata of RFC 8705: `true` asks for every access token of the client to be bound to the certificate the proxy in front of Hodor forwards with its request, and for a public client its refresh tokens too ([certificate-bound access tokens](../architecture/contexts/oauth.md#certificate-bound-access-tokens)); such a client is then refused a token when its request comes with no certificate. It is refused with `linkerd_identity`, whose proxy forwards no certificate, with `oauth.client_certificate_bound_access_tokens_invalid`. `backchannel_logout_uri` is where Hodor sends a logout token when a session the client signed a person in with ends ([back-channel logout](../architecture/contexts/oauth.md#back-channel-logout)): an HTTPS address, only for a client with `authorization_code`, and checked when it is given as [a webhook endpoint's address](../architecture/contexts/oauth.md#the-back-channel-logout-address) is: one that leads to a private network is refused with `oauth.client_backchannel_logout_uri_forbidden`, a name that resolves to nothing with `oauth.client_backchannel_logout_uri_unresolvable`, and one that is not HTTPS or cannot be read with `oauth.client_backchannel_logout_uri_invalid`. `backchannel_logout_session_required` may be `true` only with an address; Hodor puts `sid` in every logout token whatever it says. `frontchannel_logout_uri` is the address Hodor's signed-out page loads in a hidden frame, with `iss` and `sid`, when a session the client signed a person in with ends in the person's browser ([front-channel logout](../architecture/contexts/oauth.md#front-channel-logout)): only for a client with `authorization_code`, checked as [a redirect address](../architecture/contexts/oauth.md#the-front-channel-logout-address) is, HTTPS or plain HTTP to `127.0.0.1` or `[::1]`, and on the scheme, host and port of one of the client's redirect addresses; otherwise it is refused with `oauth.client_frontchannel_logout_uri_invalid`. Hodor never calls it, so it is not resolved. `frontchannel_logout_session_required` records that the client needs `iss` and `sid` in the frame's address, which every frame carries; `true` needs an address. A session ended by an administrator has no browser to load frames in: such a client is told only through back-channel logout. `allowed_origins`, empty unless given, at most 10, are the origins a program running in a browser calls the token endpoint, the revocation endpoint and UserInfo from ([calls from a browser on another origin](../architecture/contexts/oauth.md#calls-from-a-browser-on-another-origin)): each `https://` and a host, with a port or without one, or `http://127.0.0.1` or `http://[::1]` with a port or without one, and nothing after it, no path, not even `/`, no query, no fragment and no `*`; each is kept as a browser writes it, the scheme and host in lower case and the scheme's own port left out, and repeats are removed; otherwise `oauth.client_allowed_origin_invalid`, whose detail names the rule ([allowed origins](../architecture/contexts/oauth.md#allowed-origins)). `request_uris`, at most 10 and only for a client with `authorization_code`, are where the client keeps [request objects](../architecture/contexts/oauth.md#request-objects-at-a-clients-address) that Hodor fetches when a request names one of them, or an address that starts with one ([request object addresses](../architecture/contexts/oauth.md#request-object-addresses)): each an HTTPS address with a path, at least `/`, without a fragment, otherwise `oauth.client_request_uri_invalid`, and checked when it is given as a back-channel logout address is: one that leads to a private network is refused with `oauth.client_request_uri_forbidden`, a name that resolves to nothing with `oauth.client_request_uri_unresolvable`. `subject_type` is `public` unless given, or `pairwise`, only for a client with `authorization_code`, otherwise `oauth.client_subject_type_invalid`: a pairwise client knows each person by an identifier of its sector alone, in its ID tokens, access tokens, UserInfo, introspection and logout tokens ([pairwise subject identifiers](../architecture/contexts/oauth.md#pairwise-subject-identifiers)). Its sector is the host of `sector_identifier_uri` when it has one, or the one host of its redirect addresses; with redirect addresses of several hosts, or a private-use scheme, it needs `sector_identifier_uri`, otherwise `oauth.client_sector_identifier_uri_required`. `sector_identifier_uri`, `null` unless given and only for a pairwise client, is an HTTPS address that Hodor fetches when it is set, which must answer a JSON array holding every redirect address of the client ([the sector identifier address](../architecture/contexts/oauth.md#the-sector-identifier-address)): one that leads to a private network is refused with `oauth.client_sector_identifier_uri_forbidden`, a name that resolves to nothing with `oauth.client_sector_identifier_uri_unresolvable`, one that does not answer in time, answers another status or too much with `oauth.client_sector_identifier_uri_unreachable`, an answer that is not a JSON array of strings with `oauth.client_sector_identifier_uri_document_invalid`, a redirect address missing from it with `oauth.client_sector_identifier_uri_mismatch`, and an address that is not HTTPS or cannot be read with `oauth.client_sector_identifier_uri_invalid`. `jwks_uri`, `null` unless given and only for a confidential client, is the address where the client publishes its keys as a JSON Web Key Set, in place of keys added one by one ([keys at the client's address](../architecture/contexts/oauth.md#keys-at-the-clients-address)): Hodor fetches it when it checks an assertion or a request object of the client, or encrypts an answer to it, keeps what it answered for an hour at most, and fetches it again for a `kid` it does not know at most once a minute. It is checked when it is given and nothing is fetched then: one that leads to a private network is refused with `oauth.client_jwks_uri_forbidden`, a name that resolves to nothing with `oauth.client_jwks_uri_unresolvable`, and one that is not HTTPS, cannot be read, or is given to a public client with `oauth.client_jwks_uri_invalid`; a client that uses neither `private_key_jwt` nor `self_signed_tls_client_auth` reads only the keys of `use` `enc` there. `default_max_age`, `default_acr_values` and `require_auth_time` are the client's [defaults for a sign-in](../architecture/contexts/oauth.md#defaults-for-a-sign-in), its metadata of the same names in OpenID Connect Registration, only for a client with `authorization_code`: `default_max_age`, `null` unless given, is the `max_age` in seconds, 0 to 31 536 000, of a request that names none, otherwise `oauth.client_default_max_age_invalid`; `default_acr_values`, empty unless given, is the `acr_values` of a request that names none, at most 10 names of 1 to 128 printable characters without spaces and at most 255 characters together, otherwise `oauth.client_default_acr_values_invalid`; `require_auth_time`, `false` unless given, records that the client needs `auth_time` in its ID tokens, which every ID token has, and `true` on a client without `authorization_code` is `oauth.client_require_auth_time_invalid`. `backchannel_token_delivery_mode` is the client's [backchannel token delivery mode](../architecture/contexts/oauth.md#which-clients), `poll` for a client with the grant `urn:openid:params:grant-type:ciba` and `null` for one without it unless given; `ping` and `push` are the others, `push` never for a client with `tls_client_certificate_bound_access_tokens` or `dpop_bound_access_tokens`, nor for one held to a security profile (`oauth.client_security_profile_unkept`), and only a confidential client without a principal has the grant. `backchannel_client_notification_endpoint`, required with `ping` and `push` and refused otherwise, is where Hodor [notifies the client or sends it its tokens](../architecture/contexts/oauth.md#ping-and-push): an HTTPS address, checked when it is given as a back-channel logout address is: one that leads to a private network is refused with `oauth.client_backchannel_notification_endpoint_forbidden`, a name that resolves to nothing with `oauth.client_backchannel_notification_endpoint_unresolvable`, and one that is not HTTPS or cannot be read with `oauth.client_backchannel_notification_endpoint_invalid`. `backchannel_authentication_request_signing_alg`, `null` unless given, is `ES256`, `RS256` or `PS256`, the algorithm every [backchannel authentication request](../architecture/contexts/oauth.md#signed-requests) of the client is signed with, only with the grant. A mode, a notification endpoint or an algorithm that breaks these rules, `none` among the algorithms, is refused with `oauth.client_backchannel_authentication_invalid`. `secret_lifetime_days`, from 1 to 730, is how long the first secret lives; 365 unless given. The answer is `201` with the client. **A client with a secret method also has `client_secret` in this answer, once**: the secret itself, which no other answer holds and which Hodor cannot show again.
 
-`PATCH /clients/{client_id}` takes any of `name`, `authentication_method`, `grant_types`, `response_types`, `redirect_uris`, `post_logout_redirect_uris`, `allowed_scopes`, `require_pkce`, `id_token_signed_response_alg`, `userinfo_signed_response_alg`, which `null` removes, `authorization_signed_response_alg`, `introspection_signed_response_alg`, `request_object_signing_alg`, which `null` removes, `id_token_encrypted_response_alg`, `id_token_encrypted_response_enc`, `userinfo_encrypted_response_alg`, `userinfo_encrypted_response_enc`, `request_object_encryption_alg`, `request_object_encryption_enc`, `authorization_encrypted_response_alg`, `authorization_encrypted_response_enc`, `introspection_encrypted_response_alg` and `introspection_encrypted_response_enc`, which `null` removes, an `_alg` removed taking its `_enc` with it, `require_pushed_authorization_requests`, `request_uris`, which replaces the list, `backchannel_logout_uri`, which `null` removes, `backchannel_logout_session_required`, `frontchannel_logout_uri`, which `null` removes, `frontchannel_logout_session_required`, `subject_type`, `sector_identifier_uri`, which `null` removes, `jwks_uri`, which `null` removes, `default_max_age`, which `null` removes, `default_acr_values`, which replaces the list, `require_auth_time`, `token_policy` (with any of its fields), `principal`, which `null` removes, and `exchange_rules`, which replaces the list, and `spiffe_id` and `linkerd_identity`, which `null` removes, and the five subject members, which `null` removes, and `tls_client_certificate_bound_access_tokens`, and `dpop_bound_access_tokens`, and `security_profile`, which `null` removes, and `browser_access_tokens`, which `null` removes and which keeps who set it and when as long as its scopes are the same, and `backchannel_token_delivery_mode` and `backchannel_authentication_request_signing_alg`, which `null` removes; what is left out stays as it is, except that giving one identity removes the other, and giving one subject member removes the others, and the result is checked against every rule at once. Only a request object address the client did not have is checked again. The sector identifier address is fetched again when the change gives the client a new address, new redirect addresses or the pairwise subject type while it has one. **Changing `subject_type`, `sector_identifier_uri` or the host of the redirect addresses of a pairwise client changes the identifier by which it knows every person from then on.** The type and the application never change. Moving away from a secret method drops the client's secrets, and moving away from both `private_key_jwt` and `self_signed_tls_client_auth` drops its keys but those of `use` `enc`, and its `jwks_uri` unless the client asks for encrypted answers, and moving away from `tls_client_auth` drops its subject member, and moving away from `spiffe_jwt` needs `spiffe_id` set to a method that does not take the client's `spiffe_id` or `linkerd_identity` drops it. Unless the change names `response_types`, taking `authorization_code` away drops them, and giving it to a client that has none gives it `["code"]`; and removing `browser_access_tokens` drops the types that return an access token, leaving `["code"]` if none other remains. Unless the change names `browser_access_tokens`, taking `authorization_code` away removes it. Unless the change names them, taking the backchannel authentication grant away drops the backchannel token delivery mode and signing algorithm, and giving it to a client that has no mode gives it `poll`. The answer is `200` with the client.
+`PATCH /clients/{client_id}` takes any of `name`, `authentication_method`, `grant_types`, `response_types`, `redirect_uris`, `post_logout_redirect_uris`, `allowed_scopes`, `require_pkce`, `id_token_signed_response_alg`, `userinfo_signed_response_alg`, which `null` removes, `authorization_signed_response_alg`, `introspection_signed_response_alg`, `request_object_signing_alg`, which `null` removes, `id_token_encrypted_response_alg`, `id_token_encrypted_response_enc`, `userinfo_encrypted_response_alg`, `userinfo_encrypted_response_enc`, `request_object_encryption_alg`, `request_object_encryption_enc`, `authorization_encrypted_response_alg`, `authorization_encrypted_response_enc`, `introspection_encrypted_response_alg` and `introspection_encrypted_response_enc`, which `null` removes, an `_alg` removed taking its `_enc` with it, `require_pushed_authorization_requests`, `request_uris`, which replaces the list, `backchannel_logout_uri`, which `null` removes, `backchannel_logout_session_required`, `frontchannel_logout_uri`, which `null` removes, `frontchannel_logout_session_required`, `allowed_origins`, which replaces the list, `subject_type`, `sector_identifier_uri`, which `null` removes, `jwks_uri`, which `null` removes, `default_max_age`, which `null` removes, `default_acr_values`, which replaces the list, `require_auth_time`, `token_policy` (with any of its fields), `principal`, which `null` removes, and `exchange_rules`, which replaces the list, and `spiffe_id` and `linkerd_identity`, which `null` removes, and the five subject members, which `null` removes, and `tls_client_certificate_bound_access_tokens`, and `dpop_bound_access_tokens`, and `security_profile`, which `null` removes, and `browser_access_tokens`, which `null` removes and which keeps who set it and when as long as its scopes are the same, and `backchannel_token_delivery_mode`, `backchannel_client_notification_endpoint` and `backchannel_authentication_request_signing_alg`, which `null` removes; what is left out stays as it is, except that giving one identity removes the other, and giving one subject member removes the others, and the result is checked against every rule at once. Only a request object address the client did not have is checked again. The sector identifier address is fetched again when the change gives the client a new address, new redirect addresses or the pairwise subject type while it has one. **Changing `subject_type`, `sector_identifier_uri` or the host of the redirect addresses of a pairwise client changes the identifier by which it knows every person from then on.** The type and the application never change. Moving away from a secret method drops the client's secrets, and moving to a secret or to `none` from `private_key_jwt`, `self_signed_tls_client_auth` or `tls_client_auth` drops its keys but those of `use` `enc`, and its `jwks_uri` unless the client asks for encrypted answers, and moving away from `tls_client_auth` drops its subject member, and moving away from `spiffe_jwt` needs `spiffe_id` set to a method that does not take the client's `spiffe_id` or `linkerd_identity` drops it. Unless the change names `response_types`, taking `authorization_code` away drops them, and giving it to a client that has none gives it `["code"]`; and removing `browser_access_tokens` drops the types that return an access token, leaving `["code"]` if none other remains. Unless the change names `browser_access_tokens`, taking `authorization_code` away removes it. Unless the change names them, taking the backchannel authentication grant away drops the backchannel token delivery mode, notification endpoint and signing algorithm, and giving it to a client that has no mode gives it `poll`; a change to `poll` that does not name the notification endpoint drops it. Only a notification endpoint the client did not have is checked again. The answer is `200` with the client.
 
 `POST /clients/{client_id}/secrets` with `{ "lifetime_days": 365, "keep_previous_days": 7 }` makes a new secret. Both fields are optional: the new secret lives 365 days and the newest previous one keeps working 7 more days unless given; `keep_previous_days` is 0 to 30, and 0 ends it at once. Every older secret ends at once. The answer is `201` with `{ "id": "…", "client_secret": "hodor_cs_…", "created_at": "…", "expires_at": "…" }`, once. A client without a secret method is refused with `422` and `oauth.client_secret_not_allowed`.
 
 `DELETE /clients/{client_id}/secrets/{secret_id}` ends one secret at once and answers `204`.
 
-`POST /clients/{client_id}/keys` with `{ "jwk": { "kty": "EC", "crv": "P-256", "kid": "2026-11", "x": "…", "y": "…" } }` adds a public key to a client using `private_key_jwt`, or a key of `"use": "enc"` to any confidential client ([keys](../architecture/contexts/oauth.md#keys)), or `self_signed_tls_client_auth` and answers `201` with the client. A key with a private part is refused with `422` and `oauth.client_key_invalid`, and nothing is kept. A client with a `jwks_uri` is refused a key with `422` and `oauth.client_keys_at_address`, and a `jwks_uri` given to a client that has keys is refused with `409` and `oauth.client_jwks_uri_with_keys`: a client's keys are in one place, never both, as RFC 7591 says of `jwks` and `jwks_uri`, so its keys are removed first. `DELETE /clients/{client_id}/keys/{key_id}` removes the key with that `kid`, written in the path with percent-encoding where it needs it, and answers `204`.
+`POST /clients/{client_id}/keys` with `{ "jwk": { "kty": "EC", "crv": "P-256", "kid": "2026-11", "x": "…", "y": "…" } }` adds a public key of any use to a client using `private_key_jwt`, `self_signed_tls_client_auth` or `tls_client_auth`, whose keys only check what it signs ([Decision 0103](../decisions/0103-what-the-fapi-plans-asked-of-hodor.md)), or a key of `"use": "enc"` to any confidential client ([keys](../architecture/contexts/oauth.md#keys)), and answers `201` with the client. A key with a private part is refused with `422` and `oauth.client_key_invalid`, and nothing is kept. A client with a `jwks_uri` is refused a key with `422` and `oauth.client_keys_at_address`, and a `jwks_uri` given to a client that has keys is refused with `409` and `oauth.client_jwks_uri_with_keys`: a client's keys are in one place, never both, as RFC 7591 says of `jwks` and `jwks_uri`, so its keys are removed first. `DELETE /clients/{client_id}/keys/{key_id}` removes the key with that `kid`, written in the path with percent-encoding where it needs it, and answers `204`.
 
 `POST /clients/{client_id}:disable` and `:enable` take no body and answer `200` with the client. `GET /applications/{application_id}/clients` answers `{ "items": [ … ] }`, oldest first; an application has at most 20.
 
@@ -896,7 +1135,7 @@ A resource server:
 
 | Situation | Status | Code |
 |---|---|---|
-| A value breaks its rule | `422` | The OAuth context's code, such as `oauth.client_redirect_uri_invalid` or `oauth.client_authentication_method_invalid`; a key for a public client, or one whose `use` is not `enc` for a client that uses neither `private_key_jwt` nor `self_signed_tls_client_auth`, is `oauth.client_key_not_allowed`; an encryption algorithm Hodor does not offer, or an `_enc` without its `_alg`, is `oauth.client_encryption_invalid`; a client asking for encrypted answers without a key that fits or a `jwks_uri` is `oauth.client_encryption_key_required`, also when the change removes that key; a principal that is not a service account or an agent of the tenant, or a deleted one, or not an agent with the token exchange grant, or not a service account with `spiffe_jwt`, `tls_client_auth`, `spiffe_x509` or `linkerd_identity`, is `oauth.client_principal_invalid`; a SPIFFE identifier that breaks its rules, or one given with a method that does not take it or missing with one that needs it, and a client using `tls_client_auth` with both identities or neither, is `oauth.client_spiffe_id_invalid`; a Linkerd identity that does not read, given with a method that does not take it or missing with `linkerd_identity`, is `oauth.client_linkerd_identity_invalid`; exchange rules that break their rules are `oauth.client_exchange_rules_invalid`; and one given with another grant than `client_credentials` is `oauth.client_grants_invalid` |
+| A value breaks its rule | `422` | The OAuth context's code, such as `oauth.client_redirect_uri_invalid` or `oauth.client_authentication_method_invalid`; a key for a public client, or one whose `use` is not `enc` for a client that uses none of `private_key_jwt`, `self_signed_tls_client_auth` and `tls_client_auth`, is `oauth.client_key_not_allowed`; an encryption algorithm Hodor does not offer, or an `_enc` without its `_alg`, is `oauth.client_encryption_invalid`; a client asking for encrypted answers without a key that fits or a `jwks_uri` is `oauth.client_encryption_key_required`, also when the change removes that key; a principal that is not a service account or an agent of the tenant, or a deleted one, or not an agent with the token exchange grant, or not a service account with `spiffe_jwt`, `tls_client_auth`, `spiffe_x509` or `linkerd_identity`, is `oauth.client_principal_invalid`; a SPIFFE identifier that breaks its rules, or one given with a method that does not take it or missing with one that needs it, and a client using `tls_client_auth` with both identities or neither, is `oauth.client_spiffe_id_invalid`; a Linkerd identity that does not read, given with a method that does not take it or missing with `linkerd_identity`, is `oauth.client_linkerd_identity_invalid`; exchange rules that break their rules are `oauth.client_exchange_rules_invalid`; and one given with another grant than `client_credentials` is `oauth.client_grants_invalid` |
 | The tenant already has 100 applications, or the application 20 clients | `409` | `oauth.too_many_applications`, `oauth.too_many_clients` |
 | The audience is taken, or the application already has a resource server | `409` | `oauth.audience_taken`, `oauth.application_has_resource_server` |
 | A `kid` the client already has, or a sixth key | `409` | `oauth.client_key_taken`, `oauth.client_too_many_keys` |
@@ -928,6 +1167,7 @@ A claim mapper adds one claim to the tokens of one client. What it may read, the
 | `kind` | Other members |
 |---|---|
 | `attribute` | `attribute`: `display_name`, `username`, `email`, `email_verified` or `locale` |
+| `custom_attribute` | `attribute`: the name of one of the tenant's [custom attributes](../architecture/contexts/identity.md#custom-attributes) |
 | `groups` | None |
 | `group_member` | `group_id`: a group of the tenant |
 | `organization` | `attribute`: `id` or `name` |
@@ -996,7 +1236,7 @@ The settings, as `GET /client-registration` answers them, here with their defaul
 
 `ways` holds one or more of `initial_access_token`, `software_statement` and `open`. `policy.response_types` names any of `code`, `id_token`, `code id_token` and `none`; a type that returns an access token is refused with `oauth.client_registration_policy_invalid`, as a registered client is never [marked for access tokens through the browser](../architecture/contexts/oauth.md#the-mark-for-access-tokens-through-the-browser). `hosts` is `null` for any host, or a list of 1 to 50 hosts that every address of a registration must name. `confidential_clients_without_pkce`, `false` unless given, lets a confidential client that registers itself go without PKCE, and a public client never ([Decision 0089](../decisions/0089-confidential-clients-registered-without-pkce.md)); it is for a tenant that runs the conformance suite's Dynamic plan, and no tenant that serves people needs it. A tenant that never set them answers the defaults, with `enabled` `false`, `application_id` and `updated_at` `null`.
 
-`PUT /client-registration` takes the same document without `updated_at` and replaces the settings as a whole. `enabled` is required; `application_id` is required while `enabled` is `true`, and may be `null` otherwise; any other member left out, and any member of `policy` left out, takes its default. The answer is `200` with the settings as they are now. Turning registration off with `{ "enabled": false }` keeps nothing of the policy that was set: an administrator who means to turn it on again later sends the settings with `enabled` `false` instead.
+`PUT /client-registration` takes the same document without `updated_at` and replaces the settings as a whole. Settings that turn registration on with `open` among `ways`, in a tenant that holds a client of a [security profile](../architecture/contexts/oauth.md#security-profiles), are refused with `oauth.client_registration_ways_invalid`: open registration would be refused at the registration endpoint anyway. `enabled` is required; `application_id` is required while `enabled` is `true`, and may be `null` otherwise; any other member left out, and any member of `policy` left out, takes its default. The answer is `200` with the settings as they are now. Turning registration off with `{ "enabled": false }` keeps nothing of the policy that was set: an administrator who means to turn it on again later sends the settings with `enabled` `false` instead.
 
 An initial access token, as every answer writes it:
 
@@ -1088,6 +1328,27 @@ The tenant's [email sign-in policy](../architecture/contexts/tenant.md#email-sig
 
 `GET /email-sign-in` answers the policy in force, both `false` when none was set. `PUT /email-sign-in` takes the same document, both fields required, and answers it as it is now; a change applies to requests that arrive after it, and is recorded as `tenant.settings_changed`. Another body is `422` with `request.body_invalid`.
 
+### The tenant's policies for people
+
+Four of the tenant's settings that apply to its people are documents of their own, each read with its tag and replaced whole: `PUT` takes the same document, every member required, answers it as it is now, and is recorded as `tenant.settings_changed` with the administrator as the actor. A document that breaks a rule of [the tenant's settings](../architecture/contexts/tenant.md#settings) is `422` with `tenant.settings_invalid`, its message naming the rule; another body is `422` with `request.body_invalid`.
+
+| Document | What it holds | Default | Applies to |
+|---|---|---|---|
+| `/password-policy` | `{ "min_length": 12, "max_length": 128, "history_depth": 5 }`: the fewest and most characters of a password, 8 to 128 and the minimum to 1024, and how many previous passwords cannot be used again, 0 to 24. Breached passwords are under [their own document](#breached-passwords) | 12, 128, 5 | Passwords given after it |
+| `/session-policy` | `{ "idle_timeout_seconds": 1800, "absolute_timeout_seconds": 43200 }`: seconds of inactivity after which a session ends, from 60 to the absolute timeout, and seconds after which it ends whatever happens, up to 30 days | 30 minutes, 12 hours | Sessions that start after it |
+| `/second-factor-policy` | `{ "second_factor": "required" }` or `"not_required"`: whether every sign-in must prove a second factor | `not_required` | Every sign-in, those in progress included |
+| `/registration-policy` | `{ "registration": "open" }` or `"closed"`: whether anyone may register | `closed` | Requests that arrive after it |
+
+### Breached passwords
+
+The tenant's [password policy](../architecture/contexts/tenant.md#password-policy) on [passwords found in breach lists](../architecture/contexts/credential.md#passwords-found-in-breach-lists): whether a new password found in the list is refused, and, when the list cannot be read, whether a new password is refused or allowed.
+
+```json
+{ "reject": true, "when_unreachable": "allow" }
+```
+
+`GET /breached-passwords` answers the policy in force, `true` and `allow` when none was set. `PUT /breached-passwords` takes the same document, both fields required, and answers it as it is now; a change applies to passwords given after it, and is recorded as `tenant.settings_changed`. `when_unreachable` is `allow` or `refuse`; another value, or another body, is `422` with `request.body_invalid`.
+
 ### Pushed authorization requests
 
 The tenant's [pushed authorization request policy](../architecture/contexts/tenant.md#pushed-authorization-request-policy): how long a request a client [pushes](../architecture/contexts/oauth.md#pushed-authorization-requests) waits for its browser, in seconds, and whether every client of the tenant must push its requests.
@@ -1134,6 +1395,47 @@ The tenant's [backchannel authentication policy](../architecture/contexts/tenant
 ```
 
 `GET /backchannel-authentication` answers the policy in force, off, `120`, `5`, `multi_factor`, `false` and `null` when none was set. `PUT /backchannel-authentication` takes the same document, `enabled`, `lifetime_seconds` and `interval_seconds` required and the three others taking the values above when left out, and answers it as it is now; a change applies to requests that arrive after it and to approvals given after it, and is recorded as `tenant.settings_changed`. A life outside 10 to 600 seconds, or an interval outside 5 to 60, is `422` with `tenant.settings_invalid`; an assurance other than `single_factor`, `multi_factor` and `phishing_resistant`, or another body, is `422` with `request.body_invalid`. Both need the permissions of clients, `applications:read` and `applications:write`.
+
+### Request limits
+
+The tenant's [request limit policy](../architecture/contexts/tenant.md#request-limit-policy): its own bounds on the requests of its [limited endpoints](../architecture/contexts/tenant.md#limited-endpoints-and-their-ceilings), each a count of requests a minute for one limited endpoint and one bound, `tenant`, `client` or `address`. The bound in force is the lower of the tenant's and the installation's ceiling.
+
+```json
+{
+  "limits": [
+    { "endpoint": "token", "bound": "address", "per_minute": 100 }
+  ],
+  "in_force": [
+    { "endpoint": "token", "bound": "tenant", "per_minute": 30000, "ceiling": 30000 },
+    { "endpoint": "token", "bound": "client", "per_minute": 3000, "ceiling": 3000 },
+    { "endpoint": "token", "bound": "address", "per_minute": 100, "ceiling": 600 }
+  ]
+}
+```
+
+`GET /request-limits` answers the tenant's own bounds, `limits`, empty when none was set, and `in_force`, every bound of every limited endpoint in the order of [the table of limited endpoints](../architecture/contexts/tenant.md#limited-endpoints-and-their-ceilings), tenant, client then address, with the count in force and the installation's ceiling (shortened above to the token endpoint). `PUT /request-limits` takes `limits`, required, and replaces the tenant's own bounds with it; `in_force`, when sent back, is not read. It answers as `GET` does. A change applies to requests that arrive after it, and is recorded as `tenant.settings_changed`. A tenant's bound above the ceiling is kept, and the ceiling is in force while it is lower.
+
+| Situation | Status | Code |
+|---|---|---|
+| A count outside 1 to 1,000,000, a bound the endpoint does not have (`client` for `authorization_api`, `interaction` and `identity_provider`), or one endpoint and bound given twice | `422` | `tenant.settings_invalid` |
+| An endpoint or a bound that is not one of the names, or another body | `422` | `request.body_invalid` |
+
+### Retention
+
+The tenant's [retention policy](../architecture/contexts/tenant.md#retention-policy): how long it keeps its audit records and its ended sessions.
+
+```json
+{ "audit_records_days": 365, "sessions_days": null }
+```
+
+`GET /retention` answers the policy in force: `audit_records_days`, `null` when records are kept forever, the default; and `sessions_days`, `null` when the installation's retention of `sessions` applies, the default. `PUT /retention` takes the same document, both fields required, and answers it as it is now. A change is recorded as `tenant.settings_changed`. The worker applies it at its next pass: the oldest audit records are removed from the start of the chain, with [an anchor](../architecture/contexts/audit.md#retention-and-the-anchor) recorded where it cuts, and ended sessions past it are removed by the cleanup of `sessions`.
+
+| Situation | Status | Code |
+|---|---|---|
+| `audit_records_days` outside 30 to 3650, or `sessions_days` outside 0 to 3650 | `422` | `tenant.settings_invalid` |
+| Another body | `422` | `request.body_invalid` |
+
+The record of decisions keeps its own retention, 1 to 400 days, in [the settings of the record of decisions](#the-record-of-decisions).
 
 ### Backchannel authentication requests
 
@@ -1483,11 +1785,62 @@ Specified in [API keys](../architecture/contexts/credential.md#api-keys). A key,
 | The workload already holds 10 keys that work | `409` | `credential.too_many_api_keys` |
 | Rotating a key that was replaced, revoked or expired | `409` | `credential.api_key_not_rotatable` |
 
+### Tenants
+
+The platform's administrators, the administrators of the system tenant, delete other tenants and read what their deletion removed ([deletion and the purge](../architecture/contexts/tenant.md#deletion-and-the-purge), [Decision 0110](../decisions/0110-deleting-a-tenant.md)). These routes are served only under `/t/system/api/v1/admin`. In any other tenant a request is checked like any other, its token first and then its permission, and a request that passes both is answered `404` like a path that does not exist.
+
+`DELETE /tenants/{slug}?grace_days=30` schedules the deletion of the tenant with that slug. `grace_days`, from 1 to 3650, is the time before the tenant is purged, 30 when it is left out. The tenant stops serving requests at once, and the answer is `202`:
+
+```json
+{
+  "tenant_id": "0193b2c4-8c1e-7d2a-9f4e-2b6a1c3d5e7f",
+  "slug": "acme",
+  "status": "pending_deletion",
+  "deletion_date": "2027-01-02T09:30:00Z"
+}
+```
+
+The deletion is recorded as `tenant.deletion_scheduled` in the tenant's audit log, with the platform administrator as the actor, and the tenant keeps who asked until it is purged. `hodor-cli tenant cancel-deletion` cancels it before the deletion date.
+
+`GET /tenants/{slug}/purge-report` answers the record of the tenant's purge once it has finished:
+
+```json
+{
+  "tenant_id": "0193b2c4-8c1e-7d2a-9f4e-2b6a1c3d5e7f",
+  "slug": "acme",
+  "report": {
+    "tenant_id": "0193b2c4-8c1e-7d2a-9f4e-2b6a1c3d5e7f",
+    "slug": "acme",
+    "deletion_requested_by": { "kind": "user", "id": "0193a0f1-2b3c-7d4e-8f90-1a2b3c4d5e6f" },
+    "deleted_at": "2027-01-02T09:31:12Z",
+    "purge_started_at": "2027-01-02T09:31:12Z",
+    "purge_finished_at": "2027-01-02T09:31:40Z",
+    "tables": [
+      { "table": "identity.user", "rows": 1204 },
+      { "table": "audit.record", "rows": 58211 }
+    ],
+    "rows": 61872,
+    "audit_chain": { "records": 58211, "last_hash": "9f2c…" },
+    "keys_held_elsewhere": []
+  },
+  "signed_report": "eyJhbGciOiJFUzI1NiIsImtpZCI6Ii4uLiIsInR5cCI6Imhv…"
+}
+```
+
+`report` is what `signed_report` signs, shortened above to two tables; [the report](../architecture/contexts/tenant.md#the-report) gives every member. `signed_report` is a JSON Web Signature in compact form, made with the system tenant's ES256 key that its `kid` names: it is checked with the system tenant's key set, `/t/system/.well-known/jwks.json`, or with `hodor-cli tenant purge-report`.
+
+| Situation | Status | Code |
+|---|---|---|
+| No tenant has the slug | `404` | `tenant.not_found` |
+| The slug is `system` | `409` | `tenant.system_tenant_protected` |
+| The tenant is neither active nor suspended | `409` | `tenant.invalid_transition` |
+| `grace_days` is not a whole number from 1 to 3650 | `422` | `tenant.deletion_grace_too_short`, `tenant.deletion_grace_too_long`, or `request.query_invalid` when it is not a number |
+| The tenant is not deleted, or its purge has not finished | `404` | `tenant.purge_report_not_found` |
+
 ## Not built yet
 
 | Item | Planned in |
 |---|---|
 | Everything else in the [outline of the Admin API](api-spec.md#admin-api) | The phase of each area |
 | OAuth access tokens with scopes, in place of the access token of this version | Phase 2 |
-| `ETag` and `If-Match`, `Idempotency-Key`, filtering and sorting, rate-limit headers | Phase 2, with the rest of the conventions |
-| Reactivating a user, changing a user, removing a user | Phase 2 |
+| Limits on requests to this interface | With the limits of the endpoints that remain |

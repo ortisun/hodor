@@ -12,6 +12,8 @@ const RULES: PasswordRules = PasswordRules {
     min_length: 12,
     max_length: 128,
     history_depth: 2,
+    reject_breached: false,
+    refuse_when_unreachable: false,
 };
 
 fn secret(value: &str) -> Secret<String> {

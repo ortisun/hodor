@@ -7,28 +7,30 @@
 use clap::{Parser, ValueEnum};
 use hodor_adapters_crypto::{
     Argon2Parameters, Argon2idHasher, AwsLcEncryption, AwsLcHmacSha1, AwsLcHmacSha256,
-    AwsLcVerifier, HashingLimits, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest,
-    X509CertificateCheck, X509Certificates,
+    AwsLcVerifier, BreachedPasswordFile, BreachedPasswordRange, DEFAULT_RANGE_ADDRESS,
+    HashingLimits, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest, X509CertificateCheck,
+    X509Certificates,
 };
 use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient};
 use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_ldap::LdapDirectoryClient;
 use hodor_adapters_postgres::{
-    Database, PgAccessListStore, PgAccessTokenRecordStore, PgAccessTokenStore, PgApiKeyStore,
-    PgApplicationStore, PgAttemptStore, PgAuditLog, PgAuthorityStore, PgAuthorizationCodeStore,
-    PgAuthorizationRequestStore, PgBackchannelRequestStore, PgBundleStore, PgClaimMapperStore,
-    PgClientAssertionStore, PgClientCertificateAuthorityStore, PgClientRegistrationStore,
-    PgClientStore, PgConsentStore, PgDecisionLogStore, PgDeliveryStore, PgDeprovisioningPolicy,
-    PgDpopProofStore, PgEmailSignInStore, PgEndpointStore, PgEngineBindingStore,
-    PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy, PgGroupRepository,
-    PgInitialAccessTokenStore, PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore,
-    PgInvitationRepository, PgKeyStore, PgLinkStore, PgMessageQueue, PgNativeRoleStore,
-    PgOrganizationRepository, PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore,
-    PgPolicyVersionStore, PgProviderStore, PgProvisionedGroupRepository,
-    PgProvisionedUserRepository, PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore,
+    Database, KeyReportSigner, PgAccessListStore, PgAccessTokenRecordStore, PgAccessTokenStore,
+    PgApiKeyStore, PgApplicationStore, PgAttemptStore, PgAttributeSchemaRepository, PgAuditLog,
+    PgAuthorityStore, PgAuthorizationCodeStore, PgAuthorizationRequestStore,
+    PgBackchannelRequestStore, PgBundleStore, PgClaimMapperStore, PgClientAssertionStore,
+    PgClientCertificateAuthorityStore, PgClientRegistrationStore, PgClientStore, PgConsentStore,
+    PgDecisionLogStore, PgDeliveryStore, PgDeprovisioningPolicy, PgDpopProofStore,
+    PgEmailSignInStore, PgEndpointStore, PgEngineBindingStore, PgFrontChannelLogoutStore,
+    PgGrantStore, PgGroupPolicy, PgGroupRepository, PgIdempotencyStore, PgInitialAccessTokenStore,
+    PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore, PgInvitationRepository,
+    PgKeyStore, PgLinkStore, PgMessageQueue, PgNativeRoleStore, PgOrganizationRepository,
+    PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore, PgPolicyVersionStore,
+    PgProviderStore, PgProvisionedGroupRepository, PgProvisionedUserRepository, PgPublicationStore,
+    PgRecoveryCodeStore, PgRefreshTokenStore, PgRequestLimiter, PgResourceLocks,
     PgResourceServerStore, PgRoleAssignmentStore, PgSealingStateStore, PgSessionClients,
     PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore, PgTenantDirectory,
-    PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
+    PgTenantPurgeStore, PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
     PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgWebAuthnStore,
     PgWorkloadRepository,
 };
@@ -49,14 +51,16 @@ use hodor_authorization_opa::api::{
     BundleService, Instances, OpenPolicyAgentEngine, PolicyService, StoredRevisions,
 };
 use hodor_credential::api::{
-    AccessTokenService, ApiKeyService, CredentialService, RecoveryCodeService, RelyingParty,
-    TotpService, WebAuthnService,
+    AccessTokenService, ApiKeyService, BreachedPasswords, CredentialService, RecoveryCodeService,
+    RelyingParty, TotpService, WebAuthnService,
 };
 use hodor_federation::api::{
     EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn, FederationService, GitHubClient,
     LockoutPolicy, OpenIdClient, SamlClient,
 };
-use hodor_identity::api::{GroupService, IdentityService, OrganizationService, WorkloadService};
+use hodor_identity::api::{
+    AttributeService, GroupService, IdentityService, OrganizationService, WorkloadService,
+};
 use hodor_kernel::{DomainError, HttpClient, Secret, SecretBox, SystemClock, TenantContext};
 use hodor_keys::api::{
     AuthorityPorts, AuthorityService, AuthoritySetting, KeyProviders, KeyService, RotationPolicy,
@@ -79,16 +83,20 @@ use hodor_protocol_http::{
     AdminState, ApiKeyAccess, AuthorizationApiState, AuthorizationState, BackchannelRequestsState,
     ConsentState, ConsoleState, DiscoveryState, ForwardedHeader, FrontChannel, Health,
     IdentityHeader, InteractionState, InvitationState, Limits, LogoutState, Pages, ReadinessCheck,
-    RegistrationState, ResolvedTenant, ScimState, TenantResolver, TenantStatus as HttpTenantStatus,
-    TokenState, TrustedProxies, UserInfoState, admin_routes, authority_bundle_routes,
-    authorization_api_routes, authorization_routes, backchannel_request_routes, consent_routes,
-    console_routes, discovery_routes, interaction_routes, invitation_routes, key_set_routes,
-    logout_routes, ops_router, parse_gateways, parse_ranges, policy_agent_routes,
-    public_router_behind, registration_routes, scim_routes, serve, token_routes, userinfo_routes,
+    RegistrationState, RequestLimiting, ResolvedTenant, ScimState, TenantResolver,
+    TenantStatus as HttpTenantStatus, TokenState, TrustedProxies, UserInfoState, admin_routes,
+    authority_bundle_routes, authorization_api_routes, authorization_routes,
+    backchannel_request_routes, consent_routes, console_routes, discovery_routes,
+    interaction_routes, invitation_routes, key_set_routes, logout_routes, ops_router,
+    parse_gateways, parse_ranges, policy_agent_routes, public_router_limited, registration_routes,
+    scim_routes, serve, token_routes, userinfo_routes, with_cross_origin,
 };
 use hodor_provisioning::api::{ProvisioningPorts, ProvisioningService};
 use hodor_session::api::SessionService;
-use hodor_tenant::api::{TenantDirectory as _, TenantService, TenantStatus};
+use hodor_tenant::api::{
+    InterfaceGuardPorts, InterfaceGuards, PurgePorts, RequestLimitCeilings, RequestLimits,
+    TenantDirectory as _, TenantPurgeService, TenantService, TenantStatus,
+};
 use hodor_webhooks::api::WebhookService;
 use standing::{ServerMemberships, ServerStanding};
 use std::error::Error;
@@ -195,6 +203,17 @@ struct Config {
     #[arg(long, env = "HODOR_REFRESH_RETRY_SECONDS", default_value_t = 10)]
     refresh_retry_seconds: i64,
 
+    /// Ceilings of limits on requests that replace the defaults, as
+    /// `endpoint.bound=count` pairs separated by commas, such as
+    /// `token.address=1200`. A tenant's own bounds apply below them.
+    #[arg(
+        long,
+        env = "HODOR_REQUEST_LIMITS",
+        default_value = "",
+        value_parser = RequestLimitCeilings::parse
+    )]
+    request_limits: RequestLimitCeilings,
+
     /// How long a signing key replaced by hand stays published, in hours.
     /// The worker's rotation reads the same setting.
     #[arg(long, env = "HODOR_KEY_OVERLAP_HOURS", default_value_t = 24)]
@@ -289,6 +308,17 @@ struct Config {
     /// concurrency.
     #[arg(long, env = "HODOR_PASSWORD_HASH_QUEUE")]
     password_hash_queue: Option<usize>,
+
+    /// Where a new password is looked up in a list of breached passwords:
+    /// an HTTPS address the first five characters of its SHA-1 are added
+    /// to (Decision 0107).
+    #[arg(long, env = "HODOR_BREACHED_PASSWORDS_RANGE_URL", default_value = DEFAULT_RANGE_ADDRESS)]
+    breached_passwords_range_url: String,
+
+    /// A list file of breached passwords, sorted, read instead of the range
+    /// service. The server does not start if it cannot be read.
+    #[arg(long, env = "HODOR_BREACHED_PASSWORDS_FILE")]
+    breached_passwords_file: Option<PathBuf>,
 }
 
 /// Resolves tenants through the directory, answering by status as
@@ -388,6 +418,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     // at startup.
     let authority = authority(&config, &database)?;
     let (mut interaction, invitations) = interaction(&config, &database)?;
+    let accounts = interaction.accounts.clone();
     let mut authorization = authorization(&config, &database, interaction.authentication.clone())?;
     // One set of clients' keys at their addresses for the server, shared by
     // the authorization and the token endpoints.
@@ -467,6 +498,9 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             told,
         )));
     }
+    // A program running in a browser calls the token endpoint, revocation
+    // and UserInfo from an origin the tenant's clients list (Decision 0106).
+    oauth2 = with_cross_origin(oauth2, allowed_origins(&database));
     let mut tenant_routes = axum::Router::new()
         .nest(
             "/interaction",
@@ -498,12 +532,19 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
                 &database,
                 &engines,
                 invitations.clone(),
+                accounts.clone(),
             )?),
         )
         .nest(
             "/console/api",
             console_routes(ConsoleState {
-                administration: administration(&config, &database, &engines, invitations.clone())?,
+                administration: administration(
+                    &config,
+                    &database,
+                    &engines,
+                    invitations.clone(),
+                    accounts.clone(),
+                )?,
                 digest: Arc::new(Sha256Digest),
                 clock: Arc::new(SystemClock),
             }),
@@ -581,12 +622,25 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         }
         None => tracing::warn!("HODOR_CONSOLE_DIRECTORY is not set: no console is served"),
     }
-    let public = public_router_behind(
+    // Every request of a limited endpoint is counted in the database, so
+    // that every server of the installation counts together.
+    let limiting = RequestLimiting {
+        limits: RequestLimits::new(
+            Arc::new(database.clone()),
+            Arc::new(PgTenantRepository),
+            Arc::new(PgRequestLimiter),
+            config.request_limits.clone(),
+            Arc::new(SystemClock),
+        ),
+        digest: Arc::new(Sha256Digest),
+    };
+    let public = public_router_limited(
         Arc::new(DirectoryResolver(PgTenantDirectory::new(database.clone()))),
         tenant_routes,
         site_routes,
         Limits::default(),
         proxies,
+        limiting,
     );
     let ops = ops_router(health.clone());
 
@@ -661,7 +715,8 @@ fn interaction(
         .with_groups(Arc::new(PgGroupRepository))
         .with_organizations(Arc::new(PgOrganizationRepository));
     let credentials =
-        CredentialService::new(units(), Arc::new(PgPasswordStore), hasher, clock.clone());
+        CredentialService::new(units(), Arc::new(PgPasswordStore), hasher, clock.clone())
+            .with_breached_passwords(breached_passwords(config)?);
     let sessions = SessionService::new(
         units(),
         Arc::new(PgSessionStore),
@@ -821,6 +876,7 @@ fn interaction(
         clock.clone(),
         &config.public_url,
     );
+    let attributes = custom_attributes(database, &identity);
     let authentication = AuthenticationService::new(
         units(),
         Arc::new(PgTransactionStore),
@@ -843,6 +899,7 @@ fn interaction(
             digest,
             clock,
             front_channel: None,
+            attributes: Some(attributes),
         },
         invitations,
     ))
@@ -858,6 +915,22 @@ fn tenant_service(database: &Database) -> TenantService {
     )
 }
 
+/// Deleting tenants and reading their reports, as the system tenant's
+/// administration interface does: the server purges nothing and signs
+/// nothing; the worker does both.
+fn tenant_purge(database: &Database) -> TenantPurgeService {
+    TenantPurgeService::new(PurgePorts {
+        units_of_work: Arc::new(database.clone()),
+        tenants: Arc::new(PgTenantRepository),
+        directory: Arc::new(PgTenantDirectory::new(database.clone())),
+        store: Arc::new(PgTenantPurgeStore::records_only()),
+        signer: Arc::new(KeyReportSigner::checking_only(database.clone())),
+        verifier: Arc::new(AwsLcVerifier),
+        digest: Arc::new(Sha256Digest),
+        clock: Arc::new(SystemClock),
+    })
+}
+
 /// The settings of client registration and initial access tokens.
 fn client_registration(database: &Database) -> ClientRegistrationService {
     ClientRegistrationService::new(ClientRegistrationPorts {
@@ -865,6 +938,7 @@ fn client_registration(database: &Database) -> ClientRegistrationService {
         registrations: Arc::new(PgClientRegistrationStore),
         tokens: Arc::new(PgInitialAccessTokenStore),
         applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
         digest: Arc::new(Sha256Digest),
         random: Arc::new(OsRandom),
         clock: Arc::new(SystemClock),
@@ -1228,6 +1302,21 @@ fn claim_mapping(database: &Database, clock: Arc<SystemClock>) -> ClaimMapping {
     )
 }
 
+/// Says whether an origin is one the tenant's enabled clients list, for
+/// the cross-origin headers of the token endpoint, revocation and
+/// UserInfo. It reads clients and applications, never a secret.
+fn allowed_origins(database: &Database) -> ApplicationService {
+    ApplicationService::new(ApplicationPorts {
+        units_of_work: Arc::new(database.clone()),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        digest: Arc::new(Sha256Digest),
+        random: Arc::new(OsRandom),
+        clock: Arc::new(SystemClock),
+    })
+}
+
 /// Builds everything the Authorization API needs. It checks access tokens
 /// against the tenants' keys, so there is no Authorization API without
 /// them.
@@ -1318,6 +1407,18 @@ fn resource_access(
 
 /// Builds everything the SCIM server needs. Like the Authorization API, it
 /// checks access tokens against the tenants' keys.
+/// The use cases of the tenants' custom attributes, whose values are kept
+/// through `identity`.
+fn custom_attributes(database: &Database, identity: &IdentityService) -> AttributeService {
+    AttributeService::new(
+        Arc::new(database.clone()),
+        Arc::new(PgAttributeSchemaRepository),
+        Arc::new(PgUserRepository),
+        identity.clone(),
+        Arc::new(SystemClock),
+    )
+}
+
 fn scim(
     config: &Config,
     database: &Database,
@@ -1353,8 +1454,14 @@ fn scim(
             provisioned_groups: Arc::new(PgProvisionedGroupRepository),
             deprovisioning: Arc::new(PgDeprovisioningPolicy),
             access: Arc::new(revoker),
-            clock,
-        }),
+            clock: clock.clone(),
+        })
+        .with_attributes(custom_attributes(
+            database,
+            &IdentityService::new(units(), Arc::new(PgUserRepository), clock)
+                .with_groups(Arc::new(PgGroupRepository))
+                .with_organizations(Arc::new(PgOrganizationRepository)),
+        )),
         public_url: config.public_url.clone(),
     }
 }
@@ -1390,7 +1497,8 @@ fn logout(
             keys,
             verifier: Arc::new(AwsLcVerifier),
         })
-        .with_pairwise_subjects(pairwise),
+        .with_pairwise_subjects(pairwise)
+        .with_encrypted_hints(Arc::new(AwsLcEncryption)),
         sessions,
         public_url: config.public_url.clone(),
     }
@@ -1417,6 +1525,29 @@ fn front_channel_logout(
 
 /// The hosts that may be reached at a private address and over plain
 /// HTTP: empty anywhere real.
+/// The list of breached passwords new passwords are looked up in: the list
+/// file when one is named, the range service otherwise, through the guarded
+/// outbound client (Decision 0107).
+fn breached_passwords(config: &Config) -> Result<Arc<dyn BreachedPasswords>, DomainError> {
+    if let Some(path) = config
+        .breached_passwords_file
+        .as_ref()
+        .filter(|path| !path.as_os_str().is_empty())
+    {
+        tracing::info!("new passwords are looked up in a list file of breached passwords");
+        return Ok(Arc::new(BreachedPasswordFile::open(path)?));
+    }
+    let http = GuardedHttpClient::new(OutboundPolicy {
+        development_hosts: development_hosts(config),
+        max_response_bytes: 256 * 1024,
+        ..OutboundPolicy::default()
+    })?;
+    Ok(Arc::new(BreachedPasswordRange::new(
+        Arc::new(http),
+        config.breached_passwords_range_url.clone(),
+    )))
+}
+
 fn development_hosts(config: &Config) -> Vec<String> {
     config
         .outbound_development_hosts
@@ -1676,7 +1807,8 @@ fn external_sign_in(
         Arc::new(LdapDirectoryClient::new(&directory_hosts(config))),
         guard.clone(),
         Arc::new(TenantLockout(tenants.clone())),
-    );
+    )
+    .with_attributes(custom_attributes(database, identity));
     Ok(Some(sign_in))
 }
 
@@ -1903,6 +2035,7 @@ fn administration(
     database: &Database,
     engines: &EngineRegistry,
     invitations: InvitationService,
+    accounts: AccountService,
 ) -> Result<AdminState, DomainError> {
     let units = || Arc::new(database.clone());
     let clock = Arc::new(SystemClock);
@@ -1943,7 +2076,10 @@ fn administration(
     .with_sector_documents(Arc::new(GuardedHttpClient::new(OutboundPolicy {
         development_hosts: development_hosts(config),
         ..OutboundPolicy::default()
-    })?));
+    })?))
+    // A client is not held to a security profile while the tenant allows
+    // open registration.
+    .with_registration_settings(Arc::new(PgClientRegistrationStore));
     let applications_for_subjects = applications.clone();
     let authority = authority(config, database)?;
     let keys = keys(config, database)?;
@@ -1989,9 +2125,18 @@ fn administration(
             Arc::new(PgRoleAssignmentStore),
             clock.clone(),
         ),
+        // Suspending and removing a person end their sessions and grants.
         identity: IdentityService::new(units(), Arc::new(PgUserRepository), clock.clone())
             .with_groups(Arc::new(PgGroupRepository))
-            .with_organizations(Arc::new(PgOrganizationRepository)),
+            .with_organizations(Arc::new(PgOrganizationRepository))
+            .with_person_access(Arc::new(access_revoker(database))),
+        accounts,
+        attributes: custom_attributes(
+            database,
+            &IdentityService::new(units(), Arc::new(PgUserRepository), clock.clone())
+                .with_groups(Arc::new(PgGroupRepository))
+                .with_organizations(Arc::new(PgOrganizationRepository)),
+        ),
         workloads: WorkloadService::new(
             units(),
             IdentityService::new(units(), Arc::new(PgUserRepository), clock.clone())
@@ -2003,6 +2148,9 @@ fn administration(
         ),
         api_keys: api_keys(database),
         backchannel_answers: backchannel_answers(database),
+        request_limit_ceilings: config.request_limits.clone(),
+        guards: interface_guards(config, database)?,
+        tenant_purge: tenant_purge(database),
         sessions: SessionService::new(
             units(),
             Arc::new(PgSessionStore),
@@ -2161,6 +2309,24 @@ fn webhooks(config: &Config, database: &Database) -> Result<Option<WebhookServic
         Arc::new(OsRandom),
         Arc::new(SystemClock),
     )))
+}
+
+/// The guards of the administration interface: its idempotency keys,
+/// whose answers are kept sealed when the installation has keys to seal
+/// with, and the locks of its resources.
+fn interface_guards(config: &Config, database: &Database) -> Result<InterfaceGuards, DomainError> {
+    let secrets = match &config.secret_keys {
+        Some(setting) => Some(secret_box(setting, database)?),
+        None => None,
+    };
+    Ok(InterfaceGuards::new(InterfaceGuardPorts {
+        units_of_work: Arc::new(database.clone()),
+        keys: Arc::new(PgIdempotencyStore),
+        locks: Arc::new(PgResourceLocks),
+        secrets,
+        digest: Arc::new(Sha256Digest),
+        clock: Arc::new(SystemClock),
+    }))
 }
 
 async fn wait_for(mut stopped: watch::Receiver<bool>) {

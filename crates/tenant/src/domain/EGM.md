@@ -14,15 +14,57 @@ about. The domain is pure; time is passed in. All modules are `pub(crate)` in
 - `TenantStatus { Provisioning, Active, Suspended, PendingDeletion, Deleted }`
   with `serves_requests()`, `as_str()` and `from_stored(&str)`.
 - `TenantSnapshot`: `id`, `slug`, `display_name`, `status`, `status_reason`,
-  `settings`, `deletion_scheduled_for`, `created_at`, `updated_at`,
+  `settings`, `deletion_scheduled_for`, `deletion_requested_by: Option<Actor>`,
+  `created_at`, `updated_at`,
   `version: u32` (for optimistic locking).
 - `Tenant`: `create(slug, display_name, now) -> Result<(Tenant, TenantEvent), DomainError>`,
-  `from_snapshot`, `snapshot`, `id`, `status`, and the transitions `activate`,
-  `suspend(reason, now)`, `reactivate`, `schedule_deletion(grace: Option<Duration>, now)`,
+  `from_snapshot`, `snapshot`, `id`, `status`, `is_system`, and the transitions `activate`,
+  `suspend(reason, now)`, `reactivate`, `schedule_deletion(grace: Option<Duration>, requested_by: Actor, now)`,
   `cancel_deletion`, `mark_deleted`, `change_settings(settings, now)`, each
   returning `Result<TenantEvent, DomainError>`.
   Constants: `MAX_DISPLAY_NAME_LENGTH = 100`,
-  `DEFAULT_DELETION_GRACE = 30 days`, `MIN_DELETION_GRACE = 1 day`.
+  `DEFAULT_DELETION_GRACE = 30 days`, `MIN_DELETION_GRACE = 1 day`,
+  `MAX_DELETION_GRACE = 3650 days`.
+
+### `purge.rs`
+
+The record and the report of a deleted tenant's purge (Decision 0110).
+
+- `TenantPurge { tenant_id, slug, deletion_requested_by, deleted_at,
+  started_at, finished_at, removed: BTreeMap<String, u64>, audit_chain:
+  Option<AuditChainEnd>, keys_held_elsewhere, report: Option<String>,
+  version }`: `start(&Tenant, chain, keys, now)` (only a deleted tenant
+  that is not the system tenant), `is_finished`, `add(table, rows)`,
+  `rows`, `report(tables, now) -> PurgeReport` (every table in purge
+  order, 0 where nothing was removed), `finish(signed, now)` (once,
+  `tenant.purge_finished` after).
+- `AuditChainEnd { sequence, hash }`; `PurgeReport`, `TableRows`,
+  `AuditChain { records, last_hash }` serialize as the report of
+  `docs/architecture/contexts/tenant.md`, "The report".
+- `signing_input(kid, payload)` and `compact(input, signature)` write the
+  JSON Web Signature (`alg` `ES256`, `typ` `REPORT_TYPE`);
+  `SignedReport::parse` (`tenant.purge_report_unreadable`) and
+  `verify(&PublicKey, &dyn SignatureVerifier)` read and check it; `hex`.
+
+### `limits.rs`
+
+The vocabulary of limits on requests (Decision 0105).
+
+- `LimitedEndpoint`, the ten limited endpoints in `ALL`, written in snake
+  case (`as_str`, `from_name`), with `counts_clients()`, `has(Bound)` and
+  `default_ceiling(Bound) -> Option<u32>`, the table of
+  `docs/architecture/contexts/tenant.md`.
+- `Bound { Tenant, Client, Address }`, `ALL` and `NARROWEST_FIRST`
+  (address, client, tenant), `as_str`, `from_name`.
+- `RequestLimitCeilings`: the defaults, with replacements read by
+  `parse("endpoint.bound=count,…")` from `HODOR_REQUEST_LIMITS`; `of`.
+- `RequestLimit { endpoint, bound, per_minute }` and `RequestLimitPolicy`,
+  the tenant's own bounds, with `own` and `in_force(ceilings, endpoint,
+  bound)`, the lower of the tenant's and the ceiling.
+- `Window { start, end }`: `containing(now)`, aligned on the minute, and
+  `seconds_left(now)`, 1 to 60.
+- `WINDOW_SECONDS = 60`, `MOST_PER_MINUTE = 1_000_000`,
+  `LONGEST_COUNTED_CLIENT_ID = 255`.
 
 ### `slug.rs`
 
@@ -31,7 +73,7 @@ about. The domain is pure; time is passed in. All modules are `pub(crate)` in
 
 ### `settings.rs`
 
-- `TenantSettings { password, session, lockout, registration, authentication, groups, provisioning, pushed_requests, dpop, session_management, backchannel_authentication }` with
+- `TenantSettings { password, session, lockout, registration, authentication, groups, provisioning, pushed_requests, dpop, session_management, backchannel_authentication, request_limits }` with
   `validate()`; `Default`, `Serialize`, `Deserialize`. `authentication`,
   `groups`, `provisioning`, `pushed_requests`, `dpop`, `session_management` and
   `backchannel_authentication` are `#[serde(default)]`,
@@ -59,7 +101,7 @@ about. The domain is pure; time is passed in. All modules are `pub(crate)` in
 - `ProvisioningPolicy { deprovisioning: Deprovisioning }`, where
   `Deprovisioning` is `Deactivate` (the default) or `Delete`, stored as
   `deactivate` and `delete`: what SCIM deprovisioning does.
-- `PasswordPolicy { min_length, max_length, history_depth, reject_breached }`.
+- `PasswordPolicy { min_length, max_length, history_depth, reject_breached, breached_unreachable }`; `BreachedUnreachable` is `Allow` (the default, also for settings stored before it) or `Refuse`, written `allow` and `refuse`.
 - `SessionPolicy { idle_timeout_seconds, absolute_timeout_seconds }` with
   `idle_timeout()` and `absolute_timeout()` as `time::Duration`.
 - `LockoutPolicy { max_failures, window_seconds, first_lockout_seconds, longest_lockout_seconds }`.
@@ -88,8 +130,10 @@ about. The domain is pure; time is passed in. All modules are `pub(crate)` in
 | `Reactivated` | `tenant_id` | `tenant.reactivated` |
 | `DeletionScheduled` | `tenant_id`, `deletion_date` (RFC 3339) | `tenant.deletion_scheduled` |
 | `DeletionCancelled` | `tenant_id` | `tenant.deletion_cancelled` |
-| `Deleted` | `tenant_id` | `tenant.deleted` |
+| `Deleted` | `tenant_id`, `slug`, `deletion_requested_by`; recorded in the system tenant | `tenant.deleted` |
+| `Purged` | `tenant_id`, `slug`, `rows`, `report_sha256`; recorded in the system tenant | `tenant.purged` |
 | `SettingsChanged` | `tenant_id`, `settings: TenantSettings` | `tenant.settings_changed` |
+| `RequestLimitReached` | `endpoint`, `bound`, `per_minute`, `window_started_at` (RFC 3339), `client_id` when the bound is a client's; never the address | `tenant.request_limit_reached` |
 
 ## Invariants
 
@@ -100,14 +144,18 @@ about. The domain is pure; time is passed in. All modules are `pub(crate)` in
   `cancel_deletion` requires `PendingDeletion` and leads to `Suspended` (never
   `Active`) with reason `"deletion cancelled"`; `mark_deleted` requires
   `PendingDeletion` and a passed deletion date
-  (`tenant.deletion_date_not_reached` otherwise); `change_settings` is refused
+  (`tenant.deletion_date_not_reached` otherwise); `schedule_deletion` and
+  `mark_deleted` refuse the system tenant (`tenant.system_tenant_protected`),
+  and `deletion_requested_by` is kept from the scheduling to the deletion
+  and cleared by `cancel_deletion`; `change_settings` is refused
   only for `Deleted`. A wrong status gives `Conflict`
   `tenant.invalid_transition`.
 - Only `Active` serves requests (`TenantStatus::serves_requests`).
 - The display name is trimmed and must have 1 to 100 characters
   (`tenant.display_name_invalid`); a suspension reason is trimmed and must not
   be empty (`tenant.suspension_reason_missing`); a grace period under one day
-  gives `tenant.deletion_grace_too_short`.
+  gives `tenant.deletion_grace_too_short`, one over 3650 days
+  `tenant.deletion_grace_too_long`.
 - A slug has 2 to 63 bytes of lowercase letters, digits and hyphens, starts
   and ends with a letter or digit, and has no `--` (`tenant.slug_invalid`).
   `Slug::parse` also rejects the reserved slugs `system`, `platform`,
@@ -136,6 +184,15 @@ about. The domain is pure; time is passed in. All modules are `pub(crate)` in
 ## Side Effects
 
 - None. `Tenant::create` calls `TenantId::generate` for the identifier.
+
+## Guards (`guards.rs`)
+
+`IdempotencyKey::parse` (1 to 255 characters from `!` to `~`, otherwise
+`request.idempotency_key_invalid`), `Fingerprint::of(digest, method, path,
+body)`, `tag_of(digest, body)` (a strong entity tag of the SHA-256 in
+base64url), `names(header, tag)` (`*`, a list, a weak form of the tag), and
+the lifetimes `IDEMPOTENCY_KEY_LIFETIME`, `IDEMPOTENCY_CLAIM_LIFETIME` and
+`RESOURCE_LOCK_LIFETIME`.
 
 ## Verification
 

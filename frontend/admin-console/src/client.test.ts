@@ -370,12 +370,17 @@ describe("the client of the console interface", () => {
       postLogoutRedirectUris: [],
       frontchannelLogoutUri: null,
       frontchannelLogoutSessionRequired: true,
+      allowedOrigins: ["https://export.example.com"],
       allowedScopes: [],
       principal: ` ${EXPORT} `,
       spiffeId: " spiffe://prod.example.com/ns/payroll/sa/nightly-export ",
       linkerdIdentity: null,
       certificateBoundAccessTokens: true,
       introspectionAlgorithm: "PS256",
+      dpopBoundAccessTokens: false,
+      requirePushedRequests: false,
+      securityProfile: null,
+      encryption: null,
     };
     await client.changeClient(WEB, settings);
     // A client of a secret sends no principal nor identity, which leaves its principal as it is.
@@ -396,16 +401,119 @@ describe("the client of the console interface", () => {
       post_logout_redirect_uris: [],
       frontchannel_logout_uri: null,
       frontchannel_logout_session_required: false,
+      allowed_origins: ["https://export.example.com"],
       allowed_scopes: [],
       principal: EXPORT,
       spiffe_id: "spiffe://prod.example.com/ns/payroll/sa/nightly-export",
       tls_client_certificate_bound_access_tokens: true,
       introspection_signed_response_alg: "PS256",
+      dpop_bound_access_tokens: false,
+      require_pushed_authorization_requests: false,
+      security_profile: null,
     });
     expect(sent[3]?.body).not.toHaveProperty("principal");
     expect(sent[3]?.body).not.toHaveProperty("introspection_signed_response_alg");
     expect(sent[3]?.body).not.toHaveProperty("spiffe_id");
     expect(sent[3]?.body).not.toHaveProperty("linkerd_identity");
+  });
+
+  it("reads and sends a client's DPoP binding, pushed requests, security profile and encryption", async () => {
+    const { client, sent } = scripted({
+      "GET /console/api/me": [json(200, meBody())],
+      [`GET /console/api/clients/${WEB}`]: [
+        json(
+          200,
+          clientBody({
+            dpop_bound_access_tokens: true,
+            require_pushed_authorization_requests: true,
+            security_profile: "fapi2_security",
+            allowed_origins: ["https://billing.example.com", "http://127.0.0.1:5173"],
+            id_token_encrypted_response_alg: "RSA-OAEP-256",
+            id_token_encrypted_response_enc: "A256GCM",
+            userinfo_encrypted_response_alg: "ECDH-ES",
+            userinfo_encrypted_response_enc: null,
+            request_object_encryption_alg: "ECDH-ES",
+            request_object_encryption_enc: "A128CBC-HS256",
+          }),
+        ),
+        json(200, clientBody()),
+      ],
+      [`PATCH /console/api/clients/${WEB}`]: [json(200, clientBody())],
+    });
+    await client.me();
+    const found = await client.getClient(WEB);
+    expect(found.dpopBoundAccessTokens).toBe(true);
+    expect(found.requirePushedRequests).toBe(true);
+    expect(found.securityProfile).toBe("fapi2_security");
+    expect(found.allowedOrigins).toEqual(["https://billing.example.com", "http://127.0.0.1:5173"]);
+    expect(found.encryption).toEqual({
+      id_token: { algorithm: "RSA-OAEP-256", content: "A256GCM" },
+      // A content encryption the answer leaves out is the default.
+      userinfo: { algorithm: "ECDH-ES", content: "A128CBC-HS256" },
+      authorization: null,
+      introspection: null,
+      request_object: { algorithm: "ECDH-ES", content: "A128CBC-HS256" },
+    });
+    // A client that names none is bound to nothing, held to no profile and encrypted nothing.
+    const plain = await client.getClient(WEB);
+    expect(plain.dpopBoundAccessTokens).toBe(false);
+    expect(plain.requirePushedRequests).toBe(false);
+    expect(plain.securityProfile).toBeNull();
+    expect(plain.allowedOrigins).toEqual([]);
+    expect(Object.values(plain.encryption).every((each) => each === null)).toBe(true);
+
+    await client.changeClient(WEB, {
+      name: "Billing web site",
+      authenticationMethod: "private_key_jwt",
+      grantTypes: ["authorization_code"],
+      redirectUris: ["https://billing.example.com/callback"],
+      postLogoutRedirectUris: [],
+      frontchannelLogoutUri: null,
+      frontchannelLogoutSessionRequired: false,
+      allowedOrigins: [],
+      allowedScopes: ["openid"],
+      principal: null,
+      spiffeId: null,
+      linkerdIdentity: null,
+      certificateBoundAccessTokens: false,
+      introspectionAlgorithm: "PS256",
+      dpopBoundAccessTokens: true,
+      requirePushedRequests: true,
+      securityProfile: "fapi2_security",
+      encryption: { ...found.encryption, userinfo: null },
+    });
+    expect(sent.at(-1)?.body).toMatchObject({
+      dpop_bound_access_tokens: true,
+      require_pushed_authorization_requests: true,
+      security_profile: "fapi2_security",
+      id_token_encrypted_response_alg: "RSA-OAEP-256",
+      id_token_encrypted_response_enc: "A256GCM",
+      // One not encrypted is removed, its content encryption with it.
+      userinfo_encrypted_response_alg: null,
+      authorization_encrypted_response_alg: null,
+      introspection_encrypted_response_alg: null,
+      request_object_encryption_alg: "ECDH-ES",
+      request_object_encryption_enc: "A128CBC-HS256",
+    });
+    expect(sent.at(-1)?.body).not.toHaveProperty("userinfo_encrypted_response_enc");
+  });
+
+  it("keeps the detail of a refusal, which names the rule a client breaks", async () => {
+    const { client } = scripted({
+      "GET /console/api/me": [json(200, meBody())],
+      [`GET /console/api/clients/${WEB}`]: [
+        json(422, {
+          code: "oauth.client_security_profile_unkept",
+          detail: "a client held to the FAPI 2.0 Security Profile requires pushed authorization requests",
+        }),
+      ],
+    });
+    await client.me();
+    const failure = await client.getClient(WEB).catch((thrown: unknown) => thrown);
+    expect(failure).toBeInstanceOf(Failure);
+    expect((failure as Failure).detail).toBe(
+      "a client held to the FAPI 2.0 Security Profile requires pushed authorization requests",
+    );
   });
 
   it("reads the units, members and invitations of an organization, and never a link", async () => {

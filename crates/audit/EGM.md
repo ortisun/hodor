@@ -14,9 +14,12 @@ The specification is `docs/architecture/contexts/audit.md` (`src/lib.rs`).
   module, and links to `application` and `domain`.
 - Port trait implemented by adapters: `AuditLog` (implemented in
   `crates/adapters-postgres/src/audit.rs`).
-- Service entry points: `AuditService` (`record`, `list`, `page`, `verify`)
-  and `AuditHandler`, a `hodor_kernel::EventHandler` named `"audit"`.
-- Domain events: none; this context records the events of the others.
+- Service entry points: `AuditService` (`record`, `list`, `page`, `search`,
+  `chain`, `export`, `apply_retention`, `verify`, `verify_against`) and
+  `AuditHandler`, a `hodor_kernel::EventHandler` named `"audit"`.
+- Events: `audit.chain_cut`, recorded by `apply_retention` when retention cut
+  the start of a chain; otherwise this context records the events of the
+  others.
 
 ### Workspace dependencies (`Cargo.toml`)
 

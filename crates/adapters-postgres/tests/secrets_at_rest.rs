@@ -197,6 +197,7 @@ fn provider() -> CreateProvider {
             creates_users: true,
             trusts_email: false,
             directory: None,
+            custom_attributes: Default::default(),
         },
         client_secret: Secret::from("the-client-secret".to_owned()),
     }
@@ -410,6 +411,16 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "the latest link of the chain of hashes",
     ),
     (
+        "tenant.purge",
+        "audit_hash",
+        "the last link of a purged tenant's chain of hashes",
+    ),
+    (
+        "audit.chain_anchor",
+        "hash",
+        "the link of the chain of hashes where retention cut it",
+    ),
+    (
         "federation.pending_authorization",
         "state_hash",
         "a hash of a random state",
@@ -553,6 +564,16 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "oauth.backchannel_authentication_request",
         "request_hash",
         "the SHA-256 of a backchannel authentication request's `auth_req_id`, never the value",
+    ),
+    (
+        "tenant.request_counter",
+        "key",
+        "the SHA-256 of the client's identifier or of the address a limit on requests counts",
+    ),
+    (
+        "tenant.idempotency_key",
+        "fingerprint",
+        "the SHA-256 of the method, path and body of a request to the administration interface",
     ),
 ];
 

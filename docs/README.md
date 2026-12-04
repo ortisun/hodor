@@ -11,6 +11,9 @@ The user guide explains Hodor to the people who use it, one capability at a time
 | Guide | Pages |
 |---|---|
 | [Applications](guide/applications/README.md): applications that sign people in with OAuth 2.0 and OpenID Connect | [How it works](guide/applications/how-it-works.md), [concepts](guide/applications/concepts.md), [getting started](guide/applications/getting-started.md), [register a client](guide/applications/register-a-client.md), [rotate a client's secret](guide/applications/rotate-a-client-secret.md), [security](guide/applications/security.md), [quotas](guide/applications/quotas.md), [troubleshooting](guide/applications/troubleshooting.md) |
+| [Tenants](guide/tenants/README.md): the tenants of an installation, and deleting one | [Delete a tenant](guide/tenants/delete-a-tenant.md) |
+| [People and their accounts](guide/people/README.md): an administrator manages the people of a tenant, and people their own address and password | [Manage a person](guide/people/manage-a-person.md), [change an email address](guide/people/change-an-email-address.md), [give a temporary password](guide/people/give-a-temporary-password.md), [set the policies for people](guide/people/set-the-policies-for-people.md), [give people custom attributes](guide/people/give-people-custom-attributes.md), [security](guide/people/security.md), [troubleshooting](guide/people/troubleshooting.md) |
+| [The audit log](guide/audit/README.md): searched, kept for the tenant's time and exported | [How it works](guide/audit/how-it-works.md), [search the audit log](guide/audit/search-the-audit-log.md), [export and verify the audit log](guide/audit/export-and-verify-the-audit-log.md), [keep records for a time](guide/audit/keep-records-for-a-time.md), [troubleshooting](guide/audit/troubleshooting.md) |
 
 ## Deliverable map
 
@@ -46,6 +49,7 @@ The user guide explains Hodor to the people who use it, one capability at a time
 | 23 | API Specifications | [api/api-spec.md](api/api-spec.md) |
 | — | The interaction interface: how a browser signs in | [api/interaction-api.md](api/interaction-api.md) |
 | — | The administration interface: users, sessions and the audit log for the people who run a tenant | [api/admin-api.md](api/admin-api.md) |
+| — | The conventions of the administration interface: versions of a resource with `ETag` and `If-Match`, repeating a request safely with `Idempotency-Key`, and lists | [api/admin-conventions.md](api/admin-conventions.md) |
 | — | The hosted pages: what a person sees when they register, sign in or recover a password, and how the pages are served and tested | [architecture/hosted-pages.md](architecture/hosted-pages.md) |
 | 24 | Plugin Architecture | [architecture/plugins.md](architecture/plugins.md) |
 | 25 | Testing Strategy | [architecture/testing.md](architecture/testing.md) |
@@ -60,7 +64,7 @@ The user guide explains Hodor to the people who use it, one capability at a time
 | — | OpenID conformance: the OpenID Foundation's suite run against Hodor on every pull request, and the results it is expected to give | [operations/conformance.md](operations/conformance.md) |
 | — | How certification is obtained: what the OpenID Foundation asks, what it costs, and what only the owner can do | [operations/certification.md](operations/certification.md) |
 | — | The certification deployment: the runbook of `deploy/certification/`, from the deployment to retiring what was made | [operations/certification-deployment.md](operations/certification-deployment.md) |
-| — | The Certification of Conformance, drafted for 0.5.0: the fields of each profile, for the owner to complete and sign | [operations/certification-of-conformance.md](operations/certification-of-conformance.md) |
+| — | The Certification of Conformance, drafted for 0.5.0 and 0.6.0: the fields of each profile, for the owner to complete and sign | [operations/certification-of-conformance.md](operations/certification-of-conformance.md) |
 | — | Examples: a tenant and its first administrator, signing in through identity providers, calling the administration interface | [examples/](examples/README.md) |
 | 27 | Decision records | [decisions/](decisions/README.md) |
 | 28 | Product Roadmap | [product/roadmap.md](product/roadmap.md) |
@@ -87,7 +91,7 @@ The user guide explains Hodor to the people who use it, one capability at a time
 
 - Documentation comes first: the code follows these pages. See the [working conventions](development/conventions.md).
 
-- Diagrams are Mermaid, versioned next to the text.
+- Diagrams are drawn with D2 from a source versioned next to the text. See [the documentation site](development/documentation-site.md#diagrams).
 - Requirements, threats and issues have stable identifiers made of whole words (`Requirement-Tenancy-01`, `Threat-OAuth-02`, `Issue-07`), referenced by epics and tests.
 - Words are written in full: no letter codes and no abbreviations. See the [working conventions](development/conventions.md#3-words-not-abbreviations).
 - Every decision that constrains the design becomes a decision record in `docs/decisions/`.

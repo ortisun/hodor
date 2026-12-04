@@ -6,7 +6,7 @@
 
 use crate::application::account::{locale_of, password_rules, written};
 use crate::domain::verification::{VerificationSecret, VerificationTokenHash};
-use hodor_credential::api::{CredentialService, NewPassword, check_acceptable};
+use hodor_credential::api::{CredentialService, NewPassword};
 use hodor_identity::api::{
     CreateUser, IdentifierKind, IdentityService, InvitationFound, NormalizedIdentifier,
     OrganizationService, Profile, UnitId, UserKind,
@@ -214,7 +214,17 @@ impl InvitationService {
         let rules = password_rules(settings.snapshot());
         // Everything that can be refused is checked before anything is
         // stored, so that the person can correct it and try again.
-        check_acceptable(password, &rules, &[email.as_str()])?;
+        self.credentials
+            .check_password(
+                tenant,
+                NewPassword {
+                    password,
+                    rules,
+                    own_names: &[email.as_str()],
+                },
+                caller,
+            )
+            .await?;
         let display_name = display_name
             .map(|name| name.trim().to_owned())
             .filter(|name| !name.is_empty());

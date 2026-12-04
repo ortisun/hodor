@@ -25,12 +25,14 @@ the set of re-exports in `lib.rs`.
 | `ops_router(health)`, `Health`, `ReadinessCheck` | `health.rs` | Operations listener. `Health::new(checks)`, `begin_draining`, `is_draining`. `ReadinessCheck` has `name()` and `async check() -> Result<(), String>`. |
 | `TenantResolver`, `ResolvedTenant`, `TenantSlug`, `TenantStatus` | `tenant.rs` | `TenantResolver::resolve(slug) -> Result<Option<ResolvedTenant>, DomainError>`. `ResolvedTenant` holds a `TenantContext` and a `TenantStatus` (`Active` or `Suspended`). `TenantSlug(pub String)` is the slug as it appears in the path. |
 | `Problem` | `problem.rs` | Error response body, `application/problem+json`. `Problem::new(status, code, detail)`, `status()`, `impl From<DomainError>`, `impl IntoResponse`. |
-| `ClientAddress(pub Option<IpAddr>)` | `request.rs` | The address of the connection, or the one a trusted proxy forwarded, inserted as a request extension. |
+| `ClientAddress(pub Option<IpAddr>)` | `request.rs` | The address of the connection, or the one a trusted proxy forwarded, inserted as a request extension; `request_context` also runs the rest of the request inside `hodor_kernel::origin::with_address`, so every event the request causes carries it. |
 | `TrustedProxies`, `AddressRange`, `ForwardedHeader`, `parse_ranges`, `public_router_behind` | `client_address.rs`, `server.rs` | The proxies whose forwarded header is read (`HODOR_TRUSTED_PROXIES`) and that header (`HODOR_FORWARDED_HEADER`: `XForwardedFor`, `Forwarded`, or `None`, which reads no address). `TrustedProxies::with_identity_header(Option<IdentityHeader>)` names the header of the caller's identity those proxies write, and `identity_header()` answers it. `parse_gateways` reads `HODOR_GATEWAY_IDENTITIES` into `WorkloadIdentity` values, SPIFFE identifiers or Linkerd identities, refusing one that does not read with `InvalidGateway`; `TrustedProxies::with_gateways(identities, Arc<dyn CertificateCheck>)` reads the forwarded header only from a caller that is one of them, the check reading a forwarded certificate's names, and `gateways()` answers them. `Resolved::ignored` says why a forwarded header that was there was not read: `Ignored::NoIdentity` or `Ignored::NotAGateway`. |
+| `RequestLimiting`, `public_router_limited` | `request_limits.rs`, `server.rs` | `RequestLimiting { limits: RequestLimits, digest }`; `public_router_limited` is `public_router_behind` with the layer of limits on requests on the tenant routes (Decision 0105). |
 | `IdentityHeader` | `forwarded_identity.rs` | `ClientCert` (`client-cert` with `client-cert-chain`, RFC 9440), `XForwardedClientCert` (Envoy) or `LinkerdClientId` (`l5d-client-id`), read with `FromStr` from `HODOR_CLIENT_IDENTITY_HEADER`; `as_str()`, `methods()`, the methods of client authentication it makes usable, and `forwards_certificates()`, whether tokens can be bound to what it forwards. The header is read only from a trusted proxy, and only its nearest element, the last: a structured byte sequence with every element of the chain; a pair list read by `Cert` and `Chain` (percent-encoded PEM, the certificate itself left out of the chain) or, without `Cert`, by `URI` and `DNS` and `Hash`, the certificate's SHA-256 in 64 hexadecimal digits (`CertificateThumbprint::from_hex`; one that does not read, or given twice, is left out); a lowercase DNS name. Certificates over 16 kibibytes, more than 10 in a chain and elements that do not read give no identity. |
 | `interaction_routes(state)`, `InteractionState` | `interaction.rs` | The interaction interface: browser sign-in, sessions, registration and password recovery. |
 | `authorization_routes(state)`, `AuthorizationState` | `authorize.rs` | The OAuth authorization endpoint: checks a request, its request object first when it has one (`AuthorizationCodeService::check` with the tenant's issuer), issues a code to a signed-in browser whose methods that count (`max_age`) reach the tenant level `acr_values` asks for, starts a step-up of the session when they do not (`AuthenticationService::start_step_up`, giving the browser the sign-in cookie; `unmet_authentication_requirements` when it cannot be reached), or keeps the request while the person signs in, sending them to `/account/sign-in?continue=authorization` with the request's `login_hint` and `ui_locales`, or for `prompt=create` to `/account/register?continue=authorization` with `ui_locales` (Issue-125). Once the request passes `check`, `prompt=create` is refused with `invalid_request` when the tenant's registration policy is closed, and `AuthorizationCodeService::check_hint` checks `id_token_hint`; both refusals are answered in the request's response mode. A session whose person `hint_names` does not name counts as none (`login_required` with `prompt=none`), and at the resume a person other than the hint's gets `login_required`. A session of another person than the `sub` the request asked for through `claims` is treated as none as well (`AuthorizationCodeService::names_another`), and after a sign-in that is still another person the answer is `access_denied`; the code is issued with `ConsentService::consented_scopes`, so that its grant gives the claims of the `claims` parameter a consented scope covers (`issue_code_consented`). The code carries the `acr` of the tenant's levels the counted methods reach. What is made is the request's response type's (`AuthorizationCodeService::answer`): a code, an access token signed by `TokenService::browser_access_token` for a marked client, answered with `token_type` `Bearer`, `expires_in` and `scope`, an ID token signed by `TokenService::browser_id_token` with the `at_hash` of that access token, any of them together, or nothing for `none`; before anything is made, `AuthorizationCodeService::still_answerable` refuses a kept request whose client lost its mark; the answer and every error at the redirect address go in the request's response mode (`answer_at`). Without `id_tokens` a type that returns an ID token is answered `server_error`. In a tenant that turns session management on (Decision 0088), every answer of `/authorize` and `/authorize/resume` keeps, sets or forgets the browser state as `AuthorizationCodeService::browser_state` says (`Answering`), and every answer at an `https://` or `http://` redirect address to a request of `openid` read in full, error or not, ends with `session_state` (`refuse`, `issue`); a refusal of the checks carries none. `AuthorizationState { authorization: AuthorizationCodeService, consents, sessions, authentication: AuthenticationService, tenants: TenantService, public_url, id_tokens: Option<TokenService> }`. |
 | `check_session`, `check_session_origin`, `BROWSER_STATE_COOKIE`, `CHECK_SESSION_CONTENT_SECURITY_POLICY` | `check_session.rs`, `check_session.js` | Session management through the browser, routed by `authorization_routes`. `GET /oauth2/check-session` is the page of the iframe: one script, `check_session.js`, named by its SHA-256 in a policy of `default-src 'none'`, `connect-src 'self'` and `frame-ancestors https:`, with no `X-Frame-Options` (`MayBeFramed`), `no-store` and `no-referrer`. `GET /oauth2/check-session/origin?client_id=…&origin=…` answers `{"registered": true\|false}` (`AuthorizationCodeService::is_client_origin`) with no header that lets another site read it, `400` `oauth.check_session_request_invalid` unless each is given once. Both answer `404` `route.not_found` while the tenant does not turn session management on. The cookie `__Secure-hodor_browser_state` (`Secure`, `SameSite=None`, `Path=/t/{slug}`, not `HttpOnly`) is written by `browser_state_cookie` and forgotten by `forget_browser_state`, which the interaction interface calls at every completed sign-in and sign-out and the end-session endpoint when it ends a session, only when the request carried the cookie. |
+| `with_cross_origin(routes, applications)`, `PREFLIGHT_MAX_AGE_SECONDS` | `cross_origin.rs` | Calls from a browser on another origin (Decision 0106): a layer over the routes mounted at `/oauth2` that acts only at `/token`, `/revoke` and `/userinfo`. A request without `Origin` passes untouched; otherwise `ApplicationService::is_allowed_origin` says whether an enabled client of an enabled application of the tenant lists it. A preflight (`OPTIONS` with `Access-Control-Request-Method`) is answered `204` before the handler, with `Access-Control-Allow-Origin`, `-Methods`, `-Headers: Authorization, Content-Type, DPoP` and `-Max-Age: 600` for a registered origin; an answer gets `Access-Control-Allow-Origin` and `Access-Control-Expose-Headers: WWW-Authenticate, DPoP-Nonce`; both always `Vary: Origin`; never `Access-Control-Allow-Credentials`. An `Origin` sent twice is no origin. |
 | `consent_routes(state)`, `ConsentState` | `consent.rs` | The consent routes of the interaction interface, merged with `interaction_routes` under `/interaction`, behind the origin check: `GET` and `POST /consent` (what the waiting request asks for, with `registered` and, for a client that registered itself, its own name and the addresses it named; the answer; `404 oauth.consent_request_not_found` for any request that is not this browser's, this person's and this session's, or was answered), `GET /consents` and `DELETE /consents/{client_id}` (`404 oauth.consent_not_found`). The two that change something need the session's CSRF token. `ConsentState { consents, sessions, digest, public_url }`; each consent listed carries `sign_in_uri`, the client's login initiation address with `iss`, the tenant's issuer, added to its query (`sign_in_uri`), when it has one. |
 | `token_routes(state)`, `TokenState` | `token.rs` | The OAuth token, revocation, introspection and pushed request endpoints (`/token`, `/revoke`, `/introspect`, `/par`): each reads the form and the `Basic` credentials, and answers what `TokenService` decides: tokens in the JSON of RFC 6749 (with `issued_token_type` for a token exchange, RFC 8693), an empty `200` for every revocation by a client that proved who it is (RFC 7009), the JSON of RFC 7662, and `201` with `request_uri` and `expires_in` (RFC 9126) for a pushed request, read with `PushedRequest::parse` and given the tenant's `pushed_policy` of its settings. Every answer carries `no-store`. The `ForwardedIdentity` extension of the request, when a trusted proxy forwarded one, is given to the token request (`TokenRequest::with_forwarded`), for the client a request names with its identifier alone and for binding tokens to its certificate, and to the client of a revocation or introspection (`PresentedClient::with_forwarded`). `TokenState { tokens: TokenService, tenants: TenantService, public_url }`. |
 | `userinfo_routes(state)`, `UserInfoState` | `openid.rs` | UserInfo at `GET` and `POST /oauth2/userinfo`, mounted under a tenant: reads `Authorization: Bearer`, or `access_token` from a `POST` whose body is `application/x-www-form-urlencoded` (RFC 6750, section 2.2; Issue-125), never the query; both ways at once, or `access_token` twice, is `400` with `WWW-Authenticate: Bearer error="invalid_request"`. It answers what `UserInfoService::answer` decides, given the request's `ForwardedIdentity` for a bound token, however the token came: JSON or, for a client with a UserInfo algorithm, the signed answer, or for a client that asks for encrypted answers the encrypted one (`UserInfoAnswer::Encrypted`), as `application/jwt`, with `Cache-Control: no-store`; a refusal is `401` with `WWW-Authenticate: Bearer` (with `error="invalid_token"` when a token was sent) or `403` with `error="insufficient_scope"`. `UserInfoState { userinfo, public_url }`. |
@@ -62,6 +64,28 @@ provider is offered), `digest: Arc<dyn Digest>` and `clock: Arc<dyn Clock>`
 (`hodor_kernel`), and `front_channel: Option<FrontChannel>` (`None` when the
 installation issues no ID token: no client knows a session then).
 
+The layer of `admin/conventions.rs` wraps every route of both
+interfaces (`with_conventions`). From `ADMIN_OPERATIONS` and
+`ADMIN_CONDITIONAL_CHANGES` (with `IfMatch::Taken` or `Required`; every
+other change is in `ADMIN_CHANGES_WITHOUT_A_READ`), it answers `ETag` and
+`304` on the reads of resources that change, takes the lock of the resource
+and compares `If-Match` before a change (`412`, `428`, `409`
+`request.change_in_progress`), and claims `Idempotency-Key` on a `POST`
+through `AdminState::guards: InterfaceGuards`. It authorizes once and hands
+the caller to the handler's `authorize` through the task-local
+`AUTHORIZED`; it reads a resource through the same routes without the layer.
+
+The eight lists read with filters, a search and an order are in
+`ADMIN_LISTS`, each path with the context's `ListShape`: `/users`,
+`/groups`, `/organizations`, `/service-accounts`, `/agents`,
+`/applications`, `/applications/{application_id}/clients` and
+`/identity-providers`. Their handlers read the query with
+`list_query(shape, query)`, which answers `422` `request.query_invalid` or
+`request.cursor_invalid` with the message of the refusal, call the
+context's `find` and answer `PageBody`. A test holds the OpenAPI
+document's `filter[...]`, `search`, `sort`, `limit` and `cursor`
+parameters of each list to its shape.
+
 `AdminState` holds `tokens: AccessTokenService` (`hodor_credential`),
 `authorization: AuthorizationService` (`hodor_authorization`),
 `identity: IdentityService` (`hodor_identity`), `sessions: SessionService`,
@@ -71,8 +95,19 @@ installation issues no ID token: no client knows a session then).
 findings of the security posture computed from
 `ApplicationService::marked_clients`, one per client marked for access
 tokens through the browser, `audit:read`),
+`attributes: AttributeService` (`hodor_identity`; the tenant's custom
+attributes and a person's values of them, `admin/attributes.rs`:
+`PUT /users/{user_id}/attributes`, the whole set of values,
+`AttributeChange::Administrator`; `GET /custom-attributes`, a list of the
+conventions with the shape `CUSTOM_ATTRIBUTES`; `GET`, `PUT` and `DELETE
+/custom-attributes/{name}`, the `PUT` answering `201` for a new attribute
+and `200` for a replaced one, every bound the type does not take refused
+with `identity.attribute_definition_invalid` by `DefinitionBody::settings`
+before the identity context checks the rest),
 `factors: FactorService` (`hodor_authentication`; what an administrator sees
 and removes of a user's factors, `admin/factors.rs`),
+`accounts: AccountService` (`hodor_authentication`; a link to a person's new
+address and a temporary password, `admin/people.rs`),
 `decisions: DecisionLog` (`hodor_authorization`; the record of decisions and
 its settings, `admin/decisions.rs`),
 `roles: RoleService` and `evaluation: EvaluationService` (`hodor_authorization`;
@@ -168,7 +203,12 @@ routes and the whole router.
 | GET | `/sign-in/steps/enrollment/kinds` | `enrollment_kinds` (`FactorService::enrollable`, `{ "kinds": [...] }`; no sign-in needed) |
 | POST | `/sign-in/steps/enrollment/options` | `begin_enrollment` (body `{ "kind" }`, `422` `request.invalid_body` for anything but `authenticator_application`, `security_key` or `passkey`; the challenge of the enrollment step, `200` with its options) |
 | POST | `/sign-in/steps/enrollment` | `finish_enrollment` (body `{ "code" }`, or `{ "client_data", "attestation_object", "transports"?, "discoverable"?, "name"? }`; the answer of a sign-in, with `recovery_codes` once when a set was made) |
-| GET, PUT | `/profile` | `profile::read_profile`, `profile::replace_profile` (`interaction/profile.rs`; body and answer `{ "display_name", "claims" }`, the PUT with the session's CSRF token; `AccountService::own_profile` and `change_own_profile`) |
+| GET, PUT | `/profile` | `profile::read_profile`, `profile::replace_profile` (`interaction/profile.rs`; body and answer `{ "display_name", "claims" }`, and the read-only `email` in the answer, the PUT with the session's CSRF token; `AccountService::own_profile` and `change_own_profile`) |
+| PUT | `/password` | `account::change_password` (`interaction/account.rs`; body `{ "current_password", "new_password" }`, a session and its CSRF token; `AccountService::change_own_password`, `204`) |
+| POST | `/email` | `account::request_email_change` (body `{ "email", "locale"? }`, a recent sign-in as the factor routes need; `AccountService::request_own_email_change`, `202` `{ "status": "accepted" }` whatever the address) |
+| POST | `/email/confirm` | `account::confirm_email_change` (body `{ "token" }`, no session needed; `AccountService::confirm_email_change`, `200` `{ "email" }`) |
+| POST | `/sign-in/steps/new_password` | `account::submit_new_password` (body `{ "password" }`, the sign-in's CSRF token; `AuthenticationService::awaiting_new_password`, `AccountService::replace_temporary_password`, then `complete_with_new_password`; the answer of a sign-in) |
+| GET, PUT | `/attributes` | `attributes::read_attributes`, `attributes::replace_attributes` (`interaction/attributes.rs`; answer `{ "attributes": [...] }`, every attribute of the schema with its bounds, `required`, `editable` and the person's `value` or `null`, never the SCIM attribute; body `{ "attributes": { … } }`, the PUT with the session's CSRF token, `AttributeChange::Person`; `404 route.not_found` when `InteractionState.attributes` is `None`) |
 | GET | `/sign-in/providers` | `offered_providers` |
 | POST | `/sign-in/providers/{alias}` | `choose_provider` |
 | POST | `/sign-in/providers/{alias}/callback` | `finish_with_provider` |
@@ -264,11 +304,16 @@ Administration and console handlers, shared by both routers
 | Method | Path | Handler |
 | --- | --- | --- |
 | GET, POST | `/users` | `list_users`, `create_user` |
-| GET, POST | `/users/{user}` | `get_user`, `user_action` (`POST /users/{user_id}:suspend` arrives here) |
+| GET, POST, PATCH, DELETE | `/users/{user}` | `get_user`, `user_action` (`POST /users/{user_id}:suspend`, `:reactivate` and `:change-email` arrive here; the last answers `202` `{ "email", "expires_at" }` through `AccountService::request_email_change`), `people::change_user` (`IdentityService::change_person`), `people::remove_user` (`IdentityService::remove_person`, `204`) (`admin/people.rs`) |
+| PUT | `/users/{user}/password` | `people::give_temporary_password` (body `{ "password" }`; `AccountService::give_temporary_password`, `204`) |
+| GET, PUT | `/password-policy`, `/session-policy`, `/second-factor-policy`, `/registration-policy` | `people::read_policy`, `people::set_policy`: the tenant's `password` length and history, `session` timeouts, `authentication.second_factor` and `registration`, `If-Match` required on `PUT`, `users:read` and `users:write` |
 | PUT | `/users/{user}/claims` | `replace_user_claims` (a `ClaimsBody`; `IdentityService::change_claims`, answering the user) |
 | GET | `/users/{user}/sessions` | `list_user_sessions` |
 | DELETE | `/sessions/{session}` | `revoke_session` |
-| GET | `/audit-records` | `list_audit_records` |
+| GET | `/audit-records` | `audit::search` (`admin/audit.rs`): the query read by `AuditQuery::read` from the decoded pairs, then `AuditService::search` |
+| GET | `/audit-records/export` | `audit::export`: `from` and `to` only, `AuditService::export`, answered as `application/x-ndjson` with `Content-Disposition: attachment` |
+| GET | `/audit-chain` | `audit::chain`: `AuditService::chain`, the head and the anchor in hexadecimal |
+| GET, PUT | `/retention` | `retention::read`, `retention::replace` (`admin/retention.rs`): the tenant's `RetentionPolicy`, both fields required in a `PUT`, through `TenantService::change_settings` |
 | GET, POST | `/identity-providers` | `list_providers`, `create_provider` |
 | GET, PATCH, POST | `/identity-providers/{provider}` | `get_provider`, `change_provider`, `provider_action` (`:disable` and `:enable` arrive here) |
 | PUT | `/identity-providers/{provider}/client-secret` | `change_provider_secret` |
@@ -368,15 +413,17 @@ answering `{ status: "approved" | "denied" }`; otherwise it starts a step-up
 with `AuthenticationService::start_step_up` and answers `{ status:
 "step_up", continue: "/t/{slug}/account/sign-in?continue=account" }` with
 the sign-in cookie, or `403` `oauth.backchannel_assurance_unreachable`.
-A client's JSON carries `backchannel_token_delivery_mode` and
+A client's JSON carries `backchannel_token_delivery_mode`,
+`backchannel_client_notification_endpoint` (ping and push, Issue-156) and
 `backchannel_authentication_request_signing_alg`; a change that takes the
-grant away drops both unless it names them.
+grant away drops them unless it names them, and a change of the mode to
+`poll` drops the endpoint.
 
 `POST /oauth2/bc-authorize` (`backchannel_authenticate` in `token.rs`)
 answers `404 route.not_found` while the tenant's policy is off, then reads
 the form and `Basic` credentials as `/par` does and answers
 `TokenService::backchannel_authenticate`: `{ auth_req_id, expires_in,
-interval }` with `no-store`, or the refusal as the token endpoint writes
+interval }` with `no-store`, without `interval` for a push client, or the refusal as the token endpoint writes
 it (`access_denied` with `403`, as section 13 of the specification says). `/oauth2/token` answers the grant `urn:openid:params:grant-type:ciba`
 with `unsupported_grant_type` while the policy is off, before the client
 is authenticated. Discovery adds the endpoint, the grant and their members
@@ -390,6 +437,13 @@ with `with_backchannel_authentication` while it is on.
 `tenant.settings_invalid`. Clients carry
 `require_pushed_authorization_requests`, `false` unless given, and
 `request_uris`, empty unless given and replaced as a list by `PATCH`.
+
+`GET` and `PUT /breached-passwords` (`read_breached_passwords`,
+`set_breached_passwords` in `admin.rs`, `users:read` and `users:write`)
+read and replace the tenant's `password.reject_breached` and
+`password.breached_unreachable` as `{ "reject", "when_unreachable" }`,
+`allow` or `refuse`, both required and nothing else (`422`
+`request.body_invalid`).
 
 `GET` and `PUT /email-sign-in` (`read_email_sign_in`, `set_email_sign_in`
 in `admin.rs`, `users:read` and `users:write`) read and replace the
@@ -504,6 +558,20 @@ root, outside any tenant.
   `max_body_bytes`. Requests longer than `request_timeout` get 408
   (`TimeoutLayer`).
 - Unknown routes get `404 route.not_found` (`route_not_found`).
+- With `public_router_limited`, `limit_requests` (`request_limits.rs`)
+  runs inside `resolve_tenant` and before any handler. `endpoint_of` finds
+  the limited endpoint by method and path inside the tenant; the client is
+  the user of `Authorization: Basic`, else `client_id` of the query or of a
+  form body (read whole and passed on), else the unverified `sub` of a
+  `client_assertion`, else the registration path's client; the address is
+  `counted_address`, an IPv6 one by its network of 64 bits; both keyed by
+  SHA-256. Past a bound: `429` with `Retry-After`, as
+  `temporarily_unavailable` with `no-store` at the endpoints of OAuth and
+  registration, as `request.too_many_requests` elsewhere; every counted
+  answer carries `RateLimit` and `RateLimit-Policy`. Refusals are counted
+  by `hodor.http.request_limit.refused` (`endpoint`, `bound`); a request
+  that could not be counted goes on and is counted by
+  `hodor.http.request_limit.unavailable` (`endpoint`).
 
 ### Error documents (`problem.rs`)
 
@@ -545,6 +613,11 @@ root, outside any tenant.
   read. The rules of the claims are the identity context's
   (`identity.claim_invalid`), and the person cannot vouch for a telephone
   number.
+- `/attributes` answers only a signed-in person, as `/profile` does. The
+  rules are the identity context's: an attribute the person may not edit is
+  refused with `identity.attribute_not_editable` whatever the page sends,
+  and each refusal's detail begins with the attribute's name, never its
+  value.
 - `refuse_other_origins` refuses any request other than GET, HEAD or OPTIONS
   whose `Origin` host differs from `Host`, with `403 request.cross_origin`.
   It is layered over every interaction route except the two SAML routes,
@@ -600,6 +673,11 @@ root, outside any tenant.
 - Page requests take `limit` from 1 to `PageRequest::MAX_LIMIT`, else
   `422 request.query_invalid`. Bodies that do not deserialize get
   `422 request.body_invalid`; the provider bodies reject unknown fields.
+- `DELETE /tenants/{slug}` and `GET /tenants/{slug}/purge-report`
+  (`admin/tenants.rs`) check the caller first like every route, then answer
+  `404 route.not_found` outside the system tenant
+  (`TenantPurgeService::is_system`); `grace_days` that is not a number gets
+  `422 request.query_invalid`.
 - Provider routes answer `503 federation.not_configured` when
   `AdminState.federation` is `None`. Provider responses never include the
   client secret.
@@ -641,7 +719,8 @@ root, outside any tenant.
   sign-in steps, sessions revoked (`sign_out`, `ended_by_user`,
   `revoked_by_administrator`), the frames of a sign-out kept,
   registration, recovery, a person's own
-  profile, user creation, suspension and standard claims, and identity provider creation, change, secret change and
+  profile and custom attributes, user creation, suspension, standard claims and custom attributes, the tenant's
+  schema of custom attributes, and identity provider creation, change, secret change and
   status change. Each authenticated or anonymous `Caller` carries a freshly
   generated `CorrelationId`.
 

@@ -78,10 +78,6 @@ theme:
 extra_css:
   - assets/stylesheets/hodor.css
 
-# Mermaid at one exact version. Without it the theme loads the newest 11.x it finds.
-extra_javascript:
-  - https://unpkg.com/mermaid@11.17.2/dist/mermaid.min.js
-
 plugins:
   - search
   - swagger-ui-tag:
@@ -114,11 +110,7 @@ markdown_extensions:
   - pymdownx.highlight:
       anchor_linenums: true
   - pymdownx.inlinehilite
-  - pymdownx.superfences:
-      custom_fences:
-        - name: mermaid
-          class: mermaid
-          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.superfences
   - pymdownx.tabbed:
       alternate_style: true
 
@@ -147,6 +139,25 @@ nav:
           - guide/applications/security.md
           - guide/applications/quotas.md
           - guide/applications/troubleshooting.md
+      - Tenants:
+          - guide/tenants/README.md
+          - guide/tenants/delete-a-tenant.md
+      - People:
+          - guide/people/README.md
+          - guide/people/manage-a-person.md
+          - guide/people/change-an-email-address.md
+          - guide/people/give-a-temporary-password.md
+          - guide/people/set-the-policies-for-people.md
+          - guide/people/give-people-custom-attributes.md
+          - guide/people/security.md
+          - guide/people/troubleshooting.md
+      - The audit log:
+          - guide/audit/README.md
+          - guide/audit/how-it-works.md
+          - guide/audit/search-the-audit-log.md
+          - guide/audit/export-and-verify-the-audit-log.md
+          - guide/audit/keep-records-for-a-time.md
+          - guide/audit/troubleshooting.md
   - Get started:
       - Quick-start: operations/quick-start.md
       - Local setup: development/local-setup.md
@@ -197,6 +208,7 @@ nav:
       - api/api-spec.md
       - api/interaction-api.md
       - api/admin-api.md
+      - api/admin-conventions.md
       - api/admin-reference.md
       - api/authorization-reference.md
       - api/console-interface.md
@@ -308,8 +320,23 @@ nav:
       - decisions/0095-backchannel-authentication-as-built-first.md
       - decisions/0096-json-web-encryption-as-built.md
       - decisions/0097-what-0.7.0-to-1.0.0-hold.md
+      - decisions/0098-the-fapi-2-0-message-signing-profile.md
       - decisions/0099-fapi-1-0-advanced-as-a-profile-of-a-client.md
       - decisions/0100-approving-a-backchannel-authentication-request.md
+      - decisions/0101-ping-and-push-notifications-from-the-worker.md
+      - decisions/0102-finishing-dpop-security-profiles-and-encryption.md
+      - decisions/0103-what-the-fapi-plans-asked-of-hodor.md
+      - decisions/0104-fapi-ciba-as-a-profile-of-a-client.md
+      - decisions/0105-limits-on-requests.md
+      - decisions/0106-the-origins-of-a-client.md
+      - decisions/0107-breached-passwords.md
+      - decisions/0108-diagrams-are-drawn-with-d2.md
+      - decisions/0109-the-conventions-of-the-administration-interface.md
+      - decisions/0110-deleting-a-tenant.md
+      - decisions/0111-managing-people.md
+      - decisions/0112-the-audit-log-searched-kept-and-exported.md
+      - decisions/0113-custom-attributes.md
+      - decisions/0114-the-protected-resource-of-the-fapi-client-credentials-plans.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

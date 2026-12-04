@@ -62,9 +62,10 @@ bound to.
 
 - `NewPassword<'a> { password: &Secret<String>, rules: PasswordRules, own_names: &[&str] }` (`service.rs`). `own_names` holds the user's login identifiers, which the password must not equal.
 - `PasswordCheck` (`service.rs`): `Verified { must_change: bool }` or `Rejected`. By design there is no answer for "no such user" or "no password set".
-- `CredentialService::new(units_of_work: Arc<dyn UnitOfWorkFactory>, passwords: Arc<dyn PasswordStore>, hasher: Arc<dyn PasswordHasher>, clock: Arc<dyn Clock>)`.
+- `CredentialService::new(units_of_work: Arc<dyn UnitOfWorkFactory>, passwords: Arc<dyn PasswordStore>, hasher: Arc<dyn PasswordHasher>, clock: Arc<dyn Clock>)`, and `with_breached_passwords(list: Arc<dyn BreachedPasswords>)`, the list new passwords are looked up in (Decision 0107); without one nothing is looked up.
+  - `check_password(tenant, new, caller)`: every check but the history, for a person not created yet (registration, invitations), storing nothing.
   - `set_password(tenant, user_id, new, must_change, caller)`: sets a password without asking for the current one (registration, recovery, administrator reset).
-  - `check_new_password(tenant, user_id, new)`: the same checks as `set_password`, storing nothing.
+  - `check_new_password(tenant, user_id, new, caller)`: the same checks as `set_password`, storing nothing.
   - `change_password(tenant, user_id, current, new, caller)`: checks the current password, then replaces it with `must_change` set to false.
   - `verify_password(tenant, user_id: Option<UserId>, password) -> PasswordCheck`.
   - `remove_password(tenant, user_id, caller)`.
@@ -106,7 +107,7 @@ bound to.
 ## Invariants
 
 - No database transaction is held open while a hash is computed (`service.rs` module documentation). `CredentialService::read` loads the record in a unit of work that is dropped without commit. Hashing happens next, and `CredentialService::write` stores the result in a second unit of work, guarded by the record version through `PasswordStore::update`.
-- New passwords (`CredentialService::check_new`): `check_acceptable` runs first. Then, if a record exists, the password is verified against every hash from `hashes_barred_from_reuse(rules.history_depth)`; a match gives `Invalid` `credential.password_reused`. `set_password`, `check_new_password` and `change_password` all apply these checks.
+- New passwords (`CredentialService::check_new`): `check_acceptable` runs first. Then `check_breached`, when there is a list and `rules.reject_breached`: a password in it gives `Invalid` `credential.password_breached`; a list that answers `Unavailable` gives `Unavailable` `credential.breach_check_unavailable` when `rules.refuse_when_unreachable`, and lets the password through otherwise, recording `PasswordEvent::BreachCheckUnavailable { user_id, refused }` in a unit of work of its own when it refuses or when the password is stored next (`set_password`, `change_password`), so once per password. Then, if a record exists, the password is verified against every hash from `hashes_barred_from_reuse(rules.history_depth)`; a match gives `Invalid` `credential.password_reused`. `set_password`, `check_new_password` and `change_password` all apply these checks.
 - Storing (`CredentialService::store_new`): a user without a record gets `PasswordRecord::new` and an `insert`. Otherwise `record.replace(…)` runs, followed by an `update`.
 - `change_password`: a missing record runs `verify_nothing(current)`. Both a missing record and a wrong current password give `Unauthenticated` `credential.current_password_wrong`.
 - `verify_password` does one hasher check per call, whatever the case, so that the cases cannot be told apart:
@@ -127,7 +128,7 @@ bound to.
 - Events are recorded in the same unit of work as the write, with `uow.record_event(EventEnvelope::new(EventMetadata::new(tenant_id, caller.actor, caller.correlation_id, clock), event))` (`CredentialService::record_event` and `AccessTokenService::record`).
   - `set_password` records `PasswordEvent::Set`, `change_password` records `Changed`, and `remove_password` records `Removed`.
   - `issue` records `AccessTokenEvent::Issued` (from `AccessToken::issued_event`), and `revoke` records `Revoked`.
-  - Hash renewal, `check_new_password`, `has_password` and `authenticate` record nothing.
+  - Hash renewal, `has_password` and `authenticate` record nothing; `check_new_password` and `check_password` record only `BreachCheckUnavailable` with `refused: true`.
 - Hashing work through `PasswordHasher`: `hash` once per stored password and once per renewal, and `verify` once per barred hash when checking reuse.
 - Clock reads (`clock.now()`) for record timestamps, token issue, expiry checks and revocation times. Randomness (`RandomSource`) and `Digest` are used when issuing a token, and `Digest` again when a presented token is hashed.
 

@@ -4,43 +4,37 @@ Each diagram names its participants in full. A participant named after a bounded
 
 ## 1. Local authentication with conditional multi-factor authentication
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Browser as Browser + auth-ui
-    participant Server as hodor-server
-    participant Authentication as authentication
-    participant Credential as credential
-    participant Session as session
-    participant Database as PostgreSQL
+### The identifier and the password
 
-    Browser->>Server: POST /interaction/login {return_to}
-    Server->>Authentication: StartAuthentication(tenant, flow, required_acr)
-    Authentication->>Database: insert AuthTransaction (time to live 10 min)
-    Server-->>Browser: 200 {transaction_id, step: identifier}
-    Browser->>Server: POST /interaction/{id}/steps/identifier {identifier}
-    Authentication->>Authentication: routing rules (home realm discovery)
-    Server-->>Browser: 200 {step: password}
-    Browser->>Server: POST /interaction/{id}/steps/password {password}
-    Authentication->>Authentication: AttemptGuard.check(account, ip)
-    Authentication->>Credential: VerifyPassword(user or dummy hash)
-    Credential-->>Authentication: verified | failed
-    alt failed
-        Authentication->>Database: insert LoginAttempt(failed), maybe lock account
-        Server-->>Browser: 401 generic error, same timing
-    else verified
-        Authentication->>Authentication: RiskEvaluator(ip, device, history)
-        alt Multi-factor authentication required by policy, risk or requested acr
-            Server-->>Browser: 200 {step: mfa, options: [webauthn, totp]}
-            Browser->>Server: POST /interaction/{id}/steps/totp {code}
-            Authentication->>Credential: VerifyTotp
-        end
-        Authentication->>Session: StartSession(user, acr, amr, device)
-        Session->>Database: insert SsoSession
-        Authentication->>Database: delete AuthTransaction, outbox AuthenticationSucceeded
-        Server-->>Browser: 200 {redirect: return_to}, Set-Cookie __Host-hodor_sid
-    end
-```
+![The identifier and the password, message by message, between the browser and hosted pages, hodor-server, authentication, credential and PostgreSQL: the sign-in starts and its transaction is stored; the person sends the identifier, then the password; credential verifies the password; in the group "Failed", the failed attempt is recorded and the browser gets a generic error. The numbers are those of the list below](../images/diagrams/sequence-local-sign-in-password.svg)
+
+1. The browser, on the hosted pages (`auth-ui`), starts the sign-in: `POST /interaction/login` with `return_to`.
+2. `hodor-server` asks `authentication` to start an authentication: `StartAuthentication(tenant, flow, required_acr)`.
+3. `authentication` inserts the authentication transaction, `AuthTransaction`, into PostgreSQL, with a time to live of 10 minutes.
+4. `hodor-server` answers `200 {transaction_id, step: identifier}`.
+5. The browser sends the identifier: `POST /interaction/{id}/steps/identifier {identifier}`. `authentication` applies the routing rules (home realm discovery).
+6. `hodor-server` answers `200 {step: password}`.
+7. The browser sends the password: `POST /interaction/{id}/steps/password {password}`. `authentication` checks the attempt guard for the account and the IP address: `AttemptGuard.check(account, ip)`.
+8. `authentication` asks `credential` to verify the password, `VerifyPassword`, against the user's hash or a dummy hash.
+9. `credential` answers verified or failed.
+10. When it failed, `authentication` inserts a failed `LoginAttempt` into PostgreSQL, and may lock the account.
+11. `hodor-server` answers `401` with a generic error, in the same time as any other answer.
+
+When the password is verified, the sign-in goes on below.
+
+### A second factor and the session
+
+First, `authentication` evaluates the risk from the IP address, the device and the history: `RiskEvaluator(ip, device, history)`.
+
+![A second factor and the session, message by message, between the browser and hosted pages, hodor-server, authentication, credential, session and PostgreSQL: in the group "Multi-factor authentication required by policy, risk or the requested level", the browser is asked for a second factor and credential verifies the TOTP code; then session starts and stores the session, authentication deletes its transaction and queues the event, and the browser is signed in with the cookie. The numbers are those of the list below](../images/diagrams/sequence-local-sign-in-session.svg)
+
+1. When multi-factor authentication is required by policy, by the risk or by the requested `acr`, `hodor-server` answers `200 {step: mfa, options: [webauthn, totp]}`.
+2. The browser sends the code: `POST /interaction/{id}/steps/totp {code}`.
+3. `authentication` asks `credential` to verify it: `VerifyTotp`.
+4. `authentication` asks `session` to start a session: `StartSession(user, acr, amr, device)`.
+5. `session` inserts the single sign-on session, `SsoSession`, into PostgreSQL.
+6. `authentication` deletes the `AuthTransaction` and adds the event `AuthenticationSucceeded` to the outbox.
+7. `hodor-server` answers `200 {redirect: return_to}` and sets the cookie `__Host-hodor_sid`.
 
 Notes:
 
@@ -50,58 +44,47 @@ Notes:
 
 ## 2. OAuth 2.0 Authorization Code with PKCE
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Client as Client
-    participant Browser as Browser
-    participant Server as hodor-server
-    participant OAuth as oauth
-    participant Session as session
-    participant Keys as keys
+### The authorization request
 
-    Client->>Client: code_verifier, code_challenge = S256(verifier), state
-    Client->>Browser: redirect to /authorize
-    Browser->>Server: GET /t/acme/oauth2/authorize?response_type=code&client_id&redirect_uri&scope&state&code_challenge&code_challenge_method=S256
-    Server->>OAuth: AuthorizeRequest
-    OAuth->>OAuth: validate client, exact redirect_uri, PKCE, scopes, resource
-    Note over OAuth: Invalid client or redirect_uri: render an error page, never redirect
-    OAuth->>Session: GetSession(cookie)
-    alt no session, or acr / max_age / prompt not satisfied
-        Server-->>Browser: 302 to /account/sign-in?continue=authorization, with the cookie of the pending request
-        Note over Browser,Server: Sequence 1 runs; its answer says continue, and the browser goes to /oauth2/authorize/resume
-    end
-    alt consent missing for requested scopes
-        Server-->>Browser: 302 to consent screen
-        Browser->>Server: POST /interaction/{id}/consent {granted_scopes}
-    end
-    OAuth->>OAuth: create Grant, AuthorizationCode (hash stored, time to live 60 s)
-    alt response_mode=form_post
-        Server-->>Browser: 200 a page of Hodor's that posts code, state and iss to redirect_uri
-        Browser->>Client: POST redirect_uri with code, state, iss
-    else response_mode=jwt, query.jwt, fragment.jwt or form_post.jwt
-        OAuth->>Keys: Sign(iss, aud = client_id, exp in 5 minutes, code, state) with the client's authorization_signed_response_alg
-        Server-->>Browser: redirect_uri with response=JWT, in the query, the fragment or a posted form
-        Browser->>Client: response
-        Client->>Client: check the signature against the key set, iss, aud and exp, then read code and state
-    else the query, by default
-        Server-->>Browser: 302 redirect_uri?code&state&iss
-        Browser->>Client: code, state, iss
-    end
-    Client->>Client: verify state and iss
-    Client->>Server: POST /t/acme/oauth2/token grant_type=authorization_code, code, code_verifier, redirect_uri + client auth
-    Server->>OAuth: TokenRequest
-    OAuth->>OAuth: authenticate client, load code by hash
-    OAuth->>OAuth: check S256(code_verifier) equals code_challenge, client and redirect_uri match
-    alt code already used
-        OAuth->>OAuth: revoke Grant and every token derived from it
-        Server-->>Client: 400 invalid_grant
-    else valid
-        OAuth->>Keys: Sign(access token claims)
-        OAuth->>OAuth: create RefreshTokenFamily, store hash only
-        Server-->>Client: 200 {access_token, refresh_token, expires_in, token_type}
-    end
-```
+The client first makes a `code_verifier`, its `code_challenge = S256(verifier)`, and a `state`.
+
+![The authorization request, message by message, between the client, the browser, hodor-server, oauth and session: the client makes the code verifier, its challenge and the state, and sends the browser to the authorization endpoint; oauth checks the request, where an invalid client or redirect address gets an error page and never a redirect, and gets the session; in the group "No session, or acr, max_age or prompt not satisfied", the browser goes to the sign-in page and sequence 1 runs; in the group "Consent missing for the requested scopes", the browser goes to the consent screen and grants the scopes; oauth then creates the grant and the authorization code. The numbers are those of the list below](../images/diagrams/sequence-authorization-code-request.svg)
+
+1. The client redirects the browser to `/authorize`.
+2. The browser sends `GET /t/acme/oauth2/authorize?response_type=code&client_id&redirect_uri&scope&state&code_challenge&code_challenge_method=S256`.
+3. `hodor-server` hands the `AuthorizeRequest` to `oauth`, which validates the client, the exact `redirect_uri`, PKCE, the scopes and the resource. An invalid client or `redirect_uri` gets an error page, never a redirect.
+4. `oauth` gets the session from `session`, by the cookie: `GetSession(cookie)`.
+5. When there is no session, or `acr`, `max_age` or `prompt` is not satisfied, `hodor-server` answers `302` to `/account/sign-in?continue=authorization`, with the cookie of the pending request. [Sequence 1](#1-local-authentication-with-conditional-multi-factor-authentication) runs; its answer says continue, and the browser goes to `/oauth2/authorize/resume`.
+6. When consent is missing for the requested scopes, `hodor-server` answers `302` to the consent screen.
+7. The browser posts the scopes granted: `POST /interaction/{id}/consent {granted_scopes}`.
+
+`oauth` then creates the `Grant` and the `AuthorizationCode`. Only the code's hash is stored, and the code lives 60 seconds.
+
+### The authorization response
+
+The code goes back to the client in one of three ways, chosen by `response_mode`.
+
+![The authorization response, message by message, between the client, the browser, hodor-server, oauth and keys, in three groups: "response_mode=form_post", where the browser gets a page that posts the code, state and iss to the client; "response_mode=jwt, query.jwt, fragment.jwt or form_post.jwt", where keys signs the response, the browser carries it to the client, and the client checks the signature, iss, aud and exp before reading the code and the state; and "The query, by default", where a 302 carries the code, state and iss to the client. In every case the client then verifies the state and iss. The numbers are those of the list below](../images/diagrams/sequence-authorization-code-response.svg)
+
+1. With `response_mode=form_post`, `hodor-server` answers `200` with a page of Hodor's that posts `code`, `state` and `iss` to `redirect_uri`.
+2. The browser posts `code`, `state` and `iss` to the client's `redirect_uri`.
+3. With `response_mode=jwt`, `query.jwt`, `fragment.jwt` or `form_post.jwt`, `oauth` has `keys` sign `iss`, `aud = client_id`, `exp` in 5 minutes, `code` and `state`, with the client's `authorization_signed_response_alg`.
+4. `hodor-server` sends the browser to `redirect_uri` with `response=` the JWT, in the query, the fragment or a posted form.
+5. The browser brings `response` to the client. The client checks the signature against the key set, `iss`, `aud` and `exp`, then reads `code` and `state`.
+6. Otherwise, in the query by default, `hodor-server` answers `302 redirect_uri?code&state&iss`.
+7. The browser brings `code`, `state` and `iss` to the client.
+
+In every mode, the client then verifies `state` and `iss`.
+
+### Redeeming the code
+
+![Redeeming the code, message by message, between the client, hodor-server, oauth and keys: the client redeems the code; oauth authenticates the client, loads the code by its hash and checks the PKCE verifier, the client and the redirect address; in the group "The code was already used", oauth revokes the grant and every token derived from it and the client gets 400 invalid_grant; in the group "Valid", keys signs the access token, oauth creates the refresh token family, storing its hash only, and the client gets the tokens. The numbers are those of the list below](../images/diagrams/sequence-authorization-code-token.svg)
+
+1. The client sends `POST /t/acme/oauth2/token` with `grant_type=authorization_code`, `code`, `code_verifier`, `redirect_uri` and its client authentication.
+2. `hodor-server` hands the `TokenRequest` to `oauth`, which authenticates the client, loads the code by its hash, and checks that `S256(code_verifier)` equals `code_challenge` and that the client and `redirect_uri` match.
+3. When the code was already used, `oauth` revokes the grant and every token derived from it, and `hodor-server` answers `400 invalid_grant`.
+4. When it is valid, `oauth` has `keys` sign the access token's claims.
+5. `oauth` creates the `RefreshTokenFamily` and stores its hash only, and `hodor-server` answers `200 {access_token, refresh_token, expires_in, token_type}`.
 
 Security properties enforced here: PKCE S256 only (`plain` rejected), exact redirect URI comparison, `iss` in the authorization response (RFC 9207), single-use codes, and no code or token ever written to logs.
 
@@ -109,123 +92,99 @@ Security properties enforced here: PKCE S256 only (`plain` rejected), exact redi
 
 Built by Issue-59, without `sid`, which comes with logout (Issue-60). `acr_values` and `max_age` are met by a step-up, built by Issue-69 and drawn below. [The OAuth context](../architecture/contexts/oauth.md#openid-provider) holds the details.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant RelyingParty as Relying Party
-    participant Browser as Browser
-    participant Server as hodor-server
-    participant OAuth as oauth
-    participant Identity as identity
-    participant Keys as keys
+### Sign-in
 
-    RelyingParty->>Server: GET /t/acme/.well-known/openid-configuration
-    Server-->>RelyingParty: metadata (issuer, endpoints, supported algs, scopes, claims)
-    RelyingParty->>Server: GET /t/acme/oauth2/jwks
-    Server-->>RelyingParty: JWKS (active and retiring keys)
-    RelyingParty->>Browser: redirect to /authorize with scope=openid profile email, nonce, acr_values, max_age
-    Browser->>Server: GET /authorize
-    Note over Server: Sequence 2, with the session facts checked against max_age and acr_values
-    Server-->>Browser: 302 redirect_uri?code&state&iss
-    RelyingParty->>Server: POST /token
-    OAuth->>OAuth: subject = the user identifier (public subjects)
-    OAuth->>Keys: Sign ID Token {iss, sub, aud, exp, iat, auth_time, nonce, acr, amr, at_hash}
-    Server-->>RelyingParty: {id_token, access_token, refresh_token}
-    RelyingParty->>RelyingParty: validate signature, iss, aud, exp, nonce
-    RelyingParty->>Server: GET /t/acme/oauth2/userinfo with bearer token
-    OAuth->>Keys: published keys, to check the access token
-    OAuth->>Identity: the person, for the claims of the token's scopes
-    Server-->>RelyingParty: claims for the token's scopes
-    Note over RelyingParty,Server: Logout
-    RelyingParty->>Browser: redirect to /logout?id_token_hint&post_logout_redirect_uri&state
-    Browser->>Server: GET /t/acme/oauth2/logout
-    Server->>OAuth: validate hint and registered post_logout_redirect_uri
-    Server->>Server: revoke SsoSession, enqueue back-channel logout
-    alt a client of the session has a frontchannel_logout_uri
-        Server->>Server: keep the frames, each with iss and the sid that client knows
-        Server-->>Browser: 302 /t/acme/account/signed-out?continue=logout
-        Browser->>RelyingParty: GET frontchannel_logout_uri?iss&sid, in a hidden frame
-        Browser->>Server: GET /t/acme/oauth2/logout/finish, after the frames or five seconds
-    end
-    Server-->>Browser: 302 post_logout_redirect_uri?state
-    Server->>RelyingParty: POST backchannel_logout_uri {logout_token} from the worker
-```
+![Signing in with OpenID Connect, message by message, between the relying party, the browser, hodor-server, oauth and keys: the relying party reads the discovery document and the key set, and sends the browser to the authorization endpoint; sequence 2 runs, with the session checked against max_age and acr_values, and the browser gets the code; the relying party redeems it; oauth takes the user identifier as the subject, keys signs the ID token, and the relying party gets the ID, access and refresh tokens and validates the ID token. The numbers are those of the list below](../images/diagrams/sequence-openid-sign-in.svg)
+
+1. The relying party reads `GET /t/acme/.well-known/openid-configuration`.
+2. `hodor-server` answers with the metadata: the issuer, the endpoints, the supported algorithms, the scopes and the claims.
+3. The relying party reads `GET /t/acme/oauth2/jwks`.
+4. `hodor-server` answers with the JWKS: the active and the retiring keys.
+5. The relying party redirects the browser to `/authorize` with `scope=openid profile email`, `nonce`, `acr_values` and `max_age`.
+6. The browser sends `GET /authorize`. [Sequence 2](#2-oauth-20-authorization-code-with-pkce) runs, with the session's facts checked against `max_age` and `acr_values`.
+7. `hodor-server` answers `302 redirect_uri?code&state&iss`.
+8. The relying party sends `POST /token`. `oauth` takes the user identifier as the subject (public subjects).
+9. `oauth` has `keys` sign the ID token: `{iss, sub, aud, exp, iat, auth_time, nonce, acr, amr, at_hash}`.
+10. `hodor-server` answers `{id_token, access_token, refresh_token}`. The relying party validates the signature, `iss`, `aud`, `exp` and `nonce`.
+
+### UserInfo
+
+![Reading UserInfo, message by message, between the relying party, hodor-server, oauth, identity and keys: the relying party calls UserInfo with the bearer token; oauth reads the published keys from keys and the person from identity; the relying party gets the claims of the token's scopes. The numbers are those of the list below](../images/diagrams/sequence-openid-userinfo.svg)
+
+1. The relying party sends `GET /t/acme/oauth2/userinfo` with the bearer token.
+2. `oauth` reads the published keys from `keys`, to check the access token.
+3. `oauth` reads the person from `identity`, for the claims of the token's scopes.
+4. `hodor-server` answers with the claims for the token's scopes.
+
+### Logout
+
+![Logout, message by message, between the relying party, the browser, hodor-server and oauth: the relying party sends the browser to the logout endpoint; oauth validates the hint and the address; hodor-server revokes the single sign-on session and queues the back-channel logout; in the group "A client of the session has a frontchannel_logout_uri", hodor-server keeps the frames, sends the browser to the signed-out page, the browser loads each front-channel address in a hidden frame and finishes the logout; the browser goes to the post-logout address, and the worker posts the logout token to the relying party. The numbers are those of the list below](../images/diagrams/sequence-openid-logout.svg)
+
+1. The relying party redirects the browser to `/logout?id_token_hint&post_logout_redirect_uri&state`.
+2. The browser sends `GET /t/acme/oauth2/logout`.
+3. `hodor-server` has `oauth` validate the hint and the registered `post_logout_redirect_uri`. `hodor-server` then revokes the `SsoSession` and queues the back-channel logout.
+4. When a client of the session has a `frontchannel_logout_uri`, `hodor-server` keeps the frames, each with `iss` and the `sid` that client knows, and answers `302 /t/acme/account/signed-out?continue=logout`.
+5. The browser loads `GET frontchannel_logout_uri?iss&sid` of the relying party in a hidden frame.
+6. The browser sends `GET /t/acme/oauth2/logout/finish` once the frames have loaded, or after five seconds.
+7. `hodor-server` answers `302 post_logout_redirect_uri?state`.
+8. The worker sends `POST backchannel_logout_uri {logout_token}` to the relying party.
 
 ### Step-up
 
 A person signed in with a password, and an application asking for a multi-factor level ([assurance and step-up](../architecture/contexts/oauth.md#assurance-and-step-up)):
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Browser as Browser
-    participant Server as hodor-server
-    participant OAuth as oauth
-    participant Authentication as authentication
-    participant Session as session
+![Asking for the second factor, message by message, between the browser, hodor-server, oauth and authentication: the browser asks for multi-factor; oauth checks the request; authentication gives the session's assurance and starts a step-up; in the group "The person has no second factor", authentication answers that the level cannot be reached and the browser gets an error; in the group "Otherwise", authentication waits for the security key, oauth keeps the request pending, and the browser goes to the sign-in page. The numbers are those of the list below](../images/diagrams/sequence-step-up-request.svg)
 
-    Browser->>Server: GET /t/acme/oauth2/authorize?acr_values=urn:hodor:acr:mfa (session cookie)
-    Server->>OAuth: check the request; the level asked for is multi_factor
-    Server->>Authentication: assurance of the session's methods: single factor
-    Server->>Authentication: start a step-up of the session, carrying password, demanding multi_factor
-    alt the person has no second factor
-        Authentication-->>Server: cannot be reached
-        Server-->>Browser: 302 redirect_uri?error=unmet_authentication_requirements
-    else
-        Authentication-->>Server: step-up waiting for the webauthn step
-        Server->>OAuth: keep the request pending
-        Server-->>Browser: 302 sign-in page, with the sign-in and authorization cookies
-        Browser->>Server: the security key's answer, through the interaction interface
-        Authentication->>Session: raise the session: webauthn added, multi_factor, new token
-        Server-->>Browser: completed, continue to /oauth2/authorize/resume
-        Browser->>Server: GET /oauth2/authorize/resume
-        Server->>OAuth: issue a code with acr urn:hodor:acr:mfa
-        Server-->>Browser: 302 redirect_uri?code&state&iss
-    end
-```
+1. The browser sends `GET /t/acme/oauth2/authorize?acr_values=urn:hodor:acr:mfa`, with the session cookie.
+2. `hodor-server` has `oauth` check the request; the level asked for is `multi_factor`.
+3. `hodor-server` asks `authentication` for the assurance of the session's methods: single factor.
+4. `hodor-server` asks `authentication` to start a step-up of the session, carrying `password` and demanding `multi_factor`.
+5. When the person has no second factor, `authentication` answers that the level cannot be reached.
+6. `hodor-server` answers `302 redirect_uri?error=unmet_authentication_requirements`.
+7. Otherwise, `authentication` answers that the step-up waits for the `webauthn` step.
+8. `hodor-server` has `oauth` keep the request pending.
+9. `hodor-server` answers `302` to the sign-in page, with the sign-in and authorization cookies.
+
+The person then answers with the security key:
+
+![Completing the step-up, message by message, between the browser, hodor-server, oauth, authentication and session: the browser sends the security key's answer; authentication raises the session; the browser is told to continue and resumes the request; oauth issues a multi-factor code, and the browser gets it. The numbers are those of the list below](../images/diagrams/sequence-step-up-completion.svg)
+
+1. The browser sends the security key's answer, through the interaction interface.
+2. `authentication` raises the session in `session`: `webauthn` added, `multi_factor`, a new token.
+3. `hodor-server` answers that the step-up is completed: continue to `/oauth2/authorize/resume`.
+4. The browser sends `GET /oauth2/authorize/resume`.
+5. `hodor-server` has `oauth` issue a code with the `acr` `urn:hodor:acr:mfa`.
+6. `hodor-server` answers `302 redirect_uri?code&state&iss`.
 
 ## 4. Social login over OpenID Connect
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Browser as Browser + auth-ui
-    participant Server as hodor-server
-    participant Authentication as authentication
-    participant Federation as federation
-    participant ExternalProvider as External identity provider
-    participant Identity as identity
-    participant Session as session
+### To the provider and back
 
-    Browser->>Server: POST /interaction/{id}/steps/idp {provider_id}
-    Authentication->>Federation: ExternalIdpAuthenticator.begin(transaction, provider)
-    Federation->>Federation: create PendingAuthorization {state, nonce, code_verifier}, bound to the transaction
-    Server-->>Browser: 200 {redirect: Identity provider authorize URL with state, nonce, code_challenge}
-    Browser->>ExternalProvider: GET authorize
-    ExternalProvider-->>Browser: 302 /t/acme/federation/callback/{provider}?code&state
-    Browser->>Server: GET callback
-    Server->>Federation: HandleCallback(code, state, browser cookie)
-    Federation->>Federation: load PendingAuthorization by state, check it belongs to this browser, consume it
-    Federation->>ExternalProvider: POST token {code, code_verifier, client auth}
-    ExternalProvider-->>Federation: {id_token, access_token}
-    Federation->>ExternalProvider: GET JWKS (cached, SSRF-safe client)
-    Federation->>Federation: validate signature, iss, aud, exp, nonce
-    Federation->>Federation: apply claim mapping to ExternalIdentity
-    Federation->>Identity: FindUserByExternalIdentity(provider, subject)
-    alt already linked
-        Identity-->>Federation: user
-        Federation->>Identity: sync profile per provider policy
-    else not linked, just-in-time allowed and no identifier collision
-        Federation->>Identity: CreateUser + LinkExternalIdentity
-    else not linked, an existing user holds the same email
-        Federation-->>Authentication: LinkingRequired
-        Note over Browser,Server: Sequence 5
-    end
-    Federation-->>Authentication: step satisfied {user, amr}
-    Authentication->>Authentication: continue flow (multi-factor authentication policy for this provider)
-    Authentication->>Session: StartSession
-    Server-->>Browser: 302 return_to, Set-Cookie
-```
+![Going to the external identity provider and back, message by message, between the browser and hosted pages, hodor-server, authentication, federation and the external identity provider: the browser chooses the provider; federation creates the pending authorization, bound to the transaction; the browser goes to the provider and comes back to Hodor's callback; federation takes the pending authorization, exchanges the code for the ID and access tokens, reads the provider's JWKS, validates the ID token and applies the claim mapping. The numbers are those of the list below](../images/diagrams/sequence-social-sign-in-provider.svg)
+
+1. The browser, on the hosted pages (`auth-ui`), chooses a provider: `POST /interaction/{id}/steps/idp {provider_id}`.
+2. `authentication` asks `federation` to begin: `ExternalIdpAuthenticator.begin(transaction, provider)`. `federation` creates a `PendingAuthorization {state, nonce, code_verifier}`, bound to the transaction.
+3. `hodor-server` answers `200` with `redirect`: the identity provider's authorization address, with `state`, `nonce` and `code_challenge`.
+4. The browser sends `GET` to the provider's authorization endpoint.
+5. The provider answers `302 /t/acme/federation/callback/{provider}?code&state`.
+6. The browser sends `GET` to the callback.
+7. `hodor-server` asks `federation` to handle it: `HandleCallback(code, state, browser cookie)`. `federation` loads the `PendingAuthorization` by `state`, checks that it belongs to this browser, and consumes it.
+8. `federation` sends `POST` to the provider's token endpoint with `code`, `code_verifier` and its client authentication.
+9. The provider answers `{id_token, access_token}`.
+10. `federation` reads the provider's JWKS, cached, through the SSRF-safe client. `federation` validates the signature, `iss`, `aud`, `exp` and `nonce`, and applies the claim mapping to an `ExternalIdentity`.
+
+### The user and the session
+
+![Finding the user and starting the session, message by message, between the browser and hosted pages, hodor-server, authentication, federation, identity and session: federation asks identity for the user of the outside identity; in the group "Already linked", identity answers with the user and federation synchronizes the profile; in the group "Not linked, just-in-time allowed, no identifier collision", federation creates the user and links the identity; in the group "Not linked, an existing user holds the same email", federation answers that linking is required, and sequence 5 runs; then federation answers that the step is satisfied, authentication continues the flow with the provider's multi-factor authentication policy and starts a session, and the browser is sent back with the cookie. The numbers are those of the list below](../images/diagrams/sequence-social-sign-in-user.svg)
+
+1. `federation` asks `identity` for the user of this external identity: `FindUserByExternalIdentity(provider, subject)`.
+2. When it is already linked, `identity` answers with the user.
+3. `federation` has `identity` synchronize the profile, as the provider's policy says.
+4. When it is not linked, just-in-time creation is allowed and no identifier collides, `federation` has `identity` run `CreateUser` and `LinkExternalIdentity`.
+5. When it is not linked and an existing user holds the same email, `federation` answers `authentication` with `LinkingRequired`, and [sequence 5](#5-identity-linking) runs.
+6. `federation` answers `authentication` that the step is satisfied, with the user and `amr`. `authentication` continues the flow, with the multi-factor authentication policy for this provider.
+7. `authentication` asks `session` to start a session: `StartSession`.
+8. `hodor-server` answers `302` to `return_to` and sets the cookie.
 
 Connector-specific handling stays inside the connector: Apple returns user data once in a form post, GitHub needs a separate call for verified emails, Microsoft's multi-tenant issuer is templated by `tid`. For generic OAuth 2.0 providers there is no ID Token; identity comes from the configured UserInfo endpoint and its `subject` field mapping.
 
@@ -233,62 +192,39 @@ Connector-specific handling stays inside the connector: Apple returns user data 
 
 Two entry points: a signed-in user links a new provider from the account console, or a social login collides with an existing account.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Browser as Browser
-    participant Server as hodor-server
-    participant Federation as federation
-    participant Authentication as authentication
-    participant ExternalProvider as External identity provider
-    participant Identity as identity
-    participant Notification as notification
+### Proving control of both identities
 
-    alt A. Linking from the account console
-        Browser->>Server: POST /account/identities/link {provider_id}
-        Server->>Authentication: require recent authentication (step-up if auth_time is old)
-        Server->>Federation: BeginLink(user, provider)
-        Federation->>Federation: create LinkRequest + PendingAuthorization(purpose = link, user)
-        Browser->>ExternalProvider: authorize
-        ExternalProvider-->>Browser: callback with code
-        Browser->>Server: GET callback
-        Federation->>Federation: validate tokens, obtain (provider, subject)
-        Note over Federation: Proof of control of both identities: active session + fresh login at the identity provider
-    else B. Collision during social login
-        Federation->>Federation: create LinkRequest(pending, external identity, candidate user)
-        Server-->>Browser: prompt: sign in to the existing account to link
-        Browser->>Server: authenticate as the existing user (password, passkey or another linked identity provider)
-        Note over Federation: Proof of control: Identity provider login in this transaction + local authentication
-    end
-    Federation->>Identity: is (provider, subject) linked to another user?
-    alt linked elsewhere
-        Server-->>Browser: 409 identity already linked
-    else free
-        Federation->>Identity: LinkExternalIdentity(user, provider, subject, method)
-        Identity->>Identity: outbox ExternalIdentityLinked
-        Server->>Notification: notify the user through the primary verified email
-        Server-->>Browser: linked
-    end
-```
+![The two ways a link starts, message by message, between the browser, hodor-server, federation, authentication and the external identity provider. In the group "A. Linking from the account console", the browser asks to link a provider, authentication requires a recent authentication, federation begins the link and creates the link request and a pending authorization, the browser goes to the provider and back to the callback, and federation validates the tokens; the proof is an active session and a fresh sign-in at the provider. In the group "B. Collision during social login", federation creates a pending link request, the browser is asked to sign in to the existing account, and the person authenticates as the existing user; the proof is the provider's sign-in in this transaction and a local authentication. The numbers are those of the list below](../images/diagrams/sequence-identity-linking-proof.svg)
+
+A. Linking from the account console:
+
+1. The browser sends `POST /account/identities/link {provider_id}`.
+2. `hodor-server` has `authentication` require a recent authentication: a step-up when `auth_time` is old.
+3. `hodor-server` asks `federation` to begin the link: `BeginLink(user, provider)`. `federation` creates a `LinkRequest` and a `PendingAuthorization` with `purpose = link` and the user.
+4. The browser goes to the external identity provider to authorize.
+5. The provider sends the browser back to the callback, with a code.
+6. The browser sends `GET` to the callback. `federation` validates the tokens and obtains the provider and the subject. The proof of control of both identities is the active session and a fresh sign-in at the identity provider.
+
+B. Collision during social login:
+
+7. `federation` creates a `LinkRequest`: pending, with the external identity and the candidate user. `hodor-server` prompts the person to sign in to the existing account to link it.
+8. The browser authenticates as the existing user, with a password, a passkey or another linked identity provider. The proof of control is the identity provider's sign-in in this transaction and a local authentication.
+
+### Linking
+
+![Linking the identity, message by message, between the browser, hodor-server, federation, identity and notification: federation asks identity whether the outside identity is linked to another user; in the group "Linked elsewhere", the browser gets 409; in the group "Free", identity links it and queues the event ExternalIdentityLinked, notification tells the user by email, and the browser gets linked. The numbers are those of the list below](../images/diagrams/sequence-identity-linking-link.svg)
+
+1. `federation` asks `identity` whether the provider and subject are linked to another user.
+2. When they are, `hodor-server` answers `409`: identity already linked.
+3. When they are free, `federation` has `identity` run `LinkExternalIdentity(user, provider, subject, method)`, and `identity` adds the event `ExternalIdentityLinked` to the outbox.
+4. `hodor-server` has `notification` tell the user through the primary verified email.
+5. `hodor-server` answers linked.
 
 Automatic linking (no local authentication) happens only when all of these hold: the tenant enabled it for this provider; the provider asserts `email_verified = true`; the provider is marked authoritative for that email domain (for example Entra ID for a verified tenant domain); and the local identifier is verified. Otherwise path B applies. Matching on email alone is never enough.
 
 ## 6. Token lifecycle
 
-```mermaid
-stateDiagram-v2
-    [*] --> CodeIssued: authorize approved
-    CodeIssued --> Redeemed: token request with valid PKCE
-    CodeIssued --> Expired: 60 s elapsed
-    CodeIssued --> GrantRevoked: second redemption attempt
-    Redeemed --> Active: access token + refresh token generation 1
-    Active --> Active: refresh, rotate to generation n+1
-    Active --> GrantRevoked: old refresh token presented (reuse)
-    Active --> GrantRevoked: revocation endpoint, consent revoked, session revoked, user disabled
-    Active --> Expired: refresh token absolute lifetime reached
-    GrantRevoked --> [*]
-    Expired --> [*]
-```
+![The lifecycle of an authorization code and its tokens: an approved authorization issues the code; a token request with a valid PKCE redeems it, after 60 seconds it expires, and a second redemption attempt revokes the grant; a redeemed code gives an access token and refresh token generation 1, and the tokens are Active; each refresh rotates to generation n+1; presenting an old refresh token (reuse), the revocation endpoint, a revoked consent, a revoked session or a disabled user revokes the grant; reaching the refresh token's absolute lifetime expires them; Grant revoked and Expired end the lifecycle](../images/diagrams/token-lifecycle-states.svg)
 
 | Artifact | Format | Storage | Default lifetime | Revocation |
 |---|---|---|---|---|
@@ -308,20 +244,7 @@ Rules:
 
 ## 7. Session lifecycle
 
-```mermaid
-stateDiagram-v2
-    [*] --> Authenticating: AuthTransaction started
-    Authenticating --> Active: flow completed, session created
-    Authenticating --> [*]: transaction expired or failed
-    Active --> Active: activity (touch, throttled)
-    Active --> Elevated: step-up, identifier rotated, acr raised
-    Elevated --> Active: elevation window ends
-    Active --> Expired: idle timeout or absolute timeout
-    Active --> Revoked: user logout, admin revocation, global logout, password change, account disabled
-    Elevated --> Revoked: same triggers
-    Expired --> [*]
-    Revoked --> [*]
-```
+![The lifecycle of a session: a started authentication transaction is Authenticating; a completed flow creates the session, which is Active, and an expired or failed transaction ends it; activity keeps it Active (touch, throttled); a step-up rotates the identifier and raises the assurance level, and the session is Elevated until the elevation window ends; an idle or absolute timeout makes it Expired; a logout, an administrator's revocation, a global logout, a password change or a disabled account makes an Active or Elevated session Revoked; Expired and Revoked end the lifecycle](../images/diagrams/session-lifecycle-states.svg)
 
 | Aspect | Rule |
 |---|---|

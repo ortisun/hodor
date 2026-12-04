@@ -13,7 +13,7 @@ use crate::domain::initial_access_token::{
     InitialAccessToken, InitialAccessTokenHash, InitialAccessTokenId,
 };
 use crate::domain::introspection::AccessTokenRecord;
-use crate::domain::pushed::{PushedAuthorization, ReferenceHash};
+use crate::domain::pushed::{PushedAuthorization, ReferenceHash, TakenReference};
 use crate::domain::refresh::{
     RefreshAsk, RefreshFamily, RefreshFamilyId, RefreshTokenHash, RefreshTokenRecord,
 };
@@ -67,6 +67,19 @@ pub trait ApplicationStore: Send + Sync {
     ///
     /// Returns an error if storage fails.
     async fn list(&self, uow: &mut dyn UnitOfWork) -> Result<Vec<Application>, DomainError>;
+
+    /// The page of the tenant's applications `query` asks for: those that
+    /// match its filters and its search, in its order, after its cursor,
+    /// as `ListQuery::select` reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &hodor_kernel::list::ListQuery,
+    ) -> Result<hodor_kernel::Page<Application>, DomainError>;
 }
 
 /// Stores clients, with their secrets and keys.
@@ -127,6 +140,20 @@ pub trait ClientStore: Send + Sync {
         application_id: ApplicationId,
     ) -> Result<Vec<Client>, DomainError>;
 
+    /// The page of an application's clients `query` asks for: those that
+    /// match its filters and its search, in its order, after its cursor,
+    /// as `ListQuery::select` reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn find_for_application(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application_id: ApplicationId,
+        query: &hodor_kernel::list::ListQuery,
+    ) -> Result<hodor_kernel::Page<Client>, DomainError>;
+
     /// The clients of the tenant marked for access tokens through the
     /// browser, oldest first, enabled or not.
     ///
@@ -136,6 +163,28 @@ pub trait ClientStore: Send + Sync {
     async fn marked_for_browser_access_tokens(
         &self,
         uow: &mut dyn UnitOfWork,
+    ) -> Result<Vec<Client>, DomainError>;
+
+    /// Whether any client of the tenant, enabled or not, is held to a
+    /// security profile: while one is, the tenant takes no open
+    /// registration.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn holds_security_profile(&self, uow: &mut dyn UnitOfWork) -> Result<bool, DomainError>;
+
+    /// The clients of the tenant that list `origin`, exactly as a browser
+    /// writes it, among their allowed origins, oldest first, enabled or
+    /// not.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn with_allowed_origin(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        origin: &str,
     ) -> Result<Vec<Client>, DomainError>;
 
     /// How many clients an application holds, whoever made them.
@@ -325,9 +374,13 @@ pub trait AuthorizationRequestStore: Send + Sync {
     ) -> Result<(), DomainError>;
 
     /// Takes the pushed request of `client` whose reference has this hash:
-    /// removes it and answers it, only if this call removed it, so that of
-    /// two uses at the same moment exactly one has it. An expired one is
-    /// taken too. A request of another client stays where it is.
+    /// marks it taken at `now` and answers it as
+    /// [`TakenReference::First`], only if this call marked it, so that of
+    /// two uses at the same moment exactly one has it. One taken before is
+    /// answered as [`TakenReference::Again`] and left as it is; it is kept
+    /// until it expires, so that a second use is refused in its mode. An
+    /// expired one is taken too. A request of another client stays where
+    /// it is.
     ///
     /// # Errors
     ///
@@ -337,7 +390,8 @@ pub trait AuthorizationRequestStore: Send + Sync {
         uow: &mut dyn UnitOfWork,
         client: ClientId,
         hash: &ReferenceHash,
-    ) -> Result<Option<PushedAuthorization>, DomainError>;
+        now: Timestamp,
+    ) -> Result<Option<TakenReference>, DomainError>;
 }
 
 /// Stores grants.

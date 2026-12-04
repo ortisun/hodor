@@ -148,9 +148,8 @@ pub(crate) async fn request_context(
             "the forwarded header of a trusted proxy could not be read; the connection's address is used"
         );
     }
-    request
-        .extensions_mut()
-        .insert(ClientAddress(resolved.address));
+    let address = resolved.address;
+    request.extensions_mut().insert(ClientAddress(address));
     match caller {
         Read::Identity(identity) => {
             request.extensions_mut().insert(identity);
@@ -167,8 +166,14 @@ pub(crate) async fn request_context(
         Read::Absent => {}
     }
 
+    // Every event the request causes carries the address it came from,
+    // for the audit log: docs/architecture/contexts/audit.md, "The client
+    // and the address".
     let mut response = REQUEST_ID
-        .scope(request_id, next.run(request))
+        .scope(
+            request_id,
+            hodor_kernel::origin::with_address(address, next.run(request)),
+        )
         .instrument(span.clone())
         .await;
     span.record("http.status", response.status().as_u16());
@@ -187,4 +192,92 @@ pub(crate) async fn request_context(
         }
     }
     response
+}
+
+const X_FAPI_INTERACTION_ID: HeaderName = HeaderName::from_static("x-fapi-interaction-id");
+
+/// The interaction identifier of a protected resource of FAPI: the
+/// client's `x-fapi-interaction-id` when it is one UUID, written in its
+/// usual form, and otherwise the request's own identifier. FAPI 1.0,
+/// Part 1, section 6.2.1, clause 11. Anything else the client sends under
+/// that name is never written back.
+fn interaction_id(
+    sent: &axum::http::HeaderMap,
+    request_id: Option<CorrelationId>,
+) -> Option<String> {
+    let mut values = sent.get_all(X_FAPI_INTERACTION_ID).iter();
+    let sent = match (values.next(), values.next()) {
+        (Some(value), None) => value
+            .to_str()
+            .ok()
+            .filter(|text| text.len() == 36)
+            .and_then(|text| text.parse::<CorrelationId>().ok()),
+        _ => None,
+    };
+    sent.or(request_id).map(|id| id.to_string())
+}
+
+/// Middleware of the protected resources a FAPI client calls, UserInfo and
+/// the Authorization API: answers `x-fapi-interaction-id`, as
+/// [`interaction_id`] says, on every answer.
+pub(crate) async fn fapi_interaction_id(request: Request, next: Next) -> Response {
+    let id = interaction_id(request.headers(), current_request_id());
+    let mut response = next.run(request).await;
+    if let Some(value) = id.and_then(|id| HeaderValue::from_str(&id).ok()) {
+        response.headers_mut().insert(X_FAPI_INTERACTION_ID, value);
+    }
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderMap;
+
+    fn sent(values: &[&str]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for value in values {
+            headers.append(
+                X_FAPI_INTERACTION_ID,
+                HeaderValue::from_str(value).expect("a header value"),
+            );
+        }
+        headers
+    }
+
+    #[test]
+    fn the_interaction_identifier_a_client_sends_is_answered_back() {
+        let own = CorrelationId::generate();
+        assert_eq!(
+            interaction_id(&sent(&["c770aef3-6784-41f7-8e0e-ff5f97bddb3a"]), Some(own)),
+            Some("c770aef3-6784-41f7-8e0e-ff5f97bddb3a".to_owned())
+        );
+        assert_eq!(
+            interaction_id(&sent(&["C770AEF3-6784-41F7-8E0E-FF5F97BDDB3A"]), Some(own)),
+            Some("c770aef3-6784-41f7-8e0e-ff5f97bddb3a".to_owned()),
+            "written in its usual form"
+        );
+    }
+
+    #[test]
+    fn without_one_uuid_from_the_client_the_request_s_own_identifier_is_answered() {
+        let own = CorrelationId::generate();
+        for values in [
+            &[][..],
+            &["not a uuid"][..],
+            &["c770aef3678441f78e0eff5f97bddb3a"][..],
+            &["urn:uuid:c770aef3-6784-41f7-8e0e-ff5f97bddb3a"][..],
+            &["{c770aef3-6784-41f7-8e0e-ff5f97bddb3}"][..],
+            &[
+                "c770aef3-6784-41f7-8e0e-ff5f97bddb3a",
+                "1f0e2b8c-3a4d-4e5f-8a9b-0c1d2e3f4a5b",
+            ][..],
+        ] {
+            assert_eq!(
+                interaction_id(&sent(values), Some(own)),
+                Some(own.to_string()),
+                "{values:?}"
+            );
+        }
+    }
 }

@@ -1,0 +1,26 @@
+# The lifecycle of an authorization code and the tokens redeemed from it:
+# the states and what moves between them. Shown in
+# docs/protocols/sequences.md, section "6. Token lifecycle".
+...@../../site/diagrams/style.d2
+
+direction: down
+
+start: "" {class: start}
+issued: Code issued {class: box; width: 170}
+redeemed: Redeemed {class: box; width: 170}
+active: Active {class: box; width: 170}
+expired: Expired {class: box; width: 170}
+revoked: Grant revoked {class: box; width: 170}
+end: "" {class: end}
+
+start -> issued: "authorization approved" {class: flow}
+issued -> expired: "60 seconds elapsed" {class: flow}
+issued -> redeemed: "token request\nwith a valid PKCE" {class: flow}
+issued -> revoked: "second redemption attempt" {class: flow}
+redeemed -> active: "access token and refresh\ntoken, generation 1" {class: flow}
+active -> active: "refresh: rotate to\ngeneration n+1" {class: flow}
+active -> expired: "refresh token absolute\nlifetime reached" {class: flow}
+active -> revoked: "old refresh token\npresented (reuse)" {class: flow}
+active -> revoked: "revocation endpoint, consent\nrevoked, session revoked,\nuser disabled" {class: flow}
+revoked -> end {class: flow}
+expired -> end {class: flow}

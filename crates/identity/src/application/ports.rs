@@ -1,12 +1,16 @@
 //! What the identity context needs from storage.
 
+use crate::domain::attribute::AttributeDefinition;
 use crate::domain::group::{Group, GroupMember};
 use crate::domain::identifier::NormalizedIdentifier;
 use crate::domain::organization::{
     Invitation, InvitationId, Membership, Organization, Unit, UnitId,
 };
 use crate::domain::user::{User, UserKind};
-use hodor_kernel::{Caller, DomainError, GroupId, OrganizationId, Timestamp, UnitOfWork, UserId};
+use hodor_kernel::list::ListQuery;
+use hodor_kernel::{
+    Caller, DomainError, GroupId, OrganizationId, Page, Timestamp, UnitOfWork, UserId,
+};
 
 /// Stores and loads users with their login identifiers. Every method works
 /// inside the tenant the unit of work is bound to.
@@ -51,6 +55,19 @@ pub trait UserRepository: Send + Sync {
         limit: u32,
     ) -> Result<Vec<User>, DomainError>;
 
+    /// The page of the tenant's users `query` asks for: those that match its filters
+    /// and its search, in its order, after its cursor, as
+    /// `ListQuery::select` reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<User>, DomainError>;
+
     /// Stores changes to a user loaded earlier, including changes to the
     /// login identifiers.
     ///
@@ -64,6 +81,98 @@ pub trait UserRepository: Send + Sync {
     /// `identity.identifier_taken` if a login identifier belongs to another
     /// user, and `NotFound` if the user does not exist in the tenant.
     async fn update(&self, uow: &mut dyn UnitOfWork, user: &User) -> Result<(), DomainError>;
+
+    /// Every value of the custom attribute `name` the tenant's people
+    /// hold.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn attribute_values(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        name: &str,
+    ) -> Result<Vec<serde_json::Value>, DomainError>;
+
+    /// Removes every value of the custom attribute `name` from the
+    /// tenant's people, each person's version moving on. Answers how many
+    /// held one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn remove_attribute(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        name: &str,
+        now: Timestamp,
+    ) -> Result<u64, DomainError>;
+}
+
+/// Stores the tenant's schema of custom attributes. Every method works
+/// inside the tenant the unit of work is bound to.
+#[async_trait::async_trait]
+pub trait AttributeSchemaRepository: Send + Sync {
+    /// Takes the tenant's lock on its schema until the unit of work ends,
+    /// so that changes of the schema are made one at a time, and holds
+    /// every definition of the tenant against a change of values, which
+    /// waits until the unit of work ends.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn lock(&self, uow: &mut dyn UnitOfWork) -> Result<(), DomainError>;
+
+    /// Every attribute of the tenant.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn all(&self, uow: &mut dyn UnitOfWork) -> Result<Vec<AttributeDefinition>, DomainError>;
+
+    /// Every attribute of the tenant, each held under a shared lock until
+    /// the unit of work ends: for a change of values, so that a change of
+    /// the schema waits for it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn all_for_values(
+        &self,
+        uow: &mut dyn UnitOfWork,
+    ) -> Result<Vec<AttributeDefinition>, DomainError>;
+
+    /// Stores a new attribute.
+    ///
+    /// # Errors
+    ///
+    /// `Conflict` with `identity.attribute_modified_concurrently` if the
+    /// tenant already has one of the name.
+    async fn insert(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        definition: &AttributeDefinition,
+    ) -> Result<(), DomainError>;
+
+    /// Stores a change of an attribute loaded earlier, at the version it
+    /// was loaded at. On success the stored version is one higher.
+    ///
+    /// # Errors
+    ///
+    /// `Conflict` with `identity.attribute_modified_concurrently` if the
+    /// stored version differs or the attribute is gone.
+    async fn update(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        definition: &AttributeDefinition,
+    ) -> Result<(), DomainError>;
+
+    /// Removes an attribute. Answers whether there was one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn remove(&self, uow: &mut dyn UnitOfWork, name: &str) -> Result<bool, DomainError>;
 }
 
 /// Stores and loads groups and their members. Every method works inside
@@ -101,6 +210,19 @@ pub trait GroupRepository: Send + Sync {
         after: Option<GroupId>,
         limit: u32,
     ) -> Result<Vec<Group>, DomainError>;
+
+    /// The page of the tenant's groups `query` asks for: those that match its filters
+    /// and its search, in its order, after its cursor, as
+    /// `ListQuery::select` reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<Group>, DomainError>;
 
     /// Stores a change of name or description of a group loaded earlier.
     /// The version must be the one that was loaded; the stored one is one
@@ -247,6 +369,19 @@ pub trait OrganizationRepository: Send + Sync {
         after: Option<OrganizationId>,
         limit: u32,
     ) -> Result<Vec<Organization>, DomainError>;
+
+    /// The page of the tenant's organizations `query` asks for: those that match its filters
+    /// and its search, in its order, after its cursor, as
+    /// `ListQuery::select` reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<Organization>, DomainError>;
 
     /// Stores a change of an organization loaded earlier, with optimistic
     /// locking as for groups.
@@ -480,6 +615,20 @@ pub trait WorkloadRepository: Send + Sync {
         limit: u32,
     ) -> Result<Vec<User>, DomainError>;
 
+    /// The page of the users of `kind` that are not Deleted `query` asks for: those that match its filters
+    /// and its search, in its order, after its cursor, as
+    /// `ListQuery::select` reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        kind: UserKind,
+        query: &ListQuery,
+    ) -> Result<Page<User>, DomainError>;
+
     /// The owners of `workload`, in the order they became owners, and by
     /// identifier among those that became owners at the same moment.
     ///
@@ -517,6 +666,29 @@ pub trait WorkloadRepository: Send + Sync {
         &self,
         uow: &mut dyn UnitOfWork,
         workload: UserId,
+    ) -> Result<(), DomainError>;
+}
+
+/// Ends whatever a person holds when an administrator suspends or removes
+/// them: their sessions, and their grants with what was issued from them.
+/// The composition root implements it with the session and OAuth contexts,
+/// which this context does not depend on.
+#[async_trait::async_trait]
+pub trait PersonAccess: Send + Sync {
+    /// Ends what `person` holds, with `reason`, in the caller's unit of
+    /// work, so that it ends together with the change of status or not at
+    /// all.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails. After an error the unit of work
+    /// must be abandoned.
+    async fn revoke_access(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        person: UserId,
+        reason: &'static str,
+        caller: Caller,
     ) -> Result<(), DomainError>;
 }
 

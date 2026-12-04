@@ -258,7 +258,7 @@ fn a_pushed_request_is_the_request_its_reference_brings() {
     let request = check_reference(
         &parameters(&[("client_id", &id), ("request_uri", reference.expose())]),
         &setting.client,
-        Some(pushed.clone()),
+        Some(TakenReference::First(pushed.clone())),
         MOMENT,
     )
     .expect("the request");
@@ -279,7 +279,7 @@ fn a_pushed_request_is_the_request_its_reference_brings() {
             ("prompt", "none"),
         ]),
         &setting.client,
-        Some(pushed.clone()),
+        Some(TakenReference::First(pushed.clone())),
         MOMENT,
     )
     .expect("the request");
@@ -299,12 +299,54 @@ fn a_pushed_request_is_the_request_its_reference_brings() {
                 (name, value),
             ]),
             &setting.client,
-            Some(pushed.clone()),
+            Some(TakenReference::First(pushed.clone())),
             MOMENT,
         ));
         assert_eq!(error.error, "invalid_request", "{name}");
         assert_eq!(error.redirect_uri, REDIRECT);
         assert_eq!(error.state.as_deref(), Some("pushed state"));
+    }
+}
+
+#[test]
+fn a_reference_used_before_is_refused_as_its_pushed_request_named() {
+    let setting = setting();
+    let (mut pushed, reference) = pushed(&setting, Duration::seconds(60));
+    pushed.request.response_mode = ResponseMode::QueryJwt;
+    let id = setting.client.id().to_string();
+    // The browser names only the client and the reference: the pushed
+    // request, kept since, says where and how it is answered.
+    let outside = parameters(&[("client_id", &id), ("request_uri", reference.expose())]);
+    let error = error_of(check_reference(
+        &outside,
+        &setting.client,
+        Some(TakenReference::Again(pushed.clone())),
+        MOMENT,
+    ));
+    assert_eq!(error.error, "invalid_request_uri");
+    assert_eq!(error.redirect_uri, REDIRECT);
+    assert_eq!(error.state.as_deref(), Some("pushed state"));
+    assert_eq!(error.mode, ResponseMode::QueryJwt, "in the mode it named");
+
+    // Past its life, or another client's, nothing of it is used: with
+    // nothing outside, Hodor's own page.
+    let mut of_another_client = pushed.clone();
+    of_another_client.request.client_id = ClientId::generate();
+    for (taken, at) in [
+        (pushed, MOMENT + Duration::seconds(60)),
+        (of_another_client, MOMENT),
+    ] {
+        let refusal = check_reference(
+            &outside,
+            &setting.client,
+            Some(TakenReference::Again(taken)),
+            at,
+        )
+        .expect_err("refused");
+        assert!(
+            matches!(refusal, AuthorizationRefusal::NotRedirectable(_)),
+            "{refusal:?}"
+        );
     }
 }
 
@@ -334,8 +376,11 @@ fn a_reference_that_cannot_be_used_is_refused_where_the_client_can_hear_it() {
     // Unknown or used before, past its life, another client's.
     for (taken, at) in [
         (None, MOMENT),
-        (Some(pushed.clone()), MOMENT + Duration::seconds(60)),
-        (Some(of_another_client), MOMENT),
+        (
+            Some(TakenReference::First(pushed.clone())),
+            MOMENT + Duration::seconds(60),
+        ),
+        (Some(TakenReference::First(of_another_client)), MOMENT),
     ] {
         let error = error_of(check_reference(&outside(&[]), &setting.client, taken, at));
         assert_eq!(error.error, "invalid_request_uri");
@@ -347,7 +392,7 @@ fn a_reference_that_cannot_be_used_is_refused_where_the_client_can_hear_it() {
     let error = error_of(check_reference(
         &outside(&[("request", "eyJ.eyJ.")]),
         &setting.client,
-        Some(pushed.clone()),
+        Some(TakenReference::First(pushed.clone())),
         MOMENT,
     ));
     assert_eq!(error.error, "invalid_request");
@@ -596,7 +641,7 @@ fn a_pushed_request_is_answered_in_its_own_mode_and_a_refused_reference_in_the_m
             ("response_mode", "query"),
         ]),
         &setting.client,
-        Some(pushed.clone()),
+        Some(TakenReference::First(pushed.clone())),
         MOMENT,
     )
     .expect("the request");
@@ -609,7 +654,7 @@ fn a_pushed_request_is_answered_in_its_own_mode_and_a_refused_reference_in_the_m
             ("response_mode", "query"),
         ]),
         &setting.client,
-        Some(pushed),
+        Some(TakenReference::First(pushed)),
         MOMENT,
     ));
     assert_eq!(error.mode, ResponseMode::FormPost);
@@ -685,7 +730,7 @@ fn a_pushed_request_keeps_its_response_type_and_the_fragment() {
             ("response_type", "code id_token"),
         ]),
         &setting.client,
-        Some(pushed.clone()),
+        Some(TakenReference::First(pushed.clone())),
         MOMENT,
     )
     .expect("the request");
@@ -699,9 +744,46 @@ fn a_pushed_request_keeps_its_response_type_and_the_fragment() {
             ("response_type", "code"),
         ]),
         &setting.client,
-        Some(pushed),
+        Some(TakenReference::First(pushed)),
         MOMENT,
     ));
     assert_eq!(error.error, "invalid_request");
     assert_eq!(error.mode, ResponseMode::Fragment);
+}
+
+#[test]
+fn a_client_of_message_signing_pushes_a_signed_request_object() {
+    use crate::domain::client::{AuthenticationMethod, IdTokenAlgorithm};
+    use crate::domain::profile::SecurityProfile;
+    let setting = setting();
+    let held = |profile: SecurityProfile| {
+        let mut client = setting.client.clone();
+        let mut settings = client.snapshot().settings.clone();
+        settings.authentication_method = AuthenticationMethod::PrivateKeyJwt;
+        settings.require_pushed_requests = true;
+        settings.dpop_bound_access_tokens = true;
+        settings.id_token_algorithm = IdTokenAlgorithm::Ps256;
+        settings.security_profile = Some(profile);
+        client.change(settings, MOMENT).expect("keeps the profile");
+        client
+    };
+    let push = |client: &Client| {
+        check_pushed_request(
+            parameters(&pushed_form()),
+            client,
+            &setting.application,
+            &setting.servers,
+            objects(),
+        )
+    };
+    // The bare parameters, without a request object, are refused.
+    let refused = push(&held(SecurityProfile::Fapi2MessageSigning)).expect_err("refused");
+    assert_eq!(refused.error, "invalid_request");
+    assert!(
+        refused.reason.contains("signed request object"),
+        "{}",
+        refused.reason
+    );
+    // The Security Profile alone lets them be pushed as they are.
+    push(&held(SecurityProfile::Fapi2Security)).expect("accepted");
 }

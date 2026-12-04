@@ -3,9 +3,11 @@
 //! applications, recovery codes and checking the audit log.
 
 mod applications;
+mod attributes;
 mod authority;
 mod client_certificate_authorities;
 mod decisions;
+mod lists;
 mod memberships;
 mod mesh;
 mod policies;
@@ -18,18 +20,19 @@ mod workloads;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use hodor_adapters_crypto::{
-    AwsLcHmacSha1, BundleSigningKey, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest,
+    AwsLcHmacSha1, AwsLcVerifier, BundleSigningKey, LocalKeyProvider, OsRandom, SecretKeys,
+    Sha256Digest,
 };
 use hodor_adapters_http::{OutboundPolicy, ServiceHttpClient};
 use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_postgres::{
-    Database, PgAccessTokenStore, PgAuditLog, PgBundleStore, PgGroupRepository,
+    Database, KeyReportSigner, PgAccessTokenStore, PgAuditLog, PgBundleStore, PgGroupRepository,
     PgInstanceStatusStore, PgInstanceStore, PgKeyStore, PgLinkStore, PgOrganizationRepository,
     PgPool, PgProviderStore, PgRecoveryCodeStore, PgRoleAssignmentStore, PgSealingStateStore,
-    PgTenantDirectory, PgTenantRepository, PgTotpStore, PgUploadedDecisionStore, PgUserRepository,
-    reseal_tenant,
+    PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore,
+    PgUploadedDecisionStore, PgUserRepository, reseal_tenant,
 };
-use hodor_audit::api::AuditService;
+use hodor_audit::api::{AuditService, KeptHash, Verification, verify_export};
 use hodor_authorization::api::{AuthorizationService, Namespace, Role};
 use hodor_authorization_opa::api::{BundleFile, BundleService, bundle_name, decision_path};
 use hodor_credential::api::{AccessTokenService, RecoveryCodeService, RecoveryCodes, TotpService};
@@ -48,8 +51,10 @@ use hodor_keys::api::{
     KeyVersionId, RotationPolicy, TenantSecretBox,
 };
 use hodor_tenant::api::{
-    AssuranceLevel, AssuranceLevels, AssuranceRequirement, Caller, CreateTenant, Deprovisioning,
-    DirectoryEntry, SecondFactorPolicy, TenantDirectory as _, TenantService,
+    AssuranceLevel, AssuranceLevels, AssuranceRequirement, Bound, BreachedUnreachable, Caller,
+    CreateTenant, Deprovisioning, DirectoryEntry, LimitedEndpoint, PurgePorts, RegistrationPolicy,
+    RequestLimit, RequestLimitPolicy, RetentionPolicy, SecondFactorPolicy, TenantDirectory as _,
+    TenantPurgeService, TenantService,
 };
 use std::error::Error;
 use std::io::{Read as _, Write as _};
@@ -199,7 +204,7 @@ enum Command {
         command: memberships::GroupCommand,
     },
 
-    /// Manage a person's standard claims.
+    /// Manage a person's standard claims and custom attributes.
     User {
         /// Connection URL of the application role.
         #[arg(
@@ -211,6 +216,21 @@ enum Command {
         database_url: Option<String>,
         #[command(subcommand)]
         command: users::UserCommand,
+    },
+
+    /// Manage a tenant's custom attributes, the schema of what it keeps of
+    /// its people.
+    Attribute {
+        /// Connection URL of the application role.
+        #[arg(
+            long,
+            env = "HODOR_DATABASE_URL",
+            hide_env_values = true,
+            global = true
+        )]
+        database_url: Option<String>,
+        #[command(subcommand)]
+        command: attributes::AttributeCommand,
     },
 
     /// Manage a tenant's organizations, their units and members, and invite
@@ -745,12 +765,20 @@ enum ProviderCommand {
         /// given once per claim.
         #[arg(long = "claim-attribute")]
         claim_attributes: Vec<String>,
+        /// The claim or attribute of the provider that gives one of the
+        /// tenant's custom attributes to a person it creates, as
+        /// `name=claim`, such as `department=departmentNumber`. May be
+        /// given once per custom attribute.
+        #[arg(long = "custom-attribute")]
+        custom_attributes: Vec<String>,
     },
-    /// List a tenant's providers.
+    /// List a tenant's providers that the options read.
     List {
         /// The tenant's slug.
         #[arg(long)]
         tenant: String,
+        #[command(flatten)]
+        list: lists::ListOptions,
     },
     /// Stop a provider from signing people in.
     Disable {
@@ -865,12 +893,33 @@ enum SecretsCommand {
 
 #[derive(Subcommand)]
 enum AuditCommand {
-    /// Check a tenant's whole chain of audit records and exit non-zero if
-    /// a record was changed, removed or inserted.
+    /// Check a tenant's chain of audit records from its anchor, or an
+    /// export without the database, and exit non-zero if a record was
+    /// changed, removed or inserted.
     Verify {
+        /// The tenant's slug, to check its chain in the database.
+        #[arg(long, required_unless_present = "file", conflicts_with = "file")]
+        tenant: Option<String>,
+        /// An export, to check without the database.
+        #[arg(long)]
+        file: Option<std::path::PathBuf>,
+        /// The file of the hashes kept outside the database, to compare
+        /// the chain or the export with.
+        #[arg(long)]
+        anchors: Option<std::path::PathBuf>,
+    },
+    /// Write a run of a tenant's chain, without gaps, as NDJSON to
+    /// standard output: at most 100,000 records.
+    Export {
         /// The tenant's slug.
         #[arg(long)]
         tenant: String,
+        /// The first sequence; the first record kept when left out.
+        #[arg(long)]
+        from: Option<u64>,
+        /// The last sequence; the last record when left out.
+        #[arg(long)]
+        to: Option<u64>,
     },
 }
 
@@ -950,6 +999,47 @@ enum SecondFactorArg {
     Required,
     /// A second factor is asked only of the people who have one.
     NotRequired,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum RegistrationArg {
+    /// Anyone may register.
+    Open,
+    /// Only administrators and invitations create people.
+    Closed,
+}
+
+/// `open` or `closed`, as the command-line tool writes the policy.
+const fn open_closed(value: RegistrationPolicy) -> &'static str {
+    match value {
+        RegistrationPolicy::Open => "open",
+        RegistrationPolicy::Closed => "closed",
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum UnreachableArg {
+    /// The password is accepted as if it were not in the list.
+    Allow,
+    /// The password is refused.
+    Refuse,
+}
+
+impl UnreachableArg {
+    const fn policy(self) -> BreachedUnreachable {
+        match self {
+            Self::Allow => BreachedUnreachable::Allow,
+            Self::Refuse => BreachedUnreachable::Refuse,
+        }
+    }
+}
+
+/// `allow` or `refuse`, as the command-line tool writes the choice.
+const fn allow_refuse(value: BreachedUnreachable) -> &'static str {
+    match value {
+        BreachedUnreachable::Allow => "allow",
+        BreachedUnreachable::Refuse => "refuse",
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -1064,6 +1154,30 @@ enum TenantCommand {
         #[arg(long)]
         slug: String,
     },
+    /// Schedule a tenant's deletion. It stops serving requests at once, and
+    /// the worker purges it once the grace period is over.
+    Delete {
+        /// The tenant's slug. The system tenant is never deleted.
+        #[arg(long)]
+        slug: String,
+        /// Days before the purge, from 1 to 3650.
+        #[arg(long, default_value_t = 30)]
+        grace_days: i64,
+    },
+    /// Cancel a scheduled deletion before its date; the tenant becomes
+    /// suspended.
+    CancelDeletion {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+    },
+    /// Print the report of a deleted tenant's purge and check its
+    /// signature.
+    PurgeReport {
+        /// The deleted tenant's slug.
+        #[arg(long)]
+        slug: String,
+    },
     /// Say whether every sign-in to the tenant must prove a second factor.
     ///
     /// Turned on, a person without a second factor can no longer sign in:
@@ -1076,6 +1190,46 @@ enum TenantCommand {
         #[arg(long, value_enum)]
         policy: SecondFactorArg,
     },
+    /// Set the fewest and the most characters a password may have, and how
+    /// many earlier passwords cannot be chosen again. What is not given
+    /// stays as it was.
+    PasswordPolicy {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The fewest characters, from 8 to 128.
+        #[arg(long)]
+        min_length: Option<u16>,
+        /// The most characters, from the fewest to 1024.
+        #[arg(long)]
+        max_length: Option<u16>,
+        /// How many earlier passwords cannot be chosen again, from 0 to 24.
+        #[arg(long)]
+        history_depth: Option<u8>,
+    },
+    /// Set how long a session lasts without activity and how long it lasts
+    /// at most. What is not given stays as it was.
+    SessionPolicy {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Seconds without activity after which a session ends.
+        #[arg(long)]
+        idle_seconds: Option<u32>,
+        /// Seconds after which a session ends whatever its activity.
+        #[arg(long)]
+        absolute_seconds: Option<u32>,
+    },
+    /// Say whether anyone may register in the tenant; without `--policy`,
+    /// print what is in force.
+    Registration {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Open or closed.
+        #[arg(long, value_enum)]
+        policy: Option<RegistrationArg>,
+    },
     /// Set how deep groups of the tenant may be nested: the longest chain of
     /// groups inside a group, counting itself, from 1 to 10.
     GroupDepth {
@@ -1085,6 +1239,20 @@ enum TenantCommand {
         /// The deepest a group may be.
         #[arg(long)]
         depth: u8,
+    },
+    /// Say whether a new password found in a list of breached passwords is
+    /// refused, and whether a new password is refused or allowed when the
+    /// list cannot be read. What is not given stays as it was.
+    BreachedPasswords {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Refusing passwords found in the list.
+        #[arg(long, value_enum)]
+        reject: Option<OnOffArg>,
+        /// What happens to a new password when the list cannot be read.
+        #[arg(long, value_enum)]
+        when_unreachable: Option<UnreachableArg>,
     },
     /// Say whether people of the tenant may sign in with a code, or with a
     /// link, sent to their address. What is not given stays as it was.
@@ -1152,6 +1320,21 @@ enum TenantCommand {
         #[arg(long, value_enum)]
         nonces: OnOffArg,
     },
+    /// Replace the tenant's own bounds on requests, which apply below the
+    /// installation's ceilings; with no `--limit` and no `--clear`, print
+    /// them.
+    RequestLimits {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// One bound, as `endpoint.bound=count` in requests a minute, such
+        /// as `token.address=100`. Repeat it for each bound.
+        #[arg(long = "limit", value_parser = request_limit, conflicts_with = "clear")]
+        limits: Vec<RequestLimit>,
+        /// Remove every bound the tenant set.
+        #[arg(long)]
+        clear: bool,
+    },
     /// Set whether the tenant offers session management to its clients'
     /// pages: `session_state` and the `check_session_iframe`.
     SessionManagement {
@@ -1184,6 +1367,19 @@ enum TenantCommand {
         #[arg(long = "level")]
         levels: Vec<String>,
     },
+    /// Set how long the tenant keeps its audit records and ended sessions;
+    /// without an option, print the policy in force.
+    Retention {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Days audit records are kept, 30 to 3650, or `forever`.
+        #[arg(long)]
+        audit_records: Option<String>,
+        /// Days ended sessions are kept, 0 to 3650, or `installation`.
+        #[arg(long)]
+        sessions: Option<String>,
+    },
 }
 
 /// The command-line tool acts as the system: no authenticated
@@ -1193,6 +1389,22 @@ fn caller() -> Caller {
         actor: Actor::System,
         correlation_id: CorrelationId::generate(),
     }
+}
+
+/// One bound on requests, as `endpoint.bound=count`.
+fn request_limit(text: &str) -> Result<RequestLimit, String> {
+    let malformed = || format!("`{text}` is not `endpoint.bound=count`");
+    let (name, count) = text.split_once('=').ok_or_else(malformed)?;
+    let (endpoint, bound) = name.split_once('.').ok_or_else(malformed)?;
+    Ok(RequestLimit {
+        endpoint: LimitedEndpoint::from_name(endpoint)
+            .ok_or_else(|| format!("`{endpoint}` is not a limited endpoint"))?,
+        bound: Bound::from_name(bound)
+            .ok_or_else(|| format!("`{bound}` is not a bound: tenant, client or address"))?,
+        per_minute: count
+            .parse()
+            .map_err(|_| format!("`{count}` is not a number of requests a minute"))?,
+    })
 }
 
 async fn existing(service: &TenantService, slug: &str) -> Result<DirectoryEntry, DomainError> {
@@ -1206,9 +1418,62 @@ async fn existing(service: &TenantService, slug: &str) -> Result<DirectoryEntry,
 
 async fn run_tenant(
     service: &TenantService,
+    purge: &TenantPurgeService,
     command: TenantCommand,
 ) -> Result<String, DomainError> {
     match command {
+        TenantCommand::Delete { slug, grace_days } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = service
+                .schedule_deletion(
+                    &TenantContext::assume(entry.tenant_id),
+                    Some(time::Duration::days(grace_days)),
+                    caller(),
+                )
+                .await?;
+            let date = tenant
+                .snapshot()
+                .deletion_scheduled_for
+                .and_then(|date| {
+                    date.format(&time::format_description::well_known::Rfc3339)
+                        .ok()
+                })
+                .unwrap_or_default();
+            Ok(format!(
+                "{} {} {date}",
+                entry.slug,
+                tenant.status().as_str()
+            ))
+        }
+        TenantCommand::CancelDeletion { slug } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = service
+                .cancel_deletion(&TenantContext::assume(entry.tenant_id), caller())
+                .await?;
+            Ok(format!("{} {}", entry.slug, tenant.status().as_str()))
+        }
+        TenantCommand::PurgeReport { slug } => {
+            let checked = purge.report(&slug).await?;
+            let report = serde_json::to_string(&checked.report).map_err(|_| {
+                DomainError::internal(
+                    "tenant.purge_report_unreadable",
+                    "the report could not be written",
+                )
+            })?;
+            if !checked.verified {
+                return Err(DomainError::conflict(
+                    "tenant.purge_report_not_verified",
+                    format!(
+                        "the signature of the report does not hold with key {}: {report}",
+                        checked.key_id
+                    ),
+                ));
+            }
+            Ok(format!(
+                "{report}\nsignature verified with key {}",
+                checked.key_id
+            ))
+        }
         TenantCommand::Create {
             slug,
             name,
@@ -1294,6 +1559,81 @@ async fn run_tenant(
             service.change_settings(&tenant, settings, caller()).await?;
             Ok(format!("{} second-factor {said}", entry.slug))
         }
+        TenantCommand::PasswordPolicy {
+            slug,
+            min_length,
+            max_length,
+            history_depth,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            let policy = &mut settings.password;
+            if let Some(length) = min_length {
+                policy.min_length = length;
+            }
+            if let Some(length) = max_length {
+                policy.max_length = length;
+            }
+            if let Some(depth) = history_depth {
+                policy.history_depth = depth;
+            }
+            let now = if min_length.is_some() || max_length.is_some() || history_depth.is_some() {
+                service.change_settings(&tenant, settings, caller()).await?
+            } else {
+                service.get(&tenant).await?
+            };
+            let policy = &now.snapshot().settings.password;
+            Ok(format!(
+                "{} password-policy min-length {} max-length {} history-depth {}",
+                entry.slug, policy.min_length, policy.max_length, policy.history_depth
+            ))
+        }
+        TenantCommand::SessionPolicy {
+            slug,
+            idle_seconds,
+            absolute_seconds,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            if let Some(seconds) = idle_seconds {
+                settings.session.idle_timeout_seconds = seconds;
+            }
+            if let Some(seconds) = absolute_seconds {
+                settings.session.absolute_timeout_seconds = seconds;
+            }
+            let now = if idle_seconds.is_some() || absolute_seconds.is_some() {
+                service.change_settings(&tenant, settings, caller()).await?
+            } else {
+                service.get(&tenant).await?
+            };
+            let policy = &now.snapshot().settings.session;
+            Ok(format!(
+                "{} session-policy idle-seconds {} absolute-seconds {}",
+                entry.slug, policy.idle_timeout_seconds, policy.absolute_timeout_seconds
+            ))
+        }
+        TenantCommand::Registration { slug, policy } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let now = match policy {
+                Some(policy) => {
+                    let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+                    settings.registration = match policy {
+                        RegistrationArg::Open => RegistrationPolicy::Open,
+                        RegistrationArg::Closed => RegistrationPolicy::Closed,
+                    };
+                    service.change_settings(&tenant, settings, caller()).await?
+                }
+                None => service.get(&tenant).await?,
+            };
+            Ok(format!(
+                "{} registration {}",
+                entry.slug,
+                open_closed(now.snapshot().settings.registration)
+            ))
+        }
         TenantCommand::GroupDepth { slug, depth } => {
             let entry = existing(service, &slug).await?;
             let tenant = TenantContext::assume(entry.tenant_id);
@@ -1301,6 +1641,33 @@ async fn run_tenant(
             settings.groups.max_depth = depth;
             service.change_settings(&tenant, settings, caller()).await?;
             Ok(format!("{} group-depth {depth}", entry.slug))
+        }
+        TenantCommand::BreachedPasswords {
+            slug,
+            reject,
+            when_unreachable,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            if let Some(reject) = reject {
+                settings.password.reject_breached = reject.is_on();
+            }
+            if let Some(choice) = when_unreachable {
+                settings.password.breached_unreachable = choice.policy();
+            }
+            let now = if reject.is_some() || when_unreachable.is_some() {
+                service.change_settings(&tenant, settings, caller()).await?
+            } else {
+                service.get(&tenant).await?
+            };
+            let policy = &now.snapshot().settings.password;
+            Ok(format!(
+                "{} breached-passwords reject {} when-unreachable {}",
+                entry.slug,
+                on_off(policy.reject_breached),
+                allow_refuse(policy.breached_unreachable)
+            ))
         }
         TenantCommand::EmailSignIn { slug, code, link } => {
             let entry = existing(service, &slug).await?;
@@ -1423,6 +1790,40 @@ async fn run_tenant(
                 on_off(changed.snapshot().settings.dpop.nonces_required)
             ))
         }
+        TenantCommand::RequestLimits {
+            slug,
+            limits,
+            clear,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            if clear || !limits.is_empty() {
+                settings.request_limits = RequestLimitPolicy::new(limits);
+                settings = service
+                    .change_settings(&tenant, settings, caller())
+                    .await?
+                    .snapshot()
+                    .settings
+                    .clone();
+            }
+            let lines: Vec<String> = settings
+                .request_limits
+                .limits()
+                .iter()
+                .map(|limit| {
+                    format!(
+                        "{} request-limits {}.{}={}",
+                        entry.slug, limit.endpoint, limit.bound, limit.per_minute
+                    )
+                })
+                .collect();
+            if lines.is_empty() {
+                Ok(format!("{} request-limits none", entry.slug))
+            } else {
+                Ok(lines.join("\n"))
+            }
+        }
         TenantCommand::SessionManagement { slug, enabled } => {
             let entry = existing(service, &slug).await?;
             let tenant = TenantContext::assume(entry.tenant_id);
@@ -1504,7 +1905,62 @@ async fn run_tenant(
                 .collect();
             Ok(lines.join("\n"))
         }
+        TenantCommand::Retention {
+            slug,
+            audit_records,
+            sessions,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            if audit_records.is_some() || sessions.is_some() {
+                let RetentionPolicy {
+                    audit_records_days,
+                    sessions_days,
+                } = settings.retention;
+                settings.retention = RetentionPolicy {
+                    audit_records_days: match audit_records {
+                        Some(given) => days_or(&given, "forever")?,
+                        None => audit_records_days,
+                    },
+                    sessions_days: match sessions {
+                        Some(given) => days_or(&given, "installation")?,
+                        None => sessions_days,
+                    },
+                };
+                settings = service
+                    .change_settings(&tenant, settings, caller())
+                    .await?
+                    .snapshot()
+                    .settings
+                    .clone();
+            }
+            let retention = settings.retention;
+            Ok(format!(
+                "{} retention audit-records {} sessions {}",
+                entry.slug,
+                retention
+                    .audit_records_days
+                    .map_or_else(|| "forever".to_owned(), |days| days.to_string()),
+                retention
+                    .sessions_days
+                    .map_or_else(|| "installation".to_owned(), |days| days.to_string()),
+            ))
+        }
     }
+}
+
+/// A number of days, or the word that means none.
+fn days_or(given: &str, none: &str) -> Result<Option<u32>, DomainError> {
+    if given == none {
+        return Ok(None);
+    }
+    given.parse().map(Some).map_err(|_| {
+        DomainError::invalid(
+            "tenant.settings_invalid",
+            format!("a retention is a whole number of days or `{none}`"),
+        )
+    })
 }
 
 /// Runs a command about authenticator applications against a person of a
@@ -1719,7 +2175,7 @@ async fn run_provider(
     .allowing_directory_hosts(directory_hosts);
     let slug = match &command {
         ProviderCommand::Add { tenant, .. }
-        | ProviderCommand::List { tenant }
+        | ProviderCommand::List { tenant, .. }
         | ProviderCommand::Disable { tenant, .. }
         | ProviderCommand::Enable { tenant, .. } => tenant.clone(),
     };
@@ -1746,8 +2202,19 @@ async fn run_provider(
             sign_on_address,
             certificate,
             claim_attributes,
+            custom_attributes,
             ..
         } => {
+            let mut custom = hodor_federation::api::CustomAttributes::new();
+            for pair in custom_attributes {
+                let Some((name, claim)) = pair.split_once('=') else {
+                    return Err(DomainError::invalid(
+                        "federation.custom_attributes_invalid",
+                        "a custom attribute is written name=claim",
+                    ));
+                };
+                custom.insert(name.trim().to_owned(), claim.trim().to_owned());
+            }
             let mut claims = hodor_federation::api::ClaimAttributes::new();
             for pair in claim_attributes {
                 let Some((claim, attribute)) = pair.split_once('=') else {
@@ -1835,6 +2302,7 @@ async fn run_provider(
                             creates_users: !no_create_users,
                             trusts_email: trust_email,
                             directory,
+                            custom_attributes: custom,
                         },
                         client_secret: Secret::from(client_secret),
                     },
@@ -1855,13 +2323,18 @@ async fn run_provider(
                 ),
             })
         }
-        ProviderCommand::List { .. } => Ok(federation
-            .providers(&tenant)
-            .await?
-            .iter()
-            .map(|provider| provider_line(provider, public_url, &slug))
-            .collect::<Vec<_>>()
-            .join("\n")),
+        ProviderCommand::List { list, .. } => Ok(lists::every(
+            list.query(&hodor_federation::api::PROVIDERS)?,
+            |query| {
+                let (federation, tenant) = (&federation, &tenant);
+                async move { federation.find_providers(tenant, &query).await }
+            },
+        )
+        .await?
+        .iter()
+        .map(|provider| provider_line(provider, public_url, &slug))
+        .collect::<Vec<_>>()
+        .join("\n")),
         ProviderCommand::Disable { alias, .. } => {
             let provider = federation.provider_by_alias(&tenant, &alias).await?;
             let provider = federation
@@ -2369,40 +2842,146 @@ async fn bootstrap_administrator(
     ))
 }
 
-/// Checks a tenant's chain of audit records. The outer error is a failure
-/// to check; the inner one is a chain that is broken.
+/// Reads the file of the hashes kept outside, when one is named.
+fn kept_hashes(anchors: Option<&std::path::Path>) -> Result<Option<Vec<KeptHash>>, DomainError> {
+    anchors
+        .map(|path| {
+            let contents = std::fs::read_to_string(path).map_err(|error| {
+                DomainError::invalid(
+                    "audit.kept_hashes_unreadable",
+                    "the file of the hashes kept outside cannot be read",
+                )
+                .with_detail(error.kind().to_string())
+            })?;
+            KeptHash::read_all(&contents)
+        })
+        .transpose()
+}
+
+/// What a verification says: the count, the run when asked, and how many
+/// hashes kept outside agreed when some were compared; or where the chain
+/// is broken.
+fn verdict(
+    verification: &Verification,
+    what: &str,
+    run: bool,
+    compared: bool,
+) -> Result<String, String> {
+    match verification.broken {
+        None => {
+            let mut said = format!("intact: {} records", verification.records());
+            if run && verification.records() > 0 {
+                said.push_str(&format!(
+                    ", {} to {}",
+                    verification.start + 1,
+                    verification.last
+                ));
+            }
+            if compared {
+                said.push_str(&format!(
+                    "; {} hashes kept outside agree",
+                    verification.kept_agreed
+                ));
+            }
+            Ok(said)
+        }
+        Some((sequence, problem)) => Err(format!(
+            "{what} is broken at record {sequence}: {}; {} records before it are in order",
+            problem.description(),
+            verification.records()
+        )),
+    }
+}
+
+/// Checks a tenant's chain of audit records, from its anchor, and against
+/// the hashes kept outside when they are given. The outer error is a
+/// failure to check; the inner one is a chain that is broken.
 async fn verify_audit(
     database: &Database,
     slug: &str,
+    anchors: Option<&std::path::Path>,
 ) -> Result<Result<String, String>, DomainError> {
-    let tenants = TenantService::new(
+    let tenants = tenant_service(database);
+    let entry = tenants.find_by_slug(slug).await?.ok_or_else(|| {
+        DomainError::not_found("tenant.not_found", "there is no tenant with this slug")
+    })?;
+    let kept = kept_hashes(anchors)?;
+    // The command-line tool is one of the places allowed to establish a
+    // tenant context: the operator names the tenant.
+    let verification = audit_service(database)
+        .verify_against(
+            &TenantContext::assume(entry.tenant_id),
+            kept.as_deref()
+                .map(|kept| KeptHash::of_tenant(kept, entry.tenant_id))
+                .unwrap_or_default(),
+        )
+        .await?;
+    Ok(verdict(
+        &verification,
+        &format!("the audit chain of {slug}"),
+        verification.start > 0,
+        kept.is_some(),
+    ))
+}
+
+/// Checks an export without the database.
+fn verify_audit_file(
+    file: &std::path::Path,
+    anchors: Option<&std::path::Path>,
+) -> Result<Result<String, String>, DomainError> {
+    let contents = std::fs::read_to_string(file).map_err(|error| {
+        DomainError::invalid("audit.export_unreadable", "the export cannot be read")
+            .with_detail(error.kind().to_string())
+    })?;
+    let kept = kept_hashes(anchors)?;
+    let checked = verify_export(
+        &contents,
+        kept.as_deref().unwrap_or_default(),
+        &Sha256Digest,
+    )?;
+    Ok(verdict(
+        &checked.verification,
+        &format!("the audit export of {}", checked.slug),
+        true,
+        kept.is_some(),
+    ))
+}
+
+/// Writes a run of a tenant's chain as NDJSON.
+async fn export_audit(
+    database: &Database,
+    slug: &str,
+    from: Option<u64>,
+    to: Option<u64>,
+) -> Result<String, DomainError> {
+    let entry = tenant_service(database)
+        .find_by_slug(slug)
+        .await?
+        .ok_or_else(|| {
+            DomainError::not_found("tenant.not_found", "there is no tenant with this slug")
+        })?;
+    let export = audit_service(database)
+        .export(&TenantContext::assume(entry.tenant_id), slug, from, to)
+        .await?;
+    Ok(export.to_ndjson())
+}
+
+fn tenant_service(database: &Database) -> TenantService {
+    TenantService::new(
         Arc::new(database.clone()),
         Arc::new(PgTenantRepository),
         Arc::new(PgTenantDirectory::new(database.clone())),
         Arc::new(SystemClock),
-    );
-    let entry = tenants.find_by_slug(slug).await?.ok_or_else(|| {
-        DomainError::not_found("tenant.not_found", "there is no tenant with this slug")
-    })?;
-    let audit = AuditService::new(
+    )
+}
+
+fn audit_service(database: &Database) -> AuditService {
+    AuditService::new(
         Arc::new(database.clone()),
         Arc::new(PgAuditLog),
         Arc::new(Sha256Digest),
         Arc::new(SystemClock),
-    );
-    // The command-line tool is one of the places allowed to establish a
-    // tenant context: the operator names the tenant.
-    let verification = audit
-        .verify(&TenantContext::assume(entry.tenant_id))
-        .await?;
-    Ok(match verification.broken {
-        None => Ok(format!("intact: {} records", verification.records)),
-        Some((sequence, problem)) => Err(format!(
-            "the audit chain of {slug} is broken at record {sequence}: {}; {} records before it are in order",
-            problem.description(),
-            verification.records
-        )),
-    })
+    )
 }
 
 /// Performs a minimal HTTP/1.1 GET and reports whether the status is 200.
@@ -2453,10 +3032,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let service = TenantService::new(
                 Arc::new(database.clone()),
                 Arc::new(PgTenantRepository),
-                Arc::new(PgTenantDirectory::new(database)),
+                Arc::new(PgTenantDirectory::new(database.clone())),
                 Arc::new(SystemClock),
             );
-            match run_tenant(&service, command).await {
+            // Reads reports and checks them; the worker alone purges and
+            // signs.
+            let purge = TenantPurgeService::new(PurgePorts {
+                units_of_work: Arc::new(database.clone()),
+                tenants: Arc::new(PgTenantRepository),
+                directory: Arc::new(PgTenantDirectory::new(database.clone())),
+                store: Arc::new(PgTenantPurgeStore::records_only()),
+                signer: Arc::new(KeyReportSigner::checking_only(database)),
+                verifier: Arc::new(AwsLcVerifier),
+                digest: Arc::new(Sha256Digest),
+                clock: Arc::new(SystemClock),
+            });
+            match run_tenant(&service, &purge, command).await {
                 Ok(output) if output.is_empty() => {}
                 Ok(output) => writeln!(std::io::stdout(), "{output}")?,
                 Err(error) => {
@@ -2496,14 +3087,37 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         Command::Audit {
             database_url,
-            command: AuditCommand::Verify { tenant },
+            command:
+                AuditCommand::Verify {
+                    tenant,
+                    file,
+                    anchors,
+                },
         } => {
-            let url = database_url.ok_or("HODOR_DATABASE_URL or --database-url is required")?;
-            let database = Database::connect(&Secret::from(url), 2).await?;
-            let output = verify_audit(&database, &tenant)
-                .await
-                .map_err(|error| format!("{}: {}", error.code(), error.message()))??;
+            let failed = |error: DomainError| format!("{}: {}", error.code(), error.message());
+            let output = match (tenant, file) {
+                (_, Some(file)) => {
+                    verify_audit_file(&file, anchors.as_deref()).map_err(failed)??
+                }
+                (Some(tenant), None) => {
+                    let database = connect(database_url).await?;
+                    verify_audit(&database, &tenant, anchors.as_deref())
+                        .await
+                        .map_err(failed)??
+                }
+                (None, None) => return Err("--tenant or --file is required".into()),
+            };
             writeln!(std::io::stdout(), "{output}")?;
+        }
+        Command::Audit {
+            database_url,
+            command: AuditCommand::Export { tenant, from, to },
+        } => {
+            let database = connect(database_url).await?;
+            let output = export_audit(&database, &tenant, from, to)
+                .await
+                .map_err(|error| format!("{}: {}", error.code(), error.message()))?;
+            std::io::stdout().write_all(output.as_bytes())?;
         }
         Command::Provider {
             database_url,
@@ -2549,6 +3163,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
         } => {
             let database = connect(database_url).await?;
             print(users::run(&database, command).await)?;
+        }
+        Command::Attribute {
+            database_url,
+            command,
+        } => {
+            let database = connect(database_url).await?;
+            print(attributes::run(&database, command).await)?;
         }
         Command::ServiceAccount {
             database_url,

@@ -4,8 +4,8 @@
 //! Specified in `docs/api/admin-api.md`, "Organizations".
 
 use super::{
-    PageBody, Shared, authorize, body, failed, page_request, parameter, respond, user_not_found,
-    written,
+    PageBody, Shared, authorize, body, failed, list_query, page_request, parameter, respond,
+    user_not_found, written,
 };
 use axum::Router;
 use axum::body::Bytes;
@@ -222,10 +222,10 @@ async fn list_organizations(
     respond(
         async {
             authorize(&state, &tenant, &headers, "GET", "/organizations").await?;
-            let page = page_request(query.as_deref())?;
+            let query = list_query(&hodor_identity::api::ORGANIZATIONS, query.as_deref())?;
             let found = state
                 .organizations
-                .list(&tenant, &page)
+                .find(&tenant, &query)
                 .await
                 .map_err(failed)?;
             let page = hodor_kernel::Page {

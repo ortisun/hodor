@@ -14,7 +14,7 @@ pub mod testing;
 
 /// What other crates may use from this context.
 pub mod api {
-    pub use crate::application::account::{AccountRequest, AccountService};
+    pub use crate::application::account::{AccountRequest, AccountService, OwnPasswordChange};
     pub use crate::application::authenticators::{
         IdentifierAuthenticator, PasskeyAuthenticator, PasswordAuthenticator,
         RecoveryCodeAuthenticator, TotpAuthenticator, WebAuthnAuthenticator,
@@ -33,7 +33,7 @@ pub mod api {
         AttemptStore, EmailSignInStore, TransactionStore, VerificationTokenStore,
     };
     pub use crate::application::service::{
-        AuthenticationService, SignIn, StartedSignIn, StepUp, StepUpRequest,
+        AuthenticationService, NEW_PASSWORD, SignIn, StartedSignIn, StepUp, StepUpRequest,
     };
     pub use crate::domain::attempt::{AttemptCounter, AttemptSubject, LockoutRules};
     pub use crate::domain::authenticator::{

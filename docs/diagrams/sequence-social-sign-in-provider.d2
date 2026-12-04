@@ -1,0 +1,28 @@
+# Social login over OpenID Connect, first part: Hodor sends the person to the
+# outside identity provider, takes the answer back, exchanges the code and
+# checks the ID token. The numbers are the steps of the numbered list under
+# the diagram. Shown in docs/protocols/sequences.md, section "4. Social login
+# over OpenID Connect".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+browser: Browser and hosted pages {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+server: hodor-server {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+authentication: authentication {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+federation: federation {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+provider: External identity provider {class: [actor; participant]; icon: ../../site/diagrams/icons/identity-provider.svg}
+
+browser -> server: "① choose the provider" {class: flow}
+authentication -> federation: "② begin with this provider" {class: flow}
+federation."create the pending authorization,\nbound to the transaction" {class: note}
+server -> browser: "③ redirect to the provider" {class: reply}
+browser -> provider: "④ the authorization request" {class: flow}
+provider -> browser: "⑤ 302 to Hodor's callback" {class: reply}
+browser -> server: "⑥ the callback" {class: flow}
+server -> federation: "⑦ handle the callback" {class: flow}
+federation."load the pending authorization by\nthe state, check it belongs to this\nbrowser, consume it" {class: note}
+federation -> provider: "⑧ exchange the code" {class: flow}
+provider -> federation: "⑨ the ID and access tokens" {class: reply}
+federation -> provider: "⑩ the JWKS, cached" {class: flow}
+federation."validate the signature,\niss, aud, exp and nonce;\napply the claim mapping" {class: note}

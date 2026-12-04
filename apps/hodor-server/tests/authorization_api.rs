@@ -61,6 +61,7 @@ struct Credentials {
 }
 
 struct Tenant {
+    context: TenantContext,
     ana: UserId,
     bob: UserId,
     /// Of Payroll, allowed to evaluate and simulate.
@@ -324,6 +325,7 @@ async fn tenant(database: &TestDatabase, slug: &str) -> Tenant {
     .expect("binding");
 
     Tenant {
+        context,
         ana,
         bob,
         evaluator,
@@ -597,6 +599,125 @@ async fn an_application_asks_about_its_own_resources() {
     .await
     .expect("json");
     assert_eq!(document["info"]["title"], "Hodor Authorization API");
+}
+
+#[tokio::test]
+async fn a_condition_reads_a_persons_custom_attribute() {
+    use hodor_authorization::api::Condition;
+    use hodor_identity::api::{
+        AttributeChange, AttributeService, AttributeSettings, AttributeType,
+    };
+    let database = TestDatabase::start().await;
+    let acme = tenant(&database, "acme").await;
+    let context = acme.context.clone();
+    let clock = Arc::new(SystemClock);
+    let identity =
+        IdentityService::new(units(&database), Arc::new(PgUserRepository), clock.clone());
+    let attributes = AttributeService::new(
+        units(&database),
+        Arc::new(hodor_adapters_postgres::PgAttributeSchemaRepository),
+        Arc::new(PgUserRepository),
+        identity,
+        clock.clone(),
+    );
+    attributes
+        .define(
+            &context,
+            "department",
+            AttributeSettings::of(AttributeType::text()),
+            Caller::system(),
+        )
+        .await
+        .expect("defined");
+    for (user, department) in [(acme.ana, "Finance"), (acme.bob, "Sales")] {
+        attributes
+            .change(
+                &context,
+                user,
+                AttributeChange::Administrator(
+                    [("department".to_owned(), json!(department))]
+                        .into_iter()
+                        .collect(),
+                ),
+                Caller::system(),
+            )
+            .await
+            .expect("set");
+    }
+    // Payroll's invoices are paid by people of the department the invoice
+    // names, and by nobody without one.
+    let roles = RoleService::new(units(&database), Arc::new(PgNativeRoleStore), clock)
+        .with_condition_language(Arc::new(
+            hodor_authorization_native::CelConditionLanguage::new(),
+        ));
+    let namespace = Namespace::parse(PAYROLL).expect("namespace");
+    let pay = PermissionName::parse("invoice:pay").expect("permission");
+    roles
+        .declare_permission(
+            &context,
+            namespace.clone(),
+            pay.clone(),
+            "pays an invoice",
+            Caller::system(),
+        )
+        .await
+        .expect("permission");
+    let payer = RoleKey::new(namespace, RoleName::parse("payer").expect("name"));
+    roles
+        .define_role(
+            &context,
+            payer.clone(),
+            RoleContents {
+                description: String::new(),
+                permissions: BTreeSet::from([pay.clone()]),
+                includes: BTreeSet::new(),
+                conditions: BTreeMap::from([(
+                    pay,
+                    Condition::parse(
+                        "subject.attributes.department == resource.attributes.department",
+                    )
+                    .expect("condition"),
+                )]),
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("role");
+    for user in [acme.ana, acme.bob] {
+        roles
+            .assign(
+                &context,
+                Subject::new(SubjectKind::User, &user.to_string()).expect("subject"),
+                payer.clone(),
+                AssignmentScope::Tenant,
+                Validity::default(),
+                Caller::system(),
+            )
+            .await
+            .expect("assignment");
+    }
+    let server = server(&database).await;
+    let token = access_token(&server, "acme", &acme.evaluator, "authz:evaluate").await;
+    let paying = |user: UserId| {
+        json!({
+            "subject": { "type": "user", "id": user.to_string() },
+            "resource": { "type": "invoice", "id": "invoice-9", "attributes": { "department": "Finance" } },
+            "action": "pay"
+        })
+    };
+    let allowed = ask(&server, "acme", "evaluate", Some(&token), &paying(acme.ana)).await;
+    assert_eq!(allowed.status, StatusCode::OK, "{}", allowed.body);
+    assert_eq!(allowed.body["decision"], "ALLOW", "{}", allowed.body);
+    let denied = ask(&server, "acme", "evaluate", Some(&token), &paying(acme.bob)).await;
+    assert_eq!(denied.body["decision"], "DENY", "{}", denied.body);
+    // The value is in no record of the decisions.
+    let recorded: String = sqlx::query_scalar(
+        "SELECT coalesce(string_agg(to_jsonb(d)::text, ''), '') FROM \"authorization\".decision_log d",
+    )
+    .fetch_one(database.owner())
+    .await
+    .expect("decisions");
+    assert!(!recorded.contains("Sales"), "a value is in a record");
 }
 
 #[tokio::test]

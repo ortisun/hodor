@@ -284,6 +284,8 @@ async fn world() -> World {
                     min_length: 12,
                     max_length: 128,
                     history_depth: 5,
+                    reject_breached: false,
+                    refuse_when_unreachable: false,
                 },
                 own_names: &[],
             },
@@ -302,6 +304,7 @@ async fn world() -> World {
         digest,
         clock: clock.clone(),
         front_channel: None,
+        attributes: None,
     };
     let router = public_router(
         Arc::new(Tenants { acme, globex }),

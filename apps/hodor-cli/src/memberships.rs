@@ -4,6 +4,7 @@
 //! tool". The rules are the identity context's, so a value the
 //! administration interface refuses is refused here with the same code.
 
+use crate::lists::{ListOptions, every};
 use crate::{caller, existing};
 use clap::{Subcommand, ValueEnum};
 use hodor_adapters_crypto::{
@@ -17,11 +18,10 @@ use hodor_adapters_postgres::{
 use hodor_authentication::api::{InvitationContexts, InvitationService};
 use hodor_credential::api::CredentialService;
 use hodor_identity::api::{
-    GroupMember, GroupService, IdentityService, OrganizationService, UnitKind,
+    GROUPS, GroupMember, GroupService, IdentityService, ORGANIZATIONS, OrganizationService,
+    UnitKind,
 };
-use hodor_kernel::{
-    DomainError, GroupId, OrganizationId, PageRequest, SystemClock, TenantContext, UserId,
-};
+use hodor_kernel::{DomainError, GroupId, OrganizationId, SystemClock, TenantContext, UserId};
 use hodor_notification::api::Notifier;
 use hodor_tenant::api::TenantService;
 use std::collections::BTreeSet;
@@ -41,11 +41,13 @@ pub(crate) enum GroupCommand {
         #[arg(long)]
         description: Option<String>,
     },
-    /// List the tenant's groups.
+    /// List the tenant's groups that the options read.
     List {
         /// Slug of the tenant.
         #[arg(long)]
         tenant: String,
+        #[command(flatten)]
+        list: ListOptions,
     },
     /// Add a user or a group to a group.
     Add(MemberArgs),
@@ -112,11 +114,13 @@ pub(crate) enum OrganizationCommand {
         #[arg(long)]
         description: Option<String>,
     },
-    /// List the tenant's organizations.
+    /// List the tenant's organizations that the options read.
     List {
         /// Slug of the tenant.
         #[arg(long)]
         tenant: String,
+        #[command(flatten)]
+        list: ListOptions,
     },
     /// Create a unit of an organization.
     Unit {
@@ -257,24 +261,18 @@ pub(crate) async fn run_group(
                 .await?;
             Ok(format!("created {} {}", group.id(), group.name().as_str()))
         }
-        GroupCommand::List { tenant } => {
+        GroupCommand::List { tenant, list } => {
             let tenant = tenant_of(database, &tenant).await?;
-            let mut lines = Vec::new();
-            let mut page = PageRequest::new(Some(200), None);
-            loop {
-                let found = service.list(&tenant, &page).await?;
-                lines.extend(
-                    found
-                        .items
-                        .iter()
-                        .map(|group| format!("{} {}", group.id(), group.name().as_str())),
-                );
-                match found.next_cursor {
-                    Some(cursor) => page = PageRequest::new(Some(200), Some(cursor)),
-                    None => break,
-                }
-            }
-            Ok(lines.join("\n"))
+            let groups = every(list.query(&GROUPS)?, |query| {
+                let (service, tenant) = (&service, &tenant);
+                async move { service.find(tenant, &query).await }
+            })
+            .await?;
+            Ok(groups
+                .iter()
+                .map(|group| format!("{} {}", group.id(), group.name().as_str()))
+                .collect::<Vec<_>>()
+                .join("\n"))
         }
         GroupCommand::Add(args) => {
             let tenant = tenant_of(database, &args.tenant).await?;
@@ -328,21 +326,20 @@ pub(crate) async fn run_organization(
                 organization.name().as_str()
             ))
         }
-        OrganizationCommand::List { tenant } => {
+        OrganizationCommand::List { tenant, list } => {
             let tenant = tenant_of(database, &tenant).await?;
-            let mut lines = Vec::new();
-            let mut page = PageRequest::new(Some(200), None);
-            loop {
-                let found = service.list(&tenant, &page).await?;
-                lines.extend(found.items.iter().map(|organization| {
+            let organizations = every(list.query(&ORGANIZATIONS)?, |query| {
+                let (service, tenant) = (&service, &tenant);
+                async move { service.find(tenant, &query).await }
+            })
+            .await?;
+            Ok(organizations
+                .iter()
+                .map(|organization| {
                     format!("{} {}", organization.id(), organization.name().as_str())
-                }));
-                match found.next_cursor {
-                    Some(cursor) => page = PageRequest::new(Some(200), Some(cursor)),
-                    None => break,
-                }
-            }
-            Ok(lines.join("\n"))
+                })
+                .collect::<Vec<_>>()
+                .join("\n"))
         }
         OrganizationCommand::Unit {
             tenant,

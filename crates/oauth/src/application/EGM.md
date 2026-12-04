@@ -14,10 +14,10 @@ tenant and records its events in it.
 
 | Port | Methods |
 | --- | --- |
-| `ApplicationStore` | `insert`, `update` (version checked), `get`, `list` (oldest first) |
-| `ClientStore` | `insert` (`oauth.application_not_found` for an application the tenant does not have), `update` (version checked; replaces secrets and keys), `get`, `list_for_application` (oldest first), `bound_to` (the clients bound to a `WorkloadIdentity`, oldest first), `count_for_application`, `count_registered_since(address_hash, since)` (registered clients of that address, or of unknown ones with `None`, made at `since` or later), `lock` (the client with its row locked in the unit of work), `delete` (the client with everything stored that names it; answers whether the tenant had it); `insert` and `update` refuse a client whose identity a client of another principal holds (`oauth.client_spiffe_id_taken`, `oauth.client_linkerd_identity_taken`, Decision 0058) |
+| `ApplicationStore` | `insert`, `update` (version checked), `get`, `list` (oldest first), `find(query)` (the page a `ListQuery` asks for) |
+| `ClientStore` | `insert` (`oauth.application_not_found` for an application the tenant does not have), `update` (version checked; replaces secrets and keys), `get`, `list_for_application` (oldest first), `find_for_application(application, query)` (the page a `ListQuery` asks for), `bound_to` (the clients bound to a `WorkloadIdentity`, oldest first), `count_for_application`, `count_registered_since(address_hash, since)` (registered clients of that address, or of unknown ones with `None`, made at `since` or later), `lock` (the client with its row locked in the unit of work), `delete` (the client with everything stored that names it; answers whether the tenant had it); `insert` and `update` refuse a client whose identity a client of another principal holds (`oauth.client_spiffe_id_taken`, `oauth.client_linkerd_identity_taken`, Decision 0058) |
 | `ResourceServerStore` | `insert` (`oauth.audience_taken`, `oauth.application_has_resource_server`, `oauth.application_not_found`), `update` (version checked; replaces the scopes), `get`, `find_by_audience` (exact), `find_by_application` (the application's one, if any), `list` (oldest first) |
-| `AuthorizationRequestStore` | `insert` (`oauth.client_not_found`), `get`, `remove` (answers whether this call removed it; never a pushed request), `answer` (records the answer of a request that waits for consent and has none; answers whether this call recorded it), `push(uow, pushed, keep)` (removes the oldest pushed requests of its client beyond `keep - 1`, then stores it; `oauth.client_not_found`), `take_pushed(uow, client, hash)` (removes and answers the pushed request of that client with that reference hash, only if this call removed it; an expired one too) |
+| `AuthorizationRequestStore` | `insert` (`oauth.client_not_found`), `get`, `remove` (answers whether this call removed it; never a pushed request), `answer` (records the answer of a request that waits for consent and has none; answers whether this call recorded it), `push(uow, pushed, keep)` (removes the oldest pushed requests of its client beyond `keep - 1`, then stores it; `oauth.client_not_found`), `take_pushed(uow, client, hash, now)` (marks taken and answers as `TakenReference::First` the pushed request of that client with that reference hash, only if this call marked it, an expired one too; one taken before is answered as `TakenReference::Again` and kept until it expires; the pushed requests counted against `keep` are the untaken ones) |
 | `GrantStore` | `insert` (`oauth.client_not_found`), `get`, `update` (status and revocation; `oauth.grant_not_found`), `list_active_for(user, client)`, `list_active_of(user)` (every client, oldest first) |
 | `ConsentStore` | `get(user, client)` (withdrawn and expired included), `save` (replaces; `oauth.client_not_found`), `list_standing(user, now)` (newest first), `record` (a history entry; `oauth.client_not_found`) |
 | `AuthorizationCodeStore` | `insert` (`oauth.grant_not_found`), `find` (by hash), `redeem` (only if not redeemed; answers whether this call redeemed it) |
@@ -36,7 +36,11 @@ clients, resource_servers, digest, random, clock })`:
 
 - Applications: `create_application` (at most 100,
   `oauth.too_many_applications`), `change_application`,
-  `set_application_status`, `application`, `applications`.
+  `set_application_status`, `application`, `applications`, and
+  `find_applications(tenant, query)`, the page a `ListQuery` asks for;
+  `find_clients(tenant, application, query)` does the same for an
+  application's clients, `oauth.application_not_found` for an application
+  the tenant does not have.
 - Clients: `create_client(CreateClient)` (the application must exist; at
   most 20 per application, `oauth.too_many_clients`; returns the first
   secret once; made without keys, a client that asks for encrypted answers
@@ -462,10 +466,10 @@ answered `server_error`, never an ID token unencrypted.
     opened and the next token derived. A move is `RefreshTokenStore::advance`
     from the family's generation, with `oauth.refresh_token_rotated`; a move
     lost to another refresh looks the token up again, at most twice. A
-    bound family of a client held to a security profile that
-    `keeps_refresh_tokens` is kept instead:
+    family of a client held to a security profile that
+    `keeps_refresh_tokens` is kept instead, bound or not:
     `RefreshTokenStore::touch` at its generation, no event, and the answer
-    carries the presented token (Decision 0092). A retry
+    carries the presented token (Decisions 0092 and 0098). A retry
     answers the derived token only if `RefreshFamily::is_newest`, otherwise
     it is reuse. Records `oauth.access_token_issued` with the user as actor.
   - `client_credentials`: `unauthorized_client` without that grant; a
@@ -686,7 +690,9 @@ the token, then `check_presented_access_token`.
 persons, issuers, notices })`. `backchannel_authenticate(tenant, issuer, endpoint,
 form, BackchannelBounds { lifetime, interval, email }, correlation_id)` authenticates
 the client as `push` does, asks for the grant in poll mode
-(`unauthorized_client`), checks a signed request and remembers its `jti`
+(`unauthorized_client`), requires a signed request of a client that names
+an algorithm or is held to a security profile (Decision 0104), checks a
+signed request and remembers its `jti`
 under `backchannel:` with `ClientAssertionStore::remember`, reads the
 request, the scopes (with `openid`) and resources, and only then the hint:
 `HintedPersons::person_named` for `login_hint` and a `login_hint_token`'s
@@ -718,6 +724,29 @@ closure over the request's `acr_values`, and call the domain's `approve`;
 refuses a claim above the tenant's bound. `deny(tenant, id, user, through,
 caller)`. Each records its event in the same unit of work. `waiting_for`
 answers the requests alone, for tests.
+For a ping or push client the endpoint seals the `client_notification_token`
+and the `auth_req_id` with the tenant's `SecretBox` and keeps them in the
+request; a push client is answered without `interval`, and its poll is
+`unauthorized_client`. `PushedTokens` (`issue`, `revoke`), implemented by
+`TokenService`, issues the tokens of one push attempt: `PushAttempt::Tokens`
+with the grant, `Refused` for a denial or a person who may no longer sign
+in, `Nothing` for a request gone, expired or still pending. The ID token
+carries `urn:openid:params:jwt:claim:auth_req_id` and
+`urn:openid:params:jwt:claim:rt_hash`.
+
+### Ping and push notifications (`backchannel_notification/`)
+
+`ports.rs`: `BackchannelNotificationStore` and
+`DueBackchannelNotifications`. `fan_out.rs`: `BackchannelNotificationFanOut`,
+the outbox handler `oauth_backchannel_notification`, makes one notification
+for each `oauth.backchannel_authentication_approved` or `_denied` of a ping
+or push request. `sender.rs`: `BackchannelNotificationSender::new(
+NotificationSenderPorts, LogoutDeliverySettings)`; `lease_due` sets aside
+without a request a notification whose request expired or whose client may
+no longer be sent to; `send` opens the sealed values, posts the body as
+JSON with `Authorization: Bearer` through the guarded client, revokes the
+grant of a push that did not arrive (`push_not_delivered`), and erases the
+sealed values once the notification ends.
 
 ### UserInfo (`userinfo.rs`)
 

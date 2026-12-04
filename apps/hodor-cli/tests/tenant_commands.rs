@@ -207,6 +207,68 @@ async fn signing_in_by_email_is_turned_on_and_off_one_method_at_a_time() {
 }
 
 #[tokio::test]
+async fn the_policy_on_breached_passwords_is_set_one_choice_at_a_time() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+    let read = || async {
+        let (policy,): (Option<String>,) = sqlx::query_as(
+            "SELECT jsonb_build_object('reject_breached', settings -> 'password' -> 'reject_breached',
+                                       'breached_unreachable', settings -> 'password' -> 'breached_unreachable')::text
+             FROM tenant.tenant",
+        )
+        .fetch_one(database.owner())
+        .await
+        .expect("the setting");
+        policy
+    };
+    let shown = cli(&database, &["breached-passwords", "--slug", "acme"]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    assert_eq!(
+        stdout(&shown),
+        "acme breached-passwords reject on when-unreachable allow"
+    );
+    let set = cli(
+        &database,
+        &[
+            "breached-passwords",
+            "--slug",
+            "acme",
+            "--when-unreachable",
+            "refuse",
+        ],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(
+        stdout(&set),
+        "acme breached-passwords reject on when-unreachable refuse"
+    );
+    let set = cli(
+        &database,
+        &["breached-passwords", "--slug", "acme", "--reject", "off"],
+    );
+    assert_eq!(
+        stdout(&set),
+        "acme breached-passwords reject off when-unreachable refuse"
+    );
+    assert_eq!(
+        read().await.as_deref(),
+        Some(r#"{"reject_breached": false, "breached_unreachable": "refuse"}"#)
+    );
+    let refused = cli(
+        &database,
+        &[
+            "breached-passwords",
+            "--slug",
+            "acme",
+            "--when-unreachable",
+            "maybe",
+        ],
+    );
+    assert!(!refused.status.success(), "an unknown value was accepted");
+}
+
+#[tokio::test]
 async fn the_life_and_the_requirement_of_pushed_requests_are_set_within_their_bounds() {
     let database = TestDatabase::start().await;
     let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
@@ -290,6 +352,95 @@ async fn a_tenant_asks_for_dpop_nonces_or_does_not() {
     let refused = cli(&database, &["dpop", "--slug", "acme", "--nonces", "yes"]);
     assert!(!refused.status.success(), "an unknown value was accepted");
     let unknown = cli(&database, &["dpop", "--slug", "nowhere", "--nonces", "on"]);
+    assert!(!unknown.status.success(), "an unknown tenant was accepted");
+}
+
+#[tokio::test]
+async fn a_tenant_sets_reads_and_clears_its_own_bounds_on_requests() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+    let read = cli(&database, &["request-limits", "--slug", "acme"]);
+    assert!(read.status.success(), "{}", stderr(&read));
+    assert_eq!(stdout(&read), "acme request-limits none");
+
+    let set = cli(
+        &database,
+        &[
+            "request-limits",
+            "--slug",
+            "acme",
+            "--limit",
+            "token.address=100",
+            "--limit",
+            "registration.client=5",
+        ],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(
+        stdout(&set),
+        "acme request-limits token.address=100\nacme request-limits registration.client=5"
+    );
+    let (stored,): (Option<String>,) =
+        sqlx::query_as("SELECT (settings -> 'request_limits')::text FROM tenant.tenant")
+            .fetch_one(database.owner())
+            .await
+            .expect("the setting");
+    assert_eq!(
+        stored.as_deref(),
+        Some(
+            r#"[{"bound": "address", "endpoint": "token", "per_minute": 100}, {"bound": "client", "endpoint": "registration", "per_minute": 5}]"#
+        )
+    );
+    let read = cli(&database, &["request-limits", "--slug", "acme"]);
+    assert_eq!(stdout(&read), stdout(&set));
+
+    for refused in [
+        "token.address=0",
+        "interaction.client=5",
+        "userinfo.address=5",
+        "token=5",
+        "token.address=many",
+    ] {
+        let answer = cli(
+            &database,
+            &["request-limits", "--slug", "acme", "--limit", refused],
+        );
+        assert!(!answer.status.success(), "{refused} was accepted");
+    }
+    let twice = cli(
+        &database,
+        &[
+            "request-limits",
+            "--slug",
+            "acme",
+            "--limit",
+            "token.address=5",
+            "--limit",
+            "token.address=6",
+        ],
+    );
+    assert!(
+        !twice.status.success(),
+        "one bound given twice was accepted"
+    );
+    let both = cli(
+        &database,
+        &[
+            "request-limits",
+            "--slug",
+            "acme",
+            "--limit",
+            "token.address=5",
+            "--clear",
+        ],
+    );
+    assert!(!both.status.success(), "--limit with --clear was accepted");
+
+    let cleared = cli(&database, &["request-limits", "--slug", "acme", "--clear"]);
+    assert!(cleared.status.success(), "{}", stderr(&cleared));
+    assert_eq!(stdout(&cleared), "acme request-limits none");
+    let unknown = cli(&database, &["request-limits", "--slug", "nowhere"]);
     assert!(!unknown.status.success(), "an unknown tenant was accepted");
 }
 
@@ -482,4 +633,240 @@ async fn the_scim_deprovisioning_policy_is_set_by_name() {
         ],
     );
     assert!(!refused.status.success(), "an unknown policy was accepted");
+}
+
+/// Purges what is due as the worker would, a year from now.
+async fn purge_as_the_worker(database: &TestDatabase) {
+    use hodor_adapters_crypto::{
+        AwsLcVerifier, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest,
+    };
+    use hodor_adapters_postgres::{
+        KeyReportSigner, PgKeyStore, PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository,
+        TenantPurgeJob,
+    };
+    use hodor_kernel::clock::testing::FixedClock;
+    use hodor_kernel::{Clock as _, Secret, SystemClock};
+    use hodor_keys::api::KeyService;
+    use hodor_tenant::api::{PurgePorts, TenantPurgeService};
+    use std::sync::Arc;
+
+    let clock = Arc::new(FixedClock::at(
+        SystemClock.now() + time::Duration::days(365),
+    ));
+    let root = Secret::new(format!("root:{}", SecretKeys::generate(&OsRandom).expose()));
+    let keys = KeyService::new(
+        Arc::new(database.app().clone()),
+        Arc::new(PgKeyStore),
+        Arc::new(LocalKeyProvider::new(Arc::new(
+            SecretKeys::parse(&root).expect("root keys"),
+        ))),
+        clock.clone(),
+    );
+    let purge = TenantPurgeService::new(PurgePorts {
+        units_of_work: Arc::new(database.app().clone()),
+        tenants: Arc::new(PgTenantRepository),
+        directory: Arc::new(PgTenantDirectory::new(database.app().clone())),
+        store: Arc::new(PgTenantPurgeStore::new(database.platform().clone())),
+        signer: Arc::new(KeyReportSigner::new(keys, database.app().clone())),
+        verifier: Arc::new(AwsLcVerifier),
+        digest: Arc::new(Sha256Digest),
+        clock,
+    });
+    let pass = TenantPurgeJob::new(database.platform().clone(), purge)
+        .run()
+        .await
+        .expect("pass");
+    assert!(pass.run.failures.is_empty(), "{:?}", pass.run.failures);
+    assert_eq!(pass.run.finished, 1);
+}
+
+#[tokio::test]
+async fn a_tenant_is_deleted_its_deletion_cancelled_and_its_purge_report_checked() {
+    let database = TestDatabase::start().await;
+    cli(&database, &["create-system"]);
+    cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+
+    let refused = cli(&database, &["delete", "--slug", "system"]);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("tenant.system_tenant_protected"),
+        "{}",
+        stderr(&refused)
+    );
+    let refused = cli(
+        &database,
+        &["delete", "--slug", "acme", "--grace-days", "3651"],
+    );
+    assert!(
+        stderr(&refused).contains("tenant.deletion_grace_too_long"),
+        "{}",
+        stderr(&refused)
+    );
+
+    let deleted = cli(
+        &database,
+        &["delete", "--slug", "acme", "--grace-days", "1"],
+    );
+    assert!(deleted.status.success(), "{}", stderr(&deleted));
+    assert!(
+        stdout(&deleted).starts_with("acme pending_deletion 20"),
+        "{}",
+        stdout(&deleted)
+    );
+    let cancelled = cli(&database, &["cancel-deletion", "--slug", "acme"]);
+    assert_eq!(stdout(&cancelled), "acme suspended");
+    let deleted = cli(&database, &["delete", "--slug", "acme"]);
+    assert!(deleted.status.success(), "{}", stderr(&deleted));
+
+    let early = cli(&database, &["purge-report", "--slug", "acme"]);
+    assert!(!early.status.success());
+    assert!(
+        stderr(&early).contains("tenant.purge_report_not_found"),
+        "{}",
+        stderr(&early)
+    );
+
+    purge_as_the_worker(&database).await;
+    let listed = stdout(&cli(&database, &["list"]));
+    assert!(
+        listed.contains("acme ") && listed.contains(" deleted"),
+        "{listed}"
+    );
+
+    let read = cli(&database, &["purge-report", "--slug", "acme"]);
+    assert!(read.status.success(), "{}", stderr(&read));
+    let printed = stdout(&read);
+    let (report, verdict) = printed.split_once('\n').expect("two lines");
+    let report: serde_json::Value = serde_json::from_str(report).expect("the report");
+    assert_eq!(report["slug"], "acme");
+    assert_eq!(report["deletion_requested_by"]["kind"], "system");
+    assert!(report["rows"].as_u64().expect("rows") > 0);
+    assert!(
+        verdict.starts_with("signature verified with key "),
+        "{verdict}"
+    );
+
+    // A report whose signature was changed does not verify.
+    sqlx::query(
+        "UPDATE tenant.purge
+         SET report = split_part(report, '.', 1) || '.' || split_part(report, '.', 2)
+                      || '.' || repeat('A', 86)",
+    )
+    .execute(database.owner())
+    .await
+    .expect("tampered");
+    let forged = cli(&database, &["purge-report", "--slug", "acme"]);
+    assert!(!forged.status.success());
+    assert!(
+        stderr(&forged).contains("tenant.purge_report_not_verified"),
+        "{}",
+        stderr(&forged)
+    );
+}
+
+#[tokio::test]
+async fn the_password_and_session_policies_are_set_one_value_at_a_time() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+
+    let shown = cli(&database, &["password-policy", "--slug", "acme"]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    assert_eq!(
+        stdout(&shown),
+        "acme password-policy min-length 12 max-length 128 history-depth 5"
+    );
+    let set = cli(
+        &database,
+        &[
+            "password-policy",
+            "--slug",
+            "acme",
+            "--min-length",
+            "15",
+            "--history-depth",
+            "10",
+        ],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(
+        stdout(&set),
+        "acme password-policy min-length 15 max-length 128 history-depth 10"
+    );
+    let (length,): (Option<i32>,) = sqlx::query_as(
+        "SELECT (settings -> 'password' ->> 'min_length')::integer FROM tenant.tenant",
+    )
+    .fetch_one(database.owner())
+    .await
+    .expect("the setting");
+    assert_eq!(length, Some(15));
+    for refused in [
+        ["--min-length", "4"],
+        ["--history-depth", "25"],
+        ["--max-length", "10"],
+    ] {
+        let out = cli(
+            &database,
+            &["password-policy", "--slug", "acme", refused[0], refused[1]],
+        );
+        assert!(!out.status.success(), "{refused:?} was accepted");
+    }
+
+    let shown = cli(&database, &["session-policy", "--slug", "acme"]);
+    assert_eq!(
+        stdout(&shown),
+        "acme session-policy idle-seconds 1800 absolute-seconds 43200"
+    );
+    let set = cli(
+        &database,
+        &["session-policy", "--slug", "acme", "--idle-seconds", "900"],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(
+        stdout(&set),
+        "acme session-policy idle-seconds 900 absolute-seconds 43200"
+    );
+    let longer_than_the_session = cli(
+        &database,
+        &[
+            "session-policy",
+            "--slug",
+            "acme",
+            "--idle-seconds",
+            "50000",
+        ],
+    );
+    assert!(!longer_than_the_session.status.success());
+}
+
+#[tokio::test]
+async fn registration_is_opened_closed_and_printed() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+
+    let shown = cli(&database, &["registration", "--slug", "acme"]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    assert_eq!(stdout(&shown), "acme registration closed");
+    let opened = cli(
+        &database,
+        &["registration", "--slug", "acme", "--policy", "open"],
+    );
+    assert_eq!(stdout(&opened), "acme registration open");
+    let (policy,): (Option<String>,) =
+        sqlx::query_as("SELECT settings ->> 'registration' FROM tenant.tenant")
+            .fetch_one(database.owner())
+            .await
+            .expect("the setting");
+    assert_eq!(policy.as_deref(), Some("open"));
+    let closed = cli(
+        &database,
+        &["registration", "--slug", "acme", "--policy", "closed"],
+    );
+    assert_eq!(stdout(&closed), "acme registration closed");
+    let refused = cli(
+        &database,
+        &["registration", "--slug", "acme", "--policy", "sometimes"],
+    );
+    assert!(!refused.status.success());
 }

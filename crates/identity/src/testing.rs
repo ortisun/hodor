@@ -4,11 +4,14 @@
 //! which is what makes the fake a faithful stand-in in use case tests.
 
 use crate::api::{
-    Group, GroupMember, GroupName, GroupPolicy, GroupRepository, IdentifierKind, Invitation,
-    InvitationId, InvitationRepository, InvitationStatus, Membership, NormalizedIdentifier,
-    Organization, OrganizationName, OrganizationRepository, PostalAddress, Profile, StandardClaims,
-    Unit, UnitId, UnitKind, User, UserKind, UserRepository,
+    AttributeDefinition, AttributeSchemaRepository, AttributeSettings, AttributeType,
+    AttributeValues, Group, GroupMember, GroupName, GroupPolicy, GroupRepository, IdentifierKind,
+    Invitation, InvitationId, InvitationRepository, InvitationStatus, Membership,
+    NormalizedIdentifier, Organization, OrganizationName, OrganizationRepository, PostalAddress,
+    Profile, StandardClaims, Unit, UnitId, UnitKind, User, UserKind, UserRepository,
 };
+use hodor_kernel::Page;
+use hodor_kernel::list::ListQuery;
 use hodor_kernel::{
     DomainError, GroupId, OrganizationId, TenantContext, TenantId, Timestamp, UnitOfWork,
     UnitOfWorkFactory, UserId,
@@ -103,6 +106,27 @@ impl UserRepository for InMemoryUsers {
             .collect())
     }
 
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<User>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let users: Vec<User> = self
+            .rows()
+            .iter()
+            .filter(|((owner, _), _)| *owner == tenant)
+            .map(|(_, user)| user.clone())
+            .collect();
+        Ok(query.select(
+            users,
+            crate::api::user_value,
+            crate::api::user_matches,
+            crate::api::user_named,
+            |user| user.id().to_string(),
+        ))
+    }
+
     async fn update(&self, uow: &mut dyn UnitOfWork, user: &User) -> Result<(), DomainError> {
         let tenant = uow.tenant().tenant_id();
         let mut rows = self.rows();
@@ -123,6 +147,121 @@ impl UserRepository for InMemoryUsers {
             with_version(user, user.snapshot().version + 1),
         );
         Ok(())
+    }
+
+    async fn attribute_values(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        name: &str,
+    ) -> Result<Vec<serde_json::Value>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(self
+            .rows()
+            .iter()
+            .filter(|((owner, _), _)| *owner == tenant)
+            .filter_map(|(_, user)| user.snapshot().attributes.get(name).cloned())
+            .collect())
+    }
+
+    async fn remove_attribute(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        name: &str,
+        now: Timestamp,
+    ) -> Result<u64, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut removed = 0;
+        for ((owner, _), user) in self.rows().iter_mut() {
+            if *owner != tenant || !user.snapshot().attributes.contains_key(name) {
+                continue;
+            }
+            let mut state = user.snapshot().clone();
+            state.attributes.remove(name);
+            state.updated_at = now;
+            state.version += 1;
+            *user = User::from_snapshot(state);
+            removed += 1;
+        }
+        Ok(removed)
+    }
+}
+
+/// A tenant's schema of custom attributes kept in memory.
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryAttributeSchema {
+    rows: Arc<Mutex<BTreeMap<(TenantId, String), AttributeDefinition>>>,
+}
+
+impl InMemoryAttributeSchema {
+    fn rows(&self) -> std::sync::MutexGuard<'_, BTreeMap<(TenantId, String), AttributeDefinition>> {
+        self.rows.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+fn attribute_modified() -> DomainError {
+    DomainError::conflict(
+        "identity.attribute_modified_concurrently",
+        "the attribute was changed by someone else; read it again",
+    )
+}
+
+#[async_trait::async_trait]
+impl AttributeSchemaRepository for InMemoryAttributeSchema {
+    async fn lock(&self, _uow: &mut dyn UnitOfWork) -> Result<(), DomainError> {
+        Ok(())
+    }
+
+    async fn all(&self, uow: &mut dyn UnitOfWork) -> Result<Vec<AttributeDefinition>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(self
+            .rows()
+            .iter()
+            .filter(|((owner, _), _)| *owner == tenant)
+            .map(|(_, definition)| definition.clone())
+            .collect())
+    }
+
+    async fn all_for_values(
+        &self,
+        uow: &mut dyn UnitOfWork,
+    ) -> Result<Vec<AttributeDefinition>, DomainError> {
+        self.all(uow).await
+    }
+
+    async fn insert(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        definition: &AttributeDefinition,
+    ) -> Result<(), DomainError> {
+        let key = (uow.tenant().tenant_id(), definition.name().to_owned());
+        let mut rows = self.rows();
+        if rows.contains_key(&key) {
+            return Err(attribute_modified());
+        }
+        rows.insert(key, definition.clone());
+        Ok(())
+    }
+
+    async fn update(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        definition: &AttributeDefinition,
+    ) -> Result<(), DomainError> {
+        let key = (uow.tenant().tenant_id(), definition.name().to_owned());
+        let mut rows = self.rows();
+        let stored = rows.get(&key).ok_or_else(attribute_modified)?;
+        if stored.snapshot().version != definition.snapshot().version {
+            return Err(attribute_modified());
+        }
+        let mut state = definition.snapshot().clone();
+        state.version += 1;
+        rows.insert(key, AttributeDefinition::from_snapshot(state));
+        Ok(())
+    }
+
+    async fn remove(&self, uow: &mut dyn UnitOfWork, name: &str) -> Result<bool, DomainError> {
+        let key = (uow.tenant().tenant_id(), name.to_owned());
+        Ok(self.rows().remove(&key).is_some())
     }
 }
 
@@ -212,6 +351,232 @@ pub async fn run_contract(ports: Ports<'_>) {
     an_erased_user_frees_its_identifiers(&ports).await;
     users_are_listed_in_the_order_they_were_created(&ports).await;
     standard_claims_are_stored_changed_and_erased(&ports).await;
+    custom_attributes_are_stored_removed_and_erased_within_the_tenant(&ports).await;
+}
+
+/// A value of every type, the longest text included, so that a store that
+/// changes one is caught.
+#[must_use]
+pub fn every_kind_of_attribute() -> AttributeValues {
+    [
+        ("department", serde_json::json!("é".repeat(200))),
+        (
+            "badge_number",
+            serde_json::json!(-9_007_199_254_740_991_i64),
+        ),
+        ("contractor", serde_json::json!(true)),
+        ("start_date", serde_json::json!("2026-02-28")),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_owned(), value))
+    .collect()
+}
+
+async fn custom_attributes_are_stored_removed_and_erased_within_the_tenant(ports: &Ports<'_>) {
+    let (home, elsewhere) = (tenant(), tenant());
+    let mut user = person(vec![email("ana@example.com")]);
+    user.change_attributes(every_kind_of_attribute(), MOMENT)
+        .expect("a person");
+    store(ports, &home, &user).await.expect("insert");
+    assert_eq!(load(ports, &home, user.id()).await, Some(user.clone()));
+    let mut stranger = person(vec![email("ana@example.com")]);
+    stranger
+        .change_attributes(every_kind_of_attribute(), MOMENT)
+        .expect("a person");
+    store(ports, &elsewhere, &stranger).await.expect("insert");
+
+    let values = |tenant: TenantContext, name: &'static str| async move {
+        let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+        ports
+            .users
+            .attribute_values(uow.as_mut(), name)
+            .await
+            .expect("values")
+    };
+    assert_eq!(
+        values(home.clone(), "contractor").await,
+        [serde_json::json!(true)]
+    );
+    assert!(values(home.clone(), "nothing").await.is_empty());
+
+    // Removing an attribute removes it from this tenant's people only.
+    let mut uow = ports.units_of_work.begin(&home).await.expect("begin");
+    let removed = ports
+        .users
+        .remove_attribute(uow.as_mut(), "department", MOMENT)
+        .await
+        .expect("removed");
+    uow.commit().await.expect("commit");
+    assert_eq!(removed, 1);
+    let stored = load(ports, &home, user.id()).await.expect("exists");
+    assert!(!stored.snapshot().attributes.contains_key("department"));
+    assert_eq!(stored.snapshot().version, user.snapshot().version + 1);
+    assert_eq!(
+        load(ports, &elsewhere, stranger.id())
+            .await
+            .expect("exists")
+            .snapshot()
+            .attributes,
+        every_kind_of_attribute()
+    );
+
+    let mut leaving = stored;
+    leaving.deactivate(MOMENT).expect("deactivate");
+    leaving.mark_deleted(MOMENT).expect("delete");
+    save(ports, &home, &leaving).await.expect("update");
+    let erased = load(ports, &home, user.id())
+        .await
+        .expect("the row remains");
+    assert!(erased.snapshot().attributes.is_empty());
+}
+
+/// The ports of the schema under test.
+#[derive(Clone)]
+pub struct AttributePorts<'a> {
+    /// Starts units of work.
+    pub units_of_work: &'a dyn UnitOfWorkFactory,
+    /// The repository under test.
+    pub schema: &'a dyn AttributeSchemaRepository,
+}
+
+impl std::fmt::Debug for AttributePorts<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AttributePorts").finish_non_exhaustive()
+    }
+}
+
+/// Runs the contract of the schema. Each case uses tenants of its own.
+///
+/// # Panics
+///
+/// Panics when the implementation breaks the contract.
+pub async fn run_attribute_contract(ports: AttributePorts<'_>) {
+    let (home, elsewhere) = (tenant(), tenant());
+    let all = |tenant: TenantContext| async move {
+        let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+        ports.schema.lock(uow.as_mut()).await.expect("lock");
+        ports.schema.all(uow.as_mut()).await.expect("all")
+    };
+    let department = AttributeDefinition::define(
+        "department",
+        AttributeSettings {
+            display_name: Some("Département".to_owned()),
+            required: true,
+            editable_by: crate::api::Editor::Person,
+            scim_attribute: Some("department".to_owned()),
+            ..AttributeSettings::of(AttributeType::Text {
+                max_length: 200,
+                allowed_values: vec!["Sales".to_owned(), "Vendas é".to_owned()],
+            })
+        },
+        MOMENT,
+    )
+    .expect("defined")
+    .0;
+    let mut badge = AttributeDefinition::define(
+        "badge_number",
+        AttributeSettings::of(AttributeType::Integer {
+            minimum: Some(-9_007_199_254_740_991),
+            maximum: Some(9_007_199_254_740_991),
+        }),
+        MOMENT,
+    )
+    .expect("defined")
+    .0;
+    for (tenant, definition) in [
+        (&home, &department),
+        (&home, &badge),
+        (&elsewhere, &department),
+    ] {
+        let mut uow = ports.units_of_work.begin(tenant).await.expect("begin");
+        ports
+            .schema
+            .insert(uow.as_mut(), definition)
+            .await
+            .expect("insert");
+        uow.commit().await.expect("commit");
+    }
+    let stored = all(home.clone()).await;
+    assert_eq!(stored.len(), 2);
+    assert!(stored.contains(&department) && stored.contains(&badge));
+
+    // A name is taken once per tenant.
+    let mut uow = ports.units_of_work.begin(&home).await.expect("begin");
+    let error = ports
+        .schema
+        .insert(uow.as_mut(), &department)
+        .await
+        .expect_err("taken");
+    assert_eq!(error.code(), "identity.attribute_modified_concurrently");
+    drop(uow);
+
+    // A change at the version loaded is stored one higher; a stale one is
+    // refused.
+    let stale = badge.clone();
+    badge
+        .change(
+            AttributeSettings {
+                display_name: Some("Badge".to_owned()),
+                ..badge.settings().clone()
+            },
+            MOMENT,
+        )
+        .expect("changed");
+    for (definition, accepted) in [(&badge, true), (&stale, false)] {
+        let mut uow = ports.units_of_work.begin(&home).await.expect("begin");
+        let stored = ports.schema.update(uow.as_mut(), definition).await;
+        assert_eq!(stored.is_ok(), accepted);
+        if accepted {
+            uow.commit().await.expect("commit");
+        }
+    }
+    let reread = all(home.clone()).await;
+    let changed = reread
+        .iter()
+        .find(|definition| definition.name() == "badge_number")
+        .expect("there");
+    assert_eq!(changed.display_name(), "Badge");
+    assert_eq!(changed.snapshot().version, 1);
+
+    // Another tenant reaches none of it.
+    let mut uow = ports.units_of_work.begin(&elsewhere).await.expect("begin");
+    assert!(ports.schema.update(uow.as_mut(), &badge).await.is_err());
+    assert!(
+        !ports
+            .schema
+            .remove(uow.as_mut(), "badge_number")
+            .await
+            .expect("remove")
+    );
+    drop(uow);
+
+    let mut uow = ports.units_of_work.begin(&home).await.expect("begin");
+    assert!(
+        ports
+            .schema
+            .remove(uow.as_mut(), "department")
+            .await
+            .expect("remove")
+    );
+    uow.commit().await.expect("commit");
+    let left: Vec<String> = all(home.clone())
+        .await
+        .iter()
+        .map(|definition| definition.name().to_owned())
+        .collect();
+    assert_eq!(left, ["badge_number"]);
+    assert_eq!(all(elsewhere.clone()).await, [department]);
+
+    let mut uow = ports.units_of_work.begin(&home).await.expect("begin");
+    assert_eq!(
+        ports
+            .schema
+            .all_for_values(uow.as_mut())
+            .await
+            .expect("for values")
+            .len(),
+        1
+    );
 }
 
 /// Every standard claim with a value, the longest of each kind where it
@@ -575,6 +940,28 @@ impl GroupRepository for InMemoryGroups {
             .take(limit as usize)
             .map(|(_, group)| group.clone())
             .collect())
+    }
+
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<Group>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let groups: Vec<Group> = self
+            .state()
+            .groups
+            .iter()
+            .filter(|((owner, _), _)| *owner == tenant)
+            .map(|(_, group)| group.clone())
+            .collect();
+        Ok(query.select(
+            groups,
+            crate::api::group_value,
+            crate::api::group_matches,
+            |group, search| group.name().as_str().to_lowercase().starts_with(search),
+            |group| group.id().to_string(),
+        ))
     }
 
     async fn update(&self, uow: &mut dyn UnitOfWork, group: &Group) -> Result<(), DomainError> {
@@ -1088,6 +1475,34 @@ impl OrganizationRepository for InMemoryOrganizations {
             .take(limit as usize)
             .map(|(_, organization)| organization.clone())
             .collect())
+    }
+
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<Organization>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let organizations: Vec<Organization> = self
+            .state()
+            .organizations
+            .iter()
+            .filter(|((owner, _), _)| *owner == tenant)
+            .map(|(_, organization)| organization.clone())
+            .collect();
+        Ok(query.select(
+            organizations,
+            crate::api::organization_value,
+            crate::api::organization_matches,
+            |organization, search| {
+                organization
+                    .name()
+                    .as_str()
+                    .to_lowercase()
+                    .starts_with(search)
+            },
+            |organization| organization.id().to_string(),
+        ))
     }
 
     async fn update(
@@ -1852,7 +2267,7 @@ type OwnerRows = BTreeMap<(TenantId, UserId), Vec<(Timestamp, UserId)>>;
 
 /// What a [`RecordingWorkloadAccess`] was asked to end: the tenant, the
 /// workload and the reason.
-type AccessCall = (TenantId, UserId, &'static str);
+pub type AccessCall = (TenantId, UserId, &'static str);
 
 /// The owners of service accounts and agents kept in memory, beside the
 /// users they list from.
@@ -1901,6 +2316,33 @@ impl crate::api::WorkloadRepository for InMemoryWorkloads {
             .take(limit as usize)
             .map(|(_, user)| user.clone())
             .collect())
+    }
+
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        kind: UserKind,
+        query: &ListQuery,
+    ) -> Result<Page<User>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let workloads: Vec<User> = self
+            .users
+            .rows()
+            .iter()
+            .filter(|((owner, _), user)| {
+                *owner == tenant
+                    && user.kind() == kind
+                    && user.status() != crate::api::UserStatus::Deleted
+            })
+            .map(|(_, user)| user.clone())
+            .collect();
+        Ok(query.select(
+            workloads,
+            crate::api::user_value,
+            crate::api::workload_matches,
+            crate::api::workload_named,
+            |user| user.id().to_string(),
+        ))
     }
 
     async fn owners(
@@ -2014,6 +2456,44 @@ impl crate::api::WorkloadAccess for RecordingWorkloadAccess {
             uow.tenant().tenant_id(),
             workload,
             "credentials",
+        ));
+        Ok(())
+    }
+}
+
+/// A [`crate::api::PersonAccess`] that remembers what it was asked to end,
+/// and records nothing else.
+#[derive(Debug, Clone, Default)]
+pub struct RecordingPersonAccess {
+    calls: Arc<Mutex<Vec<AccessCall>>>,
+}
+
+impl RecordingPersonAccess {
+    /// What it was asked to end: the tenant, the person and the reason, in
+    /// order.
+    ///
+    /// # Panics
+    ///
+    /// Never in practice: the lock is only poisoned by a panic elsewhere.
+    #[must_use]
+    pub fn calls(&self) -> Vec<AccessCall> {
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::api::PersonAccess for RecordingPersonAccess {
+    async fn revoke_access(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        person: UserId,
+        reason: &'static str,
+        _caller: hodor_kernel::Caller,
+    ) -> Result<(), DomainError> {
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).push((
+            uow.tenant().tenant_id(),
+            person,
+            reason,
         ));
         Ok(())
     }

@@ -1,0 +1,68 @@
+# Which context crate uses which: the base contexts, the orchestrating
+# contexts and the context extensions, each arrow from the crate that depends
+# to the crate it uses. Every one of them also uses kernel, drawn once.
+# Shown in docs/architecture/crates.md.
+...@../../site/diagrams/style.d2
+
+direction: down
+
+extensions: "Layer 3: context extensions" {
+  class: hodor-area
+  federation: federation {class: box}
+  plugin: plugin-runtime {class: box}
+  native: authorization-native {class: box}
+  opa: authorization-opa {class: box}
+}
+
+orchestrating: "Layer 2: orchestrating contexts" {
+  class: hodor-area
+  saml: saml {class: box}
+  authentication: authentication {class: box}
+  oauth: oauth {class: box}
+  provisioning: provisioning {class: box}
+}
+
+base: "Layer 1: base contexts" {
+  class: hodor-area
+  # Its name stands at the top right, clear of the arrows that come in.
+  label.near: top-right
+  credential: credential {class: box}
+  notification: notification {class: box}
+  identity: identity {class: box}
+  session: session {class: box}
+  tenant: tenant {class: box}
+  keys: keys {class: box}
+  authorization: authorization {class: box}
+  audit: audit {class: box}
+  webhooks: webhooks {class: box}
+}
+
+core: "Layer 0: kernel" {
+  class: hodor-area
+  kernel: kernel {class: box; width: 400}
+}
+
+extensions.federation -> orchestrating.saml {class: flow}
+extensions.federation -> orchestrating.authentication {class: flow}
+extensions.federation -> base.identity {class: flow}
+extensions.plugin -> orchestrating.authentication {class: flow}
+extensions.plugin -> orchestrating.oauth {class: flow}
+extensions.native -> base.authorization {class: flow}
+extensions.opa -> base.authorization {class: flow}
+
+orchestrating.authentication -> base.credential {class: flow}
+orchestrating.authentication -> base.notification {class: flow}
+orchestrating.authentication -> base.identity {class: flow}
+orchestrating.authentication -> base.session {class: flow}
+orchestrating.authentication -> base.tenant {class: flow}
+orchestrating.oauth -> base.identity {class: flow}
+orchestrating.oauth -> base.session {class: flow}
+orchestrating.oauth -> base.tenant {class: flow}
+orchestrating.oauth -> base.keys {class: flow}
+orchestrating.provisioning -> base.identity {class: flow}
+
+base -> core: every crate above uses kernel {class: flow}
+
+extensions.*: {width: 170; height: 44}
+orchestrating.*: {width: 150; height: 44}
+base.*: {width: 120; height: 44}

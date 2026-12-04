@@ -11,6 +11,14 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
 - `application.rs`: `ApplicationId`; `Status { Enabled, Disabled }`;
   `ApplicationSettings { name, first_party }`; `Application` with
   `create`, `change` (returns whether anything changed), `set_status`.
+- `lists.rs`: the shapes of the lists of applications and clients the
+  administration interface reads: `APPLICATIONS` (filters `status`,
+  `first_party`; orders `name`, `created_at`, `updated_at`) and `CLIENTS`
+  (filters `status`, `type`, `authentication_method`; orders `name`,
+  `created_at`, `updated_at`), with the words of `STATUSES`, `CLIENT_TYPES`
+  and `AUTHENTICATION_METHODS`, and `application_value`,
+  `application_matches`, `application_named`, `client_value`,
+  `client_matches` and `client_named` for a store in memory.
 - `client.rs`: `ClientId` (the `client_id` of OAuth); `ClientType`;
   `AuthenticationMethod` (`uses_secret`; `uses_spiffe_id` for `SpiffeJwt`
   and `SpiffeX509`; `uses_forwarded_identity` for `TlsClientAuth`,
@@ -51,8 +59,9 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `remove_key`, `set_status`, `accepts_redirect_uri` (exact equality) and
   `accepts_secret` (hash compared in constant time with every secret that
   has not expired). Changes return their `OauthEvent`s. `add_key` takes a
-  key of any use for a method of `AuthenticationMethod::uses_keys`
-  (`private_key_jwt` and `self_signed_tls_client_auth`) and only a key of
+  key of any use for a method of `AuthenticationMethod::keeps_signing_keys`
+  (`private_key_jwt`, `self_signed_tls_client_auth` and `tls_client_auth`,
+  whose keys check only what it signs, Decision 0103) and only a key of
   `use` `enc` for another confidential client (`oauth.client_key_not_allowed` otherwise);
   `check_encryption_keys` refuses, with
   `oauth.client_encryption_key_required` naming the member, a client that
@@ -96,7 +105,10 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   (`Certificate { certificate, chain }`, `Names { uris, dns_names, hash }`,
   `Linkerd`) and its `thumbprint(digest)`, with `presented_thumbprint`;
   `CertificateNames`; `names_match(method, identity, names)`;
-  `advertise_forwarded_methods(document, methods)` and
+  `advertise_forwarded_methods(document, methods)`,
+  `advertise_mtls_endpoint_aliases(document, issuer, alias_issuer)` (the
+  six endpoints of `ALIASED_ENDPOINTS`, the backchannel authentication
+  endpoint among them, Decision 0103) and
   `advertise_certificate_bound_tokens(document)`; the bounds
   `MAX_FORWARDED_CERTIFICATE_BYTES`, `MAX_FORWARDED_CHAIN`,
   `MAX_LINKERD_IDENTITY_LENGTH`.
@@ -217,7 +229,11 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   request with `request` is checked by `check_request_object` first, its
   refusal sent to the redirect address outside or inside it when that is
   one of the client's, in the mode named beside that address, otherwise
-  `oauth.authorization_request_object_invalid`; inside the crate,
+  `oauth.authorization_request_object_invalid`; the crate-visible
+  `unread_error_mode(response_type, response_mode, client)` gives that
+  mode, and that of a refused pushed reference: `error_mode`, but
+  `query.jwt` for `code` with no mode of a client held to FAPI 1.0
+  Advanced (Decision 0103); inside the crate,
   `check_arrived(…, Arrival { pushed_only, pushed, object })`, which
   `check_request` and `check_pushed_request` call, so that a profile that
   `requires_request_objects` refuses a request without one and its
@@ -294,9 +310,11 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `SUPPORTED_GRANT_TYPES`, the grants the discovery document names; and,
   inside the crate, `access_token_header`, `decode_json`, `signing_input`
   and `compact`. Its cases are in `token/tests.rs`.
-- `profile.rs`: security profiles (Decisions 0092 and 0099).
-  `SecurityProfile`, `Fapi2Security` (`fapi2_security`) and
-  `Fapi1Advanced` (`fapi1_advanced`), with `parse`
+- `profile.rs`: security profiles (Decisions 0092, 0098, 0099 and 0104).
+  `SecurityProfile`, `Fapi2Security` (`fapi2_security`),
+  `Fapi2MessageSigning` (`fapi2_message_signing`), which keeps the rules
+  of `fapi2_security`, `Fapi1Advanced` (`fapi1_advanced`) and `FapiCiba`
+  (`fapi_ciba`), with `parse`
   (`oauth.client_security_profile_invalid`), `breach(client_type,
   settings)`, the first rule of the profile the settings break as a
   sentence naming it, which `ClientSettings::checked` turns into
@@ -307,17 +325,26 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `EdDSA` for `fapi2_security`, the one place each profile names the
   algorithms of its signed answers, also part of its `breach`), and
   `pushed_lifetime`, at most `LONGEST_PROFILE_PUSHED_LIFETIME` (599
-  seconds) for `fapi2_security`. Each profile answers for itself
-  `requires_pushed_requests`, `issuer_audience_only` and
-  `keeps_refresh_tokens` (all three for `fapi2_security`, none for
-  `fapi1_advanced`), `requires_request_objects` (a signed request object at
-  every request, with `exp`, `nbf` and `aud` within
-  `LONGEST_REQUEST_OBJECT_SPAN`, 60 minutes: `fapi1_advanced`), and
+  seconds) for `fapi2_security` and `fapi2_message_signing`. Each profile
+  answers for itself `requires_pushed_requests`, `issuer_audience_only`
+  and `keeps_refresh_tokens` (all three for `fapi2_security` and
+  `fapi2_message_signing`, none for `fapi1_advanced` and `fapi_ciba`),
+  `requires_request_objects` (a signed request object at every request,
+  with `exp`, `nbf` and `aud` within `LONGEST_REQUEST_OBJECT_SPAN`, 60
+  minutes, exact: `fapi2_message_signing` and `fapi1_advanced`, and with
+  `scope` too for `fapi1_advanced`, Decision 0103),
+  `signs_backchannel_requests` (every backchannel authentication request
+  signed whatever the settings say, within the same 60 minutes, without
+  the allowance for clocks: every profile, though only `fapi_ciba` has the
+  grant), and
   `request_breach(RequestShape)`, the rules about each request read by
   `check_request` once every other check passed, as an `error` and its
   description. The rules of FAPI 1.0 Advanced are in `profile/fapi1.rs`,
-  `breach` and `request_breach`. Its cases are in `profile/tests.rs` and
-  `profile/fapi1_tests.rs`.
+  `breach` and `request_breach`, and those of the FAPI-CIBA client in
+  `profile/fapi_ciba.rs`, `breach`; its client never reaches the
+  authorization endpoint, so its `request_breach` is none. Its cases are
+  in `profile/tests.rs`, `profile/fapi1_tests.rs` and
+  `profile/fapi_ciba_tests.rs`.
 - `signed_response.rs`: the signed answers of JWT Secured Authorization
   Response Mode (Issue-148, Decision 0093). `signed_answer_algorithm(client)`,
   the client's `authorization_algorithm` unless its security profile does
@@ -338,7 +365,8 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `ReferenceHash` (`of_presented`
   only for `REFERENCE_PREFIX` followed by 43 base64url characters);
   `RequestReference`, redacted; `PushedAuthorization` with `push(request,
-  lifetime, now, random, digest)` and `is_live_at`;
+  lifetime, now, random, digest)` and `is_live_at`; `TakenReference`
+  (`First`, taken by this use, `Again`, taken by an earlier use);
   `AuthorizationParameters::reference()`, a `Reference` (`Absent`,
   `Pushed`, `Address(value)` for `https://` and `http://`, `Unknown`); `check_reference(outside,
   client, taken, now)`, the pushed request as the request, with
@@ -347,7 +375,9 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `error_mode` of what is outside, otherwise
   `oauth.authorization_request_uri_invalid`, and `response_type` and
   `scope` repeated outside checked against the pushed request, refused in
-  its own response mode;
+  its own response mode; a live `TakenReference::Again` of the client is
+  `invalid_request_uri` at the pushed request's redirect address, with its
+  state, in its response mode;
   `PushedRequest::parse(basic, pairs)` (a parameter twice but `resource`
   is `invalid_request`; the client by `presented_client`; the
   authentication parameters left out of the request);
@@ -373,7 +403,8 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   issuer of `RequestObjectCheck`), `exp` and `nbf` with the clock
   allowance, and for a client whose profile `requires_request_objects` no
   `none`, and `exp`, `nbf` and `aud` required within
-  `LONGEST_REQUEST_OBJECT_SPAN`, without the allowance; it answers the object's claims as `AuthorizationParameters`
+  `LONGEST_REQUEST_OBJECT_SPAN`, without the allowance, and `scope` too
+  for `fapi1_advanced` (Decision 0103); it answers the object's claims as `AuthorizationParameters`
   (text as it is, numbers, booleans and objects as JSON, lists once per
   element, without `iss`, `aud`, `exp`, `nbf`, `iat` and `jti`, with the
   client's own `client_id`), after checking that `response_type` and
@@ -598,6 +629,17 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `FrontChannelLogoutId`, and `FRAMES_LIFETIME` (120 seconds),
   `FRAMES_WAIT` (5 seconds), `MAX_FRONTCHANNEL_LOGOUT_URI_LENGTH` (that of
   a redirect address). Its cases are in `frontchannel/tests.rs`.
+- `origin.rs`: a client's allowed origins (Decision 0106).
+  `read_allowed_origin(value)` (`https://` and a host with a port or
+  without one, or `http://` to `127.0.0.1` or `[::1]`, nothing after the
+  authority, no `*`, no name and password; written as a browser writes it,
+  scheme and host in lower case and the scheme's own port left out;
+  `oauth.client_allowed_origin_invalid`, whose detail names the rule and
+  never repeats the origin); `read_allowed_origins(values)`
+  (crate-visible, repeats removed, at most `MAX_ALLOWED_ORIGINS`, 10),
+  which `ClientSettings::checked` runs on `allowed_origins`;
+  `MAX_ALLOWED_ORIGIN_LENGTH` (that of a redirect address). Its cases are
+  in `origin/tests.rs`.
 - `session_management.rs`: session management through the browser
   (Decision 0088). `BrowserState` (`generate`, 32 random bytes in
   base64url; `read`, `None` for anything but 43 characters that decode to
@@ -644,14 +686,18 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   the worst case: `oauth.claim_mappers_too_many`,
   `oauth.claim_mapper_name_taken`, `oauth.claim_mapper_token_too_large`);
   `ClaimMapper` (`create`, `replace`, `deleted`, with their events);
-  `ClaimSource` (`to_json`, `from_json`, each kind's largest value);
+  `ClaimSource` (`to_json`, `from_json`, each kind's largest value;
+  `CustomAttribute(name)`, kind `custom_attribute`, names one of the
+  tenant's custom attributes by a name `is_attribute_name` takes, not
+  checked against the schema, its largest value `LARGEST_ATTRIBUTE_VALUE`);
   `PersonAttribute`, eighteen attributes of a person by their claim names:
   `display_name`, `username`, `email`, `email_verified`, `locale`, and the
   thirteen standard claims, each with its largest value as JSON writes it
   from the bounds `hodor-identity` exports (`LARGEST_ADDRESS` for the
   address, the object of its six parts at their longest);
   `PersonAttributes`, what a mapper reads of a person, the standard claims
-  in `claims` and `updated_at`, which no mapper reads; `needs`, `mapped_claims` (by claim name, a value larger than
+  in `claims`, the custom attributes in `custom` (a person without a value
+  of one gets no claim) and `updated_at`, which no mapper reads; `needs`, `mapped_claims` (by claim name, a value larger than
   its bound or more than 100 groups leaving the claim out, and
   `phone_number_verified` written only with a number) and `add_mapped_claims`,
   the one hook the token endpoint and UserInfo call after Hodor's own
@@ -773,7 +819,8 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
 
 ### Client-initiated backchannel authentication (`backchannel_authentication.rs`)
 
-Issue-154, poll mode only. `BackchannelRequest::receive(NewBackchannelRequest,
+Issue-154, then the ping and push modes of Issue-156.
+`BackchannelRequest::receive(NewBackchannelRequest,
 now, random, digest)` makes a pending request and its `AuthRequestId`, 32
 random bytes in base64url, kept only as `AuthRequestHash` (SHA-256; a
 presented value not of 43 base64url characters is never hashed). The life
@@ -804,9 +851,37 @@ but `resource`, is `invalid_request`); `read_backchannel_request` checks
 `binding_message` (`invalid_binding_message`), `acr_values` and
 `requested_expiry`. `check_signed_request` checks a signed request (ES256,
 RS256 or PS256, the client's algorithm when it has one, `iss`, `aud`,
-`exp`, `iat`, `nbf`, `jti`) and answers its parameters.
+`exp`, `iat`, `nbf`, `jti`; for a client of a security profile, `exp` at
+most 60 minutes after `nbf` and `nbf` at most 60 minutes in the past) and
+answers its parameters.
 `hint_token_issuer` and `hint_token_subject` read a `login_hint_token`
-whose `sub_id` has the format `email`. `authorization.rs` gives
+whose `sub_id` has the format `email`. A request keeps the
+`delivery_mode` its client had when it was made; one of ping or push keeps
+its `client_notification_token` and `auth_req_id` sealed
+(`keep_for_notification`, `NotificationSecrets`, refused for poll with
+`oauth.backchannel_request_not_notified`) until `forget_notification`.
+`push(now)` redeems an approved push request for each attempt, answering
+the grant of the attempt before so that it can be revoked.
+`read_backchannel_request` requires `client_notification_token` from a
+ping or push client (`check_notification_token`: RFC 6750's `b64token`, at
+most 1024 characters).
+
+### Ping and push notifications (`backchannel_notification.rs`)
+
+Issue-156, Decision 0101. `BackchannelNotification::make(request, client,
+mode, now)` is one notification per answered request of ping or push, none
+for poll. `lease`, `record_success` and `record_failure` follow the logout
+delivery's lease and `LogoutRetryPolicy`, except that only no answer,
+`5xx`, `408` and `429` are tried again (`is_tried_again`): any other answer
+sets the notification aside at once, with the event
+`oauth.backchannel_notification_set_aside`. `ping_body`, `push_body` and
+`push_error_body` are the three bodies of the specification.
+`check_notification_endpoint` checks the address as a back-channel logout
+address is (`check_called_address` of `backchannel.rs`). `client.rs` keeps
+`backchannel_notification_endpoint`, required for ping and push and absent
+otherwise, and refuses push with bound tokens; `profile.rs` refuses push
+for every security profile. Its cases are in
+`backchannel_notification/tests.rs`. `authorization.rs` gives
 `requested_scopes` and `requested_targets` to it, and
 `software_statement.rs` `signed_claims`.
 

@@ -182,6 +182,53 @@ fn the_query_and_fragment_of_htu_are_not_compared() {
 }
 
 #[test]
+fn htu_is_compared_as_rfc_3986_normalizes_it() {
+    let key = p256_key(7);
+    for (named, accepted) in [
+        ("HTTPS://ID.EXAMPLE.COM/t/acme/oauth2/token", true),
+        ("https://Id.Example.Com:443/t/acme/oauth2/token", true),
+        ("https://id.example.com/t/%61cme/oauth2/token", true),
+        ("https://id.example.com:8443/t/acme/oauth2/token", false),
+        ("http://id.example.com/t/acme/oauth2/token", false),
+        ("https://id.example.com/T/acme/oauth2/token", false),
+        ("https://id.example.com/t/acme/oauth2/token/", false),
+        (
+            "https://id.example.com/t/acme/oauth2/../oauth2/token",
+            false,
+        ),
+    ] {
+        let mut proof_claims = claims();
+        proof_claims["htu"] = json!(named);
+        let proof = signed(&header(&key), &proof_claims);
+        assert_eq!(
+            check(&proof, &at_token_endpoint()).is_ok(),
+            accepted,
+            "{named}"
+        );
+    }
+}
+
+#[test]
+fn percent_encodings_are_compared_in_upper_case_and_unreserved_ones_decoded() {
+    assert_eq!(
+        super::without_query("https://a.example/x%2fy%7e?q#f"),
+        "https://a.example/x%2Fy~"
+    );
+    assert_eq!(
+        super::without_query("https://a.example"),
+        "https://a.example/"
+    );
+    assert_eq!(
+        super::without_query("https://a.example/%zz%"),
+        "https://a.example/%zz%"
+    );
+    assert_eq!(
+        super::without_query("https://a.example/é"),
+        "https://a.example/é"
+    );
+}
+
+#[test]
 fn a_proof_made_more_than_a_minute_away_is_refused() {
     let key = p256_key(7);
     for (seconds, accepted) in [

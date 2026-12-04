@@ -501,6 +501,76 @@ async fn a_client_asks_for_its_answers_encrypted_to_its_key_set_address() {
 }
 
 #[tokio::test]
+async fn a_client_is_given_the_origins_a_browser_calls_from() {
+    let database = TestDatabase::start().await;
+    let created = run(
+        &database,
+        &["tenant", "create", "--slug", "acme", "--name", "Acme"],
+    );
+    assert!(created.status.success(), "{created:?}");
+    let added = run(
+        &database,
+        &[
+            "application",
+            "add",
+            "--tenant",
+            "acme",
+            "--name",
+            "Billing",
+            "--first-party",
+        ],
+    );
+    let application = value(&added, "application");
+    let client = |origins: &[&str]| {
+        let mut arguments = vec![
+            "client",
+            "add",
+            "--tenant",
+            "acme",
+            "--application",
+            &application,
+            "--name",
+            "Billing in the browser",
+            "--type",
+            "public",
+            "--grant",
+            "authorization_code",
+            "--redirect-uri",
+            "https://billing.example.com/callback",
+        ];
+        for origin in origins {
+            arguments.extend(["--allowed-origin", origin]);
+        }
+        run(&database, &arguments)
+    };
+
+    // A path, or a pattern, is refused.
+    for refused in [
+        client(&["https://billing.example.com/"]),
+        client(&["https://*.example.com"]),
+    ] {
+        assert!(!refused.status.success());
+        assert!(
+            text(&refused.stderr).contains("oauth.client_allowed_origin_invalid"),
+            "{refused:?}"
+        );
+    }
+    let made = client(&["HTTPS://Billing.Example.com", "http://127.0.0.1:5173"]);
+    assert!(made.status.success(), "{made:?}");
+    let id = value(&made, "client");
+    let stored: (Vec<String>,) =
+        sqlx::query_as("SELECT allowed_origins FROM oauth.client WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(database.owner())
+            .await
+            .expect("client");
+    assert_eq!(
+        stored.0,
+        ["https://billing.example.com", "http://127.0.0.1:5173"]
+    );
+}
+
+#[tokio::test]
 async fn a_client_is_given_a_front_channel_logout_address_on_its_own_site() {
     let database = TestDatabase::start().await;
     let created = run(
@@ -1353,6 +1423,72 @@ async fn a_client_may_ask_for_a_sign_in_through_the_backchannel() {
         text(&unsigned.stderr).contains("oauth.client_backchannel_authentication_invalid"),
         "{unsigned:?}"
     );
+
+    // Ping and push name where the client is notified, checked by the
+    // guarded client: a private network is refused, unless it is one of the
+    // development exception.
+    let notified = |mode: &str, address: &str, development_hosts: &str| {
+        Command::new(env!("CARGO_BIN_EXE_hodor-cli"))
+            .args([
+                "client",
+                "add",
+                "--tenant",
+                "acme",
+                "--application",
+                &application,
+                "--name",
+                "Call centre desk",
+                "--type",
+                "confidential",
+                "--grant",
+                "urn:openid:params:grant-type:ciba",
+                "--scope",
+                "openid",
+                "--backchannel-delivery-mode",
+                mode,
+                "--backchannel-notification-endpoint",
+                address,
+            ])
+            .env("HODOR_DATABASE_URL", database.app_url())
+            .env("HODOR_OUTBOUND_DEVELOPMENT_HOSTS", development_hosts)
+            .output()
+            .expect("the command-line tool should run")
+    };
+    for private in ["https://10.0.0.7/notify", "https://localhost/notify"] {
+        let refused = notified("ping", private, "");
+        assert!(!refused.status.success());
+        assert!(
+            text(&refused.stderr)
+                .contains("oauth.client_backchannel_notification_endpoint_forbidden"),
+            "{refused:?}"
+        );
+    }
+    let without = client(&["--backchannel-delivery-mode", "push"]);
+    assert!(!without.status.success(), "push needs an endpoint");
+    assert!(
+        text(&without.stderr).contains("oauth.client_backchannel_authentication_invalid"),
+        "{without:?}"
+    );
+    for mode in ["ping", "push"] {
+        let made = notified(mode, "http://desk:8080/notify", "desk:8080");
+        assert!(made.status.success(), "{made:?}");
+        let id = value(&made, "client");
+        let stored: (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT backchannel_token_delivery_mode, backchannel_client_notification_endpoint
+             FROM oauth.client WHERE id = $1::uuid",
+        )
+        .bind(&id)
+        .fetch_one(database.owner())
+        .await
+        .expect("client");
+        assert_eq!(
+            stored,
+            (
+                Some(mode.to_owned()),
+                Some("http://desk:8080/notify".to_owned())
+            )
+        );
+    }
 }
 
 #[tokio::test]
@@ -1410,11 +1546,7 @@ async fn a_client_may_be_held_to_the_fapi_2_0_security_profile() {
         said.contains("oauth.client_security_profile_unkept") && said.contains("binds its tokens"),
         "{unbound:?}"
     );
-    let unknown = client(&[
-        "--dpop-bound-tokens",
-        "--security-profile",
-        "fapi2_message_signing",
-    ]);
+    let unknown = client(&["--dpop-bound-tokens", "--security-profile", "fapi2"]);
     assert!(!unknown.status.success());
     assert!(
         text(&unknown.stderr).contains("oauth.client_security_profile_invalid"),
@@ -1435,6 +1567,28 @@ async fn a_client_may_be_held_to_the_fapi_2_0_security_profile() {
             .await
             .expect("client");
     assert_eq!(profile.as_deref(), Some("fapi2_security"));
+
+    // FAPI 2.0 Message Signing keeps the same rules, and is stored by name.
+    let unbound = client(&["--security-profile", "fapi2_message_signing"]);
+    assert!(!unbound.status.success());
+    assert!(
+        text(&unbound.stderr).contains("binds its tokens"),
+        "{unbound:?}"
+    );
+    let signing = client(&[
+        "--dpop-bound-tokens",
+        "--security-profile",
+        "fapi2_message_signing",
+    ]);
+    assert!(signing.status.success(), "{signing:?}");
+    let id = value(&signing, "client");
+    let profile: Option<String> =
+        sqlx::query_scalar("SELECT security_profile FROM oauth.client WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(database.owner())
+            .await
+            .expect("client");
+    assert_eq!(profile.as_deref(), Some("fapi2_message_signing"));
 
     // FAPI 1.0 Advanced: its tokens bound to its certificate, whatever the
     // way it proves who it is, and answered with `code id_token`.

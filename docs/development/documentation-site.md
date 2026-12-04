@@ -11,7 +11,7 @@ The site is built by [MkDocs](https://www.mkdocs.org/) with the [Material](https
 | What | Where | What it is |
 |---|---|---|
 | The pages | `docs/` | Every page of the site, except the two below |
-| The configuration | `site/mkdocs.yml` | The site's name and address, the theme, the Markdown extensions, the version of Mermaid that still draws the older diagrams, and the navigation: which page goes in which tab and in what order |
+| The configuration | `site/mkdocs.yml` | The site's name and address, the theme, the Markdown extensions, and the navigation: which page goes in which tab and in what order |
 | Pages of the site alone | `site/pages/` | The home page, and the page that shows the OpenAPI document. They hold no fact of their own: they point at the pages of `docs/` |
 | The build hooks | `site/hooks.py` | Adds the pages of `site/pages/`, publishes the OpenAPI documents of the administration interface and of the Authorization API from `crates/protocol-http/openapi/`, and moves `docs/README.md`, the documentation map, from the root of the site to `/map/`, since the home page takes the root |
 | Colors | `site/overrides/` | The Hodor colors over the theme, and the layout of the home page |
@@ -25,7 +25,7 @@ The site is built by [MkDocs](https://www.mkdocs.org/) with the [Material](https
 A page is written for GitHub first and must read well there. These work in both places, and are what the pages use today:
 
 - Tables, fenced code with a language, footnotes and links between pages by relative path, such as `[the tenant context](../architecture/contexts/tenant.md#command-line-tool)`.
-- Pictures, among them the diagrams drawn from `docs/diagrams/` ([Diagrams](#diagrams)). Mermaid diagrams in a fence marked `mermaid` still draw on both, and are replaced by drawn diagrams as their pages are edited.
+- Pictures, among them the diagrams drawn from `docs/diagrams/` ([Diagrams](#diagrams)). Every diagram is such a picture. The site does not load Mermaid, so a fence marked `mermaid` shows as its source, and no page uses one.
 - Callouts written as GitHub's alerts, `> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]` and `> [!CAUTION]`: GitHub draws them, and the site draws them as the theme's callouts through the `github-callouts` extension.
 - Links to anchors as GitHub makes them: the heading in lower case, with spaces turned into hyphens. The site makes its anchors the same way.
 
@@ -37,7 +37,7 @@ A new page in `docs/` is added in the same change to [the documentation map](../
 
 ## Diagrams
 
-The diagrams look like the architecture diagrams in the documentation of Amazon Web Services: square icons coloured by what they stand for, framed areas that say where things run, and numbered steps that a numbered list under the picture explains. They are drawn by [D2](https://d2lang.com) from text, so a diagram is reviewed like code and drawn the same way every time. The rules for drawing one, and when to use which kind, are in the skill [`.claude/skills/hodor-documentation`](https://github.com/ortisun/hodor/blob/develop/.claude/skills/hodor-documentation/reference/diagrams.md).
+The diagrams look like the architecture diagrams in the documentation of Amazon Web Services: square icons coloured by what they stand for, framed areas that say where things run, and numbered steps that a numbered list under the picture explains. They are drawn by [D2](https://d2lang.com) from text, so a diagram is reviewed like code and drawn the same way every time. Why they are drawn this way is [Decision 0108](../decisions/0108-diagrams-are-drawn-with-d2.md). The rules for drawing one, and when to use which kind, are in the skill [`.claude/skills/hodor-documentation`](https://github.com/ortisun/hodor/blob/develop/.claude/skills/hodor-documentation/reference/diagrams.md).
 
 | What | Where |
 |---|---|

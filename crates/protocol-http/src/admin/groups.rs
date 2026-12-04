@@ -3,8 +3,8 @@
 //! Specified in `docs/api/admin-api.md`, "Groups".
 
 use super::{
-    PageBody, Shared, authorize, body, failed, page_request, parameter, respond, user_not_found,
-    written,
+    PageBody, Shared, authorize, body, failed, list_query, page_request, parameter, respond,
+    user_not_found, written,
 };
 use axum::Router;
 use axum::body::Bytes;
@@ -130,8 +130,8 @@ async fn list_groups(
     respond(
         async {
             authorize(&state, &tenant, &headers, "GET", "/groups").await?;
-            let page = page_request(query.as_deref())?;
-            let groups = state.groups.list(&tenant, &page).await.map_err(failed)?;
+            let query = list_query(&hodor_identity::api::GROUPS, query.as_deref())?;
+            let groups = state.groups.find(&tenant, &query).await.map_err(failed)?;
             let page = hodor_kernel::Page {
                 items: groups.items.iter().map(GroupBody::from).collect(),
                 next_cursor: groups.next_cursor,

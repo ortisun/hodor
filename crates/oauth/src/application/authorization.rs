@@ -2,6 +2,7 @@
 //! keeping it while the person signs in, issuing a code, and redeeming one.
 
 use crate::application::client_keys::{ClientKeySets, keys_of};
+use crate::application::logout::opened_hint;
 use crate::application::pairwise::{PairwiseSubjects, subject_for};
 use crate::application::ports::{
     ApplicationStore, AuthorizationCodeStore, AuthorizationRequestStore, ClientStore, GrantStore,
@@ -434,7 +435,7 @@ impl AuthorizationCodeService {
                 Some(hash) => {
                     self.ports
                         .requests
-                        .take_pushed(uow.as_mut(), client.id(), &hash)
+                        .take_pushed(uow.as_mut(), client.id(), &hash, now)
                         .await?
                 }
                 None => None,
@@ -491,8 +492,17 @@ impl AuthorizationCodeService {
         };
         let checked = match &self.hints {
             Some(hints) => {
+                // A hint encrypted to the tenant is read with the layer
+                // that reads encrypted request objects.
+                let encryption = self
+                    .decryption
+                    .as_ref()
+                    .map(|(_, encryption)| encryption.as_ref());
+                let opened = opened_hint(hints, encryption, tenant, &token).await;
                 let keys = published_keys(hints, tenant).await?;
-                check_id_token_hint(&token, issuer, &keys, self.ports.verifier.as_ref())
+                opened.and_then(|token| {
+                    check_id_token_hint(&token, issuer, &keys, self.ports.verifier.as_ref())
+                })
             }
             None => Err("this service cannot check an id_token_hint"),
         };

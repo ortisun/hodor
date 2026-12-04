@@ -79,12 +79,20 @@ impl SubjectAttributeSource for ServerSubjects {
                             .iter()
                             .map(|membership| membership.organization.to_string())
                             .collect();
-                        attributes(&[
-                            ("status", json!(snapshot.status.as_str())),
-                            ("kind", json!(snapshot.kind.as_str())),
-                            ("groups", json!(groups)),
-                            ("organizations", json!(organizations)),
-                        ])
+                        // The person's custom attributes beside what Hodor
+                        // resolves itself, whose names a tenant cannot
+                        // define: at most 50, so 54 in all.
+                        Attributes::new(
+                            [
+                                ("status", json!(snapshot.status.as_str())),
+                                ("kind", json!(snapshot.kind.as_str())),
+                                ("groups", json!(groups)),
+                                ("organizations", json!(organizations)),
+                            ]
+                            .into_iter()
+                            .map(|(name, value)| (name.to_owned(), value))
+                            .chain(snapshot.attributes.clone()),
+                        )
                     }
                     Err(error) if error.kind() == ErrorKind::NotFound => Ok(Attributes::none()),
                     Err(error) => Err(error),

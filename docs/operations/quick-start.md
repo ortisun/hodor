@@ -19,7 +19,7 @@ The stack uses the ports 8080, 9090, 8025, 8428, 9400, 9500 and 10428 on `localh
 
 ## 0. Get the code
 
-The branch `main` holds the latest release, 0.5.0, whose [changelog](https://github.com/ortisun/hodor/blob/main/CHANGELOG.md#050---2026-12-03) says what it holds and what it is not ready for; the work towards the next one happens on `develop`. Clone the release and run every command of this page from the root of the checkout:
+The branch `main` holds the latest release, 0.6.0, whose [changelog](https://github.com/ortisun/hodor/blob/main/CHANGELOG.md#060---2026-12-04) says what it holds and what it is not ready for; the work towards the next one happens on `develop`. Clone the release and run every command of this page from the root of the checkout:
 
 ```bash
 git clone https://github.com/ortisun/hodor.git
@@ -61,7 +61,7 @@ The tenant's pages are now at <http://localhost:8080/t/acme/account>.
 
 1. Open <http://localhost:8080/t/acme/account/register> and give an email address. Any address works: nothing leaves the machine.
 2. Open the mail server at <http://localhost:8025>, read the message and follow its link.
-3. Choose a password of 12 characters or more.
+3. Choose a password of 12 characters or more. One found in a list of breached passwords is refused: the development stack reads a short list of its own, `deploy/docker/breached-passwords.txt`, where `passwordpassword` is, instead of asking a service outside.
 4. Sign in with the address and the password.
 
 Try a wrong password as well. After five, the address is locked out for a minute, whether or not it belongs to anyone.
@@ -543,6 +543,76 @@ The applications are played by the script, as in [the demonstration of Milestone
 The rest of the milestone's demonstration script is run elsewhere. The OpenID conformance suite's Front-Channel and Session plans, with the RP-Initiated and Back-Channel plans, each in every response type, run in [the conformance job](conformance.md) with every plan, every night and on a pull request labelled `conformance: full` ([expected results](conformance.md#expected-results)). The certification script, `make` then `retire`, runs against Hodor in the job `Certification deployment against Hodor` ([how it is tested](certification-deployment.md#how-it-is-tested)).
 
 It ends with `The demonstration of Milestone 16 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 15. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_WEBHOOK_RECEIVER_URL` where the receiver is, `http://localhost:9600` unless given.
+
+## The demonstration of Milestone 17
+
+[Milestone 17](../product/epics.md#milestone-17-fapi-20-security-profile) holds a client to the FAPI 2.0 Security Profile: its requests are pushed, its tokens bound to its key by DPoP or to its certificate by mutual TLS, and it proves who it is with a signed assertion or its certificate. Its demonstration plays an administrator, a bank's two clients and a person against the development stack, and needs `openssl`:
+
+```bash
+python3 deploy/demo/security_profile.py
+```
+
+| Step | What it shows |
+|---|---|
+| A tenant, its administrator, and a person | A tenant and its first administrator, made with the command-line tool; Ana in it, choosing a password through a recovery link; a first-party application with a resource server |
+| A client held to the profile cannot be given a secret, nor `RS256` | A client of `client_secret_basic` held to `fapi2_security`, and one whose ID tokens would be signed with `RS256`, are refused with `oauth.client_security_profile_unkept`, the detail naming the rule; one of `private_key_jwt` with a P-256 key of its own keeps it |
+| A request that was not pushed | The authorization endpoint sends the browser back with `invalid_request` |
+| Pushed, signed in, and the code redeemed with a DPoP proof | The pushed request lives less than 600 seconds; the answer names the issuer in `iss`; the code is redeemed with an assertion whose `aud` is the issuer and a DPoP proof, for a token of type `DPoP` whose `cnf.jkt` is the key's thumbprint |
+| UserInfo with the bound token | Read with a new proof of the key; refused with `401` as `Bearer`, with a proof of another key, and with a proof sent a second time |
+| Refreshed twice | The same refresh token comes back each time, as the profile asks; without a proof, the refresh is refused |
+| An authority for client certificates, and a client of `tls_client_auth` | The tenant is given the bank's authority, made with `openssl`; a client names the subject of its certificate; discovery names the token endpoint at the address for mutual TLS, the stack's `edge` at port 8444; there the certificate alone gets a token whose `cnf.x5t#S256` is its thumbprint, and nothing without it |
+
+The FAPI 2.0 Security Profile plan of the OpenID conformance suite runs in its eight variants in [the conformance job](conformance.md), with every plan, every night and on a pull request labelled `conformance: full` ([expected results](conformance.md#expected-results)).
+
+It ends with `The demonstration of Milestone 17 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 16. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_MTLS_URL` where the address for mutual TLS is, `https://localhost:8444` unless given. The stack's certificate there is of Caddy's own authority, which the script does not check.
+
+## The demonstration of Milestone 18
+
+[Milestone 18](../product/epics.md#milestone-18-fapi-20-message-signing-and-fapi-10-advanced) holds a client to FAPI 2.0 Message Signing or to FAPI 1.0 Advanced: its requests are signed objects with bounded lifetimes, its answers come signed in JARM or as a hybrid answer with `s_hash`, a resource server can ask for its introspection answers signed, and an ID token can be encrypted to the client. Its demonstration plays an administrator, a bank's three clients and a person against the development stack, and needs `openssl`:
+
+```bash
+python3 deploy/demo/message_signing_and_advanced.py
+```
+
+| Step | What it shows |
+|---|---|
+| A tenant, its administrator, and a person | A tenant and its first administrator, made with the command-line tool; Ana in it, choosing a password through a recovery link; a first-party application with a resource server, Payments |
+| A client of FAPI 2.0 Message Signing | A client of `private_key_jwt` with a P-256 key of its own, held to `fapi2_message_signing`, its tokens bound by DPoP, its answers signed with `ES256` |
+| A request object that would live 70 minutes | Pushed with an `exp` 70 minutes after its `nbf`, it is refused with `invalid_request_object`; pushed as parameters with no request object, with `invalid_request` |
+| A good one, answered in JARM | Pushed with an `exp` five minutes after its `nbf` and `query.jwt`; after Ana signs in, the browser is sent back with `response` alone, a token whose signature checks against the tenant's published key set, naming the tenant, the client, the code and the state; the code is redeemed with a DPoP proof |
+| A resource server introspects, asking for a JWT | A client of the application of Payments introspects the token with `Accept: application/token-introspection+jwt`: the answer is a token of type `token-introspection+jwt` whose signature checks against the key set, for that client, saying the token is active and bound to the key of the proof |
+| A client of FAPI 1.0 Advanced | A client of `private_key_jwt` held to `fapi1_advanced`, with `code id_token` and `code`, its tokens bound to the certificate its requests come with, made with `openssl` |
+| Signed in with `code id_token` | A pushed, signed request object; the browser is sent back with the code, the ID token and the state in the fragment; the ID token's signature checks, its `s_hash` is that of the state and its `c_hash` that of the code; the code is redeemed at the address for mutual TLS with the certificate, for a token whose `cnf.x5t#S256` is its thumbprint, and refused with `invalid_request` without it |
+| `code` alone, without JARM | Pushed asking for `code` in no mode of JARM, it is refused with `invalid_request` |
+| An encrypted ID token | The client is given a P-256 key of `use` `enc` and asks for its ID tokens encrypted with `ECDH-ES`; signed in again, the ID token in the fragment is encrypted, `A128CBC-HS256`, its header saying `cty` `JWT`; the script opens it with the client's key and finds the signed ID token inside, its signature, nonce and `s_hash` checked |
+
+The FAPI 1.0 Advanced plan of the OpenID conformance suite runs in its eight variants, and the Message Signing plan with signed requests and with JARM, in [the conformance job](conformance.md), with every plan, every night and on a pull request labelled `conformance: full` ([expected results](conformance.md#expected-results)).
+
+It ends with `The demonstration of Milestone 18 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 17. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_MTLS_URL` where the address for mutual TLS is, `https://localhost:8444` unless given. The stack's certificate there is of Caddy's own authority, which the script does not check.
+
+## The demonstration of Milestone 19
+
+[Milestone 19](../product/epics.md#milestone-19-client-initiated-backchannel-authentication) lets a client ask for a person's sign-in without a browser: a call centre's terminal names the person, and the person approves on her own device. Its demonstration plays an administrator, the call centre's clients, a person and the tenant's authentication device service:
+
+```bash
+python3 deploy/demo/backchannel_authentication.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants, their administrators, Ana and Bruno | Two tenants, each with a signing key and a first administrator made with the command-line tool; Ana in the first and Bruno in the second, each choosing a password through a recovery link |
+| The administrator turns backchannel authentication on | Discovery names neither the endpoint nor the grant until the administrator sets the tenant's policy through the administration interface: approvals at multi-factor, the device service allowed to vouch for it; then it names the endpoint, the grant and `poll`, `ping` and `push` |
+| A terminal client polls | A client with a secret asks for Ana by her address with a binding message and is given `auth_req_id`; its first poll is `authorization_pending`, and a poll before the interval passed `slow_down` |
+| Ana approves on her account page | She signs in with her password and sets up an authenticator application; her account page shows the request with the application's name and the binding message; her approval asks her to raise her sign-in, which the code does, and then she approves. The next poll answers the tokens, the ID token saying multi-factor with a code, and the poll after it is `invalid_grant` |
+| The authentication device service | A service account given `authentication_device_service` with the command-line tool, and its API key of one scope |
+| A ping client | Its notification address is a path of the stack's receiver of webhooks; the device service approves for Ana, and the worker calls the address with the client's own bearer token and the `auth_req_id` alone; the client then polls and gets the tokens |
+| A webhook tells the device service | The device service subscribes to `oauth.backchannel_authentication_requested`; a request arrives, the webhook names it without the hint or `auth_req_id`, the device service approves that request through the administration interface, and the client gets its tokens |
+| What is refused | Bruno, a person of the other tenant, is `unknown_user_id`, and the client is nobody there; a request of five seconds polled after it expired is `expired_token` |
+| A client held to FAPI-CIBA | Refused with `oauth.client_security_profile_unkept` with a secret, with requests that need not be signed and with tokens bound to nothing, the detail naming the rule; made once it keeps them, with a P-256 key the script makes. An unsigned request and a signed one written for seventy minutes are `invalid_request`; one signed as the profile asks is approved by the device service, and its poll without a client certificate is `invalid_request`, since its tokens are bound to one |
+
+Ana approves with an authenticator application rather than a passkey; the script plays both factors as [the demonstration of Milestone 4](#the-demonstration-of-milestone-4) does. The script asks for no token of the FAPI-CIBA client, which would need its certificate: the server's tests bind them ([FAPI-CIBA](../architecture/contexts/oauth.md#fapi-ciba)), and the OpenID conformance suite's FAPI-CIBA plan, in poll and ping, runs in [the conformance stack](conformance.md#the-fapi-ciba-plan) at its address for mutual TLS.
+
+It ends with `The demonstration of Milestone 19 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 18. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_WEBHOOK_RECEIVER_URL` where the receiver of webhooks is.
 
 ## Stop
 

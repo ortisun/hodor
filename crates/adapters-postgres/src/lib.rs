@@ -7,6 +7,7 @@
 
 mod access_list;
 mod api_key;
+mod attribute;
 mod audit;
 mod authentication;
 mod authorization;
@@ -18,16 +19,19 @@ mod decision_log;
 mod federation;
 mod group;
 mod identity;
+mod interface_guards;
 mod intermediates;
 mod invitation;
 mod key_rotation;
 mod keys;
+mod listing;
 mod migrate;
 mod notification;
 mod oauth;
 mod oauth_access_token;
 mod oauth_authorization;
 mod oauth_backchannel_authentication;
+mod oauth_backchannel_notification;
 mod oauth_claim_mapper;
 mod oauth_client_certificate_authority;
 mod oauth_consent;
@@ -44,9 +48,11 @@ mod outbox;
 mod policy_bundles;
 mod policy_lifecycle;
 mod provisioning;
+mod request_limit;
 mod resealing;
 mod session;
 mod tenant;
+mod tenant_purge;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod trust_domain;
@@ -55,7 +61,8 @@ mod webhooks;
 
 pub use access_list::PgAccessListStore;
 pub use api_key::PgApiKeyStore;
-pub use audit::PgAuditLog;
+pub use attribute::PgAttributeSchemaRepository;
+pub use audit::{AuditChainHeads, AuditRetention, PgAuditLog, RetentionReport};
 pub use authentication::{
     PgAttemptStore, PgEmailSignInStore, PgTransactionStore, PgVerificationTokenStore,
 };
@@ -74,6 +81,7 @@ pub use decision_log::{
 pub use federation::{PgLinkStore, PgPendingAuthorizationStore, PgProviderStore};
 pub use group::{PgGroupPolicy, PgGroupRepository};
 pub use identity::{PgUserRepository, PgWorkloadRepository};
+pub use interface_guards::{PgIdempotencyStore, PgResourceLocks};
 pub use intermediates::PgIntermediateStore;
 pub use invitation::PgInvitationRepository;
 pub use key_rotation::{KeyRotationJob, RotationPass};
@@ -86,6 +94,9 @@ pub use oauth_authorization::{
     PgAuthorizationCodeStore, PgAuthorizationRequestStore, PgGrantStore,
 };
 pub use oauth_backchannel_authentication::PgBackchannelRequestStore;
+pub use oauth_backchannel_notification::{
+    PgBackchannelNotificationStore, PgDueBackchannelNotifications,
+};
 pub use oauth_claim_mapper::PgClaimMapperStore;
 pub use oauth_client_certificate_authority::PgClientCertificateAuthorityStore;
 pub use oauth_consent::PgConsentStore;
@@ -108,11 +119,16 @@ pub use policy_lifecycle::{
 pub use provisioning::{
     PgDeprovisioningPolicy, PgProvisionedGroupRepository, PgProvisionedUserRepository,
 };
+pub use request_limit::PgRequestLimiter;
 pub use resealing::{ResealReport, SEALED_COLUMNS, SealedColumn, reseal_tenant};
 pub use session::PgSessionStore;
 pub use sqlx::migrate::MigrateError;
 pub use sqlx::{Error, PgPool};
 pub use tenant::{PgTenantDirectory, PgTenantRepository};
+pub use tenant_purge::{
+    KeyReportSigner, PgTenantPurgeStore, PurgePass, TENANTS_PER_PASS, TenantPurgeJob,
+    children_first, tenant_tables_in_purge_order,
+};
 pub use trust_domain::{PgDueRefreshes, PgTrustDomainStore};
 pub use uow::{PgUnitOfWork, connection};
 pub use webhooks::{PgDeliveryStore, PgDueDeliveries, PgEndpointStore};

@@ -61,6 +61,7 @@ async fn world(database: &TestDatabase) -> World {
         registrations: Arc::new(PgClientRegistrationStore),
         tokens: Arc::new(PgInitialAccessTokenStore),
         applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
         digest: Arc::new(FakeDigest),
         random: Arc::new(DistinctRandom),
         clock,

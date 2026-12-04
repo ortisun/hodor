@@ -3,32 +3,57 @@
 ## Overview
 
 The domain model of the audit context (`mod.rs`): the audit record, the head
-of a tenant's hash chain, and the verifier that walks a chain and reports the
-first break. The code is pure: hashing goes through the `hodor_kernel::Digest`
-it is given, and times arrive as parameters. The module `record` is
-`pub(crate)`; its public names reach other crates through `hodor_audit::api`.
-This context defines no domain events of its own.
+of a tenant's hash chain, the anchor where retention cut it, the verifier
+that walks a chain and reports the first break, the query of a search
+(`query.rs`), and the format of an export and of the hashes kept outside the
+database (`export.rs`). The code is pure: hashing goes through the
+`hodor_kernel::Digest` it is given, and times arrive as parameters. The
+modules are `pub(crate)`; their public names reach other crates through
+`hodor_audit::api`. The event `audit.chain_cut` is made by the service, not
+here.
 
 ## Interface
 
 - `ChainHead { sequence, hash }` (`record.rs:ChainHead`); `ChainHead::EMPTY`
   has sequence 0 and an all-zero hash.
+- `ChainAnchor { through: ChainHead, removed, cut_at }`
+  (`record.rs:ChainAnchor`): the last record a cut removed.
 - `AuditRecord` (`record.rs:AuditRecord`): `sequence` (from 1), `event_id`,
   `action` (the event type), `occurred_at`, `recorded_at`, `actor`,
-  `correlation_id`, `details` (the event payload as `serde_json::Value`),
-  `previous_hash`, `hash`.
+  `correlation_id`, `address` (`Option<IpAddr>`, from the event's metadata),
+  `details` (the event payload as `serde_json::Value`), `previous_hash`,
+  `hash`.
+  - `client()`: the details' `client_id` when it is text, otherwise the
+    actor's identifier when the actor is a client.
+  - `targets()`: the text values of the top-level fields of the details whose
+    names end in `_id`, in the order of their names.
   - `next(tenant, head, event, recorded_at, digest)`: the record that follows
     `head`.
   - `computed_hash(tenant, digest)`: the hash the contents give, whatever
     hash the record carries.
   - `as_head()`.
 - `ChainBreak` (`record.rs:ChainBreak`): `SequenceOutOfOrder`,
-  `PreviousHashMismatch`, `ContentsChanged`, `HeadMismatch`;
+  `PreviousHashMismatch`, `ContentsChanged`, `HeadMismatch`,
+  `DiffersFromKeptHash`, `EndsBeforeKeptHash`, `ExportIncomplete`;
   `description()` gives text for an operator.
-- `Verification { records, broken: Option<(u64, ChainBreak)> }`
-  (`record.rs:Verification`); `is_intact()`.
+- `Verification { start, last, kept_agreed, broken: Option<(u64, ChainBreak)> }`
+  (`record.rs:Verification`); `records()` is `last - start`; `is_intact()`.
 - `Verifier<'a>` (`record.rs:Verifier`): `new(tenant, digest)`,
-  `check(record)`, `checked()`, `is_broken()`, `finish(head) -> Verification`.
+  `after(tenant, digest, start)`, `with_kept(map of sequence to hash)`,
+  `check(record)`, `checked()`, `last()`, `is_broken()`,
+  `finish(head) -> Verification`, `finish_run()`, `finish_broken(sequence, break)`.
+- `AuditQuery` (`query.rs:AuditQuery`): `actor`, `action`
+  (`ActionFilter::Exact` or `ActionFilter::Context`), `target`, `client`,
+  `address` (`Network`), `since`, `until`, `newest_first`, `after`, `limit`.
+  `read(pairs)` reads the query of `GET /audit-records`; `matches(record)`,
+  `is_past_cursor(sequence)`, `cursor_after(sequence)`. `FILTERS` names the
+  filters; `parse_actor` reads `user:<id>`, `client:<id>`, `system`,
+  `anonymous`.
+- `export.rs`: `EXPORT_FORMAT` (`"hodor.audit.v1"`), `EXPORT_LIMIT` (100,000),
+  `ExportStart`, `start_line`, `record_line`, `end_line`, `hex`,
+  `hash_from_hex`, `verify_export(contents, kept, digest) -> ExportVerification`,
+  and `KeptHash { tenant_id, slug, head, written_at }` with `line()`,
+  `read_all(contents)` and `of_tenant(kept, tenant)`.
 
 ## Invariants
 
@@ -37,8 +62,9 @@ This context defines no domain events of its own.
 - `computed_hash` covers, in order: the separator, the tenant identifier,
   sequence, event identifier, action, `occurred_at` in microseconds, actor
   text (`user:<id>`, `client:<id>`, `system` or `anonymous`), correlation identifier, the
-  canonical JSON of `details`, and `previous_hash`; each field is preceded by
-  its length. It does not cover `recorded_at` or the record's own hash. The
+  canonical JSON of `details`, `previous_hash`, and the address as text only
+  when the record has one; each field is preceded by its length, so a record
+  without an address hashes as records did before addresses existed. It does not cover `recorded_at` or the record's own hash. The
   tenant is hashed but not stored in the record
   (`record.rs:AuditRecord::computed_hash`, `record.rs:actor_text`).
 - Canonical JSON sorts object keys at every level and writes no whitespace
@@ -50,7 +76,18 @@ This context defines no domain events of its own.
   contents; after the first break nothing more is checked and that break is
   kept (`record.rs:Verifier::check`). `finish` reports `HeadMismatch` at the
   head's sequence when the stored head does not match the last record
-  (`record.rs:Verifier::finish`).
+  (`record.rs:Verifier::finish`). A verifier made with `after` expects the
+  first record to follow that head, the anchor of the last cut. A kept hash
+  whose sequence is checked and differs is `DiffersFromKeptHash`; a kept
+  sequence past the last record is `EndsBeforeKeptHash`; kept hashes before
+  the start are not checked.
+- `AuditQuery::read` refuses with `request.query_invalid` an unknown
+  parameter, `search`, a filter given twice, a value that does not read, or a
+  limit outside 1 to 200; and with `request.cursor_invalid` a cursor that is
+  not a sequence of the query's order (`-` before it when newest first).
+- `verify_export` refuses with `audit.export_unreadable` a file whose first
+  or last line is missing or does not read; `KeptHash::read_all` refuses with
+  `audit.kept_hashes_unreadable`.
 
 ## Side Effects
 

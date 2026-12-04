@@ -1,6 +1,9 @@
 //! Domain model of the tenant context.
 
 pub(crate) mod event;
+pub(crate) mod guards;
+pub(crate) mod limits;
+pub(crate) mod purge;
 pub(crate) mod settings;
 pub(crate) mod slug;
 pub(crate) mod tenant;

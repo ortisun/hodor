@@ -201,6 +201,8 @@ async fn world() -> World {
                 min_length: 12,
                 max_length: 128,
                 history_depth: 5,
+                reject_breached: false,
+                refuse_when_unreachable: false,
             },
             own_names: &[],
         },
@@ -560,6 +562,136 @@ async fn a_client_of_private_key_jwt_signs_in_with_code_id_token_and_its_tokens_
     );
 }
 
+/// Decision 0103: a client of `tls_client_auth` with a subject value keeps
+/// the key it signs its request objects with, and proves who it is with
+/// its certificate alone: the key signs in, and an assertion signed with it
+/// proves nothing.
+#[tokio::test]
+async fn a_client_of_tls_client_auth_signs_its_request_objects_with_a_key_it_keeps() {
+    let world = world().await;
+    let authority = TestAuthority::root("Example Bank");
+    world
+        .admin(
+            Method::POST,
+            "/client-certificate-authorities",
+            Some(json!({ "name": "Example Bank", "certificate": authority.pem() })),
+        )
+        .await;
+    let mut settings = World::advanced_settings();
+    settings["authentication_method"] = json!("tls_client_auth");
+    settings["tls_client_auth_san_dns"] = json!("bank.example.com");
+    let created = world
+        .admin(
+            Method::POST,
+            &format!("/applications/{}/clients", world.bank),
+            Some(settings),
+        )
+        .await;
+    let id = created["id"].as_str().expect("id").to_owned();
+    let signer = DpopKey::generate();
+    let mut jwk = signer.jwk().clone();
+    jwk["kid"] = json!("bank-1");
+    let kept = world
+        .admin(
+            Method::POST,
+            &format!("/clients/{id}/keys"),
+            Some(json!({ "jwk": jwk })),
+        )
+        .await;
+    assert_eq!(kept["keys"].as_array().expect("keys").len(), 1, "{kept}");
+    let client = AdvancedClient {
+        id,
+        signer,
+        certificate: authority.issue(&Leaf::dns("bank.example.com")),
+    };
+    let mut browser = world.signed_in().await;
+
+    let object = client.object(&client.claims());
+    let location = world
+        .authorize(&mut browser, &client, &[("request", &object)])
+        .await;
+    assert!(location.starts_with(&format!("{REDIRECT}#")), "{location}");
+    let answer = answer_at(&location);
+    assert_eq!(answer["state"], STATE);
+    let code = answer["code"].clone();
+    let redeeming = [
+        ("grant_type", "authorization_code"),
+        ("code", code.as_str()),
+        ("redirect_uri", REDIRECT),
+        ("client_id", client.id.as_str()),
+    ];
+    let token = |certificate: Option<Vec<u8>>, assertion: Option<String>| {
+        let mut form = form_urlencoded::Serializer::new(String::new());
+        form.extend_pairs(redeeming);
+        if let Some(assertion) = &assertion {
+            form.append_pair(
+                "client_assertion_type",
+                "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+            );
+            form.append_pair("client_assertion", assertion);
+        }
+        let mut request = Client::new()
+            .post(format!("{}/t/acme/oauth2/token", world.server.base))
+            .header("content-type", "application/x-www-form-urlencoded");
+        if let Some(certificate) = certificate {
+            request = request.header("client-cert", format!(":{}:", STANDARD.encode(certificate)));
+        }
+        request.body(form.finish()).send()
+    };
+
+    // The key is not a way to prove who the client is: an assertion signed
+    // with it, without the certificate, is refused.
+    let response = token(None, Some(client.assertion("ES256", &issuer())))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let answer: Value = response.json().await.expect("JSON");
+    assert_eq!(answer["error"], "invalid_client", "{answer}");
+
+    // Its certificate is, and binds the access token.
+    let response = token(Some(client.certificate.clone()), None)
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let tokens: Value = response.json().await.expect("JSON");
+    let access = tokens["access_token"].as_str().expect("a token");
+    assert_eq!(
+        claims_of(access)["cnf"]["x5t#S256"],
+        URL_SAFE_NO_PAD.encode(Sha256Digest.sha256(&client.certificate))
+    );
+
+    // UserInfo, the protected resource of the plan, answers the client's
+    // interaction identifier, and its own when the client sends none
+    // (FAPI 1.0, Part 1, section 6.2.1, clause 11).
+    let interaction = |sent: Option<&'static str>| {
+        let mut request = Client::new()
+            .get(format!("{}/t/acme/oauth2/userinfo", world.server.base))
+            .bearer_auth(access)
+            .header(
+                "client-cert",
+                format!(":{}:", STANDARD.encode(&client.certificate)),
+            );
+        if let Some(sent) = sent {
+            request = request.header("x-fapi-interaction-id", sent);
+        }
+        request.send()
+    };
+    let echoed = interaction(Some("c770aef3-6784-41f7-8e0e-ff5f97bddb3a"))
+        .await
+        .expect("response");
+    assert_eq!(echoed.status(), StatusCode::OK);
+    assert_eq!(
+        echoed.headers()["x-fapi-interaction-id"],
+        "c770aef3-6784-41f7-8e0e-ff5f97bddb3a"
+    );
+    assert!(echoed.headers().contains_key("date"));
+    let own = interaction(None).await.expect("response");
+    assert_eq!(
+        own.headers()["x-fapi-interaction-id"],
+        own.headers()["x-request-id"]
+    );
+}
+
 #[tokio::test]
 async fn a_client_pushes_a_request_for_code_and_is_answered_with_jarm() {
     let world = world().await;
@@ -617,6 +749,71 @@ async fn a_client_pushes_a_request_for_code_and_is_answered_with_jarm() {
     assert_eq!(
         claims_of(tokens["access_token"].as_str().expect("a token"))["cnf"]["x5t#S256"],
         URL_SAFE_NO_PAD.encode(Sha256Digest.sha256(&client.certificate))
+    );
+}
+
+/// A request object refused by value, of a client answered in JARM that
+/// names `code` and no mode outside it, as the plan's variant by value
+/// with JARM sends it: the error goes back in `query.jwt`, never in plain
+/// `query`, whatever the object lacks (Decision 0103).
+#[tokio::test]
+async fn a_refused_request_object_of_a_client_answered_in_jarm_is_answered_in_jarm() {
+    let world = world().await;
+    let client = world.advanced_client().await;
+    let mut browser = world.signed_in().await;
+    let mut claims = client.claims();
+    claims["response_type"] = json!("code");
+    claims["response_mode"] = json!("jwt");
+    let mut without_exp = claims.clone();
+    without_exp
+        .as_object_mut()
+        .expect("an object")
+        .remove("exp");
+    let objects = [
+        ("no exp", client.object(&without_exp)),
+        ("RS256", client.object_as("RS256", &claims)),
+    ];
+    for (case, object) in &objects {
+        let location = world
+            .authorize(
+                &mut browser,
+                &client,
+                &[
+                    ("request", object),
+                    ("response_type", "code"),
+                    ("redirect_uri", REDIRECT),
+                    ("scope", "openid accounts"),
+                ],
+            )
+            .await;
+        assert!(
+            location.starts_with(&format!("{REDIRECT}?response=")),
+            "{case}: {location}"
+        );
+        let answer = read_answer(&location);
+        assert_eq!(
+            answer["error"], "invalid_request_object",
+            "{case}: {answer:?}"
+        );
+        assert_eq!(answer["iss"], issuer(), "{case}: {answer:?}");
+    }
+
+    // A mode named outside is kept.
+    let location = world
+        .authorize(
+            &mut browser,
+            &client,
+            &[
+                ("request", &objects[0].1),
+                ("response_type", "code"),
+                ("response_mode", "fragment.jwt"),
+                ("redirect_uri", REDIRECT),
+            ],
+        )
+        .await;
+    assert!(
+        location.starts_with(&format!("{REDIRECT}#response=")),
+        "{location}"
     );
 }
 
@@ -699,7 +896,7 @@ async fn each_rule_of_fapi_1_0_advanced_refuses_what_breaks_it() {
     cases.push((
         "code without JARM",
         by_value(client.object(&code_alone)),
-        "unsupported_response_type",
+        "invalid_request",
         "mode of JARM",
     ));
     let mut no_nonce = code_alone.clone();

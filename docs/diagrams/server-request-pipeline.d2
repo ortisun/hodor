@@ -1,0 +1,72 @@
+# How hodor-server answers a request: the middleware of protocol-http, its
+# groups of routes, the contexts they call, and the adapters behind the
+# contexts' ports. Shown in docs/architecture/overview.md. The numbers are
+# the steps of the numbered list under the diagram.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+caller: "Browser or\napplication" {class: actor; icon: ../../site/diagrams/icons/web-application.svg}
+
+server: hodor-server {
+  class: hodor-area
+
+  middleware: "protocol-http middleware:\n\ntenant resolver\nrequest identifier\nrate limit\nCSRF protection\nsecurity headers\nauthentication" {class: box}
+
+  routes: protocol-http routes {
+    class: hodor-area
+    grid-columns: 1
+    grid-gap: 8
+    oauth: OAuth and OpenID Connect {class: box}
+    interaction: "Interaction interface: sign-in,\nmulti-factor authentication, consent" {class: box}
+    admin: Administration interface {class: box}
+    account: Account interface {class: box}
+    authorization: Authorization API {class: box}
+    policy: "Open Policy Agent service:\nbundles, logs, status" {class: box}
+    scim: SCIM {class: box}
+    saml: SAML {class: box}
+  }
+
+  contexts: Contexts, the use cases {
+    class: hodor-area
+    grid-rows: 7
+    grid-gap: 8
+    tenant: tenant {class: box}
+    identity: identity {class: box}
+    credential: credential {class: box}
+    session: session {class: box}
+    authentication: authentication {class: box}
+    federation: federation {class: box}
+    oauth: oauth {class: box}
+    provisioning: provisioning {class: box}
+    keys: keys {class: box}
+    authorization: authorization {class: box}
+    audit: audit {class: box}
+    notification: notification {class: box}
+    webhooks: webhooks {class: box}
+  }
+
+  adapters: Adapters {
+    class: hodor-area
+    grid-columns: 1
+    grid-gap: 8
+    postgres: adapters-postgres {class: box}
+    redis: adapters-redis {class: box}
+    crypto: adapters-crypto {class: box}
+    kms: adapters-kms {class: box}
+    http: adapters-http {class: box}
+    native: authorization-native {class: box}
+    opa: authorization-opa {class: box}
+  }
+
+  middleware -> routes: ② {class: step}
+  routes -> contexts: ③ {class: step}
+  contexts -> adapters: ④ {class: step}
+}
+
+caller -> server.middleware: ① {class: step}
+
+# Boxes of one size, so that the columns line up.
+server.routes.*: {width: 260; height: 44}
+server.contexts.*: {width: 140; height: 44}
+server.adapters.*: {width: 180; height: 44}

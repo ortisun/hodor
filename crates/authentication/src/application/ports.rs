@@ -4,7 +4,7 @@ use crate::domain::attempt::{AttemptCounter, AttemptSubject};
 use crate::domain::email::{EmailMethod, EmailSecretHash, EmailSignIn, EmailUse};
 use crate::domain::transaction::{AuthTransaction, TransactionId};
 use crate::domain::verification::{TokenPurpose, VerificationToken, VerificationTokenHash};
-use hodor_kernel::{DomainError, Timestamp, UnitOfWork};
+use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
 
 /// Keeps the attempt counters of a tenant. Every method works inside the
 /// tenant the unit of work is bound to.
@@ -122,6 +122,21 @@ pub trait VerificationTokenStore: Send + Sync {
         uow: &mut dyn UnitOfWork,
         purpose: TokenPurpose,
         email: &str,
+        now: Timestamp,
+    ) -> Result<(), DomainError>;
+
+    /// Marks every unused token of the purpose made for the user as
+    /// replaced, whatever address it was sent to, so that only a token made
+    /// afterwards is good.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn replace_earlier_of_user(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        purpose: TokenPurpose,
+        user: UserId,
         now: Timestamp,
     ) -> Result<(), DomainError>;
 

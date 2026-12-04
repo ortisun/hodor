@@ -44,11 +44,11 @@ From 0.3.0, every release publishes its image, `ghcr.io/ortisun/hodor:<version>`
 For an earlier version, or for a checkout of `develop`, build the image and push it to your registry. Replace `registry.example.com` with your registry, here and in the steps that follow:
 
 ```bash
-docker build --file deploy/docker/Dockerfile --tag registry.example.com/hodor:0.5.0 .
+docker build --file deploy/docker/Dockerfile --tag registry.example.com/hodor:0.6.0 .
 ```
 
 ```bash
-docker push registry.example.com/hodor:0.5.0
+docker push registry.example.com/hodor:0.6.0
 ```
 
 ## 2. Prepare the database
@@ -78,7 +78,7 @@ kubectl create namespace hodor
 Make the key that keeps the secrets of identity providers encrypted. It is written after an identifier of your choice, as `identifier:key`; [secrets at rest](../security/secrets-at-rest.md#root-keys) explains the format and how to change the key later:
 
 ```bash
-docker run --rm --entrypoint /usr/local/bin/hodor-cli registry.example.com/hodor:0.5.0 secrets generate-key
+docker run --rm --entrypoint /usr/local/bin/hodor-cli registry.example.com/hodor:0.6.0 secrets generate-key
 ```
 
 Then create the Secret, with your own addresses, passwords and key in place of the examples:
@@ -124,7 +124,7 @@ ingress:
 From 0.3.0, install the published chart of the version you want:
 
 ```bash
-helm install hodor oci://ghcr.io/ortisun/charts/hodor --version 0.5.0 --namespace hodor --values hodor-values.yaml --wait
+helm install hodor oci://ghcr.io/ortisun/charts/hodor --version 0.6.0 --namespace hodor --values hodor-values.yaml --wait
 ```
 
 For an earlier version, or a checkout of `develop`, install the chart from the checkout:
@@ -199,7 +199,7 @@ kubectl rollout restart --namespace hodor deployment/hodor-server deployment/hod
 With `networkPolicy.enabled`, one policy applies to every pod of the release:
 
 - **In**: only the servers' public port accepts connections, from the peers listed in `networkPolicy.ingressFrom`, or from anywhere in the cluster when the list is empty. When the list names peers, the release's own [`hodor-ext-authz`](#envoys-external-authorization) and [cert-manager's issuer](#cert-managers-issuer) are let in too, when they are installed, since they ask the servers. `hodor-ext-authz`'s gRPC port accepts connections from `extAuthz.networkPolicy.ingressFrom`. Nothing can connect to a worker, to the migration job or to the issuer. The health checks still work, because the kubelet that runs them is not subject to network policies.
-- **Out**: unrestricted, unless `networkPolicy.egress.enabled` is set. Then the pods reach the cluster's name service and what `networkPolicy.egress.to` lists, and nothing else. List the database, the mail server, the collector of metrics and traces, the identity providers and directories your tenants use, and OpenBao when the keys are there.
+- **Out**: unrestricted, unless `networkPolicy.egress.enabled` is set. Then the pods reach the cluster's name service and what `networkPolicy.egress.to` lists, and nothing else. List the database, the mail server, the collector of metrics and traces, the identity providers and directories your tenants use, OpenBao when the keys are there, and the service new passwords are looked up in for [breach lists](../architecture/contexts/credential.md#passwords-found-in-breach-lists), `api.pwnedpasswords.com` unless `server.extraEnvironment` sets `HODOR_BREACHED_PASSWORDS_RANGE_URL` to another.
 
 With `mesh.provider: linkerd`, two more policies open port 4143, where every connection between two of Linkerd's proxies arrives: on the servers' pods to `networkPolicy.ingressFrom`, and on `hodor-ext-authz`'s pods to `extAuthz.networkPolicy.ingressFrom`. Each port is opened only to its own callers ([Decision 0078](../decisions/0078-every-pod-of-the-release-in-the-mesh.md)).
 
@@ -453,7 +453,7 @@ With `networkPolicy.enabled` and `networkPolicy.egress.enabled`, its pod may als
 2. Upgrade the release with the same values, and the chart of the new version. The published chart:
 
 ```bash
-helm upgrade hodor oci://ghcr.io/ortisun/charts/hodor --version 0.5.0 --namespace hodor --values hodor-values.yaml --wait
+helm upgrade hodor oci://ghcr.io/ortisun/charts/hodor --version 0.6.0 --namespace hodor --values hodor-values.yaml --wait
 ```
 
 Or the chart of a checkout at the new version:
@@ -489,11 +489,11 @@ kind create cluster --name hodor
 ```
 
 ```bash
-docker build --file deploy/docker/Dockerfile --tag hodor:0.5.0 .
+docker build --file deploy/docker/Dockerfile --tag hodor:0.6.0 .
 ```
 
 ```bash
-kind load docker-image hodor:0.5.0 --name hodor
+kind load docker-image hodor:0.6.0 --name hodor
 ```
 
 Create the namespace and the stand-ins, and wait for the database:
@@ -547,6 +547,7 @@ kind delete cluster --name hodor
 | Missing | Until then |
 |---|---|
 | Istio's ambient mode as a value of the chart | `trustedProxies` and a network policy of your own, as [inside a service mesh](#inside-a-service-mesh) says |
+| A list file of breached passwords, for a cluster without outbound access | The chart mounts no list, unlike the development stack, which reads a short one of its own: the servers ask the range service, `api.pwnedpasswords.com` unless `server.extraEnvironment` sets `HODOR_BREACHED_PASSWORDS_RANGE_URL` to another. When the service cannot be reached, a new password is let through and recorded in the audit log, unless the tenant chose to refuse it ([passwords found in breach lists](../architecture/contexts/credential.md#passwords-found-in-breach-lists)). A whole list is about 40 GB, more than a ConfigMap holds, so a value for it needs a volume |
 | Autoscaling on request concurrency | The autoscaler follows processor use only |
 | Dashboards and alerts | Metrics and traces are sent where `telemetry` says; what is drawn and alerted from them is yours |
 | The Open Policy Agent sidecar and Redis | Neither is used by Hodor yet: both belong to later phases of the [roadmap](../product/roadmap.md) |

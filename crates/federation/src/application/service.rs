@@ -368,6 +368,22 @@ impl FederationService {
         self.providers.list(uow.as_mut()).await
     }
 
+    /// The page of the tenant's providers a list's query asks for: its
+    /// filters, its search and its order
+    /// ([`PROVIDERS`](crate::api::PROVIDERS)). Never their secrets.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn find_providers(
+        &self,
+        tenant: &TenantContext,
+        query: &hodor_kernel::list::ListQuery,
+    ) -> Result<hodor_kernel::Page<IdentityProvider>, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.providers.find(uow.as_mut(), query).await
+    }
+
     /// The client secret of a provider, to present to the provider. For
     /// the code that talks to the provider and for nothing else: it is
     /// never returned by an interface.

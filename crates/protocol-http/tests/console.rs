@@ -286,10 +286,19 @@ fn world() -> World {
         &identity,
         &tenants,
     );
+    let idempotency_keys = hodor_tenant::testing::InMemoryIdempotencyKeys::default();
+    let resource_locks = hodor_tenant::testing::InMemoryResourceLocks::default();
     let administration = AdminState {
         tokens: tokens.clone(),
         authorization: authorization.clone(),
         identity: identity.clone(),
+        attributes: hodor_identity::api::AttributeService::new(
+            units(),
+            Arc::new(hodor_identity::testing::InMemoryAttributeSchema::default()),
+            users.clone(),
+            identity.clone(),
+            clock.clone(),
+        ),
         sessions: sessions.clone(),
         audit,
         // Identity providers are tested in `admin.rs`; here they are not configured.
@@ -386,6 +395,47 @@ fn world() -> World {
                 clock: clock.clone(),
             })
         },
+        request_limit_ceilings: hodor_tenant::api::RequestLimitCeilings::default(),
+        guards: hodor_tenant::api::InterfaceGuards::new(hodor_tenant::api::InterfaceGuardPorts {
+            units_of_work: Arc::new(units_of_work.clone()),
+            keys: Arc::new(idempotency_keys.clone()),
+            locks: Arc::new(resource_locks.clone()),
+            secrets: Some(Arc::new(hodor_kernel::sealing::testing::FakeSecretBox)),
+            digest: Arc::new(FakeDigest),
+            clock: clock.clone(),
+        }),
+        tenant_purge: hodor_tenant::testing::in_memory_purge(
+            Arc::new(units_of_work.clone()),
+            InMemoryTenants::default(),
+            clock.clone(),
+        ),
+        accounts: hodor_authentication::api::AccountService::new(
+            units(),
+            Arc::new(hodor_authentication::testing::InMemoryVerificationTokens::default()),
+            identity.clone(),
+            hodor_credential::api::CredentialService::new(
+                units(),
+                Arc::new(hodor_credential::testing::InMemoryPasswords::default()),
+                Arc::new(hodor_credential::testing::FakeHasher::default()),
+                clock.clone(),
+            ),
+            sessions.clone(),
+            tenants.clone(),
+            hodor_notification::api::Notifier::new(
+                Arc::new(hodor_notification::testing::InMemoryMessages::default()),
+                clock.clone(),
+            ),
+            hodor_authentication::api::AttemptGuard::new(
+                units(),
+                Arc::new(hodor_authentication::testing::InMemoryAttempts::default()),
+                digest.clone(),
+                clock.clone(),
+            ),
+            digest.clone(),
+            Arc::new(SequentialRandom::default()),
+            clock.clone(),
+            "https://auth.example",
+        ),
     };
     let router = public_router(
         Arc::new(Tenants {
@@ -420,6 +470,8 @@ fn world() -> World {
 
 struct Reply {
     status: StatusCode,
+    /// The `ETag` of the answer, if it has one.
+    tag: Option<String>,
     body: serde_json::Value,
 }
 
@@ -436,6 +488,7 @@ struct With<'a> {
     csrf_token: Option<&'a str>,
     origin: Option<&'a str>,
     authorization: Option<&'a str>,
+    if_match: Option<&'a str>,
     body: Option<serde_json::Value>,
 }
 
@@ -532,6 +585,9 @@ impl World {
         if let Some(value) = with.authorization {
             request = request.header(header::AUTHORIZATION, value);
         }
+        if let Some(value) = with.if_match {
+            request = request.header(header::IF_MATCH, value);
+        }
         let request = match with.body {
             Some(body) => request
                 .header(header::CONTENT_TYPE, "application/json")
@@ -549,6 +605,11 @@ impl World {
         let bytes = body.collect().await.expect("body").to_bytes();
         Reply {
             status: parts.status,
+            tag: parts
+                .headers
+                .get(header::ETAG)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned),
             body: serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
         }
     }
@@ -1006,4 +1067,69 @@ fn memberships(
         "https://auth.example",
     );
     (groups, organizations, invitations)
+}
+
+#[tokio::test]
+async fn the_console_follows_the_conventions_of_the_interface() {
+    let world = world();
+    let root = world
+        .signed_in("root@example.com", &[Role::TenantAdministrator])
+        .await;
+    let ana = world.user(&world.acme, "ana@example.com", &[]).await;
+    let path = console(&format!("/users/{ana}"));
+    let read = world
+        .send(
+            Method::GET,
+            &path,
+            With {
+                cookie: Some(&root.cookie),
+                ..With::default()
+            },
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    let tag = read.tag.clone().expect("a read answers its tag");
+    let change = |if_match: Option<&'static str>, body: serde_json::Value| With {
+        cookie: Some(&root.cookie),
+        csrf_token: Some(&root.csrf_token),
+        origin: Some("https://auth.example"),
+        if_match,
+        body: Some(body),
+        ..With::default()
+    };
+    let reason = serde_json::json!({ "reason": "left" });
+    let stale = world
+        .send(
+            Method::POST,
+            &format!("{path}:suspend"),
+            change(Some("\"stale\""), reason.clone()),
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(stale.tag.as_deref(), Some(tag.as_str()));
+    let suspended = world
+        .send(
+            Method::POST,
+            &format!("{path}:suspend"),
+            With {
+                if_match: Some(&tag),
+                ..change(None, reason)
+            },
+        )
+        .await;
+    assert_eq!(suspended.status, StatusCode::OK, "{}", suspended.body);
+    assert_ne!(
+        suspended.tag.as_deref(),
+        Some(tag.as_str()),
+        "a new version"
+    );
+
+    let missing = world
+        .send(
+            Method::PUT,
+            &console("/assurance-levels"),
+            change(None, serde_json::json!({ "levels": [] })),
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::PRECONDITION_REQUIRED);
 }

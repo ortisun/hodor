@@ -27,7 +27,7 @@ use axum::http::header::{self, HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, put};
 use axum::{Extension, Json, Router, middleware};
-use hodor_audit::api::{AuditRecord, AuditService};
+use hodor_audit::api::AuditService;
 use hodor_authentication::api::FactorService;
 use hodor_authorization::api::{AuthorizationService, DecisionLog, Permission};
 use hodor_credential::api::{AccessTokenService, ApiKey, ApiKeyService, looks_like_api_key};
@@ -46,8 +46,8 @@ use hodor_oauth::api::{ApplicationService, ClientId, ConsentActor, ConsentServic
 use hodor_session::api::{Session, SessionId, SessionService};
 use hodor_tenant::api::{
     AssuranceLevel, AssuranceLevels, AssuranceRequirement, BackchannelAuthenticationPolicy,
-    Deprovisioning, DpopPolicy, EmailSignInPolicy, PushedRequestPolicy, SessionManagementPolicy,
-    TenantService,
+    BreachedUnreachable, Deprovisioning, DpopPolicy, EmailSignInPolicy, PasswordPolicy,
+    PushedRequestPolicy, SessionManagementPolicy, TenantService,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -56,16 +56,23 @@ use time::format_description::well_known::Rfc3339;
 
 mod access_lists;
 mod applications;
+mod attributes;
+mod audit;
 mod authorization;
 mod certificate_authority;
 mod claim_mappers;
 mod client_certificate_authorities;
 mod client_registration;
+mod conventions;
 mod decisions;
 mod factors;
 mod groups;
 mod organizations;
+mod people;
 mod posture;
+mod request_limits;
+mod retention;
+mod tenants;
 mod trust_domains;
 mod webhooks;
 mod workloads;
@@ -83,8 +90,34 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     ("POST", "/users", Permission::UsersWrite),
     ("GET", "/users", Permission::UsersRead),
     ("GET", "/users/{user_id}", Permission::UsersRead),
+    ("PATCH", "/users/{user_id}", Permission::UsersWrite),
+    ("DELETE", "/users/{user_id}", Permission::UsersWrite),
     ("POST", "/users/{user_id}:suspend", Permission::UsersWrite),
+    (
+        "POST",
+        "/users/{user_id}:reactivate",
+        Permission::UsersWrite,
+    ),
+    (
+        "POST",
+        "/users/{user_id}:change-email",
+        Permission::UsersWrite,
+    ),
+    (
+        "PUT",
+        "/users/{user_id}/password",
+        Permission::CredentialsWrite,
+    ),
     ("PUT", "/users/{user_id}/claims", Permission::UsersWrite),
+    ("PUT", "/users/{user_id}/attributes", Permission::UsersWrite),
+    ("GET", "/custom-attributes", Permission::UsersRead),
+    ("GET", "/custom-attributes/{name}", Permission::UsersRead),
+    ("PUT", "/custom-attributes/{name}", Permission::UsersWrite),
+    (
+        "DELETE",
+        "/custom-attributes/{name}",
+        Permission::UsersWrite,
+    ),
     ("GET", "/users/{user_id}/sessions", Permission::SessionsRead),
     ("GET", "/users/{user_id}/consents", Permission::UsersRead),
     (
@@ -118,6 +151,10 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         Permission::SessionsRevoke,
     ),
     ("GET", "/audit-records", Permission::AuditRead),
+    ("GET", "/audit-records/export", Permission::AuditRead),
+    ("GET", "/audit-chain", Permission::AuditRead),
+    ("GET", "/retention", Permission::AuditRead),
+    ("PUT", "/retention", Permission::AuditWrite),
     ("GET", "/posture/findings", Permission::AuditRead),
     (
         "GET",
@@ -385,8 +422,18 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/resource-servers/{resource_server_id}",
         Permission::ApplicationsWrite,
     ),
+    ("GET", "/password-policy", Permission::UsersRead),
+    ("PUT", "/password-policy", Permission::UsersWrite),
+    ("GET", "/session-policy", Permission::UsersRead),
+    ("PUT", "/session-policy", Permission::UsersWrite),
+    ("GET", "/second-factor-policy", Permission::UsersRead),
+    ("PUT", "/second-factor-policy", Permission::UsersWrite),
+    ("GET", "/registration-policy", Permission::UsersRead),
+    ("PUT", "/registration-policy", Permission::UsersWrite),
     ("GET", "/scim-deprovisioning", Permission::UsersRead),
     ("PUT", "/scim-deprovisioning", Permission::UsersWrite),
+    ("GET", "/breached-passwords", Permission::UsersRead),
+    ("PUT", "/breached-passwords", Permission::UsersWrite),
     ("GET", "/email-sign-in", Permission::UsersRead),
     ("PUT", "/email-sign-in", Permission::UsersWrite),
     (
@@ -413,6 +460,8 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/backchannel-authentication",
         Permission::ApplicationsWrite,
     ),
+    ("GET", "/request-limits", Permission::ApplicationsRead),
+    ("PUT", "/request-limits", Permission::ApplicationsWrite),
     (
         "GET",
         "/users/{user_id}/backchannel-authentication-requests",
@@ -741,6 +790,626 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/agents/{agent_id}/api-keys/{api_key_id}",
         Permission::WorkloadsWrite,
     ),
+    // Served only in the system tenant.
+    ("DELETE", "/tenants/{slug}", Permission::TenantsWrite),
+    (
+        "GET",
+        "/tenants/{slug}/purge-report",
+        Permission::TenantsRead,
+    ),
+];
+
+/// Whether a change of a resource requires `If-Match`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IfMatch {
+    /// Taken when sent; the change is made without it otherwise.
+    Taken,
+    /// Refused with `428` without it.
+    Required,
+}
+
+/// Every change of a resource that has a read of its own: method, path
+/// as written in the OpenAPI document, the path of the read of the
+/// resource it changes, and whether `If-Match` is required. The layer of
+/// [`conventions`] answers tags, `If-Match` and `If-None-Match` from it,
+/// and a test holds it, [`ADMIN_CHANGES_WITHOUT_A_READ`] and the document
+/// together. See `docs/api/admin-conventions.md`.
+pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
+    (
+        "PATCH",
+        "/users/{user_id}",
+        "/users/{user_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/users/{user_id}",
+        "/users/{user_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/users/{user_id}:suspend",
+        "/users/{user_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/users/{user_id}:reactivate",
+        "/users/{user_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/users/{user_id}/claims",
+        "/users/{user_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/users/{user_id}/attributes",
+        "/users/{user_id}",
+        IfMatch::Taken,
+    ),
+    // A `PUT` that adds an attribute has no version to match.
+    (
+        "PUT",
+        "/custom-attributes/{name}",
+        "/custom-attributes/{name}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/custom-attributes/{name}",
+        "/custom-attributes/{name}",
+        IfMatch::Taken,
+    ),
+    (
+        "PATCH",
+        "/identity-providers/{provider_id}",
+        "/identity-providers/{provider_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/identity-providers/{provider_id}/client-secret",
+        "/identity-providers/{provider_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/identity-providers/{provider_id}:disable",
+        "/identity-providers/{provider_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/identity-providers/{provider_id}:enable",
+        "/identity-providers/{provider_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/keys/{key_set}:rotate",
+        "/keys/{key_set}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/keys/{key_set}/versions/{version_id}:revoke",
+        "/keys/{key_set}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/trust-domains/{trust_domain_id}",
+        "/trust-domains/{trust_domain_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/trust-domains/{trust_domain_id}",
+        "/trust-domains/{trust_domain_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/certificate-authority:install",
+        "/certificate-authority",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/certificate-authority",
+        "/certificate-authority",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/certificate-authority/intermediates/{intermediate_id}:withdraw",
+        "/certificate-authority/intermediates/{intermediate_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PATCH",
+        "/applications/{application_id}",
+        "/applications/{application_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/applications/{application_id}:disable",
+        "/applications/{application_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/applications/{application_id}:enable",
+        "/applications/{application_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PATCH",
+        "/clients/{client_id}",
+        "/clients/{client_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/clients/{client_id}:disable",
+        "/clients/{client_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/clients/{client_id}:enable",
+        "/clients/{client_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/clients/{client_id}/secrets",
+        "/clients/{client_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/clients/{client_id}/secrets/{secret_id}",
+        "/clients/{client_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/clients/{client_id}/keys",
+        "/clients/{client_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/clients/{client_id}/keys/{key_id}",
+        "/clients/{client_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/clients/{client_id}/claim-mappers/{claim_mapper_id}",
+        "/clients/{client_id}/claim-mappers/{claim_mapper_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/clients/{client_id}/claim-mappers/{claim_mapper_id}",
+        "/clients/{client_id}/claim-mappers/{claim_mapper_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/client-registration",
+        "/client-registration",
+        IfMatch::Required,
+    ),
+    (
+        "DELETE",
+        "/client-registration/initial-access-tokens/{token_id}",
+        "/client-registration/initial-access-tokens/{token_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/client-registration/software-statement-issuers/{issuer_id}",
+        "/client-registration/software-statement-issuers/{issuer_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/client-certificate-authorities/{authority_id}",
+        "/client-certificate-authorities/{authority_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PATCH",
+        "/resource-servers/{resource_server_id}",
+        "/resource-servers/{resource_server_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/password-policy",
+        "/password-policy",
+        IfMatch::Taken,
+    ),
+    ("PUT", "/session-policy", "/session-policy", IfMatch::Taken),
+    (
+        "PUT",
+        "/second-factor-policy",
+        "/second-factor-policy",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/registration-policy",
+        "/registration-policy",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/scim-deprovisioning",
+        "/scim-deprovisioning",
+        IfMatch::Taken,
+    ),
+    ("PUT", "/email-sign-in", "/email-sign-in", IfMatch::Taken),
+    (
+        "PUT",
+        "/pushed-authorization-requests",
+        "/pushed-authorization-requests",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/breached-passwords",
+        "/breached-passwords",
+        IfMatch::Taken,
+    ),
+    ("PUT", "/dpop", "/dpop", IfMatch::Taken),
+    (
+        "PUT",
+        "/session-management",
+        "/session-management",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/backchannel-authentication",
+        "/backchannel-authentication",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/request-limits",
+        "/request-limits",
+        IfMatch::Required,
+    ),
+    (
+        "PUT",
+        "/assurance-levels",
+        "/assurance-levels",
+        IfMatch::Required,
+    ),
+    ("PUT", "/decision-log", "/decision-log", IfMatch::Taken),
+    ("PUT", "/retention", "/retention", IfMatch::Taken),
+    (
+        "PUT",
+        "/resource-servers/{resource_server_id}/roles/{role}",
+        "/resource-servers/{resource_server_id}/roles/{role}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/resource-servers/{resource_server_id}/roles/{role}",
+        "/resource-servers/{resource_server_id}/roles/{role}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/access-entries/{entry_id}",
+        "/access-entries/{entry_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/resource-servers/{resource_server_id}/binding",
+        "/resource-servers/{resource_server_id}/binding",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/resource-servers/{resource_server_id}/binding",
+        "/resource-servers/{resource_server_id}/binding",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/policy-versions/{number}:validate",
+        "/policy-versions/{number}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/policy-versions/{number}:test",
+        "/policy-versions/{number}",
+        IfMatch::Taken,
+    ),
+    (
+        "PATCH",
+        "/groups/{group_id}",
+        "/groups/{group_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/groups/{group_id}",
+        "/groups/{group_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PATCH",
+        "/organizations/{organization_id}",
+        "/organizations/{organization_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/organizations/{organization_id}",
+        "/organizations/{organization_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PATCH",
+        "/service-accounts/{service_account_id}",
+        "/service-accounts/{service_account_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/service-accounts/{service_account_id}",
+        "/service-accounts/{service_account_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/service-accounts/{service_account_id}:disable",
+        "/service-accounts/{service_account_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/service-accounts/{service_account_id}:enable",
+        "/service-accounts/{service_account_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PATCH",
+        "/agents/{agent_id}",
+        "/agents/{agent_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/agents/{agent_id}",
+        "/agents/{agent_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/agents/{agent_id}:disable",
+        "/agents/{agent_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/agents/{agent_id}:enable",
+        "/agents/{agent_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/webhook-endpoints/{endpoint_id}",
+        "/webhook-endpoints/{endpoint_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/webhook-endpoints/{endpoint_id}/subscriptions",
+        "/webhook-endpoints/{endpoint_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/webhook-endpoints/{endpoint_id}:rotate-secret",
+        "/webhook-endpoints/{endpoint_id}",
+        IfMatch::Taken,
+    ),
+];
+
+/// Every other change, with the reason it takes no `If-Match`: a creation,
+/// or an entry that no read of one resource shows. A `POST` among them
+/// still takes `Idempotency-Key`.
+pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
+    (
+        "POST",
+        "/users/{user_id}:change-email",
+        "a link sent, which no read of one resource shows",
+    ),
+    (
+        "PUT",
+        "/users/{user_id}/password",
+        "a password, which no read shows",
+    ),
+    (
+        "DELETE",
+        "/tenants/{slug}",
+        "another tenant's deletion, which no read of one resource shows and its own state \
+         refuses twice",
+    ),
+    (
+        "DELETE",
+        "/users/{user_id}/consents/{client_id}",
+        "a consent no read of one resource shows",
+    ),
+    (
+        "DELETE",
+        "/users/{user_id}/factors/authenticator-application",
+        "a factor no read of one resource shows",
+    ),
+    (
+        "DELETE",
+        "/users/{user_id}/factors/keys/{key_id}",
+        "a factor no read of one resource shows",
+    ),
+    (
+        "DELETE",
+        "/users/{user_id}/factors/recovery-codes",
+        "a factor no read of one resource shows",
+    ),
+    (
+        "DELETE",
+        "/sessions/{session_id}",
+        "a session no read of one resource shows",
+    ),
+    ("POST", "/users", "a creation"),
+    ("POST", "/identity-providers", "a creation"),
+    ("POST", "/trust-domains", "a creation"),
+    ("POST", "/certificate-authority", "a creation"),
+    ("POST", "/certificate-authority/intermediates", "a creation"),
+    ("POST", "/applications", "a creation"),
+    (
+        "POST",
+        "/applications/{application_id}/clients",
+        "a creation",
+    ),
+    ("POST", "/clients/{client_id}/claim-mappers", "a creation"),
+    (
+        "POST",
+        "/client-registration/initial-access-tokens",
+        "a creation",
+    ),
+    (
+        "POST",
+        "/client-registration/software-statement-issuers",
+        "a creation",
+    ),
+    ("POST", "/client-certificate-authorities", "a creation"),
+    ("POST", "/resource-servers", "a creation"),
+    (
+        "POST",
+        "/backchannel-authentication-requests/{request_id}:approve",
+        "an answer to a request no read of one resource shows",
+    ),
+    (
+        "POST",
+        "/backchannel-authentication-requests/{request_id}:deny",
+        "an answer to a request no read of one resource shows",
+    ),
+    (
+        "PUT",
+        "/resource-servers/{resource_server_id}/permissions/{permission}",
+        "an entry of a list",
+    ),
+    (
+        "DELETE",
+        "/resource-servers/{resource_server_id}/permissions/{permission}",
+        "an entry of a list",
+    ),
+    ("POST", "/role-assignments", "an entry of a list"),
+    ("POST", "/role-assignments:revoke", "an entry of a list"),
+    (
+        "POST",
+        "/resource-servers/{resource_server_id}/access-entries",
+        "a creation",
+    ),
+    ("POST", "/policy-versions", "a creation"),
+    (
+        "POST",
+        "/policy-versions/{number}/simulations",
+        "a creation",
+    ),
+    ("POST", "/groups", "a creation"),
+    ("POST", "/groups/{group_id}/members", "an entry of a list"),
+    (
+        "POST",
+        "/groups/{group_id}/members:remove",
+        "an entry of a list",
+    ),
+    ("POST", "/organizations", "a creation"),
+    (
+        "POST",
+        "/organizations/{organization_id}/units",
+        "an entry of a list",
+    ),
+    (
+        "PUT",
+        "/organizations/{organization_id}/units/{unit_id}",
+        "an entry of a list",
+    ),
+    (
+        "DELETE",
+        "/organizations/{organization_id}/units/{unit_id}",
+        "an entry of a list",
+    ),
+    (
+        "PUT",
+        "/organizations/{organization_id}/members/{user_id}",
+        "an entry of a list",
+    ),
+    (
+        "DELETE",
+        "/organizations/{organization_id}/members/{user_id}",
+        "an entry of a list",
+    ),
+    (
+        "POST",
+        "/organizations/{organization_id}/invitations",
+        "an entry of a list",
+    ),
+    (
+        "DELETE",
+        "/organizations/{organization_id}/invitations/{invitation_id}",
+        "an entry of a list",
+    ),
+    ("POST", "/service-accounts", "a creation"),
+    ("POST", "/agents", "a creation"),
+    ("POST", "/webhook-endpoints", "a creation"),
+    (
+        "POST",
+        "/webhook-deliveries/{delivery_id}:redeliver",
+        "a delivery no read of one resource shows",
+    ),
+    (
+        "POST",
+        "/service-accounts/{service_account_id}/api-keys",
+        "an entry of a list",
+    ),
+    (
+        "DELETE",
+        "/service-accounts/{service_account_id}/api-keys/{api_key_id}",
+        "an entry of a list",
+    ),
+    (
+        "POST",
+        "/service-accounts/{service_account_id}/api-keys/{api_key_id}:rotate",
+        "an entry of a list",
+    ),
+    ("POST", "/agents/{agent_id}/api-keys", "an entry of a list"),
+    (
+        "DELETE",
+        "/agents/{agent_id}/api-keys/{api_key_id}",
+        "an entry of a list",
+    ),
+    (
+        "POST",
+        "/agents/{agent_id}/api-keys/{api_key_id}:rotate",
+        "an entry of a list",
+    ),
 ];
 
 /// What the administration handlers need.
@@ -752,6 +1421,8 @@ pub struct AdminState {
     pub authorization: AuthorizationService,
     /// The users.
     pub identity: IdentityService,
+    /// The tenant's schema of custom attributes, and a person's values.
+    pub attributes: hodor_identity::api::AttributeService,
     /// Their sessions.
     pub sessions: SessionService,
     /// The audit log.
@@ -819,6 +1490,18 @@ pub struct AdminState {
     /// The answers to backchannel authentication requests, which the
     /// tenant's authentication device service reports.
     pub backchannel_answers: hodor_oauth::api::BackchannelAnswers,
+    /// The installation's ceilings of limits on requests, which the
+    /// tenant's own bounds apply below.
+    pub request_limit_ceilings: hodor_tenant::api::RequestLimitCeilings,
+    /// The idempotency keys and the locks of resources of the
+    /// conventions of the interface.
+    pub guards: hodor_tenant::api::InterfaceGuards,
+    /// Deleting other tenants and reading their purge reports, from the
+    /// system tenant.
+    pub tenant_purge: hodor_tenant::api::TenantPurgeService,
+    /// Changing a person's address through a link sent to it, and giving
+    /// a temporary password.
+    pub accounts: hodor_authentication::api::AccountService,
 }
 
 /// What the console interface needs on top of the administration
@@ -875,9 +1558,15 @@ impl std::fmt::Debug for AdminState {
 fn shared_routes() -> Router<Shared> {
     Router::new()
         .route("/users", get(list_users).post(create_user))
-        // `POST /users/{user_id}:suspend` arrives here as well: the action
-        // is part of the last segment.
-        .route("/users/{user}", get(get_user).post(user_action))
+        // `POST /users/{user_id}:suspend` and the other actions arrive
+        // here as well: the action is part of the last segment.
+        .route(
+            "/users/{user}",
+            get(get_user)
+                .post(user_action)
+                .patch(people::change_user)
+                .delete(people::remove_user),
+        )
         .route("/users/{user}/claims", put(replace_user_claims))
         .route("/users/{user}/sessions", get(list_user_sessions))
         .route("/users/{user}/consents", get(list_user_consents))
@@ -894,7 +1583,6 @@ fn shared_routes() -> Router<Shared> {
             delete(withdraw_user_consent),
         )
         .route("/sessions/{session}", delete(revoke_session))
-        .route("/audit-records", get(list_audit_records))
         .route(
             "/identity-providers",
             get(list_providers).post(create_provider),
@@ -929,6 +1617,10 @@ fn shared_routes() -> Router<Shared> {
             get(read_scim_deprovisioning).put(set_scim_deprovisioning),
         )
         .route(
+            "/breached-passwords",
+            get(read_breached_passwords).put(set_breached_passwords),
+        )
+        .route(
             "/email-sign-in",
             get(read_email_sign_in).put(set_email_sign_in),
         )
@@ -954,11 +1646,17 @@ fn shared_routes() -> Router<Shared> {
         .merge(authorization::routes())
         .merge(access_lists::routes())
         .merge(groups::routes())
+        .merge(attributes::routes())
         .merge(organizations::routes())
+        .merge(people::routes())
         .merge(posture::routes())
         .merge(workloads::routes())
         .merge(webhooks::routes())
         .merge(trust_domains::routes())
+        .merge(request_limits::routes())
+        .merge(tenants::routes())
+        .merge(audit::routes())
+        .merge(retention::routes())
 }
 
 /// One assurance level, as the interface writes it.
@@ -1090,6 +1788,70 @@ async fn set_scim_deprovisioning(
             Ok(Json(ScimDeprovisioningBody {
                 deprovisioning: changed.snapshot().settings.provisioning.deprovisioning,
             })
+            .into_response())
+        }
+        .await,
+    )
+}
+
+/// The tenant's policy on breached passwords, as the interface writes it:
+/// both fields, always (Decision 0107).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BreachedPasswordsBody {
+    reject: bool,
+    when_unreachable: BreachedUnreachable,
+}
+
+impl From<&PasswordPolicy> for BreachedPasswordsBody {
+    fn from(policy: &PasswordPolicy) -> Self {
+        Self {
+            reject: policy.reject_breached,
+            when_unreachable: policy.breached_unreachable,
+        }
+    }
+}
+
+async fn read_breached_passwords(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        async {
+            authorize(&state, &tenant, &headers, "GET", "/breached-passwords").await?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            Ok(Json(BreachedPasswordsBody::from(
+                &found.snapshot().settings.password,
+            ))
+            .into_response())
+        }
+        .await,
+    )
+}
+
+async fn set_breached_passwords(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(&state, &tenant, &headers, "PUT", "/breached-passwords").await?;
+            let asked: BreachedPasswordsBody = body(&bytes)?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            let mut settings = found.snapshot().settings.clone();
+            settings.password.reject_breached = asked.reject;
+            settings.password.breached_unreachable = asked.when_unreachable;
+            let changed = state
+                .tenants
+                .change_settings(&tenant, settings, caller)
+                .await
+                .map_err(failed)?;
+            Ok(Json(BreachedPasswordsBody::from(
+                &changed.snapshot().settings.password,
+            ))
             .into_response())
         }
         .await,
@@ -1454,29 +2216,42 @@ async fn set_backchannel_authentication(
 /// The routes of the administration interface, to be mounted under a
 /// tenant at `/api/v1/admin`.
 pub fn admin_routes(state: AdminState) -> Router {
-    with_authority(shared_routes(), &state)
+    let shared = Shared {
+        administration: state,
+        by_session: None,
+    };
+    with_conventions(with_authority(shared_routes(), &shared), &shared)
         .route("/openapi.json", get(openapi))
-        .with_state(Shared {
-            administration: state,
-            by_session: None,
-        })
+        .with_state(shared)
+}
+
+/// The routes, every one of them wrapped in the layer of
+/// [the conventions](conventions), which reads resources through the same
+/// routes without the layer.
+fn with_conventions(routes: Router<Shared>, shared: &Shared) -> Router<Shared> {
+    let guarded = conventions::Guarded {
+        shared: shared.clone(),
+        reader: routes.clone().with_state(shared.clone()),
+    };
+    routes.layer(middleware::from_fn_with_state(guarded, conventions::guard))
 }
 
 /// The routes of the console interface, to be mounted under a tenant at
 /// `/console/api`: those of the administration interface, and `/me`.
 pub fn console_routes(state: ConsoleState) -> Router {
-    with_authority(shared_routes(), &state.administration)
+    let shared = Shared {
+        administration: state.administration,
+        by_session: Some(BySession {
+            digest: state.digest,
+            clock: state.clock,
+        }),
+    };
+    with_conventions(with_authority(shared_routes(), &shared), &shared)
         .route("/me", get(me))
         // Cookies are sent by the browser whoever asks, so a request that
         // changes something must come from this origin.
         .layer(middleware::from_fn(refuse_other_origins))
-        .with_state(Shared {
-            administration: state.administration,
-            by_session: Some(BySession {
-                digest: state.digest,
-                clock: state.clock,
-            }),
-        })
+        .with_state(shared)
 }
 
 /// The operations of the certificate authority, routed only when the
@@ -1590,6 +2365,10 @@ async fn authorize(
     method: &str,
     path: &str,
 ) -> Result<Caller, Box<Response>> {
+    // The layer of the conventions already checked this request.
+    if let Some(caller) = conventions::authorized(method, path) {
+        return Ok(caller);
+    }
     let (user_id, key) = match &state.by_session {
         None => by_token(state, tenant, headers).await?,
         Some(by_session) => {
@@ -1747,6 +2526,46 @@ fn body<T: DeserializeOwned>(bytes: &Bytes) -> Result<T, Box<Response>> {
 /// The `limit` and `cursor` of a query. Neither needs decoding: a limit is
 /// a number, and the cursors this interface gives out are identifiers and
 /// numbers.
+/// Each list read with [the grammar of the lists](hodor_kernel::list),
+/// by the path of its read, with the shape that says what it is read by.
+/// A test holds the OpenAPI document to these shapes. See
+/// `docs/api/admin-conventions.md`, "Lists".
+pub static ADMIN_LISTS: &[(&str, &hodor_kernel::list::ListShape)] = &[
+    ("/users", &hodor_identity::api::USERS),
+    ("/groups", &hodor_identity::api::GROUPS),
+    ("/organizations", &hodor_identity::api::ORGANIZATIONS),
+    ("/applications", &hodor_oauth::api::APPLICATIONS),
+    (
+        "/applications/{application_id}/clients",
+        &hodor_oauth::api::CLIENTS,
+    ),
+    ("/service-accounts", &hodor_identity::api::SERVICE_ACCOUNTS),
+    ("/agents", &hodor_identity::api::AGENTS),
+    ("/identity-providers", &hodor_federation::api::PROVIDERS),
+    (
+        "/custom-attributes",
+        &hodor_identity::api::CUSTOM_ATTRIBUTES,
+    ),
+];
+
+/// Reads the query of a list against its shape: `filter[<field>]`,
+/// `search`, `sort`, `limit` and `cursor`, decoded from the address.
+fn list_query(
+    shape: &'static hodor_kernel::list::ListShape,
+    query: Option<&str>,
+) -> Result<hodor_kernel::list::ListQuery, Box<Response>> {
+    let pairs: Vec<(String, String)> = form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+        .into_owned()
+        .collect();
+    hodor_kernel::list::ListQuery::read(
+        shape,
+        pairs
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str())),
+    )
+    .map_err(failed)
+}
+
 fn page_request(query: Option<&str>) -> Result<PageRequest, Box<Response>> {
     let invalid = || {
         problem(
@@ -1817,6 +2636,7 @@ struct UserBody {
     locale: Option<String>,
     identifiers: Vec<IdentifierBody>,
     claims: ClaimsBody,
+    attributes: hodor_identity::api::AttributeValues,
     created_at: String,
     updated_at: String,
 }
@@ -1843,6 +2663,7 @@ impl From<&User> for UserBody {
                 })
                 .collect(),
             claims: ClaimsBody::of(&state.claims, state.kind == UserKind::Human),
+            attributes: state.attributes.clone(),
             created_at: written(state.created_at),
             updated_at: written(state.updated_at),
         }
@@ -1869,35 +2690,6 @@ impl From<&Session> for SessionBody {
             expires_at: written(session.expires_at()),
             address: state.client.address.clone(),
             description: state.client.description.clone(),
-        }
-    }
-}
-
-#[derive(Debug, Serialize)]
-struct AuditRecordBody {
-    sequence: u64,
-    action: String,
-    occurred_at: String,
-    recorded_at: String,
-    actor: Actor,
-    correlation_id: String,
-    details: serde_json::Value,
-    previous_hash: String,
-    hash: String,
-}
-
-impl From<AuditRecord> for AuditRecordBody {
-    fn from(record: AuditRecord) -> Self {
-        Self {
-            sequence: record.sequence,
-            action: record.action,
-            occurred_at: written(record.occurred_at),
-            recorded_at: written(record.recorded_at),
-            actor: record.actor,
-            correlation_id: record.correlation_id.to_string(),
-            details: record.details,
-            previous_hash: hexadecimal(&record.previous_hash),
-            hash: hexadecimal(&record.hash),
         }
     }
 }
@@ -2228,8 +3020,8 @@ async fn list_users(
     respond(
         async {
             authorize(&state, &tenant, &headers, "GET", "/users").await?;
-            let page = page_request(query.as_deref())?;
-            let users = state.identity.list(&tenant, &page).await.map_err(failed)?;
+            let query = list_query(&hodor_identity::api::USERS, query.as_deref())?;
+            let users = state.identity.find(&tenant, &query).await.map_err(failed)?;
             let body: PageBody<UserBody> = users.map(|user| UserBody::from(&user)).into();
             Ok(Json(body).into_response())
         }
@@ -2279,8 +3071,8 @@ async fn replace_user_claims(
     )
 }
 
-/// `POST /users/{user_id}:suspend`. The action is part of the last
-/// segment of the path; no other action exists yet.
+/// `POST /users/{user_id}:suspend`, `:reactivate` and `:change-email`.
+/// The action is part of the last segment of the path.
 async fn user_action(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
@@ -2290,23 +3082,27 @@ async fn user_action(
 ) -> Response {
     respond(
         async {
-            let caller = authorize(
-                &state,
-                &tenant,
-                &headers,
-                "POST",
-                "/users/{user_id}:suspend",
-            )
-            .await?;
             let segment: String = parameter(&parameters, "user").ok_or_else(user_not_found)?;
-            let Some(id) = segment.strip_suffix(":suspend") else {
-                return Err(problem(
-                    StatusCode::NOT_FOUND,
-                    "route.not_found",
-                    "there is no such action on a user",
-                ));
+            let (id, action) = segment.rsplit_once(':').unwrap_or((segment.as_str(), ""));
+            let path = match action {
+                "reactivate" => "/users/{user_id}:reactivate",
+                "change-email" => "/users/{user_id}:change-email",
+                _ => "/users/{user_id}:suspend",
             };
+            // An action that does not exist is refused once the request is
+            // known to come from someone who may act on users.
+            let caller = authorize(&state, &tenant, &headers, "POST", path).await?;
+            if !matches!(action, "suspend" | "reactivate" | "change-email") {
+                return Err(people::no_such_action());
+            }
             let id: UserId = id.parse().map_err(|_| user_not_found())?;
+            match action {
+                "reactivate" => return people::reactivate(&state, &tenant, id, caller).await,
+                "change-email" => {
+                    return people::change_email(&state, &tenant, id, &bytes, caller).await;
+                }
+                _ => {}
+            }
             let suspension: SuspensionBody = body(&bytes)?;
             let user = state
                 .identity
@@ -2471,24 +3267,6 @@ async fn revoke_session(
     )
 }
 
-async fn list_audit_records(
-    State(state): State<Shared>,
-    Extension(tenant): Extension<TenantContext>,
-    headers: HeaderMap,
-    RawQuery(query): RawQuery,
-) -> Response {
-    respond(
-        async {
-            authorize(&state, &tenant, &headers, "GET", "/audit-records").await?;
-            let page = page_request(query.as_deref())?;
-            let records = state.audit.page(&tenant, &page).await.map_err(failed)?;
-            let body: PageBody<AuditRecordBody> = records.map(AuditRecordBody::from).into();
-            Ok(Json(body).into_response())
-        }
-        .await,
-    )
-}
-
 #[derive(Debug, Serialize)]
 struct ProviderBody {
     id: String,
@@ -2505,6 +3283,7 @@ struct ProviderBody {
     directory: Option<DirectoryBody>,
     saml: Option<SamlBody>,
     metadata_address: Option<String>,
+    custom_attributes: hodor_federation::api::CustomAttributes,
     created_at: String,
     updated_at: String,
 }
@@ -2523,6 +3302,7 @@ fn provider_body(provider: &IdentityProvider, public_url: &str, slug: &str) -> P
         scopes: state.settings.scopes.clone(),
         creates_users: state.settings.creates_users,
         trusts_email: state.settings.trusts_email,
+        custom_attributes: state.settings.custom_attributes.clone(),
         status: state.status.as_str(),
         // Nobody leaves for a directory, so nobody comes back from one. A
         // SAML provider is given Hodor's metadata instead.
@@ -2629,11 +3409,6 @@ impl SamlInput {
     }
 }
 
-#[derive(Debug, Serialize)]
-struct ProvidersBody {
-    items: Vec<ProviderBody>,
-}
-
 /// No `Debug`: this holds a client secret until it is sealed.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2653,6 +3428,7 @@ struct NewProviderBody {
     trusts_email: Option<bool>,
     directory: Option<DirectoryInput>,
     saml: Option<SamlInput>,
+    custom_attributes: Option<hodor_federation::api::CustomAttributes>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2666,6 +3442,7 @@ struct ProviderChangesBody {
     trusts_email: Option<bool>,
     directory: Option<DirectoryInput>,
     saml: Option<SamlInput>,
+    custom_attributes: Option<hodor_federation::api::CustomAttributes>,
 }
 
 /// No `Debug`: this holds a client secret until it is sealed.
@@ -2699,19 +3476,25 @@ async fn list_providers(
     Extension(tenant): Extension<TenantContext>,
     Extension(TenantSlug(slug)): Extension<TenantSlug>,
     headers: HeaderMap,
+    RawQuery(query): RawQuery,
 ) -> Response {
     respond(
         async {
             authorize(&state, &tenant, &headers, "GET", "/identity-providers").await?;
-            let providers = federation(&state)?
-                .providers(&tenant)
+            let query = list_query(&hodor_federation::api::PROVIDERS, query.as_deref())?;
+            let found = federation(&state)?
+                .find_providers(&tenant, &query)
                 .await
                 .map_err(failed)?;
-            let items = providers
-                .iter()
-                .map(|provider| provider_body(provider, &state.public_url, &slug))
-                .collect();
-            Ok(Json(ProvidersBody { items }).into_response())
+            let page = hodor_kernel::Page {
+                items: found
+                    .items
+                    .iter()
+                    .map(|provider| provider_body(provider, &state.public_url, &slug))
+                    .collect(),
+                next_cursor: found.next_cursor,
+            };
+            Ok(Json(PageBody::from(page)).into_response())
         }
         .await,
     )
@@ -2768,6 +3551,7 @@ async fn create_provider(
                     directory: new
                         .directory
                         .map(|given| given.over(DirectorySettings::new("", ""))),
+                    custom_attributes: new.custom_attributes.unwrap_or_default(),
                 },
                 client_secret: Secret::from(new.client_secret),
             };
@@ -2841,6 +3625,8 @@ async fn change_provider(
                     (Some(given), None) => Some(given.over(DirectorySettings::new("", ""))),
                     (None, was) => was,
                 },
+                // Replaced whole when given.
+                custom_attributes: changes.custom_attributes.unwrap_or(now.custom_attributes),
             };
             let provider = federation
                 .change_provider(&tenant, ChangeProvider { id, settings }, caller)

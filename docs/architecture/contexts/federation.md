@@ -28,6 +28,7 @@ A tenant has its own identity providers. Nothing about a provider is shared betw
 | Scopes | What Hodor asks the provider for. At most 16. For `openid_connect`: always includes `openid`; `openid email profile` unless said otherwise. For `github`: `read:user user:email` unless said otherwise |
 | Creates users | Whether a person nobody knows yet is created on their first sign-in through this provider. Yes unless said otherwise |
 | Trusts email | Whether every email address this provider gives is taken as vouched for, even when the provider does not say so. No unless said otherwise. See [below](#when-a-provider-does-not-say-whether-it-vouches) |
+| Custom attributes | Which claim or attribute of the provider gives which of the tenant's [custom attributes](identity.md#custom-attributes) to a person it creates. None unless said. See [custom attributes from a provider](#custom-attributes-from-a-provider) |
 | Status | Enabled or disabled. A disabled provider is not offered and signs nobody in; its links are kept |
 
 A tenant has at most 20 identity providers.
@@ -43,10 +44,11 @@ Every provider gets its own address for answers, built from its alias. An answer
 | Operation | What it does |
 |---|---|
 | Create | Adds a provider, enabled. The secret is sealed before anything is stored |
-| Change | Changes the display name, the issuer, the client identifier, the scopes and whether users are created. Not the alias, not the kind |
+| Change | Changes the display name, the issuer, the client identifier, the scopes, whether users are created and the custom attributes. Not the alias, not the kind |
 | Change the secret | Replaces the client secret |
 | Disable, enable | Changes the status |
 | Get, find by alias, list | Read providers, without their secrets |
+| Find | A page of [the list](../../api/admin-conventions.md#lists) `PROVIDERS`, read with a `ListQuery`: its filters, its search and its order, without their secrets |
 
 A change is refused if the provider was changed by someone else in the meantime (`federation.provider_modified_concurrently`).
 
@@ -139,8 +141,9 @@ A token refused by any check signs nobody in, and the reason is recorded for the
 | `name`, `locale` | Suggestions for the profile of a user created on first sign-in |
 | `given_name`, `family_name`, `middle_name`, `nickname`, `profile`, `picture`, `website`, `gender`, `birthdate`, `zoneinfo`, `phone_number`, `address` | The [standard claims](identity.md#standard-claims) of a user created on first sign-in. Each is text, and `address` an object of text parts; any other type, or a value that breaks the claim's rule, is left out, and the others are kept |
 | `phone_number_verified`, when it is exactly `true` | Whether the provider vouches for the telephone number. Anything else means it does not |
+| The claims the provider's [custom attributes](#custom-attributes-from-a-provider) name | The tenant's custom attributes of a user created on first sign-in |
 
-Nothing else in the token is used. In particular no group, role or permission is ever taken from it (Threat-Federation-07).
+Nothing else in the token is used. In particular no group, role or permission is ever taken from it, and a claim gives a custom attribute only when an administrator named it (Threat-Federation-07).
 
 ### When a provider does not say whether it vouches
 
@@ -160,7 +163,7 @@ GitHub is not an OpenID Connect provider: it issues no ID token. A provider of t
 | Exchanging the code | At `{issuer}/login/oauth/access_token`, with the client secret. GitHub answers `200` even when it refuses; the answer's `error` is what says so |
 | Asking who it is | `GET /user`: the numeric `id` is the subject, and never the login name, which a person can change and another can take afterwards (Threat-Federation-11) |
 | Asking for the address | `GET /user/emails`: the address marked both primary and verified, or none |
-| The person's claims | From the answer of `GET /user`: `name` is the name, `avatar_url` the [standard claim](identity.md#standard-claims) `picture` and `blog` the claim `website`, each left out when it breaks the claim's rule. GitHub says nothing of the person's telephone number |
+| The person's claims | From the answer of `GET /user`: `name` is the name, `avatar_url` the [standard claim](identity.md#standard-claims) `picture` and `blog` the claim `website`, each left out when it breaks the claim's rule. GitHub says nothing of the person's telephone number. The members of the same answer that the provider's [custom attributes](#custom-attributes-from-a-provider) name, such as `company`, give those |
 
 The issuer is `https://github.com` unless another is given, for an installation of GitHub Enterprise Server. The interface is at `https://api.github.com` for the first and at `{issuer}/api/v3` for any other.
 
@@ -183,6 +186,7 @@ A directory uses the parts of a provider this way, and adds its own:
 | Subject attribute | The attribute that never changes for a person: `entryUUID` unless said otherwise; `objectGUID` for Active Directory. A value that is not text is written in hexadecimal |
 | Email attribute, name attribute | `mail` and `cn` unless said otherwise |
 | Claim attributes | Which attribute gives which [standard claim](#claim-attributes) of a person the directory creates. None unless said |
+| Custom attributes | Which attribute gives which [custom attribute](#custom-attributes-from-a-provider). None unless said |
 
 ### Which directories may be used
 
@@ -291,6 +295,7 @@ Everything Hodor uses afterwards is read from the assertion found in step 5, whi
 | The email attribute | The address, taken as vouched for only if the provider is set to [trust email](#when-a-provider-does-not-say-whether-it-vouches): SAML has no way of saying |
 | The name attribute | The name |
 | The [claim attributes](#claim-attributes) | The standard claims of a person created on first sign-in |
+| The attributes the provider's [custom attributes](#custom-attributes-from-a-provider) name | The tenant's custom attributes of a person created on first sign-in |
 
 From there everything is [as for any provider](#who-the-person-is).
 
@@ -319,6 +324,32 @@ A directory is asked for the attributes the claim attributes name, beside its su
 
 A request is answered once. A pending authorization is claimed by one response only, and is taken once when the sign-in is finished; a response that answers another sign-in's request is refused against this one's (`request`). The same response presented again, in the same browser or another, finds no request to answer (Threat-SAML-03).
 
+## Custom attributes from a provider
+
+Every provider, of every kind, may give a person it creates some of the tenant's [custom attributes](identity.md#custom-attributes). An administrator names, for each attribute the provider should give, what carries it: the provider's **custom attributes**, a JSON object from a custom attribute's name to the provider's own name ([Decision 0113](../../decisions/0113-custom-attributes.md)).
+
+```json
+"custom_attributes": {
+  "department": "departmentNumber",
+  "employee_number": "employeeNumber"
+}
+```
+
+| Kind | What the provider's name is | How the value is read |
+|---|---|---|
+| `openid_connect` | A claim of the ID token, at its top level, such as `dept` | A string is read as text by the attribute's type; a number or a boolean is taken as it is |
+| `github` | A member of the answer of `GET /user`, such as `company` or `location` | As for an ID token |
+| `ldap` | An attribute of the person's entry, by the rule of the directory's other attribute names | Its first value, as text |
+| `saml` | An attribute of the assertion, by the rule of the provider's other attribute names | Its first value, as text |
+
+- **At most 50**, each custom attribute once. A custom attribute's name follows [its rule](identity.md#the-schema); two may name the same claim.
+- **Names are not checked against the tenant's schema** when the provider is saved: the schema can change after. One the schema does not have gives nothing.
+- **Taken leniently, at the first sign-in only**, with the standard claims: a value that breaks the attribute's definition, a claim that is missing, empty, an object or a list, is left out, and the others are kept. A required attribute the provider does not give is not asked for. A later sign-in changes none of them; keeping them up to date is Milestone 24's.
+- **Text of at most 1024 characters** is read from a provider: past it, no definition could hold it.
+- Anything else refuses the provider with `federation.custom_attributes_invalid`, naming the rule.
+
+A directory is asked for these attributes too. A SAML response's custom attributes are read when the response is checked, and kept with its claims until the sign-in finishes.
+
 ## Recipes
 
 What to enter for the providers people ask for first. None of these is checked against the real provider in continuous integration; each was built from the provider's documentation.
@@ -344,6 +375,8 @@ In each, the address to register at the provider is the provider's callback addr
 Signing in through a provider is an [alternative](authentication.md#alternatives) of the tenant's sign-in flow, named `external`: one step that establishes who is signing in and proves it. It ends in the same Hodor session as a password does.
 
 ![Signing in through a provider, between the browser, Hodor and the identity provider: the browser starts a sign-in and chooses a provider; Hodor keeps a pending authorization for this sign-in only and answers with the address at the provider; the browser goes there and signs in; the provider sends the browser back to Hodor's page with a code and the state; the browser finishes with them; Hodor takes the pending authorization, once, exchanges the code at the provider for the ID token, checks the token and finds or creates the user; Hodor answers signed in, or that it did not work](../../images/diagrams/federation-sign-in.svg)
+
+Choosing a provider, `POST /interaction/sign-in/providers/{alias}`, is the limited endpoint `identity_provider` of [limits on requests](tenant.md#limits-on-requests): per address and per tenant, counted before anything is kept or any address of the provider is built. Each sign-in started can make Hodor check one answer of a provider, a SAML response about two milliseconds for the largest, so the bound per address is low, 60 a minute by default. Coming back from the provider is part of the interaction interface, the limited endpoint `interaction`.
 
 ### The pending authorization
 
@@ -385,7 +418,7 @@ The link is looked up by the provider and the token's subject, and by nothing el
 | The external identity is linked to a user who may sign in | That user is signed in |
 | It is linked to a user who may not sign in: suspended, deactivated, pending | Refused |
 | It is not linked, and the provider does not create users | Refused |
-| It is not linked, the provider creates users, and the provider vouches for an email address that no user of the tenant has (or gives one and the provider is set to trust email) | A user is created with that address, already verified, and the name, language and [standard claims](identity.md#standard-claims) the provider gave; the external identity is linked to it. Both in one unit of work: a user without its link, or a link without its user, is never stored. A later sign-in changes none of them |
+| It is not linked, the provider creates users, and the provider vouches for an email address that no user of the tenant has (or gives one and the provider is set to trust email) | A user is created with that address, already verified, and the name, language, [standard claims](identity.md#standard-claims) and [custom attributes](#custom-attributes-from-a-provider) the provider gave; the external identity is linked to it. Both in one unit of work: a user without its link, or a link without its user, is never stored. A later sign-in changes none of them |
 | It is not linked, and the provider gives no email address or does not vouch for it | Refused. A user needs a login identifier, and an address nobody vouches for is not one |
 | It is not linked, and a user of the tenant already has the email address | **Refused. The external identity is never let into an existing account because of an email address** (Threat-Federation-01). The existing account stays exactly as it was |
 
@@ -425,6 +458,7 @@ No event carries a secret. No event carries a subject either: it identifies a pe
 | `federation.provider_unavailable` | Unavailable | The provider did not answer, or answered something that cannot be used: no description, a description for another issuer, no keys |
 | `federation.directory_invalid` | Invalid | A directory's base, filter or attribute name breaks its rule |
 | `federation.saml_invalid` | Invalid | A SAML provider's single sign-on address, certificate or attribute name breaks its rule; the certificate's reason, such as `key_too_short`, is in the detail |
+| `federation.custom_attributes_invalid` | Invalid | A provider's [custom attributes](#custom-attributes-from-a-provider) break their rules |
 | `federation.directory_not_allowed` | Forbidden | The directory's host and port are not on the installation's list |
 | `federation.identity_not_verified` | Unauthenticated | The provider's answer does not establish who the person is: the code was refused, or the ID token failed a check |
 
@@ -432,7 +466,7 @@ No event carries a secret. No event carries a subject either: it identifies a pe
 
 | Port | What it is for |
 |---|---|
-| `ProviderStore` | Stores identity providers |
+| `ProviderStore` | Stores identity providers, and finds a page of a list's query |
 | `LinkStore` | Stores links |
 | `PendingAuthorizationStore` | Stores the pending authorization of a sign-in in progress |
 | `SecretBox`, from the kernel | Seals and opens client secrets and PKCE verifiers |
@@ -466,6 +500,7 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | `directory_base`, `directory_filter`, `directory_subject_attribute`, `directory_email_attribute`, `directory_name_attribute` | `text` | All present for `ldap`, all absent otherwise |
 | `saml_single_sign_on_address`, `saml_certificate`, `saml_email_attribute`, `saml_name_attribute` | `text` | All present for `saml`, all absent otherwise. The certificate in PEM |
 | `claim_attributes` | `jsonb` | The [claim attributes](#claim-attributes) of a directory or a SAML provider, an object of at most 17 members; an empty object for every other kind. Added by migration 0099 |
+| `custom_attributes` | `jsonb` | The [custom attributes](#custom-attributes-from-a-provider) of a provider of any kind, an object of at most 50 members of text, `{}` when none. Added by migration 0159 |
 
 ### `federation.external_identity`
 
@@ -486,7 +521,7 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | `code_verifier` | `bytea` | The sealed PKCE verifier. For SAML, which has none, an empty secret sealed |
 | `expires_at` | `timestamptz` | |
 | `saml_subject`, `saml_email`, `saml_name` | `text` | The answer of a SAML response that passed every check: who the person is. Set once |
-| `saml_claims` | `jsonb` | The standard claims the response gave through the provider's claim attributes, an object of at most 17 members of text. Set with the subject, absent otherwise. Added by migration 0099 |
+| `saml_claims` | `jsonb` | The standard claims the response gave through the provider's claim attributes, and the custom attributes through its custom attributes, each under `custom_attributes.<name>`: an object of members of text. Set with the subject, absent otherwise. Added by migration 0099 |
 | `saml_refusal` | `text` | Or the reason the response was refused, such as `signature`. Set once, in place of the four above |
 | `saml_receipt_hash` | `bytea` | SHA-256 of the receipt given to the browser that posted the response. Set when that response claims the pending authorization; the answer follows once it is checked |
 
@@ -508,6 +543,5 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | Mapping what a provider says about a person to the user's groups or roles | Not scheduled |
 | Linking and unlinking by the person themself, routing by email domain | The account console |
 | Letting a person who already has an account connect an external identity to it, with proof of both | The account console |
-| Starting a sign-in is not limited. Each sign-in started can make Hodor check one SAML response, about two milliseconds for the largest | Limits on starting sign-ins, with the other limits per address of the interaction interface |
-| Bringing the name, the language and the standard claims up to date on later sign-ins, as a setting of the provider | When a tenant asks ([Decision 0065](../../decisions/0065-where-the-standard-claims-come-from.md)) |
+| Bringing the name, the language, the standard claims and the custom attributes up to date on later sign-ins, as a setting of the provider | Milestone 24 ([Decision 0065](../../decisions/0065-where-the-standard-claims-come-from.md), [Decision 0113](../../decisions/0113-custom-attributes.md)) |
 | Protection against a local account made in advance with someone else's address (Threat-Federation-02). Such an account keeps the person's external identity out; it is not taken over | With linking, in the account console |

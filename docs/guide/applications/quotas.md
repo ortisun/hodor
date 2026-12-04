@@ -17,6 +17,7 @@ These are the limits on applications, clients and the requests that use them. Th
 | Scopes a client may ask for | 50 |
 | Public keys a client keeps | 5 |
 | Request object addresses of a client | 10 |
+| Allowed origins of a client | 10 |
 | Exchange rules of a client with the token exchange grant | 20 |
 | Authorities for client certificates in a tenant | 20 |
 | Secrets of a client that work at the same time | 2: the newest, and the one before it for at most 30 days |
@@ -45,7 +46,26 @@ The lifetimes of tokens and consent are set for each client ([token policy](../.
 | The `claims` parameter | 4096 bytes, and 64 claims |
 | A client assertion of `private_key_jwt` | 8 kibibytes |
 
-No limit on the number of requests is built for the token, revocation and introspection endpoints, per client or per address. It comes with Issue-159 ([Milestone 20](../../product/epics.md#milestone-20-limits-origins-and-breached-passwords)). Codes, secrets and refresh tokens are 256 bits, so such a limit would stop load, not guesses ([limits](../../architecture/contexts/oauth.md#limits)).
+## Requests a minute
+
+The endpoints an application calls are limited in the number of requests they take in a minute: from one address, naming one client, and to the whole tenant. Every server of an installation counts together. These are the ceilings of an installation; the operator may change them with `HODOR_REQUEST_LIMITS`, and a tenant may set lower bounds of its own, never higher ones ([limits on requests](../../architecture/contexts/tenant.md#limits-on-requests)).
+
+| Endpoint | Per address | Per client | Per tenant |
+|---|---|---|---|
+| Token, `POST /oauth2/token` | 600 | 3,000 | 30,000 |
+| Authorization, `/oauth2/authorize` | 600 | 3,000 | 30,000 |
+| Introspection, `POST /oauth2/introspect` | 3,000 | 6,000 | 60,000 |
+| Revocation, `POST /oauth2/revoke` | 120 | 600 | 6,000 |
+| Pushed requests, `POST /oauth2/par` | 120 | 600 | 6,000 |
+| Backchannel authentication, `POST /oauth2/bc-authorize` | 120 | 600 | 6,000 |
+| Registration, `/oauth2/register` and the management of a registration | 30 | 60 | 600 |
+| The Authorization API | 30,000 | — | 120,000 |
+| The sign-in pages' interface, `/interaction` | 1,200 | — | 60,000 |
+| Choosing an identity provider at sign-in | 60 | — | 6,000 |
+
+The client counted is the one the request names, before it proves who it is. A request past a bound is answered `429` with `Retry-After`, and does nothing. Every answer of these endpoints carries the headers `RateLimit-Policy`, the bounds counted, and `RateLimit`, what is left of the tightest, so that an application can slow down before it is refused. The registration endpoint also takes at most 10 registrations a minute from one address.
+
+To read or set the tenant's own bounds, use `GET` and `PUT /request-limits` of [the administration interface](../../api/admin-api.md#request-limits), or `hodor-cli tenant request-limits`.
 
 ## When a limit is reached
 
@@ -58,6 +78,7 @@ The administration interface refuses the change, and nothing is stored:
 | A sixth key | `409` | `oauth.client_too_many_keys` |
 | A list longer than its limit, or an address too long | `422` | The code of the rule broken, such as `oauth.client_redirect_uri_invalid` or `oauth.client_scope_invalid` |
 | A twenty-first authority for client certificates | `409` | `oauth.client_certificate_authority_too_many` |
+| A bound of the tenant's own outside 1 to 1,000,000 a minute, given twice, or per client where the endpoint has no such bound | `422` | `tenant.settings_invalid` |
 
 Every code is in [the administration interface](../../api/admin-api.md#applications-clients-and-resource-servers).
 

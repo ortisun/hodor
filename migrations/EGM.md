@@ -2,7 +2,7 @@
 
 ## Overview
 
-The PostgreSQL schema, as eighty-five numbered SQL files. A number is
+The PostgreSQL schema, as one hundred numbered SQL files. A number is
 reserved when a piece of work starts, so a number can be missing until that
 work merges; every file not yet applied is applied, in order. They are
 embedded in the binaries by `static MIGRATOR: Migrator = sqlx::migrate!("../../migrations")`
@@ -111,8 +111,18 @@ Tables created, by file:
 | `0137_keys_encryption.sql` | `keys.key_version`: `RSA-OAEP-256` and `ECDH-ES` in the encryption key set (`key_version_algorithm_fits_use`), and `key_version_public_key_fits_algorithm` widened so that an `RSA-OAEP-256` version has an RSA modulus of at least 384 bytes, 3072 bits, and an `ECDH-ES` version its point on P-256, in the columns of a signing key of that kind |
 | `0138_oauth_client_encryption.sql` | `oauth.client`: the ten columns of a client's [encrypted answers](../docs/architecture/contexts/oauth.md#encrypted-answers) and [encrypted request objects](../docs/architecture/contexts/oauth.md#encrypted-request-objects), `id_token_encrypted_response_alg` and `_enc`, `userinfo_encrypted_response_alg` and `_enc`, `authorization_encrypted_response_alg` and `_enc`, `introspection_encrypted_response_alg` and `_enc`, `request_object_encryption_alg` and `_enc`, each held to the names Hodor offers (`client_encryption_algorithms_known`), each `_enc` with its `_alg` (`client_encryption_enc_needs_alg`), none on a public client (`client_encryption_confidential`); `client_jwks_uri_needs_private_key_jwt` replaced by `client_jwks_uri_confidential`, a key set address for any confidential client |
 | `0140_oauth_client_security_profile_fapi1_advanced.sql` | `client_security_profile_known` takes `fapi1_advanced`, [FAPI 1.0 Advanced](../docs/architecture/contexts/oauth.md#fapi-10-advanced), beside `fapi2_security`; the rules of each profile are the domain's |
+| `0141_oauth_client_security_profile_fapi2_message_signing.sql` | `client_security_profile_known` takes `fapi2_message_signing`, [FAPI 2.0 Message Signing](../docs/architecture/contexts/oauth.md#fapi-20-message-signing), beside `fapi2_security` and `fapi1_advanced`; the rules of each profile are the domain's |
 | `0142_authorization_authentication_device_service.sql` | Adds `authentication_device_service` to the built-in roles `role_assignment_built_in` allows in `"authorization".role_assignment`: the role of a tenant's [authentication device service](../docs/architecture/contexts/oauth.md#through-an-authentication-device-service) (Decision 0100) |
 | `0143_oauth_backchannel_answered_through.sql` | `oauth.backchannel_authentication_request.answered_through`, who answered a request, `account_page` or `device_service`, null exactly while it is pending (`backchannel_authentication_request_answered_through`); a request answered before it is taken as answered on the account page (Decision 0100) |
+| `0144_oauth_backchannel_notification.sql` | `client_backchannel_delivery_mode_known` takes `ping` and `push`; the column `backchannel_client_notification_endpoint` of `oauth.client`, present exactly for those modes; the columns `delivery_mode`, `sealed_notification_token` and `sealed_auth_req_id` of `oauth.backchannel_authentication_request`; `oauth.backchannel_notification`, the [notifications of ping and push](../docs/architecture/contexts/oauth.md#ping-and-push), a tenant table under row-level security, one per request |
+| `0146_oauth_pushed_request_taken.sql` | adds `taken_at` to `oauth.authorization_request`: when a [pushed request](../docs/architecture/contexts/oauth.md#using-the-reference)'s reference was used, so that the request is kept, taken, until its life ends and a second use is answered in its mode; null for a request kept for a browser, which the check `authorization_request_taken_only_pushed` holds |
+| `0147_oauth_client_security_profile_fapi_ciba.sql` | `client_security_profile_known` takes `fapi_ciba`, [FAPI-CIBA](../docs/architecture/contexts/oauth.md#fapi-ciba), beside `fapi2_security`, `fapi2_message_signing` (migration 0141) and `fapi1_advanced`; the rules of each profile are the domain's |
+| `0154_authentication_email_change.sql` | `verification_token_purpose_known` takes `email_change`, whose token names its user as one of `password_recovery` does; index `verification_token_unused_of_user_idx` on `(tenant_id, purpose, user_id)` of unused tokens ([changing an email address](../docs/architecture/contexts/authentication.md#changing-an-email-address)) |
+| `0155_authentication_new_password.sql` | `authentication.transaction.new_password_required`, whether a sign-in waits for a new password in place of a temporary one ([choosing a new password at a sign-in](../docs/architecture/contexts/authentication.md#choosing-a-new-password-at-a-sign-in)) |
+| `0156_audit_search.sql` | `platform.outbox.address`; `audit.record.address`, and the generated columns `client_id` and `targets` (function `audit.targets_of(jsonb)`); indexes of the audit log by actor, action, client, address, times and targets |
+| `0157_audit_retention.sql` | `audit.chain_anchor`, where retention cut each chain, append-only (triggers `chain_anchor_is_append_only`, `chain_anchor_is_never_emptied`); function `audit.cut_chain(timestamptz, integer)`, `SECURITY DEFINER`, executable by `hodor_app`; `audit.refuse_change()` replaced to let through the removals named by `hodor.purged_tenant` (Issue-167) and `hodor.audit_cut` |
+| `0158_identity_custom_attributes.sql` | `identity.attribute_definition`, a tenant's schema of [custom attributes](../docs/architecture/contexts/identity.md#custom-attributes), with checks of the name, the reserved names, the bounds of each type and the SCIM attribute, unique per tenant; the column `attributes` of `identity."user"`, an object, `{}` for a workload |
+| `0159_federation_custom_attributes.sql` | the column `custom_attributes` of `federation.identity_provider`, an object from a custom attribute's name to the provider's own name |
 
 No migration creates a type, an extension or seed rows; enumerations are text
 columns with `CHECK ... IN (...)` constraints.
@@ -140,7 +150,13 @@ columns with `CHECK ... IN (...)` constraints.
   `hodor_app` and `hodor_platform`, and the triggers `record_is_append_only`
   and `record_is_never_emptied` refuse changes from any role
   (`0012_audit.sql`). Each event is recorded once (constraint
-  `record_event_once`).
+  `record_event_once`). The trigger lets a `DELETE` through only for the
+  tenant named in `hodor.purged_tenant`, or for the records of the tenant
+  and up to the sequence named in `hodor.audit_cut` as `<tenant>:<sequence>`,
+  which only `audit.cut_chain` sets; that function refuses outside a tenant
+  and for a tenant whose `settings.retention.audit_records_days` is missing
+  or under 30, never removes a record younger than that retention, and
+  records an anchor (`0157_audit_retention.sql`).
 - Secrets are stored as digests or sealed values, checked by constraints such
   as `session_token_hash_is_sha256`, `access_token_hash_is_sha256`,
   `verification_token_hash_is_sha256` and

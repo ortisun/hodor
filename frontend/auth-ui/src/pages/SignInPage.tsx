@@ -4,7 +4,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type { NoticeName, PageName } from "../address";
 import type { Client, Enrollment, EnrollmentKind, Failure, OfferedProvider, SignInAnswer } from "../client";
-import { describe, type Messages } from "../messages";
+import { describe, fieldProblem, type Messages } from "../messages";
 import { Field, PasswordField } from "../parts/Field";
 import { Form } from "../parts/Form";
 import { Frame } from "../parts/Frame";
@@ -114,8 +114,10 @@ interface SignInPageProps extends PageProps {
 const SECOND_FACTORS = ["webauthn", "totp"];
 /** The step at which a person whose organization requires a second factor, and who has none, sets one up. */
 const ENROLLMENT = "enrollment";
+/** The step at which a person who signed in with a temporary password chooses their own. */
+const NEW_PASSWORD = "new_password";
 /** The steps this page knows how to show. */
-const KNOWN_STEPS = ["identifier", "password", "totp", "webauthn", ENROLLMENT];
+const KNOWN_STEPS = ["identifier", "password", "totp", "webauthn", ENROLLMENT, NEW_PASSWORD];
 /** The person has a second factor by now: the sign-in starts again, to ask for it. */
 const ENROLLMENT_NOT_NEEDED = "authentication.enrollment_not_needed";
 
@@ -148,6 +150,8 @@ export function SignInPage({
   const [expired, setExpired] = useState(false);
   const [identifier, setIdentifier] = useState(loginHint ?? "");
   const [password, setPassword] = useState("");
+  /** What is wrong with the new password, said next to its field. */
+  const [passwordProblem, setPasswordProblem] = useState<string | null>(null);
   const [code, setCode] = useState("");
   /** Whether the person chose to give a recovery code where the code of their application is asked. */
   const [recovering, setRecovering] = useState(false);
@@ -291,6 +295,7 @@ export function SignInPage({
     setBusy(true);
     setFailure(null);
     setExpired(false);
+    setPasswordProblem(null);
     try {
       const answer = await request();
       setPassword("");
@@ -312,6 +317,9 @@ export function SignInPage({
         setCode("");
         await open(true);
         setFailure(failed);
+      } else if (fieldProblem(failed, text)?.field === "password") {
+        // The sign-in still waits for a new password: another one is typed.
+        setPasswordProblem(fieldProblem(failed, text)?.message ?? null);
       } else {
         setFailure(failed);
       }
@@ -772,6 +780,38 @@ export function SignInPage({
           />
           <Submit label={text.signIn} busy={busy} text={text} />
           <Action variant="ghost" label={text.useAnotherIdentifier} onClick={() => void startAgain()} />
+        </Form>
+      ) : null}
+
+      {view.kind === "step" && view.step === NEW_PASSWORD ? (
+        <Form key={view.shown} onSubmit={(event) => submit(event, () => client.submitNewPassword(password))}>
+          <Words>{text.newPasswordStepLead}</Words>
+          {identifier !== "" ? (
+            /* Not shown and not reachable: it tells a password manager whose password this is. */
+            <input
+              className="auth-hidden"
+              type="text"
+              name="identifier"
+              autoComplete="username"
+              value={identifier}
+              readOnly
+              tabIndex={-1}
+              aria-hidden="true"
+            />
+          ) : null}
+          <PasswordField
+            text={text}
+            label={text.newPasswordLabel}
+            hint={text.newPasswordHint}
+            name="new-password"
+            autoComplete="new-password"
+            autoFocus
+            value={password}
+            error={passwordProblem}
+            onChange={setPassword}
+          />
+          <Submit label={text.chooseNewPassword} busy={busy} text={text} />
+          <Action variant="ghost" label={text.startAgain} onClick={() => void startAgain()} />
         </Form>
       ) : null}
 

@@ -43,7 +43,9 @@ from strong_authentication import Application, AuthenticatorApplication, decode,
 RECEIVER = os.environ.get("HODOR_WEBHOOK_RECEIVER_URL", "http://localhost:9600")
 # Where Hodor reaches the receiver, inside the stack.
 RECEIVER_INSIDE = "http://webhook-receiver:9600"
-PASSWORD = "a password for the demonstration of milestone nine"
+# Made for each run, so that no list of breached passwords holds it: the
+# server refuses a new password that one does (Decision 0107).
+PASSWORD = "demonstration-" + secrets.token_urlsafe(18)
 DOCUMENTS = "https://documents.example.com"
 BACKCHANNEL_LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout"
 

@@ -24,7 +24,8 @@ use crate::domain::resource::{
 };
 use crate::domain::version::Precondition;
 use hodor_identity::api::{
-    CreateUser, Group, GroupMember, GroupService, IdentityService, Profile, UserKind, UserStatus,
+    AttributeService, CreateUser, Group, GroupMember, GroupService, IdentityService, Profile,
+    UserKind, UserStatus,
 };
 use hodor_kernel::{
     Caller, Clock, DomainError, ErrorKind, EventEnvelope, EventMetadata, GroupId, TenantContext,
@@ -76,6 +77,21 @@ pub struct Listed<R> {
 #[derive(Clone)]
 pub struct ProvisioningService {
     ports: ProvisioningPorts,
+    /// The tenant's custom attributes, set through the enterprise
+    /// extension; `None` when they are not wired, and none is set.
+    attributes: Option<AttributeService>,
+}
+
+/// The attributes of the enterprise extension a custom attribute may name,
+/// by their names in SCIM, with what `supplement` holds of each.
+fn enterprise_of(supplement: &UserSupplement) -> [(&'static str, Option<String>); 5] {
+    [
+        ("employeeNumber", supplement.employee_number.clone()),
+        ("costCenter", supplement.cost_center.clone()),
+        ("organization", supplement.organization.clone()),
+        ("division", supplement.division.clone()),
+        ("department", supplement.department.clone()),
+    ]
 }
 
 impl std::fmt::Debug for ProvisioningService {
@@ -108,7 +124,63 @@ impl ProvisioningService {
     /// Wires the use cases to their ports.
     #[must_use]
     pub const fn new(ports: ProvisioningPorts) -> Self {
-        Self { ports }
+        Self {
+            ports,
+            attributes: None,
+        }
+    }
+
+    /// The same use cases, setting the tenant's custom attributes that
+    /// name an attribute of the enterprise extension.
+    #[must_use]
+    pub fn with_attributes(mut self, attributes: AttributeService) -> Self {
+        self.attributes = Some(attributes);
+        self
+    }
+
+    /// Sets and clears the custom attributes the enterprise extension
+    /// gives: each of `supplement`'s, or, with `before`, each that differs
+    /// from it. See `docs/architecture/contexts/provisioning.md`, "Custom
+    /// attributes through the enterprise extension".
+    ///
+    /// # Errors
+    ///
+    /// `invalidValue` for a value its custom attribute does not take,
+    /// naming both attributes and never the value.
+    async fn set_attributes(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: UserId,
+        supplement: &UserSupplement,
+        before: Option<&UserSupplement>,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        let Some(attributes) = &self.attributes else {
+            return Ok(());
+        };
+        let given = enterprise_of(supplement);
+        let changes: Vec<(&str, Option<String>)> = match before.map(enterprise_of) {
+            None => given.into_iter().collect(),
+            Some(before) => given
+                .into_iter()
+                .zip(before)
+                .filter(|(now, was)| now != was)
+                .map(|(now, _)| now)
+                .collect(),
+        };
+        if changes.is_empty() {
+            return Ok(());
+        }
+        match attributes
+            .change_by_scim_in(uow, id, &changes, caller)
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(error) if error.code().starts_with("identity.attribute") => {
+                Err(invalid_value(error.message().to_owned()))
+            }
+            Err(error) => Err(error),
+        }
     }
 
     fn record(
@@ -172,6 +244,8 @@ impl ProvisioningService {
                 .await?;
         }
         self.keep_user(uow.as_mut(), id, &request.supplement, None, caller)
+            .await?;
+        self.set_attributes(uow.as_mut(), id, &request.supplement, None, caller)
             .await?;
         uow.commit().await?;
         self.get_user(tenant, id).await
@@ -280,7 +354,7 @@ impl ProvisioningService {
         let mut uow = self.ports.units_of_work.begin(tenant).await?;
         let current = self.user_in(uow.as_mut(), id).await?;
         check(precondition, || current.version())?;
-        self.replace_user_in(uow.as_mut(), current, request, caller)
+        self.replace_user_in(uow.as_mut(), current, request, true, caller)
             .await?;
         uow.commit().await?;
         self.after_change(tenant, id).await
@@ -307,7 +381,7 @@ impl ProvisioningService {
         let mut document = current.patchable();
         apply_patch(&mut document, patch, &USER_SHAPE)?;
         let request = read_user(&Value::Object(document))?;
-        self.replace_user_in(uow.as_mut(), current, &request, caller)
+        self.replace_user_in(uow.as_mut(), current, &request, false, caller)
             .await?;
         uow.commit().await?;
         self.after_change(tenant, id).await
@@ -327,15 +401,35 @@ impl ProvisioningService {
         }
     }
 
+    /// Replaces a user with `request`. `whole` when the request said all
+    /// of the user, as a `PUT` does: then every attribute of the enterprise
+    /// extension sets its custom attribute, and otherwise only those that
+    /// changed.
     async fn replace_user_in(
         &self,
         uow: &mut dyn UnitOfWork,
         current: UserResource,
         request: &UserRequest,
+        whole: bool,
         caller: Caller,
     ) -> Result<(), DomainError> {
         let id = current.user.id();
         let now = self.ports.clock.now();
+        // The custom attributes first: a value one does not take refuses
+        // the request before anything else of it is applied.
+        let before = current
+            .stored
+            .as_ref()
+            .map(|stored| stored.supplement.clone())
+            .unwrap_or_default();
+        self.set_attributes(
+            uow,
+            id,
+            &request.supplement,
+            (!whole).then_some(&before),
+            caller,
+        )
+        .await?;
         let mut deprovision = false;
         self.ports
             .identity

@@ -1,0 +1,41 @@
+# The states of a Rego policy version, from draft to active, superseded or
+# failed, and the transitions between them. The upper row is the authoring of
+# a version, the lower row its distribution to Open Policy Agent.
+# Shown in docs/architecture/authorization.md, "Rego policy lifecycle".
+...@../../site/diagrams/style.d2
+
+grid-rows: 2
+grid-gap: 60
+
+authoring: {
+  class: row
+  direction: right
+  start: "" {class: start}
+  draft: Draft {class: box; width: 130; height: 52}
+  validated: Validated {class: box; width: 130; height: 52}
+  tested: Tested {class: box; width: 130; height: 52}
+
+  start -> draft: Create {class: flow}
+  draft -> draft: Edit {class: flow}
+  draft -> validated: "Syntax and\ncapabilities pass" {class: flow}
+  draft <- validated: Edit {class: flow}
+  validated -> tested: "Rego tests\npass" {class: flow}
+  draft <- tested: Edit {class: flow}
+}
+
+distribution: {
+  class: row
+  direction: left
+  published: Published {class: box; width: 130; height: 52}
+  active: Active {class: box; width: 130; height: 52}
+  superseded: Superseded {class: box; width: 130; height: 52}
+  failed: Failed {class: box; width: 130; height: 52}
+
+  published -> active: "Every instance reports\nthe new revision" {class: flow}
+  active -> superseded: "A newer revision\nbecomes active" {class: flow}
+  active <- superseded: Roll back {class: flow}
+  published -> failed: "Instances report\nactivation errors" {class: flow}
+  failed -> active: "Automatic roll back to\nthe previous revision" {class: flow}
+}
+
+authoring.tested -> distribution.published: "Publish: bundle\nbuilt and signed" {class: flow}

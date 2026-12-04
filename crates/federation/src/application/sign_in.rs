@@ -18,13 +18,15 @@ use crate::domain::link::Subject;
 use crate::domain::pending_authorization::{PendingAuthorization, SamlAnswer};
 use crate::domain::provider::{
     IDENTIFIER_PLACE, IdentityProvider, LONGEST_CLAIM_VALUE, ProviderId, ProviderKind, claims_from,
+    custom_values_from,
 };
 use hodor_authentication::api::{
     AttemptGuard, AuthTransaction, Authenticator, AuthenticatorTraits, ExternalInput, Factor,
     StepInput, StepOutcome, TransactionId,
 };
 use hodor_identity::api::{
-    ClaimField, CreateUser, IdentifierKind, IdentityService, Profile, StandardClaims, UserKind,
+    AttributeService, ClaimField, CreateUser, IdentifierKind, IdentityService, Profile,
+    StandardClaims, UserKind,
 };
 use hodor_kernel::{
     Caller, Clock, Digest, DomainError, ErrorKind, EventEnvelope, EventMetadata, Secret, SecretBox,
@@ -98,7 +100,14 @@ pub struct ExternalSignIn {
     /// What signing in through a directory needs; `None` when this
     /// installation uses no directory.
     directories: Option<Directories>,
+    /// The tenant's custom attributes, given to a person a provider
+    /// creates; `None` when they are not wired, and nothing is given.
+    attributes: Option<AttributeService>,
 }
+
+/// The prefix of a custom attribute's name among the claims a SAML
+/// response gave, as they are kept until the sign-in finishes.
+const CUSTOM_ATTRIBUTE_CLAIM: &str = "custom_attributes.";
 
 /// What signing in through a directory needs.
 #[derive(Clone)]
@@ -145,7 +154,16 @@ impl ExternalSignIn {
             clock,
             public_url: public_url.trim_end_matches('/').to_owned(),
             directories: None,
+            attributes: None,
         }
+    }
+
+    /// The same use cases, giving a person a provider creates the custom
+    /// attributes the provider's settings name.
+    #[must_use]
+    pub fn with_attributes(mut self, attributes: AttributeService) -> Self {
+        self.attributes = Some(attributes);
+        self
     }
 
     /// The same use cases, able to sign people in through directories:
@@ -391,6 +409,11 @@ impl ExternalSignIn {
                                 .get(field)
                                 .map(|value| (field.as_str().to_owned(), value.to_owned()))
                         })
+                        .chain(identity.custom.iter().filter_map(|(name, value)| {
+                            value.as_str().map(|text| {
+                                (format!("{CUSTOM_ATTRIBUTE_CLAIM}{name}"), text.to_owned())
+                            })
+                        }))
                         .collect(),
                 },
                 Err(reason) => SamlAnswer::Refused { reason },
@@ -545,8 +568,11 @@ impl ExternalSignIn {
                 claims,
             } => {
                 let mut kept = StandardClaims::default();
+                let mut custom = std::collections::BTreeMap::new();
                 for (claim, value) in claims {
-                    if let Some(field) = ClaimField::parse(claim) {
+                    if let Some(name) = claim.strip_prefix(CUSTOM_ATTRIBUTE_CLAIM) {
+                        custom.insert(name.to_owned(), serde_json::Value::String(value.clone()));
+                    } else if let Some(field) = ClaimField::parse(claim) {
                         kept.set(field, Some(value.clone()));
                     }
                 }
@@ -559,6 +585,7 @@ impl ExternalSignIn {
                     name: name.clone(),
                     locale: None,
                     claims: kept,
+                    custom,
                 };
                 self.resolve(tenant, provider, identity).await
             }
@@ -635,6 +662,7 @@ impl ExternalSignIn {
             ]
             .into_iter()
             .chain(directory.claim_attributes.values())
+            .chain(state.settings.custom_attributes.values())
             .cloned()
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
@@ -676,6 +704,10 @@ impl ExternalSignIn {
             claims: claims_from(&directory.claim_attributes, |attribute| {
                 text(attribute, LONGEST_CLAIM_VALUE)
             }),
+            custom: custom_values_from(
+                &provider.snapshot().settings.custom_attributes,
+                |attribute| text(attribute, LONGEST_CLAIM_VALUE).map(serde_json::Value::String),
+            ),
         };
 
         let resolved = self.resolve(tenant, &provider, identity).await?;
@@ -761,6 +793,16 @@ impl ExternalSignIn {
                 return refuse("profile_not_usable");
             }
             Err(error) => return Err(error),
+        };
+        // Leniently, as the standard claims: what breaks the tenant's
+        // schema is left out, and the person is created all the same.
+        let user = match &self.attributes {
+            Some(attributes) if !identity.custom.is_empty() => {
+                attributes
+                    .give_from_provider_in(uow.as_mut(), user.id(), &identity.custom, caller)
+                    .await?
+            }
+            _ => user,
         };
         match self
             .federation

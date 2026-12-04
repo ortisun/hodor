@@ -52,7 +52,67 @@ what routing needs to know about a tenant.
 | `find_by_slug(&self, slug: &str)` | `Option<DirectoryEntry>` | Delegates to `TenantDirectory::find_by_slug`. |
 | `list(&self)` | `Vec<DirectoryEntry>` | Delegates to `TenantDirectory::list`. |
 
-There is no service entry point for `Tenant::mark_deleted`.
+`Tenant::mark_deleted` is reached only through the purge.
+
+### The purge (`purge.rs`)
+
+- Ports (`ports.rs`): `TenantPurgeStore` (`due(now, limit)`, `tables()` in
+  purge order, `audit_chain_end(tenant)`, `keys_held_elsewhere(tenant)`,
+  and, in the system tenant's unit of work, `get`, `insert`, `update` and
+  `remove_rows(uow, tenant, table) -> u64`) and `ReportSigner`
+  (`sign(system, payload)` answering the compact signature,
+  `public_key(system, key_id)`).
+- `TenantPurgeService::new(PurgePorts { units_of_work, tenants, directory,
+  store, signer, verifier, digest, clock })`.
+
+| Entry point | Returns | Meaning |
+| --- | --- | --- |
+| `run(&self, limit)` | `PurgeRun { tenants, finished, removed, failures }` | Purges the tenants due, one after the other; a failure is kept and the run goes on. |
+| `purge(&self, tenant)` | `PurgeOutcome { finished, removed }` | Marks the tenant deleted, opens its record with `tenant.deleted` in the system tenant, empties every table, one transaction each, for up to `PASSES_PER_RUN` passes until one removes nothing, then signs the report and records `tenant.purged`. |
+| `report(&self, slug)` | `CheckedReport { report, signed_report, key_id, verified }` | The finished report, with whether its signature holds. |
+| `is_system(&self, from)` | `bool` | Whether `from` is the system tenant. |
+| `schedule_deletion(&self, from, slug, grace, caller)` | `Tenant` | From the system tenant only (`tenant.not_found` otherwise), the deletion of the tenant with that slug. |
+
+### Guards of the administration interface (`guards.rs`)
+
+`IdempotencyStore` (`claim(uow, &NewClaim) -> StoredClaim`, `answer(uow,
+ClaimId, status, Option<&SealedSecret>, at)`, `release(uow, ClaimId)`) and
+`ResourceLocks` (`take(uow, resource, LockHolderId, now, until) -> bool`,
+`give_back(uow, resource, holder)`) are implemented by `PgIdempotencyStore`
+and `PgResourceLocks` in `crates/adapters-postgres/src/interface_guards.rs`
+and by `InMemoryIdempotencyKeys` and `InMemoryResourceLocks`; they pass
+`run_idempotency_contract` and `run_lock_contract`.
+
+`InterfaceGuards::new(InterfaceGuardPorts { units_of_work, keys, locks,
+secrets: Option<Arc<dyn SecretBox>>, digest, clock })`: `tag(body)`,
+`fingerprint(method, path, body)`, `claim(context, caller: UserId, key,
+fingerprint) -> Claim` (`Claimed(ClaimId)`, `Answered(KeptAnswer)`,
+`InProgress`, `AnswerNotKept`, `Reused`), `keep(context, claim, &KeptAnswer)`
+sealing the answer for `tenant.idempotency_answer` when it can,
+`give_back(context, claim)`, `lock(context, resource) -> Option<Lock>` (one
+try) and `unlock(context, Lock)`. A claim holds a key 60 seconds; a key is
+kept 24 hours; a lock 30 seconds.
+
+### Limits on requests (`limits.rs`)
+
+`RequestLimiter` (`#[async_trait]`, `Send + Sync`) counts one request:
+`count(&self, uow, counter: &Counter<'_>) -> Result<u32, DomainError>` adds
+one to the counter of the tenant the unit of work is bound to, for
+`Counter { endpoint, bound, key, window }`, and answers the count with this
+request. Implemented by `PgRequestLimiter` in
+`crates/adapters-postgres/src/request_limit.rs` and by
+`InMemoryRequestLimiter`; both pass `run_limiter_contract`.
+
+`RequestLimits::new(units_of_work, tenants, limiter, ceilings: RequestLimitCeilings, clock)`;
+`admit(&self, context, request: &LimitedRequest<'_>) -> Result<Admission, DomainError>`
+reads the tenant's settings and counts per address, client and tenant,
+narrowest first, in one unit of work, stopping at the first bound passed.
+A client identifier longer than `LONGEST_COUNTED_CLIENT_ID` is not counted
+per client. When a count is the bound plus one it records
+`tenant.request_limit_reached` as `Actor::Anonymous`. `NotFound` when the
+tenant has no settings. `Admission { counted: Vec<Counted>, seconds_left }`
+has `refused_by()`, `admitted()` and `tightest()`, the bound that refused or
+the one with the fewest requests left, narrowest first among equals.
 
 Kernel items used (`hodor_kernel`): `Caller`, `Clock`, `DomainError`,
 `EventEnvelope`, `EventMetadata`, `TenantContext`, `TenantId`, `UnitOfWork`,

@@ -71,6 +71,7 @@ fn request(client: ClientId, lifetime: i64) -> (BackchannelRequest, AuthRequestI
             binding_message: Some("Order 4711".to_owned()),
             lifetime: Duration::seconds(lifetime),
             interval: Duration::seconds(5),
+            delivery_mode: BackchannelDeliveryMode::Poll,
         },
         now(),
         &DistinctRandom,
@@ -164,6 +165,34 @@ fn polls_wait_for_the_person_and_slow_down_a_client_that_polls_too_fast() {
     assert_eq!(
         PollAnswer::Pending.refusal().map(|error| error.error),
         Some("authorization_pending")
+    );
+}
+
+#[test]
+fn an_answered_request_is_never_slow_down() {
+    // A ping client asks as soon as it is told, whenever it last asked:
+    // `slow_down` says a request is still pending (Decision 0103).
+    let client = ClientId::generate();
+    let (mut approved, _) = request(client, 120);
+    let user = approved.snapshot().user_id;
+    assert_eq!(approved.poll(client, now()), PollAnswer::Pending);
+    approved
+        .approve(on_the_page(&person(user)), now())
+        .expect("approved");
+    assert_eq!(
+        approved.poll(client, now() + Duration::seconds(1)),
+        PollAnswer::Approved
+    );
+    assert_eq!(approved.snapshot().interval, Duration::seconds(5));
+    let (mut denied, _) = request(client, 120);
+    let user = denied.snapshot().user_id;
+    assert_eq!(denied.poll(client, now()), PollAnswer::Pending);
+    denied
+        .deny(user, AnswerChannel::AccountPage, now())
+        .expect("denied");
+    assert_eq!(
+        denied.poll(client, now() + Duration::seconds(1)),
+        PollAnswer::Denied
     );
 }
 
@@ -730,6 +759,99 @@ fn a_signed_request_is_refused_for_each_rule_it_breaks() {
     check(&open, &object).expect("any of the three");
 }
 
+/// A client of a call centre held to FAPI-CIBA, which signs with `ES256`.
+fn fapi_ciba_desk() -> Client {
+    let client = call_centre(Some(BackchannelSigningAlgorithm::Es256));
+    let mut stored = client.snapshot().clone();
+    stored.settings.grant_types = vec![GrantType::Ciba, GrantType::RefreshToken];
+    stored.settings.certificate_bound_access_tokens = true;
+    stored.settings.security_profile = Some(crate::domain::profile::SecurityProfile::FapiCiba);
+    let client = Client::from_snapshot(stored);
+    assert_eq!(client.profile_breach(), None, "keeps the profile");
+    client
+}
+
+#[test]
+fn a_signed_request_of_fapi_ciba_is_written_for_an_hour_at_most() {
+    let desk = fapi_ciba_desk();
+    let with = |client: &Client, change: &dyn Fn(&mut Value)| {
+        let mut claims = request_claims(client);
+        change(&mut claims);
+        signed("ES256", SignatureAlgorithm::Es256, &claims)
+    };
+    let at = |moment: Timestamp| json!(moment.unix_timestamp());
+
+    // Exactly an hour, either way, is kept: the bounds are not widened,
+    // nor narrowed, by the allowance for clocks.
+    let hour = with(&desk, &|claims| {
+        claims["nbf"] = at(now() - Duration::minutes(60));
+        claims["iat"] = at(now() - Duration::minutes(60));
+        claims["exp"] = at(now());
+    });
+    check(&desk, &hour).expect("an hour, an hour ago");
+    let ahead = with(&desk, &|claims| {
+        claims["exp"] = at(now() + Duration::minutes(60));
+    });
+    check(&desk, &ahead).expect("an hour from now");
+
+    let seventy_ahead = with(&desk, &|claims| {
+        claims["exp"] = at(now() + Duration::minutes(70));
+    });
+    assert_eq!(
+        check(&desk, &seventy_ahead)
+            .expect_err("too long")
+            .to_owned(),
+        "the signed request's exp is more than 60 minutes after its nbf, which the client's \
+         profile refuses"
+    );
+    let a_second_more = with(&desk, &|claims| {
+        claims["exp"] = at(now() + Duration::minutes(60) + Duration::seconds(1));
+    });
+    assert!(
+        check(&desk, &a_second_more).is_err(),
+        "a second past the hour"
+    );
+    // Written for less than an hour, but begun more than an hour ago: its
+    // `exp` is within the allowance for clocks.
+    let begun_long_ago = with(&desk, &|claims| {
+        claims["nbf"] = at(now() - Duration::minutes(60) - Duration::seconds(30));
+        claims["iat"] = at(now() - Duration::minutes(60) - Duration::seconds(30));
+        claims["exp"] = at(now() - Duration::seconds(45));
+    });
+    assert_eq!(
+        check(&desk, &begun_long_ago)
+            .expect_err("too old")
+            .to_owned(),
+        "the signed request's nbf is more than 60 minutes in the past, which the client's \
+         profile refuses"
+    );
+
+    // A client of no profile is held to section 7.1.1 alone.
+    let open = call_centre(Some(BackchannelSigningAlgorithm::Es256));
+    check(
+        &open,
+        &with(&open, &|claims| {
+            claims["exp"] = at(now() + Duration::minutes(70));
+        }),
+    )
+    .expect("no profile, no bound");
+}
+
+#[test]
+fn a_signed_request_of_fapi_ciba_is_never_rs256() {
+    // As storage might hold it: the profile, and no algorithm of its own.
+    let mut stored = fapi_ciba_desk().snapshot().clone();
+    stored.settings.backchannel_signing_algorithm = None;
+    let desk = Client::from_snapshot(stored);
+    let object = signed("RS256", SignatureAlgorithm::Rs256, &request_claims(&desk));
+    assert_eq!(
+        check(&desk, &object).expect_err("RS256"),
+        "the signed request is signed with an algorithm the client's profile refuses"
+    );
+    let object = signed("ES256", SignatureAlgorithm::Es256, &request_claims(&desk));
+    check(&desk, &object).expect("ES256");
+}
+
 fn hint_claims() -> Map<String, Value> {
     let Value::Object(claims) = json!({
         "iss": "https://ecosystem.example.org",
@@ -795,4 +917,132 @@ fn a_login_hint_token_names_the_person_by_email() {
         .as_deref(),
         Some("https://ecosystem.example.org")
     );
+}
+
+fn request_in(mode: BackchannelDeliveryMode) -> (BackchannelRequest, UserId) {
+    let user = UserId::generate();
+    let (request, _) = BackchannelRequest::receive(
+        NewBackchannelRequest {
+            client_id: ClientId::generate(),
+            user_id: user,
+            scopes: vec!["openid".to_owned()],
+            audiences: Vec::new(),
+            acr_values: None,
+            binding_message: None,
+            lifetime: Duration::seconds(120),
+            interval: Duration::seconds(5),
+            delivery_mode: mode,
+        },
+        now(),
+        &DistinctRandom,
+        &FakeDigest,
+    );
+    (request, user)
+}
+
+fn sealed() -> NotificationSecrets {
+    NotificationSecrets {
+        token: SealedSecret::from_stored(vec![1, 2, 3]),
+        auth_req_id: SealedSecret::from_stored(vec![4, 5, 6]),
+    }
+}
+
+#[test]
+fn only_a_request_that_is_notified_keeps_what_its_notification_is_written_with() {
+    let (mut poll, _) = request_in(BackchannelDeliveryMode::Poll);
+    assert_eq!(
+        poll.keep_for_notification(sealed())
+            .expect_err("poll")
+            .code(),
+        "oauth.backchannel_request_not_notified"
+    );
+    assert_eq!(poll.notification_secrets(), None);
+    for mode in [BackchannelDeliveryMode::Ping, BackchannelDeliveryMode::Push] {
+        let (mut request, _) = request_in(mode);
+        assert_eq!(request.delivery_mode(), mode);
+        request.keep_for_notification(sealed()).expect("kept");
+        assert_eq!(request.notification_secrets(), Some(&sealed()));
+        request.forget_notification();
+        assert_eq!(request.notification_secrets(), None);
+    }
+}
+
+#[test]
+fn each_push_attempt_has_a_grant_of_its_own_and_names_the_one_before() {
+    let (mut ping, user) = request_in(BackchannelDeliveryMode::Ping);
+    ping.approve(on_the_page(&person(user)), now())
+        .expect("approved");
+    assert_eq!(
+        ping.push(now()).expect_err("ping").code(),
+        "oauth.backchannel_request_not_notified"
+    );
+
+    let (mut push, user) = request_in(BackchannelDeliveryMode::Push);
+    assert!(push.push(now()).is_err(), "not answered");
+    push.approve(on_the_page(&person(user)), now())
+        .expect("approved");
+    let (first, earlier) = push.push(now()).expect("first attempt");
+    assert_eq!(earlier, None);
+    assert_eq!(push.status(), BackchannelStatus::Redeemed);
+    assert_eq!(push.snapshot().grant_id, Some(first.id));
+    let (second, earlier) = push.push(now()).expect("second attempt");
+    assert_eq!(earlier, Some(first.id), "the grant to revoke");
+    assert_ne!(second.id, first.id);
+    assert_eq!(push.snapshot().grant_id, Some(second.id));
+
+    let (mut denied, user) = request_in(BackchannelDeliveryMode::Push);
+    denied
+        .deny(user, AnswerChannel::AccountPage, now())
+        .expect("denied");
+    assert!(denied.push(now()).is_err(), "a denial has no tokens");
+}
+
+#[test]
+fn a_client_that_is_notified_sends_a_bearer_token_with_each_request() {
+    let mut client = call_centre(None);
+    let mut settings = client.snapshot().settings.clone();
+    settings.backchannel_delivery_mode = Some(BackchannelDeliveryMode::Ping);
+    settings.backchannel_notification_endpoint = Some("https://desk.example.com/notify".to_owned());
+    client = Client::from_snapshot(crate::domain::client::ClientSnapshot {
+        settings,
+        ..client.snapshot().clone()
+    });
+    let read = |pairs: &[(&str, &str)]| read_backchannel_request(&parameters(pairs), &client);
+    assert_eq!(
+        read(&[("login_hint", "ana@example.com")])
+            .expect_err("no token")
+            .error,
+        "invalid_request"
+    );
+    assert_eq!(
+        read(&[
+            ("login_hint", "ana@example.com"),
+            ("client_notification_token", "not a token"),
+        ])
+        .expect_err("not a bearer token")
+        .error,
+        "invalid_request"
+    );
+    let kept = read(&[
+        ("login_hint", "ana@example.com"),
+        ("client_notification_token", "8d67dc78-7faa-4d41"),
+    ])
+    .expect("read");
+    assert_eq!(
+        kept.notification_token
+            .as_ref()
+            .map(|token| token.expose().as_str()),
+        Some("8d67dc78-7faa-4d41")
+    );
+    // A poll client's is never read.
+    let poll = call_centre(None);
+    let read = read_backchannel_request(
+        &parameters(&[
+            ("login_hint", "ana@example.com"),
+            ("client_notification_token", "8d67dc78"),
+        ]),
+        &poll,
+    )
+    .expect("read");
+    assert!(read.notification_token.is_none());
 }

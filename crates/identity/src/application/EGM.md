@@ -26,7 +26,12 @@ bound to. Implemented outside this crate by `PgUserRepository` in
 | `get(uow, id) -> Option<User>` | Loads a user of the tenant. |
 | `find_by_identifier(uow, identifier: &NormalizedIdentifier) -> Option<User>` | Loads the tenant's user who has that login identifier. |
 | `list(uow, after: Option<UserId>, limit: u32) -> Vec<User>` | Up to `limit` users of the tenant, in creation order, starting after `after`. |
+| `find(uow, query: &ListQuery) -> Page<User>` | The page of the tenant's users the query asks for, of every kind, with its filters, search and order. `GroupRepository::find`, `OrganizationRepository::find` and `WorkloadRepository::find(uow, kind, query)` (not the deleted ones) do the same for their lists. |
 | `update(uow, user)` | Stores changes to a user loaded earlier, identifiers included. The user's version must be the loaded one; on success the stored version is one higher. `Conflict` `identity.user_modified_concurrently` on a version mismatch, `Conflict` `identity.identifier_taken` if an identifier belongs to another user, `NotFound` if the user does not exist in the tenant. |
+| `attribute_values(uow, name) -> Vec<Value>` | Every value of the custom attribute the tenant's people hold. |
+| `remove_attribute(uow, name, now) -> u64` | Removes every value of it, each person's version moving on; answers how many held one. |
+
+`AttributeSchemaRepository` stores the tenant's definitions: `lock` (one change of the schema at a time, and every definition held against a change of values), `all`, `all_for_values` (each definition under a shared lock), `insert`, `update` (at the version loaded; `identity.attribute_modified_concurrently` otherwise) and `remove`. Implemented by `PgAttributeSchemaRepository` and `InMemoryAttributeSchema`.
 
 ### Service entry points (`service.rs`)
 
@@ -38,13 +43,25 @@ bound to. Implemented outside this crate by `PgUserRepository` in
 - `get(tenant, id) -> User`: `NotFound` with code `identity.user_not_found` if the tenant has no such user. `get_in(uow, id)` does the same in the caller's unit of work.
 - `change_in(uow, id, caller, apply)`: loads the user, lets `apply: FnOnce(&mut User) -> Result<Vec<UserEvent>>` make any changes `User` allows, and stores it with every event in the caller's unit of work, without committing; nothing is stored when `apply` answers no event. `now()` is the service's clock, for `apply`. The provisioning context uses these.
 - `GroupService` (`groups.rs`) has the same pairs for groups: `create_in`, `get_in`, `change_in` (answers whether anything changed), `delete_in`, `add_member_in` and `remove_member_in` (answer whether the membership changed), `all_members_in` (every direct member, a thousand at a time) and `direct_groups_in`. Each public use case runs its `_in` variant in a unit of work of its own and commits.
+- `find(tenant, query: &ListQuery) -> Page<User>`: the list read with filters, a search and an order (`docs/api/admin-conventions.md`, "Lists"); `GroupService::find`, `OrganizationService::find` and `WorkloadService::find(tenant, kind, query) -> Page<Workload>` for theirs.
 - `list(tenant, page: &PageRequest) -> Page<User>`: creation order, one page at a time. The cursor is a user identifier; a cursor that does not parse as `UserId` gives `Invalid` with code `request.cursor_invalid`. Asks the repository for `limit + 1` users to decide whether `next_cursor` is set.
 - `find_by_login(tenant, typed: &str) -> Option<User>`: interprets the typed text with `NormalizedIdentifier::from_login`; a malformed value returns `Ok(None)` without touching storage.
-- Lifecycle: `activate`, `suspend(…, reason, …)`, `reactivate`, `deactivate`, `restore`, `mark_deleted`. Each takes `(tenant, id, caller)` and returns the changed `User`. `mark_deleted_in(uow, id, caller)` does what `mark_deleted` does in the caller's unit of work.
+- Lifecycle: `activate`, `suspend(…, reason, …)`, `reactivate`, `deactivate`, `restore`, `mark_deleted`. Each takes `(tenant, id, caller)` and returns the changed `User`. `mark_deleted_in(uow, id, caller)` does what `mark_deleted` does in the caller's unit of work. `suspend` also ends the person's access with `USER_SUSPENDED`, in its unit of work.
+- An administrator's management of a person (Decision 0111), each in one unit of work: `reactivate_person(tenant, id, caller)` reactivates a Suspended person or restores a Deactivated one; `remove_person(tenant, id, caller)` deactivates, marks Deleted and ends access with `USER_REMOVED`, answers a Deleted person as is and refuses a workload with `Invalid` `identity.workload_removal_refused`; `change_person(tenant, id, PersonChanges { display_name, locale, username }, caller)` changes what is given, `username: Some(None)` removing it; `replace_email_in(uow, id, email, caller)` makes a verified address the primary one and removes the earlier primary address, for the authentication context's confirmation of a link.
+- `with_person_access(access: Arc<dyn PersonAccess>)`: what ends a suspended or removed person's sessions and grants. Without it the transitions are made and nothing else ends.
 - Login identifiers: `add_identifier(tenant, id, kind, value, caller)`, `verify_identifier(tenant, id, identifier: IdentifierId, caller)`, `choose_primary(…)`, `remove_identifier(…)`.
 - `change_profile(tenant, id, profile, caller)`.
 - `change_claims(tenant, id, claims: StandardClaims, caller)`: replaces a person's standard claims, as an administrator or an operator does. Claims that are what the person already has change nothing and record nothing.
 - `change_own_profile(tenant, id, display_name: Option<String>, claims, caller)`: what the person does on the account page. Replaces the display name and the standard claims in one unit of work, keeps the locale, and records one `identity.profile_changed` at most. The claims go through `User::change_own_claims`, so the person cannot vouch for a telephone number.
+
+### Custom attributes (`attributes.rs`)
+
+- `AttributeService::new(units_of_work, schema: Arc<dyn AttributeSchemaRepository>, users: Arc<dyn UserRepository>, identity: IdentityService, clock)`. A person's values are stored through `identity.change_in`.
+- `define(tenant, name, settings, caller) -> (AttributeDefinition, Defined)`: under `schema.lock`, creates the definition (`Defined::Created`) or replaces it (`Defined::Replaced`). A replacement first reads every value of the attribute held (`users.attribute_values`) and refuses one the new bounds leave out with `Conflict` `identity.attribute_values_out_of_bounds`, then stores. Settings that are already the definition's record nothing.
+- `get`, `schema`, `schema_in(uow)` and `find(tenant, query) -> Page<AttributeDefinition>`, selected in memory from the whole schema.
+- `remove(tenant, name, caller) -> u64`: under the lock, removes the definition and every value of it (`users.remove_attribute`), and records `identity.attribute_removed` with the count.
+- `change(tenant, user, AttributeChange, caller) -> User`: reads the schema with `all_for_values`, then applies `Administrator(values)`, `Person(values)` or `Operator(text changes)`, the last one held to `check_required`.
+- `change_by_scim_in(uow, user, enterprise, caller)`: the enterprise attributes a definition names, set or cleared strictly; a refusal's message names the attribute and the enterprise attribute. `give_from_provider_in(uow, user, given, caller)`: leniently, for a first sign-in.
 
 ### Service accounts and agents (`workloads.rs`)
 
@@ -53,6 +70,10 @@ bound to. Implemented outside this crate by `PgUserRepository` in
 - `get(tenant, kind, id)` and `list(tenant, kind, page)`: a workload of that kind that is not Deleted, with its owners; anything else is `identity.workload_not_found`.
 - `change(tenant, kind, id, ChangeWorkload { name, owners }, caller)`: renames through `change_profile` and replaces the owners, each only if it differs.
 - `disable`: Active or Suspended to Deactivated, then `access.revoke_access(uow, id, WORKLOAD_DISABLED, caller)`; a Deactivated workload is answered unchanged. `enable`: Deactivated is restored; Suspended has its access revoked first and is then reactivated. `delete`: deactivates if needed, marks Deleted, forgets the owners and revokes with `WORKLOAD_DELETED`. All in one unit of work each.
+
+### Ports of people (`ports.rs`)
+
+- `PersonAccess`: `revoke_access(uow, person, reason, caller)`, in the caller's unit of work. Implemented by `ServerAccessRevoker` in `apps/hodor-server`; `testing::RecordingPersonAccess` remembers each call.
 
 ### Ports of workloads (`ports.rs`)
 

@@ -22,35 +22,15 @@ PostgreSQL 16 or newer. One database, one schema per bounded context, so ownersh
 
 ## Core entity-relationship diagram
 
-```mermaid
-erDiagram
-    TENANT ||--o{ TENANT_DOMAIN : has
-    TENANT ||--o{ USER : contains
-    USER ||--o{ USER_IDENTIFIER : "is found by"
-    USER ||--o{ EXTERNAL_IDENTITY : "is linked to"
-    USER }o--o{ GROUP : "member of"
-    ORGANIZATION ||--o{ ORGANIZATION_UNIT : has
-    ORGANIZATION ||--o{ MEMBERSHIP : has
-    USER ||--o{ MEMBERSHIP : holds
-    USER ||--o{ CREDENTIAL : owns
-    USER ||--o{ SSO_SESSION : has
-    SSO_SESSION ||--o{ CLIENT_SESSION : contains
-    APPLICATION ||--o{ CLIENT : owns
-    CLIENT ||--o{ CLIENT_SECRET : has
-    CLIENT ||--o{ GRANT : receives
-    USER ||--o{ GRANT : authorizes
-    GRANT ||--o| REFRESH_TOKEN_FAMILY : has
-    REFRESH_TOKEN_FAMILY ||--o{ REFRESH_TOKEN : contains
-    USER ||--o{ CONSENT : gives
-    CLIENT ||--o{ CONSENT : receives
-    IDENTITY_PROVIDER ||--o{ EXTERNAL_IDENTITY : asserts
-    ROLE ||--o{ ROLE_PERMISSION : grants
-    ROLE ||--o{ ROLE_ASSIGNMENT : "assigned through"
-    POLICY ||--o{ POLICY_VERSION : has
-    KEY_SET ||--o{ KEY_VERSION : has
-```
+The core tables are drawn in three diagrams. Each arrow goes from a row to the rows it has, and says how many.
 
-Lines between tables of different contexts (for example `USER` to `SSO_SESSION`) are logical references, not database foreign keys.
+![The core tables of tenants, people and sessions. A tenant row has any number of tenant_domain rows and contains any number of user rows. A user is found by any number of user_identifier rows, is linked to any number of external_identity rows, is a member of groups (group), many to many, owns any number of credential rows, has any number of sso_session rows and holds any number of membership rows. An identity_provider asserts any number of external_identity rows. An organization has any number of organization_unit rows and any number of membership rows. An sso_session contains any number of client_session rows](../images/diagrams/database-people-and-sessions.svg)
+
+![The core tables of applications and tokens. An application owns any number of client rows. A client has any number of client_secret rows, receives any number of consent rows and receives any number of grant rows. A user gives any number of consent rows and authorizes any number of grant rows. A grant has at most one refresh_token_family, which contains any number of refresh_token rows](../images/diagrams/database-applications-and-tokens.svg)
+
+![The core tables of roles, policies and keys. A role grants any number of role_permission rows and is assigned through any number of role_assignment rows. A policy has any number of policy_version rows. A key_set has any number of key_version rows](../images/diagrams/database-roles-policies-and-keys.svg)
+
+Lines between tables of different contexts (for example `user` to `sso_session`) are logical references, not database foreign keys.
 
 ## Tables by schema
 
@@ -62,8 +42,11 @@ All tables below have `tenant_id`, `created_at` and, where they are aggregates, 
 |---|---|---|
 | `tenant` | `id`, `slug` (unique), `display_name`, `status`, `status_reason`, `settings jsonb`, `deletion_scheduled_for`, `version` | `tenant_id = id`. Settings live in this row as validated JSON, not in a separate table |
 | `tenant_domain` | `id`, `hostname` (globally unique when verified), `purpose`, `verification_token`, `verified_at` | Phase 3 |
+| `request_counter` | `tenant_id`, `endpoint`, `bound`, `key`, `window_start` | The counters of limits on requests |
+| `idempotency_key` | `id`; `tenant_id`, `caller_id`, `key` (unique), `fingerprint`, `sealed_answer`, `claimed_until`, `expires_at` | The keys of the administration interface, kept a day per tenant and caller |
+| `resource_lock` | `tenant_id`, `resource`, `holder`, `expires_at` | The lock of a resource while the administration interface changes it |
 
-Slug lookup goes through `platform.tenant_directory`, a routing table outside row-level security. Both tables are specified in [the tenant context](contexts/tenant.md#storage).
+Slug lookup goes through `platform.tenant_directory`, a routing table outside row-level security. These tables are specified in [the tenant context](contexts/tenant.md#storage).
 
 ### `identity`
 
@@ -139,7 +122,8 @@ Slug lookup goes through `platform.tenant_directory`, a routing table outside ro
 | `refresh_token_family` | `id`, `grant_id`, `generation`, `absolute_expires_at`, `revoked_at`, `revoke_reason` | — |
 | `refresh_token` | `token_hash`, `family_id`, `generation`, `issued_at`, `idle_expires_at`, `consumed_at`, `cnf_jkt` | Lookup by `(tenant_id, token_hash)` |
 | `pushed_request` | Built as rows of `authorization_request` with a `reference_hash` instead of a browser's `secret_hash` ([pushed authorization requests](contexts/oauth.md#pushed-authorization-requests), Decision 0045) | — |
-| `backchannel_authentication_request` | `request_hash`, `client_id`, `user_id`, `scopes`, `status`, `interval_seconds`, `last_polled_at`, `expires_at`, `grant_id` | The [backchannel authentication requests](contexts/oauth.md#client-initiated-backchannel-authentication); lookup by `(tenant_id, request_hash)` |
+| `backchannel_authentication_request` | `request_hash`, `client_id`, `user_id`, `scopes`, `status`, `interval_seconds`, `last_polled_at`, `expires_at`, `grant_id` | The [backchannel authentication requests](contexts/oauth.md#client-initiated-backchannel-authentication); lookup by `(tenant_id, request_hash)`. For a ping or push client, `delivery_mode` and the sealed `client_notification_token` and `auth_req_id` |
+| `backchannel_notification` | `request_id`, `client_id`, `mode`, `status`, `attempts`, `next_attempt_at`, `leased_until` | The [notifications of ping and push](contexts/oauth.md#ping-and-push), one per request; the worker's search by `next_attempt_at` across tenants |
 | `device_code` | `device_code_hash`, `user_code_hash`, `client_id`, `status`, `expires_at` | — |
 | `revoked_jti` | `jti`, `expires_at` | Deny-list for JWT access tokens; mirrored in Redis when present |
 
@@ -187,7 +171,6 @@ Slug lookup goes through `platform.tenant_directory`, a routing table outside ro
 | `audit.record`, `audit.chain_head` | See [the audit context](contexts/audit.md#storage) | `hodor_app` has `INSERT` and `SELECT` only on `audit.record`; a trigger refuses every update and delete |
 | `platform.outbox` | `id`, `tenant_id`, `event_type`, `payload jsonb`, `occurred_at`, `dispatched_at`, `attempts` | Polled with `FOR UPDATE SKIP LOCKED` |
 | `platform.job` | `id`, `tenant_id`, `kind`, `payload`, `run_at`, `locked_by`, `attempts`, `last_error` | Same locking pattern |
-| `platform.idempotency_key` | `tenant_id`, `key`, `request_hash`, `response`, `expires_at` | — |
 
 ## Data volume and retention
 

@@ -11,7 +11,7 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type FormEvent, type MouseEvent, useCallback, useState } from "react";
 import { may } from "../actions";
-import type { ApplicationClient } from "../client";
+import { ENCRYPTED, type ApplicationClient } from "../client";
 import { describe, lifetime, moment, named, type Messages } from "../messages";
 import { Confirm, Ladder } from "../parts/Confirm";
 import { Identifier } from "../parts/Identifier";
@@ -211,6 +211,17 @@ export function ClientScreen({ id, client, me, text, go, path, say }: ScreenProp
                 </VStack>
               </MetadataListItem>
             ) : null}
+            {found.allowedOrigins.length > 0 ? (
+              <MetadataListItem label={text.allowedOriginsLabel}>
+                <VStack gap={1}>
+                  {found.allowedOrigins.map((origin) => (
+                    <span key={origin} className="console-mono console-wrap">
+                      {origin}
+                    </span>
+                  ))}
+                </VStack>
+              </MetadataListItem>
+            ) : null}
             <MetadataListItem label={text.allowedScopesLabel}>
               <span className="console-mono">{found.allowedScopes.join(" ")}</span>
             </MetadataListItem>
@@ -240,6 +251,33 @@ export function ClientScreen({ id, client, me, text, go, path, say }: ScreenProp
                 <span className="console-mono">{found.introspectionAlgorithm}</span>
               </MetadataListItem>
             )}
+            <MetadataListItem label={text.dpopBoundTitle}>
+              {found.dpopBoundAccessTokens ? text.dpopBound : text.dpopNotBound}
+            </MetadataListItem>
+            {found.grantTypes.includes("authorization_code") ? (
+              <MetadataListItem label={text.pushedRequestsTitle}>
+                {found.requirePushedRequests ? text.pushedRequired : text.pushedNotRequired}
+              </MetadataListItem>
+            ) : null}
+            {found.type === "public" ? null : (
+              <MetadataListItem label={text.securityProfileLabel}>
+                {named(text.securityProfiles, found.securityProfile ?? "none")}
+              </MetadataListItem>
+            )}
+            {found.type === "public"
+              ? null
+              : ENCRYPTED.map((what) => {
+                  const chosen = found.encryption[what];
+                  return (
+                    <MetadataListItem key={what} label={text.encryptionLabel(named(text.encryptionKinds, what))}>
+                      {chosen === null ? (
+                        text.notEncrypted
+                      ) : (
+                        <span className="console-mono">{`${chosen.algorithm}, ${chosen.content}`}</span>
+                      )}
+                    </MetadataListItem>
+                  );
+                })}
             <MetadataListItem label={text.created}>{moment(found.createdAt, text)}</MetadataListItem>
             <MetadataListItem label={text.changed}>{moment(found.updatedAt, text)}</MetadataListItem>
           </MetadataList>

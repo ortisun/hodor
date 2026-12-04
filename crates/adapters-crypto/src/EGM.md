@@ -19,6 +19,8 @@ The cryptography adapter. Hodor implements no cryptography of its own: this crat
 | `impl CertificateWriter for X509Certificates` (`certificates.rs`) | `hodor_keys::api::CertificateWriter` (keys context port) | `X509Certificates` |
 | `impl PasswordHasher for Argon2idHasher` (`password.rs:228`) | `hodor_credential::api::PasswordHasher` (credential context port) | `Argon2idHasher` |
 | `impl HmacSha1 for AwsLcHmacSha1` (`hmac.rs`) | `hodor_credential::api::HmacSha1` (credential context port) | `AwsLcHmacSha1` |
+| `impl BreachedPasswords for BreachedPasswordRange` (`breached_passwords.rs`) | `hodor_credential::api::BreachedPasswords` (credential context port) | `BreachedPasswordRange` |
+| `impl BreachedPasswords for BreachedPasswordFile` (`breached_passwords.rs`) | `hodor_credential::api::BreachedPasswords` (credential context port) | `BreachedPasswordFile` |
 | `impl HmacSha256 for AwsLcHmacSha256` (`hmac.rs`) | `hodor_webhooks::api::HmacSha256` (webhooks context port) | `AwsLcHmacSha256` |
 | `impl HmacSha256 for AwsLcHmacSha256` (`hmac.rs`) | `hodor_oauth::api::HmacSha256` (OAuth context port, pairwise subject identifiers) | `AwsLcHmacSha256` |
 | `impl CertificateCheck for X509CertificateCheck` (`certificate.rs`) | `hodor_oauth::api::CertificateCheck` (OAuth context port, forwarded certificates) | `X509CertificateCheck` |
@@ -27,6 +29,7 @@ The cryptography adapter. Hodor implements no cryptography of its own: this crat
 ### Public items
 
 - `Sha256Digest`: computes SHA-256 and SHA-512 with `sha2` (`digest.rs:Sha256Digest`).
+- `BreachedPasswordRange::new(client: Arc<dyn HttpClient>, address)` and `BreachedPasswordFile::open(path)` (`breached_passwords.rs`, Decision 0107): the SHA-1 of the password (`aws-lc-rs`, `SHA1_FOR_LEGACY_USE_ONLY`) in upper-case hexadecimal; the range service is sent `GET` of `address` and the first `RANGE_LENGTH` (5) characters, `Add-Padding: true`, within `RANGE_TIME_LIMIT` (3 seconds), and a line of count zero is never a match; the list file, sorted, is searched by halves on a blocking thread, a few lines read per password, and `open` refuses a file that cannot be read or whose first line is not a hash (`credential.breach_list_unreadable`). Any failure to read either is `Unavailable` `credential.breach_list_unreachable`, logged with the source and the error's code, never the password, the hash, the range or the address. `DEFAULT_RANGE_ADDRESS` is `https://api.pwnedpasswords.com/range/`.
 - `OsRandom`: fills buffers through `getrandom::fill` (`random.rs:OsRandom`).
 - `Argon2Parameters { memory_kibibytes, passes, lanes }`. `Default` gives 19 × 1024 kibibytes, 2 passes and 1 lane, which the documentation calls the OWASP baseline (`password.rs:Argon2Parameters`).
 - `HashingLimits { concurrent, queued }` and `HashingLimits::for_this_machine()`, which takes `concurrent` from `std::thread::available_parallelism()` (1 if that fails) and sets `queued` to four times that (`password.rs:HashingLimits`).

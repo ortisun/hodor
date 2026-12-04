@@ -77,8 +77,12 @@ struct World {
     tenants: TenantService,
     ana: UserId,
     acme: TenantContext,
+    /// The tenants' custom attributes.
+    attributes: hodor_identity::api::AttributeService,
     /// What would be in people's mailboxes.
     messages: InMemoryMessages,
+    /// People's passwords, for a test that gives a temporary one.
+    credentials: CredentialService,
 }
 
 impl World {
@@ -120,7 +124,15 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         Arc::new(tenant_rows),
         clock.clone(),
     );
-    let identity = IdentityService::new(units(), Arc::new(InMemoryUsers::default()), clock.clone());
+    let users = Arc::new(InMemoryUsers::default());
+    let identity = IdentityService::new(units(), users.clone(), clock.clone());
+    let attributes = hodor_identity::api::AttributeService::new(
+        units(),
+        Arc::new(hodor_identity::testing::InMemoryAttributeSchema::default()),
+        users,
+        identity.clone(),
+        clock.clone(),
+    );
     let credentials = CredentialService::new(
         units(),
         Arc::new(InMemoryPasswords::default()),
@@ -269,6 +281,8 @@ async fn world_behind(proxies: TrustedProxies) -> World {
             min_length: 12,
             max_length: 128,
             history_depth: 5,
+            reject_breached: false,
+            refuse_when_unreachable: false,
         },
         own_names: &[],
     };
@@ -292,6 +306,7 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         digest,
         clock: clock.clone(),
         front_channel: None,
+        attributes: Some(attributes.clone()),
     };
     let router = public_router_behind(
         Arc::new(Tenants {
@@ -311,7 +326,9 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         tenants,
         ana,
         acme,
+        attributes,
         messages,
+        credentials,
     }
 }
 
@@ -1447,6 +1464,137 @@ async fn a_person_reads_and_replaces_their_own_profile() {
 }
 
 #[tokio::test]
+async fn a_person_changes_only_the_attributes_they_may_edit() {
+    use hodor_identity::api::{AttributeChange, AttributeSettings, AttributeType, Editor};
+    let world = world().await;
+    for (name, kind, editable_by) in [
+        ("department", AttributeType::text(), Editor::Administrators),
+        (
+            "badge_number",
+            AttributeType::Integer {
+                minimum: Some(1),
+                maximum: None,
+            },
+            Editor::Person,
+        ),
+        ("pronouns", AttributeType::text(), Editor::Person),
+    ] {
+        world
+            .attributes
+            .define(
+                &world.acme,
+                name,
+                AttributeSettings {
+                    editable_by,
+                    scim_attribute: (name == "department").then(|| "department".to_owned()),
+                    ..AttributeSettings::of(kind)
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("defined");
+    }
+    world
+        .attributes
+        .change(
+            &world.acme,
+            world.ana,
+            AttributeChange::Administrator(
+                [("department".to_owned(), serde_json::json!("Sales"))]
+                    .into_iter()
+                    .collect(),
+            ),
+            Caller::system(),
+        )
+        .await
+        .expect("set");
+    let mut browser = signed_in_browser(&world).await;
+    let read = browser
+        .send(&world, Method::GET, "/t/acme/interaction/attributes", None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(
+        read.body["attributes"][0],
+        serde_json::json!({
+            "name": "badge_number", "display_name": "badge_number", "type": "integer",
+            "minimum": 1, "required": false, "editable": true, "value": null
+        })
+    );
+    assert_eq!(read.body["attributes"][1]["editable"], false);
+    assert_eq!(read.body["attributes"][1]["value"], "Sales");
+    assert!(
+        !read.body.to_string().contains("scim"),
+        "the SCIM attribute is not shown"
+    );
+
+    let refused = browser
+        .send(
+            &world,
+            Method::PUT,
+            "/t/acme/interaction/attributes",
+            Some(serde_json::json!({ "attributes": { "department": "Support", "pronouns": "she/her" } })),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.code(), "identity.attribute_not_editable");
+    assert!(
+        refused.body["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.starts_with("department ")),
+        "{}",
+        refused.body
+    );
+    let broken = browser
+        .send(
+            &world,
+            Method::PUT,
+            "/t/acme/interaction/attributes",
+            Some(serde_json::json!({ "attributes": { "badge_number": 0 } })),
+        )
+        .await;
+    assert_eq!(broken.code(), "identity.attribute_invalid");
+
+    let changed = browser
+        .send(
+            &world,
+            Method::PUT,
+            "/t/acme/interaction/attributes",
+            Some(
+                serde_json::json!({ "attributes": { "pronouns": "she/her", "badge_number": 12 } }),
+            ),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    let values: Vec<&serde_json::Value> = changed.body["attributes"]
+        .as_array()
+        .expect("attributes")
+        .iter()
+        .map(|attribute| &attribute["value"])
+        .collect();
+    assert_eq!(
+        values,
+        [
+            &serde_json::json!(12),
+            &serde_json::json!("Sales"),
+            &serde_json::json!("she/her")
+        ]
+    );
+
+    // A change needs the session's CSRF token.
+    let mut forged = browser.clone();
+    forged.csrf_token = None;
+    let forged = forged
+        .send(
+            &world,
+            Method::PUT,
+            "/t/acme/interaction/attributes",
+            Some(serde_json::json!({ "attributes": {} })),
+        )
+        .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn the_routes_of_a_signed_in_person_refuse_everyone_else_in_one_way() {
     let world = world().await;
     let mut nobody = Browser::default();
@@ -1457,6 +1605,8 @@ async fn the_routes_of_a_signed_in_person_refuse_everyone_else_in_one_way() {
         (Method::DELETE, "sessions"),
         (Method::GET, "profile"),
         (Method::PUT, "profile"),
+        (Method::GET, "attributes"),
+        (Method::PUT, "attributes"),
         (
             Method::DELETE,
             "sessions/0193f1c9-0000-7000-8000-000000000000",
@@ -2153,4 +2303,289 @@ async fn a_wrong_code_is_a_rejection_that_leaves_the_code_good() {
     assert_eq!(rejected.body["attempts_left"], 4);
     let signed_in = browser.email_code(&world, &code).await;
     assert_eq!(signed_in.body["status"], "completed");
+}
+
+const TEMPORARY: &str = "temporary password given";
+const CHOSEN: &str = "a password of my own choosing";
+
+impl World {
+    /// Gives Ana a password marked temporary, as an administrator does.
+    async fn give_temporary_password(&self) {
+        let password = Secret::from(TEMPORARY.to_owned());
+        self.credentials
+            .set_password(
+                &self.acme,
+                self.ana,
+                NewPassword {
+                    password: &password,
+                    rules: PasswordRules {
+                        min_length: 12,
+                        max_length: 128,
+                        history_depth: 5,
+                        reject_breached: false,
+                        refuse_when_unreachable: false,
+                    },
+                    own_names: &[],
+                },
+                true,
+                Caller::system(),
+            )
+            .await
+            .expect("temporary password");
+    }
+}
+
+impl Browser {
+    async fn new_password(&mut self, world: &World, typed: &str) -> Reply {
+        self.post(
+            world,
+            "sign-in/steps/new_password",
+            serde_json::json!({ "password": typed }),
+        )
+        .await
+    }
+
+    async fn put(&mut self, world: &World, path: &str, body: serde_json::Value) -> Reply {
+        self.send(
+            world,
+            Method::PUT,
+            &format!("/t/acme/interaction/{path}"),
+            Some(body),
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn a_temporary_password_asks_for_a_new_one_before_the_session_starts() {
+    let world = world().await;
+    world.give_temporary_password().await;
+    let mut browser = Browser::default();
+    browser.start(&world).await;
+    browser.identifier(&world, "ana@example.com").await;
+
+    let waiting = browser.password(&world, TEMPORARY).await;
+
+    assert_eq!(waiting.status, StatusCode::OK);
+    assert_eq!(waiting.body["status"], "pending");
+    assert_eq!(waiting.body["step"], "new_password");
+    assert!(
+        !browser.cookies.contains_key("__Secure-hodor_session"),
+        "no session yet"
+    );
+    let other_step = browser.password(&world, TEMPORARY).await;
+    assert_eq!(other_step.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(other_step.code(), "authentication.unexpected_step");
+    let reused = browser.new_password(&world, TEMPORARY).await;
+    assert_eq!(reused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(reused.code(), "credential.password_reused");
+
+    let completed = browser.new_password(&world, CHOSEN).await;
+
+    assert_eq!(completed.status, StatusCode::OK);
+    assert_eq!(completed.body["status"], "completed");
+    assert!(browser.cookies.contains_key("__Secure-hodor_session"));
+    assert_eq!(browser.whoami(&world).await.status, StatusCode::OK);
+    assert!(
+        Browser::default()
+            .signs_in(&world, "ana@example.com", CHOSEN)
+            .await
+    );
+}
+
+#[tokio::test]
+async fn a_new_password_is_refused_to_a_sign_in_not_waiting_for_one() {
+    let world = world().await;
+    let mut browser = Browser::default();
+    browser.start(&world).await;
+    browser.identifier(&world, "ana@example.com").await;
+
+    let refused = browser.new_password(&world, CHOSEN).await;
+
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.code(), "authentication.unexpected_step");
+    let without = Browser::default().new_password(&world, CHOSEN).await;
+    assert_eq!(without.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_person_changes_their_password_and_their_other_sessions_end() {
+    let world = world().await;
+    let mut browser = Browser::default();
+    assert!(browser.signs_in(&world, "ana@example.com", PASSWORD).await);
+    browser.whoami(&world).await;
+    let mut elsewhere = Browser::default();
+    assert!(
+        elsewhere
+            .signs_in(&world, "ana@example.com", PASSWORD)
+            .await
+    );
+
+    let wrong = browser
+        .put(
+            &world,
+            "password",
+            serde_json::json!({ "current_password": "not my password", "new_password": CHOSEN }),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(wrong.code(), "credential.current_password_wrong");
+
+    let changed = browser
+        .put(
+            &world,
+            "password",
+            serde_json::json!({ "current_password": PASSWORD, "new_password": CHOSEN }),
+        )
+        .await;
+
+    assert_eq!(changed.status, StatusCode::NO_CONTENT);
+    assert_eq!(browser.whoami(&world).await.status, StatusCode::OK);
+    assert_eq!(
+        elsewhere.whoami(&world).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(
+        Browser::default()
+            .signs_in(&world, "ana@example.com", CHOSEN)
+            .await
+    );
+    assert!(world.templates().contains(&"password_changed"));
+}
+
+#[tokio::test]
+async fn changing_a_password_needs_the_csrf_token() {
+    let world = world().await;
+    let mut browser = Browser::default();
+    assert!(browser.signs_in(&world, "ana@example.com", PASSWORD).await);
+    browser.csrf_token = None;
+
+    let refused = browser
+        .put(
+            &world,
+            "password",
+            serde_json::json!({ "current_password": PASSWORD, "new_password": CHOSEN }),
+        )
+        .await;
+
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert!(
+        Browser::default()
+            .signs_in(&world, "ana@example.com", PASSWORD)
+            .await
+    );
+}
+
+#[tokio::test]
+async fn a_person_changes_their_address_through_a_link_sent_to_it() {
+    let world = world().await;
+    let mut browser = Browser::default();
+    assert!(browser.signs_in(&world, "ana@example.com", PASSWORD).await);
+    browser.whoami(&world).await;
+
+    let asked = browser
+        .post(
+            &world,
+            "email",
+            serde_json::json!({ "email": "ana.souza@example.com", "locale": "pt-BR" }),
+        )
+        .await;
+    assert_eq!(asked.status, StatusCode::ACCEPTED);
+    assert_eq!(asked.body["status"], "accepted");
+    assert_eq!(
+        world.templates().last().copied(),
+        Some("email_change_verification")
+    );
+    assert!(
+        !Browser::default()
+            .signs_in(&world, "ana.souza@example.com", PASSWORD)
+            .await,
+        "the new address is not a login identifier yet"
+    );
+
+    // The link may be opened on another device, signed in or not.
+    let confirmed = Browser::default()
+        .post(
+            &world,
+            "email/confirm",
+            serde_json::json!({ "token": world.newest_token() }),
+        )
+        .await;
+    assert_eq!(confirmed.status, StatusCode::OK);
+    assert_eq!(confirmed.body["email"], "ana.souza@example.com");
+    assert_eq!(world.templates().last().copied(), Some("email_changed"));
+    assert!(
+        Browser::default()
+            .signs_in(&world, "ana.souza@example.com", PASSWORD)
+            .await
+    );
+    assert!(
+        !Browser::default()
+            .signs_in(&world, "ana@example.com", PASSWORD)
+            .await
+    );
+    let profile = browser
+        .send(&world, Method::GET, "/t/acme/interaction/profile", None)
+        .await;
+    assert_eq!(profile.body["email"], "ana.souza@example.com");
+}
+
+#[tokio::test]
+async fn changing_an_address_needs_a_recent_sign_in() {
+    let world = world().await;
+    let mut browser = Browser::default();
+    assert!(browser.signs_in(&world, "ana@example.com", PASSWORD).await);
+    browser.whoami(&world).await;
+    world.clock.advance(Duration::minutes(6));
+
+    let refused = browser
+        .post(
+            &world,
+            "email",
+            serde_json::json!({ "email": "ana.souza@example.com" }),
+        )
+        .await;
+
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(refused.code(), "authentication.recent_sign_in_required");
+    assert!(world.messages.of_tenant(world.acme.tenant_id()).is_empty());
+}
+
+#[tokio::test]
+async fn a_link_to_a_new_address_does_nothing_in_another_tenant() {
+    let world = world().await;
+    let mut browser = Browser::default();
+    assert!(browser.signs_in(&world, "ana@example.com", PASSWORD).await);
+    browser.whoami(&world).await;
+    browser
+        .post(
+            &world,
+            "email",
+            serde_json::json!({ "email": "ana.souza@example.com" }),
+        )
+        .await;
+    let token = world.newest_token();
+
+    let elsewhere = Browser::default()
+        .send(
+            &world,
+            Method::POST,
+            "/t/globex/interaction/email/confirm",
+            Some(serde_json::json!({ "token": token })),
+        )
+        .await;
+
+    assert_eq!(elsewhere.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        elsewhere.code(),
+        "authentication.verification_token_invalid"
+    );
+    let here = Browser::default()
+        .post(
+            &world,
+            "email/confirm",
+            serde_json::json!({ "token": token }),
+        )
+        .await;
+    assert_eq!(here.status, StatusCode::OK);
 }

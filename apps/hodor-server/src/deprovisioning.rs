@@ -1,13 +1,13 @@
 //! What the provisioning context asks for when it deprovisions a person,
-//! and the identity context when it disables or deletes a service account
-//! or an agent, answered by the session and OAuth contexts: neither asking
-//! context depends on them.
+//! and the identity context when an administrator suspends or removes a
+//! person or disables or deletes a service account or an agent, answered by
+//! the session and OAuth contexts: neither asking context depends on them.
 //!
 //! See `docs/architecture/contexts/provisioning.md`, "Deprovisioning", and
 //! `docs/architecture/contexts/identity.md`, "Service accounts and agents".
 
 use hodor_credential::api::ApiKeyService;
-use hodor_identity::api::{WORKLOAD_DELETED, WorkloadAccess};
+use hodor_identity::api::{PersonAccess, WORKLOAD_DELETED, WorkloadAccess};
 use hodor_kernel::{Caller, DomainError, UnitOfWork, UserId};
 use hodor_oauth::api::{AuthorizationCodeService, WorkloadTokens};
 use hodor_provisioning::api::AccessRevoker;
@@ -50,6 +50,19 @@ impl AccessRevoker for ServerAccessRevoker {
             .revoke_grants_of_in(uow, user, reason, caller)
             .await?;
         Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl PersonAccess for ServerAccessRevoker {
+    async fn revoke_access(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        person: UserId,
+        reason: &'static str,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        AccessRevoker::revoke_access(self, uow, person, reason, caller).await
     }
 }
 

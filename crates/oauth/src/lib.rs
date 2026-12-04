@@ -33,7 +33,17 @@ pub mod api {
     pub use crate::application::backchannel_authentication::{
         Approver, BackchannelAnswer, BackchannelAnswerPorts, BackchannelAnswers, BackchannelBounds,
         BackchannelNotice, BackchannelNotices, BackchannelPorts, BackchannelRequestStore,
-        HintedPersons, Vouched, WaitingCount, WaitingRequest,
+        HintedPersons, PushAttempt, PushedTokens, Vouched, WaitingCount, WaitingRequest,
+    };
+    pub use crate::application::backchannel_notification::fan_out::{
+        BACKCHANNEL_APPROVED, BACKCHANNEL_DENIED, BackchannelNotificationFanOut,
+    };
+    pub use crate::application::backchannel_notification::ports::{
+        BackchannelNotificationStore, DueBackchannelNotifications,
+    };
+    pub use crate::application::backchannel_notification::sender::{
+        BackchannelNotificationSender, NotificationLease, NotificationOutcome,
+        NotificationSenderPorts,
     };
     pub use crate::application::claim_mapper::{
         ClaimMapperPorts, ClaimMapperService, ClaimMapping, MappedClaims, MappedToken,
@@ -103,11 +113,20 @@ pub mod api {
         CheckedSignedRequest, Hint, HintTokenRefusal, LONGEST_INTERVAL, LONGEST_REQUEST_LIFETIME,
         MAX_ACR_VALUES_LENGTH, MAX_BINDING_MESSAGE_LENGTH, MAX_LOGIN_HINT_LENGTH,
         MAX_SIGNED_REQUEST_BYTES, MAX_SIGNED_REQUEST_ID_LENGTH, MOST_WAITING_FOR_A_PERSON,
-        MOST_WAITING_OF_A_CLIENT, NewBackchannelRequest, PollAnswer, ReadBackchannelRequest,
-        SIGNED_REQUEST_MARK_PREFIX, SLOW_DOWN_STEP, SignedRequestCheck, assurance_unmet,
-        check_signed_request, demanded_assurance, hint_token_issuer, hint_token_subject,
-        not_waiting as backchannel_request_not_waiting, read_backchannel_request, request_lifetime,
-        too_many_waiting, unknown_request as unknown_backchannel_request, vouched_sign_in,
+        MOST_WAITING_OF_A_CLIENT, NewBackchannelRequest, NotificationSecrets, PollAnswer,
+        ReadBackchannelRequest, SIGNED_REQUEST_MARK_PREFIX, SLOW_DOWN_STEP, SignedRequestCheck,
+        assurance_unmet, check_signed_request, demanded_assurance, hint_token_issuer,
+        hint_token_subject, not_waiting as backchannel_request_not_waiting,
+        read_backchannel_request, request_lifetime, too_many_waiting,
+        unknown_request as unknown_backchannel_request, vouched_sign_in,
+    };
+    pub use crate::domain::backchannel_notification::{
+        AUTH_REQ_ID_CLAIM, AUTH_REQ_ID_PURPOSE, BackchannelNotification, BackchannelNotificationId,
+        BackchannelNotificationSnapshot, MAX_NOTIFICATION_ERROR_LENGTH,
+        MAX_NOTIFICATION_TOKEN_LENGTH, NOTIFICATION_TOKEN_PURPOSE, NotificationStatus,
+        PUSH_NOT_DELIVERED, PushedTokenFields, REFRESH_TOKEN_HASH_CLAIM,
+        check_notification_endpoint, check_notification_token, is_tried_again, ping_body,
+        push_body, push_error_body,
     };
     pub use crate::domain::binding::{
         Binding, CERTIFICATE_THUMBPRINT_MEMBER, CONFIRMATION_CLAIM, CertificateThumbprint,
@@ -187,6 +206,10 @@ pub mod api {
         KEY_SET_ACCEPT, KEY_SET_KEPT_FOR, KEY_SET_REFETCH_AFTER, KEY_SET_TIME_LIMIT,
         MAX_JWKS_URI_LENGTH, MAX_KEY_SET_BYTES, MAX_PUBLISHED_KEYS, check_jwks_uri,
     };
+    pub use crate::domain::lists::{
+        APPLICATIONS, AUTHENTICATION_METHODS, CLIENT_TYPES, CLIENTS, STATUSES, application_matches,
+        application_named, application_value, client_matches, client_named, client_value,
+    };
     pub use crate::domain::logout::{
         CurrentSession, IdTokenHint, KnownSession, LogoutDecision, LogoutParameters, LogoutRequest,
         MAX_LOGOUT_LOCALES_LENGTH, MAX_LOGOUT_STATE_LENGTH, ReturnAddress, check_id_token_hint,
@@ -204,6 +227,9 @@ pub mod api {
         prompt_values_supported, with_backchannel_authentication, with_check_session_iframe,
         with_registration, with_registration_endpoint,
     };
+    pub use crate::domain::origin::{
+        MAX_ALLOWED_ORIGIN_LENGTH, MAX_ALLOWED_ORIGINS, read_allowed_origin,
+    };
     pub use crate::domain::pairwise::{
         HmacSha256, MAX_SECTOR_DOCUMENT_BYTES, MAX_SECTOR_IDENTIFIER_URI_LENGTH,
         PAIRWISE_SECRET_BYTES, PAIRWISE_SECRET_PURPOSE, PairwiseSecret, SECTOR_DOCUMENT_TIME_LIMIT,
@@ -216,8 +242,8 @@ pub mod api {
     pub use crate::domain::pushed::{
         DEFAULT_PUSHED_LIFETIME, LONGEST_PUSHED_LIFETIME, MAX_PUSHED_PER_CLIENT, PushedAnswer,
         PushedAuthorization, PushedRequest, PushedRequestPolicy, REFERENCE_PREFIX, Reference,
-        ReferenceHash, RequestReference, SHORTEST_PUSHED_LIFETIME, check_pushed_request,
-        check_reference, client_pushed_lifetime, pushed_lifetime,
+        ReferenceHash, RequestReference, SHORTEST_PUSHED_LIFETIME, TakenReference,
+        check_pushed_request, check_reference, client_pushed_lifetime, pushed_lifetime,
     };
     pub use crate::domain::refresh::{
         DEFAULT_RETRY_WINDOW, FAMILY_SECRET_PURPOSE, FamilySecret, FamilyStatus,

@@ -13,17 +13,52 @@ pub mod testing;
 
 /// What other crates may use from this context.
 pub mod api {
-    pub use crate::application::ports::{DirectoryEntry, TenantDirectory, TenantRepository};
+    pub use crate::application::ports::{
+        DirectoryEntry, ReportSigner, TenantDirectory, TenantPurgeStore, TenantRepository,
+    };
     pub use crate::application::service::{CreateTenant, TenantService};
     pub use crate::domain::event::TenantEvent;
     pub use crate::domain::settings::{
         ACR_MULTI_FACTOR, ACR_SINGLE_FACTOR, AssuranceLevel, AssuranceLevels, AssuranceRequirement,
-        AuthenticationPolicy, BackchannelAuthenticationPolicy, Deprovisioning, DpopPolicy,
-        EmailSignInPolicy, GroupPolicy, LockoutPolicy, PasswordPolicy, ProvisioningPolicy,
-        PushedRequestPolicy, RegistrationPolicy, SecondFactorPolicy, SessionManagementPolicy,
-        SessionPolicy, TenantSettings,
+        AuthenticationPolicy, BackchannelAuthenticationPolicy, BreachedUnreachable, Deprovisioning,
+        DpopPolicy, EmailSignInPolicy, GroupPolicy, LockoutPolicy, PasswordPolicy,
+        ProvisioningPolicy, PushedRequestPolicy, RegistrationPolicy, RetentionPolicy,
+        SecondFactorPolicy, SessionManagementPolicy, SessionPolicy, TenantSettings,
     };
     pub use crate::domain::slug::Slug;
     pub use crate::domain::tenant::{Tenant, TenantSnapshot, TenantStatus};
+
+    /// Deleting a tenant: `docs/architecture/contexts/tenant.md`,
+    /// "Deletion and the purge".
+    pub use crate::application::purge::{
+        CheckedReport, PASSES_PER_RUN, PurgeOutcome, PurgePorts, PurgeRun, TenantPurgeService,
+    };
+    pub use crate::domain::purge::{
+        AuditChain, AuditChainEnd, PurgeReport, REPORT_ALGORITHM, REPORT_TYPE, SignedReport,
+        TableRows, TenantPurge, compact as compact_report, hex,
+        signing_input as report_signing_input,
+    };
     pub use hodor_kernel::Caller;
+
+    /// The guards of the administration interface:
+    /// `docs/architecture/contexts/tenant.md`, "Guards of the
+    /// administration interface".
+    pub use crate::application::guards::{
+        Claim, ClaimId, IdempotencyStore, InterfaceGuardPorts, InterfaceGuards, KeptAnswer, Lock,
+        LockHolderId, NewClaim, ResourceLocks, StoredClaim, StoredKey,
+    };
+    /// Limits on requests: `docs/architecture/contexts/tenant.md`,
+    /// "Limits on requests".
+    pub use crate::application::limits::{
+        Admission, Counted, Counter, LimitedRequest, RequestLimiter, RequestLimits,
+    };
+    pub use crate::domain::guards::{
+        Fingerprint, IDEMPOTENCY_ANSWER_PURPOSE, IDEMPOTENCY_CLAIM_LIFETIME,
+        IDEMPOTENCY_KEY_LIFETIME, IdempotencyKey, LONGEST_IDEMPOTENCY_KEY, RESOURCE_LOCK_LIFETIME,
+        names, tag_of,
+    };
+    pub use crate::domain::limits::{
+        Bound, LONGEST_COUNTED_CLIENT_ID, LimitedEndpoint, MOST_PER_MINUTE, RequestLimit,
+        RequestLimitCeilings, RequestLimitPolicy, WINDOW_SECONDS, Window,
+    };
 }

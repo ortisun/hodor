@@ -56,6 +56,8 @@ exchange of more than one round trip between two or three parties).
 | `participant` | Added to `hodor` or `actor` in a sequence diagram (`class: [actor; participant]`) | A thin, grey, dashed lifeline |
 | `reply` | An answer in a sequence diagram, back to whoever asked | Dashed grey |
 | `sequence-group` | A group of messages in a sequence diagram: one of two alternatives, one transaction | A dashed grey frame, its name at the top left |
+| `record` | A record of the domain model or a table, drawn as `sql_table` | A teal header with the name, then one row per field and operation |
+| `row` | Lines boxes up in a row, with `direction: right`, without a frame of its own | Nothing |
 
 The circled numbers are the characters `①②③④⑤⑥⑦⑧⑨⑩⑪⑫`. More than twelve steps is
 two diagrams.
@@ -115,14 +117,20 @@ Open the PNG and check:
 - [ ] Nothing is smaller than the other labels, and the picture is readable at the page's width.
 - [ ] `python3 site/diagrams/render.py --check` passes.
 
-## Replacing a Mermaid diagram
+## Mermaid is gone
 
-1. Read the Mermaid diagram and the text around it: find the one idea it shows. If it shows
-   two, make two diagrams.
+No page of the repository has a Mermaid diagram, `docs/` and the root `README.md` included,
+and the site no longer loads Mermaid: `site/mkdocs.yml` has neither its script nor a `mermaid`
+fence, so a fence marked `mermaid` shows as its source. Mermaid must not come back, on a page or
+in the site's configuration ([Decision 0108](../../../../docs/decisions/0108-diagrams-are-drawn-with-d2.md)).
+Every diagram is a D2 source drawn into a picture, as above. The root `README.md` shows a
+picture by its path from the root, `docs/images/diagrams/<name>.svg`.
+
+To replace a Mermaid diagram brought from elsewhere:
+
+1. Read the diagram and the text around it: find the one idea it shows. If it shows two, make
+   two diagrams.
 2. Choose the kind of diagram above, write `docs/diagrams/<name>.d2`, name it after what it
    shows (`authorization-code-flow`, not `oauth-diagram-1`).
 3. Replace the fenced block with the image and, for steps, the numbered list.
 4. Check the picture as above, then remove nothing else from the page.
-
-When no page has a Mermaid diagram left, remove Mermaid from `site/mkdocs.yml` (the script in
-`extra_javascript` and the custom fence).

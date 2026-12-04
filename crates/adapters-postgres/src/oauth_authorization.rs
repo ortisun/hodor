@@ -9,7 +9,7 @@ use hodor_oauth::api::{
     AuthorizationCode, AuthorizationCodeStore, AuthorizationRequest, AuthorizationRequestStore,
     ClientId, CodeHash, ConsentAnswer, ConsentWait, Grant, GrantClaims, GrantId, GrantStatus,
     GrantStore, KeyThumbprint, PendingAuthorization, PendingAuthorizationId, PushedAuthorization,
-    ReferenceHash,
+    ReferenceHash, TakenReference,
 };
 use hodor_session::api::SessionId;
 use sqlx::Row as _;
@@ -206,9 +206,11 @@ impl AuthorizationRequestStore for PgAuthorizationRequestStore {
         sqlx::query(
             "DELETE FROM oauth.authorization_request
              WHERE tenant_id = $1 AND client_id = $2 AND reference_hash IS NOT NULL
+               AND taken_at IS NULL
                AND id NOT IN (
                    SELECT id FROM oauth.authorization_request
                    WHERE tenant_id = $1 AND client_id = $2 AND reference_hash IS NOT NULL
+                     AND taken_at IS NULL
                    ORDER BY received_at DESC, id DESC
                    LIMIT $3)",
         )
@@ -241,15 +243,33 @@ impl AuthorizationRequestStore for PgAuthorizationRequestStore {
         uow: &mut dyn UnitOfWork,
         client: ClientId,
         hash: &ReferenceHash,
-    ) -> Result<Option<PushedAuthorization>, DomainError> {
+        now: Timestamp,
+    ) -> Result<Option<TakenReference>, DomainError> {
         let tenant = uow.tenant().tenant_id();
-        // One conditional change finds it and removes it: of two takes at
-        // the same moment, the second waits for the first and finds
-        // nothing.
-        let row = sqlx::query(
-            "DELETE FROM oauth.authorization_request
+        // One conditional change finds it and marks it taken: of two takes
+        // at the same moment, the second waits for the first, finds it
+        // taken, and reads it as taken before.
+        let first = sqlx::query(
+            "UPDATE oauth.authorization_request SET taken_at = $4
              WHERE tenant_id = $1 AND reference_hash = $2 AND client_id = $3
+               AND taken_at IS NULL
              RETURNING id, reference_hash, request, received_at, expires_at",
+        )
+        .bind(tenant.as_uuid())
+        .bind(hash.as_bytes().as_slice())
+        .bind(client.as_uuid())
+        .bind(now)
+        .fetch_optional(connection(uow)?)
+        .await
+        .map_err(get)?;
+        if let Some(row) = first {
+            return pushed_from(&row).map(|pushed| Some(TakenReference::First(pushed)));
+        }
+        let again = sqlx::query(
+            "SELECT id, reference_hash, request, received_at, expires_at
+             FROM oauth.authorization_request
+             WHERE tenant_id = $1 AND reference_hash = $2 AND client_id = $3
+               AND taken_at IS NOT NULL",
         )
         .bind(tenant.as_uuid())
         .bind(hash.as_bytes().as_slice())
@@ -257,18 +277,21 @@ impl AuthorizationRequestStore for PgAuthorizationRequestStore {
         .fetch_optional(connection(uow)?)
         .await
         .map_err(get)?;
-        row.map(|row| {
-            let Json(request): Json<AuthorizationRequest> = row.try_get("request").map_err(get)?;
-            Ok(PushedAuthorization {
-                id: PendingAuthorizationId::from_uuid(row.try_get("id").map_err(get)?),
-                reference_hash: ReferenceHash::from_stored(hash_of(&row, "reference_hash")?),
-                request,
-                received_at: row.try_get("received_at").map_err(get)?,
-                expires_at: row.try_get("expires_at").map_err(get)?,
-            })
-        })
-        .transpose()
+        again
+            .map(|row| pushed_from(&row).map(TakenReference::Again))
+            .transpose()
     }
+}
+
+fn pushed_from(row: &PgRow) -> Result<PushedAuthorization, DomainError> {
+    let Json(request): Json<AuthorizationRequest> = row.try_get("request").map_err(get)?;
+    Ok(PushedAuthorization {
+        id: PendingAuthorizationId::from_uuid(row.try_get("id").map_err(get)?),
+        reference_hash: ReferenceHash::from_stored(hash_of(row, "reference_hash")?),
+        request,
+        received_at: row.try_get("received_at").map_err(get)?,
+        expires_at: row.try_get("expires_at").map_err(get)?,
+    })
 }
 
 /// [`GrantStore`] on `oauth.authorization_grant`.

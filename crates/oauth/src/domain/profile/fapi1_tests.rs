@@ -321,7 +321,7 @@ fn the_profile_is_read_by_its_name() {
         SecurityProfile::Fapi1Advanced
     );
     assert_eq!(SecurityProfile::Fapi1Advanced.as_str(), "fapi1_advanced");
-    let error = SecurityProfile::parse("fapi2_message_signing").expect_err("not built");
+    let error = SecurityProfile::parse("fapi1").expect_err("not a profile");
     assert_eq!(error.code(), "oauth.client_security_profile_invalid");
 }
 
@@ -591,9 +591,11 @@ fn a_request_object_signed_with_rs256_is_refused() {
 }
 
 #[test]
-fn a_request_object_without_exp_nbf_or_aud_is_refused() {
+fn a_request_object_without_exp_nbf_aud_or_scope_is_refused() {
     let setting = setting();
-    for missing in ["exp", "nbf", "aud"] {
+    // `scope` since Decision 0103: the plan asks for `invalid_request_object`
+    // when the object has none.
+    for missing in ["exp", "nbf", "aud", "scope"] {
         let mut claims = setting.claims();
         claims.as_object_mut().expect("an object").remove(missing);
         let (error, description) = redirected(setting.by_value(&claims));
@@ -646,10 +648,12 @@ fn code_alone_is_refused_and_code_with_jarm_is_accepted() {
             claims["response_mode"] = json!(mode);
         }
         let (error, description) = redirected(setting.by_value(&claims));
-        assert_eq!(error, "unsupported_response_type", "{mode:?}");
+        // Decision 0103: `invalid_request`, as the plan asks at the
+        // pushed request endpoint (JAR, section 6.2) and here alike.
+        assert_eq!(error, "invalid_request", "{mode:?}");
         assert!(description.contains("mode of JARM"), "{description}");
         let (error, _) = setting.pushed(&claims, true).expect_err("refused");
-        assert_eq!(error, "unsupported_response_type", "{mode:?}");
+        assert_eq!(error, "invalid_request", "{mode:?}");
     }
     for mode in ["jwt", "query.jwt", "fragment.jwt", "form_post.jwt"] {
         let mut claims = setting.claims();
@@ -714,7 +718,7 @@ fn the_rules_of_the_request_are_read_in_their_order() {
     let profile = SecurityProfile::Fapi1Advanced;
     assert_eq!(
         profile.request_breach(&shape).map(|(error, _)| error),
-        Some("unsupported_response_type")
+        Some("invalid_request")
     );
     let signed = RequestShape {
         response_mode: ResponseMode::QueryJwt,
@@ -742,4 +746,58 @@ fn the_rules_of_the_request_are_read_in_their_order() {
     // The FAPI 2.0 Security Profile holds its client to its rules through
     // its settings, and reads nothing of the request here.
     assert_eq!(SecurityProfile::Fapi2Security.request_breach(&shape), None);
+}
+
+/// Decision 0103: a reference that cannot be used is answered at the
+/// client's redirect address in JARM when the client is held to FAPI 1.0
+/// Advanced and asks for `code` outside without a mode, as the profile
+/// never answers `code` in plain `query`; `code id_token` keeps its
+/// fragment, and a mode named outside is kept.
+#[test]
+fn a_refused_reference_is_answered_in_jarm_for_code() {
+    use crate::domain::pushed::check_reference;
+    use crate::domain::response::ResponseMode;
+    let setting = setting();
+    let refused = |pairs: &[(&str, &str)]| {
+        let mut all = vec![
+            ("client_id".to_owned(), setting.client.id().to_string()),
+            ("redirect_uri".to_owned(), REDIRECT.to_owned()),
+            (
+                "request_uri".to_owned(),
+                "urn:ietf:params:oauth:request_uri:gone".to_owned(),
+            ),
+        ];
+        all.extend(
+            pairs
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+        );
+        match check_reference(
+            &AuthorizationParameters::from_pairs(all),
+            &setting.client,
+            None,
+            now(),
+        ) {
+            Err(AuthorizationRefusal::Redirect(error)) => {
+                assert_eq!(error.error, "invalid_request_uri");
+                error.mode
+            }
+            other => panic!("not an error at the redirect address: {other:?}"),
+        }
+    };
+    assert_eq!(
+        refused(&[("response_type", "code")]),
+        ResponseMode::QueryJwt
+    );
+    assert_eq!(
+        refused(&[("response_type", "code id_token")]),
+        ResponseMode::Fragment
+    );
+    assert_eq!(
+        refused(&[
+            ("response_type", "code"),
+            ("response_mode", "form_post.jwt")
+        ]),
+        ResponseMode::FormPostJwt
+    );
 }

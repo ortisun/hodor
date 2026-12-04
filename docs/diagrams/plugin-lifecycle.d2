@@ -1,0 +1,39 @@
+# The states of a plugin in a tenant, from its upload to its removal, and the
+# transitions between them.
+# Shown in docs/architecture/plugins.md, "Lifecycle".
+...@../../site/diagrams/style.d2
+
+grid-rows: 2
+grid-gap: 90
+
+installation: {
+  class: row
+  direction: right
+  start: "" {class: start}
+  uploaded: Uploaded {class: box; width: 130; height: 52}
+  verified: Verified {class: box; width: 130; height: 52}
+  approved: Approved {class: box; width: 130; height: 52}
+
+  start -> uploaded: "Package\nuploaded" {class: flow}
+  uploaded -> verified: "Signature, digest,\nmanifest, version checked" {class: flow}
+  verified -> approved: "Administrator grants\ncapabilities" {class: flow}
+}
+
+use: {
+  class: row
+  direction: left
+  upgrading: Upgrading {class: box; width: 130; height: 52}
+  enabled: Enabled {class: box; width: 130; height: 52}
+  disabled: Disabled {class: box; width: 130; height: 52}
+  removed: Removed {class: box; width: 130; height: 52}
+  end: "" {class: end}
+
+  upgrading <- enabled: "New version\nuploaded" {class: flow}
+  upgrading -> enabled: "New capabilities approved,\nswitched atomically" {class: flow}
+  enabled -> disabled: "Administrator action\nor repeated failures" {class: flow}
+  enabled <- disabled: Re-enabled {class: flow}
+  disabled -> removed: "Uninstalled,\nstored state purged" {class: flow}
+  removed -> end {class: flow}
+}
+
+installation.approved -> use.enabled: "Bound to extension\npoints, configured" {class: flow}

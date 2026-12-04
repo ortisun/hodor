@@ -27,7 +27,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 mod support;
-use support::{Browser, MEMORY_KIBIBYTES, PASSES, Server, start_server_with};
+use support::{
+    Browser, MEMORY_KIBIBYTES, PASSES, Server, encrypted_to_tenant, start_server_with, tampered,
+};
 
 const PASSWORD: &str = "correct horse battery staple";
 const REDIRECT: &str = "https://payroll.example.com/callback";
@@ -102,6 +104,8 @@ async fn tenant(database: &TestDatabase, slug: &str) -> ClientId {
                 min_length: 12,
                 max_length: 128,
                 history_depth: 5,
+                reject_breached: false,
+                refuse_when_unreachable: false,
             },
             own_names: &[],
         },
@@ -581,6 +585,92 @@ async fn a_request_that_cannot_be_trusted_is_answered_with_hodors_own_page() {
         still_signed_in(&mut browser, "acme").await,
         "nothing refused ends anything"
     );
+}
+
+#[tokio::test]
+async fn an_id_token_hint_encrypted_to_the_tenant_signs_the_person_out() {
+    let database = TestDatabase::start().await;
+    let client_id = tenant(&database, "acme").await;
+    tenant(&database, "globex").await;
+    let server = server(&database).await;
+    let mut browser = Browser::not_following(&server);
+    let hint = signed_in(&mut browser, &server, "acme", client_id).await;
+    let to_acme = encrypted_to_tenant(&server, "acme", "RSA-OAEP-256", &hint).await;
+
+    // Encrypted to another tenant's key, with a byte changed, or holding
+    // something other than a signed ID token: each the refusal of a hint
+    // that does not read, and nothing ends.
+    let cases = [
+        (
+            "encrypted to another tenant",
+            encrypted_to_tenant(&server, "globex", "RSA-OAEP-256", &hint).await,
+        ),
+        ("a byte changed", tampered(&to_acme)),
+        (
+            "not a signed ID token inside",
+            encrypted_to_tenant(&server, "acme", "ECDH-ES", "not a token").await,
+        ),
+        (
+            "an encrypted hint inside",
+            encrypted_to_tenant(&server, "acme", "ECDH-ES", &to_acme).await,
+        ),
+    ];
+    for (name, encrypted) in &cases {
+        let (status, location, body) = browser
+            .navigate(
+                Method::GET,
+                &format!(
+                    "/t/acme/oauth2/logout?{}",
+                    query(&[
+                        ("id_token_hint", encrypted),
+                        ("post_logout_redirect_uri", OUT)
+                    ])
+                ),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}");
+        assert_eq!(location, None, "{name}");
+        assert!(
+            body.contains("oauth.logout_id_token_hint_invalid"),
+            "{name}: {body}"
+        );
+    }
+    assert!(still_signed_in(&mut browser, "acme").await);
+
+    // Encrypted to each of the tenant's keys, the hint is read as the
+    // signed one: the session ends, and the person goes back.
+    for algorithm in ["ECDH-ES", "RSA-OAEP-256"] {
+        if !still_signed_in(&mut browser, "acme").await {
+            let (_, answer) = browser.sign_in("acme", "ana@example.com", PASSWORD).await;
+            assert_eq!(answer["status"], "completed", "{answer}");
+        }
+        // A hint of this session, which proves it.
+        let fresh = tokens_in_session(&mut browser, &server, "acme", client_id).await;
+        let fresh = fresh["id_token"].as_str().expect("an ID token");
+        let encrypted = encrypted_to_tenant(&server, "acme", algorithm, fresh).await;
+        let (status, location, _) = browser
+            .navigate(
+                Method::GET,
+                &format!(
+                    "/t/acme/oauth2/logout?{}",
+                    query(&[
+                        ("id_token_hint", &encrypted),
+                        ("post_logout_redirect_uri", OUT),
+                        ("state", "af0ifjsldkj"),
+                    ])
+                ),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::FOUND, "{algorithm}");
+        assert_eq!(
+            location.as_deref(),
+            Some(format!("{OUT}?state=af0ifjsldkj").as_str()),
+            "{algorithm}"
+        );
+        assert!(!still_signed_in(&mut browser, "acme").await, "{algorithm}");
+    }
 }
 
 /// The claims of a compact token, unchecked.

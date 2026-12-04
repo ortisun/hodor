@@ -18,6 +18,7 @@ import base64
 import html
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -47,7 +48,9 @@ SAML_PROVIDER = os.environ.get("HODOR_SAML_PROVIDER_URL", "http://localhost:9500
 SAML_CERTIFICATE = Path(__file__).resolve().parent.parent / "dev-saml-provider" / "certificate.pem"
 SAML_ENTITY_ID = "urn:hodor:development-saml-provider"
 
-PASSWORD = "correct horse battery staple"
+# Made for each run, so that no list of breached passwords holds it: the
+# server refuses a new password that one does (Decision 0107).
+PASSWORD = "demonstration-" + secrets.token_urlsafe(18)
 # The one person of the development directory, deploy/dev-directory/people.ldif.
 DORA = ("dora", "dora-directory-password")
 

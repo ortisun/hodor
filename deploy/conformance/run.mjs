@@ -15,7 +15,13 @@
 // the Session plan in each of the six response types, or the 3rd Party-Init
 // and Dynamic plans, whose clients the suite registers itself, the Dynamic
 // plan once for each of `code` (in the core set), `id_token` and
-// `code id_token`. Continuous integration runs one plan in each job.
+// `code id_token`, the FAPI 2.0 Message Signing plan with
+// `private_key_jwt` and DPoP, plain and with JARM, against clients of a
+// tenant of its own, or the FAPI-CIBA plan in poll and ping, with
+// `private_key_jwt` and with mutual TLS, against clients held to FAPI-CIBA
+// in a tenant of their own, approved through `ciba-approver`. A plan that
+// plans.json says waits for something runs only when CONFORMANCE_PLANS
+// names it. Continuous integration runs one plan in each job.
 //
 // NOT FOR ANYTHING REAL: the person, the clients and their secrets are made
 // here for the run and written to the console.
@@ -35,11 +41,13 @@
 // those; the core set unless given).
 
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { allowedResults, readExpected, readPlans } from "./runs.mjs";
+import { allowedResults, readExpected, readPlans, whatFailed } from "./runs.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const COMPOSE_FILE = join(HERE, "compose.yaml");
@@ -85,6 +93,10 @@ const CHOSEN = (process.env.CONFORMANCE_PLANS ?? CORE_PLANS.join(","))
 for (const name of CHOSEN) {
   if (!PLANS.includes(name)) {
     throw new Error(`no plan is named ${name}; the plans are ${PLANS.join(", ")}`);
+  }
+  const waitsFor = LISTED.find((plan) => plan.name === name).waitsFor;
+  if (waitsFor !== null) {
+    console.log(`${name} waits for ${waitsFor}; it runs because CONFORMANCE_PLANS names it`);
   }
 }
 
@@ -296,6 +308,367 @@ function seedRegistration() {
   );
 }
 
+// ---------------------------------------------------------------------------
+// FAPI: the tenant of the security profiles, its clients, their keys and
+// certificates. Issues 147 and 153.
+// ---------------------------------------------------------------------------
+
+// The tenant whose clients are held to a security profile. Its application
+// is third party, so that the person can refuse consent where a test asks.
+const FAPI_TENANT = "conformance-fapi";
+const FAPI_ISSUER = `${HODOR}/t/${FAPI_TENANT}`;
+// The second address of compose.yaml, where the web server asks for client
+// certificates: discovery names it as `mtls_endpoint_aliases`.
+const MTLS = "https://mtls.hodor.localhost:8454";
+// The resource the suite calls with the access tokens it gets: UserInfo, at
+// the address for mutual TLS, so that a certificate-bound token comes with
+// its certificate, and a token bound by DPoP with its proof.
+const FAPI_USERINFO = `${MTLS}/t/${FAPI_TENANT}/oauth2/userinfo`;
+// The scopes the suite asks for: every scope of OpenID Connect a person has
+// claims for, so that the person agrees to each claim the `claims`
+// parameter asks for, as a third-party application needs.
+const FAPI_SCOPES = ["openid", "profile", "email", "address", "phone"];
+const FAPI_SCOPE = FAPI_SCOPES.join(" ");
+// The resource of the plans of client credentials, whose tokens name no
+// person and read no UserInfo: the Authorization API's `evaluate`, at the
+// address for mutual TLS, asked whether a person may read an account of
+// the clients' application, with the API's scope.
+const FAPI_EVALUATE = `${MTLS}/t/${FAPI_TENANT}/api/v1/authorization/evaluate`;
+const EVALUATE_SCOPE = "authz:evaluate";
+const FAPI_EVALUATE_RESOURCE = {
+  resourceUrl: FAPI_EVALUATE,
+  resourceMethod: "POST",
+  resourceMediaType: "application/json",
+  // An object: the suite writes it as the body's JSON itself.
+  resourceRequestBody: {
+    subject: { type: "user", id: "ada" },
+    resource: { type: "account", id: "conformance" },
+    action: "read",
+  },
+};
+// The resource of the plans of client credentials whose tokens are bound
+// to the certificate, which the suite calls with no body: the stack's own
+// resource server, `fapi-resource` of compose.yaml, at the address for
+// mutual TLS, where the certificate is forwarded to it. It introspects the
+// token with a client of the clients' application, whose resource server
+// `Accounts` the scope `accounts:read` is of (Decision 0114).
+const FAPI_ACCOUNTS = `${MTLS}/fapi-resource/accounts`;
+const ACCOUNTS_SCOPE = "accounts:read";
+let fapiSeeded = null;
+let fapiResourceStarted = false;
+
+/** Runs `openssl`, which makes the authority and the clients' certificates. */
+function openssl(...args) {
+  execFileSync("openssl", args, { stdio: ["ignore", "ignore", "pipe"] });
+}
+
+/**
+ * A key pair for a client: the private key as the suite wants it in its
+ * configuration, a JSON Web Key Set, and the public key as Hodor keeps it.
+ */
+function signingKey(algorithm, kid) {
+  const { privateKey } = algorithm === "PS256"
+    ? generateKeyPairSync("rsa", { modulusLength: 2048 })
+    : generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const jwk = { ...privateKey.export({ format: "jwk" }), kid, alg: algorithm, use: "sig" };
+  const { d, p, q, dp, dq, qi, ...public_ } = jwk;
+  return { jwks: { keys: [jwk] }, public: public_ };
+}
+
+/**
+ * The authority for client certificates and one certificate of each name it
+ * issues, made with `openssl` in a folder of their own, every time: nothing
+ * of them is kept beyond the run.
+ */
+function certificates(names) {
+  const folder = mkdtempSync(join(tmpdir(), "hodor-conformance-fapi-"));
+  const at = (file) => join(folder, file);
+  openssl(
+    "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+    "-keyout", at("authority.key"), "-out", at("authority.crt"),
+    "-subj", "/C=GB/O=Hodor conformance/CN=Hodor conformance client authority",
+    "-addext", "basicConstraints=critical,CA:TRUE",
+    "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+  );
+  writeFileSync(at("client.ext"), "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\n");
+  const made = {};
+  for (const name of names) {
+    openssl(
+      "req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+      "-keyout", at(`${name}.key`), "-out", at(`${name}.csr`),
+      "-subj", `/C=GB/O=Hodor conformance/CN=${name}`,
+    );
+    openssl(
+      "x509", "-req", "-in", at(`${name}.csr`), "-days", "2",
+      "-CA", at("authority.crt"), "-CAkey", at("authority.key"), "-CAcreateserial",
+      "-extfile", at("client.ext"), "-out", at(`${name}.crt`),
+    );
+    made[name] = {
+      key: readFileSync(at(`${name}.key`), "utf8"),
+      cert: readFileSync(at(`${name}.crt`), "utf8"),
+      ca: readFileSync(at("authority.crt"), "utf8"),
+      // As RFC 4514 writes the subject: its last attribute first.
+      subject: `CN=${name},O=Hodor conformance,C=GB`,
+    };
+  }
+  const authority = readFileSync(at("authority.crt"), "utf8");
+  rmSync(folder, { recursive: true, force: true });
+  return { authority, made };
+}
+
+/** Calls the administration interface of `tenant` with an operator's token. */
+async function admin(token, tenant, method, path, body) {
+  const response = await fetch(`${HODOR}/t/${tenant}/api/v1/admin${path}`, {
+    method,
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`${method} ${path} at ${tenant}: ${response.status} ${text}`);
+  }
+  return text === "" ? null : JSON.parse(text);
+}
+
+/**
+ * The tenant `conformance-fapi`, with the person and an authority for client
+ * certificates, and the means to make its clients. Made once a run.
+ */
+async function seedFapi(browser) {
+  if (fapiSeeded !== null) {
+    return fapiSeeded;
+  }
+  step(`The tenant ${FAPI_TENANT} and its authority for client certificates`);
+  if (!cli("tenant", "list").split("\n").some((line) => line.startsWith(`${FAPI_TENANT} `))) {
+    cli("tenant", "create", "--slug", FAPI_TENANT, "--name", "Conformance, FAPI");
+  }
+  await makePerson(browser, FAPI_TENANT);
+  // A token that outlives the longest plan, for the consents withdrawn
+  // before a test in which the person refuses.
+  const token = printed(cli("admin", "bootstrap", "--tenant", FAPI_TENANT, "--email", OPERATOR,
+    "--token-minutes", "720"), "token");
+  // Not first party: the person is asked for consent the first time each
+  // client signs them in, and refuses it when a test asks them to.
+  const application = (await admin(token, FAPI_TENANT, "POST", "/applications",
+    { name: "OpenID conformance suite, FAPI", first_party: false })).id;
+  // The Authorization API, opened by its resource server, and the
+  // application's own resource server, which a decision is about.
+  // An earlier run on this stack may have opened the API already.
+  const servers = await admin(token, FAPI_TENANT, "GET", "/resource-servers");
+  if (!servers.items.some((server) => server.audience === "urn:hodor:authorization")) {
+    const api = (await admin(token, FAPI_TENANT, "POST", "/applications",
+      { name: "Authorization API", first_party: true })).id;
+    await admin(token, FAPI_TENANT, "POST", "/resource-servers", {
+      application_id: api, audience: "urn:hodor:authorization", name: "Authorization API",
+      scopes: [{ name: EVALUATE_SCOPE, description: "Asks for decisions" }],
+    });
+  }
+  await admin(token, FAPI_TENANT, "POST", "/resource-servers", {
+    application_id: application, audience: `https://accounts.conformance.example/${application}`,
+    name: "Accounts", scopes: [{ name: "accounts:read", description: "Reads your accounts" }],
+  });
+  const listed = await admin(token, FAPI_TENANT, "GET", "/users");
+  const person = listed.items
+    .find((user) => user.identifiers.some((identifier) => identifier.value === PERSON)).id;
+  const { authority, made } = certificates(["client-one", "client-two"]);
+  await admin(token, FAPI_TENANT, "POST", "/client-certificate-authorities",
+    { name: "Hodor conformance client authority", certificate: authority });
+
+  /**
+   * Makes a client of `settings` through the administration interface,
+   * with the public part of `key` among its keys when one is given, and
+   * answers the suite's configuration of it: its identifier, the scope it
+   * asks for, its private keys and its certificate.
+   */
+  const client = async (name, settings, key, certificate) => {
+    const created = await admin(token, FAPI_TENANT, "POST", `/applications/${application}/clients`, {
+      // The suite's second client of a FAPI plan comes back with a query
+      // in its redirect address, which Hodor compares exactly.
+      name, type: "confidential", redirect_uris: [CALLBACK, `${CALLBACK}?dummy1=lorem&dummy2=ipsum`],
+      allowed_scopes: [...FAPI_SCOPES, EVALUATE_SCOPE, ACCOUNTS_SCOPE],
+      ...settings,
+    });
+    if (key !== undefined) {
+      await admin(token, FAPI_TENANT, "POST", `/clients/${encodeURIComponent(created.id)}/keys`, { jwk: key.public });
+    }
+    return {
+      client: { client_id: created.id, scope: FAPI_SCOPE, ...(key === undefined ? {} : { jwks: key.jwks }) },
+      mtls: certificate === undefined ? undefined
+        : { key: certificate.key, cert: certificate.cert, ca: certificate.ca },
+    };
+  };
+  /**
+   * Withdraws every consent the person gave, so that the next sign-in
+   * asks again and the person can refuse.
+   */
+  const withdrawConsents = async () => {
+    const consents = await admin(token, FAPI_TENANT, "GET", `/users/${person}/consents`);
+    for (const consent of consents.items) {
+      await admin(token, FAPI_TENANT, "DELETE",
+        `/users/${person}/consents/${encodeURIComponent(consent.client_id)}`);
+    }
+  };
+  // The client with which the stack's resource server introspects the
+  // tokens of client credentials meant for `Accounts`.
+  const introspecting = await admin(token, FAPI_TENANT, "POST", `/applications/${application}/clients`, {
+    name: "FAPI resource server", type: "confidential", grant_types: ["client_credentials"],
+    authentication_method: "client_secret_basic", allowed_scopes: [],
+  });
+  fapiSeeded = {
+    client, withdrawConsents, certificates: [made["client-one"], made["client-two"]], pairs: new Map(),
+    resourceClient: { id: introspecting.id, secret: introspecting.client_secret },
+  };
+  return fapiSeeded;
+}
+
+/**
+ * The two clients of the FAPI 2.0 Security Profile plan for one way of
+ * proving who they are, `private-key` or `mtls`, and one binding of their
+ * tokens, `dpop` or `mtls`, Issue-147: held to the profile, pushing every
+ * request, each with the grant of client credentials too, the plan's
+ * profile for it. Made once a run.
+ */
+async function fapi2Clients(browser, auth, binding) {
+  const seeded = await seedFapi(browser);
+  const name = `fapi2-${auth}-${binding}`;
+  if (!seeded.pairs.has(name)) {
+    const pair = [];
+    // The first client's key is RSA, so that the suite can sign an
+    // assertion with `RS256` and see it refused; the second's is P-256.
+    // A client of mutual TLS has one too: the suite starts no plan whose
+    // clients have no private key in its configuration.
+    for (const [index, algorithm] of [[0, "PS256"], [1, "ES256"]]) {
+      const key = signingKey(algorithm, `${name}-${index + 1}`);
+      const certificate = seeded.certificates[index];
+      pair.push(await seeded.client(`FAPI 2.0, ${auth}, ${binding}, ${index + 1}`, {
+        grant_types: ["authorization_code", "refresh_token", "client_credentials"],
+        security_profile: "fapi2_security",
+        require_pushed_authorization_requests: true,
+        id_token_signed_response_alg: algorithm,
+        ...(auth === "private-key"
+          ? { authentication_method: "private_key_jwt" }
+          : { authentication_method: "tls_client_auth", tls_client_auth_subject_dn: certificate.subject }),
+        ...(binding === "dpop"
+          ? { dpop_bound_access_tokens: true }
+          : { tls_client_certificate_bound_access_tokens: true }),
+      }, key, auth === "mtls" || binding === "mtls" ? certificate : undefined));
+    }
+    seeded.pairs.set(name, pair);
+  }
+  return seeded.pairs.get(name);
+}
+
+/**
+ * The two clients of the FAPI 1.0 Advanced plan for one way of proving who
+ * they are, Issue-153. Every request of theirs is a signed request object,
+ * so each has a key, and its tokens are bound to its certificate whatever
+ * its authentication. The plan sends no code challenge with a request by
+ * value, and one with every pushed request, which the profile requires.
+ * Made once a run.
+ */
+async function fapi1Clients(browser, auth) {
+  const seeded = await seedFapi(browser);
+  const name = `fapi1-${auth}`;
+  if (!seeded.pairs.has(name)) {
+    const pair = [];
+    for (const [index, algorithm] of [[0, "PS256"], [1, "ES256"]]) {
+      const key = signingKey(algorithm, `${name}-${index + 1}`);
+      const certificate = seeded.certificates[index];
+      pair.push(await seeded.client(`FAPI 1.0 Advanced, ${auth}, ${index + 1}`, {
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code id_token", "code"],
+        security_profile: "fapi1_advanced",
+        require_pkce: false,
+        tls_client_certificate_bound_access_tokens: true,
+        id_token_signed_response_alg: algorithm,
+        authorization_signed_response_alg: algorithm,
+        request_object_signing_alg: algorithm,
+        ...(auth === "private-key"
+          ? { authentication_method: "private_key_jwt" }
+          : { authentication_method: "tls_client_auth", tls_client_auth_subject_dn: certificate.subject }),
+      }, key, certificate));
+    }
+    seeded.pairs.set(name, pair);
+  }
+  return seeded.pairs.get(name);
+}
+
+/**
+ * Starts the stack's resource server, `fapi-resource`, with the credentials
+ * of the client it introspects with. Once a run.
+ */
+async function startFapiResource(browser) {
+  if (fapiResourceStarted) {
+    return;
+  }
+  const { resourceClient } = await seedFapi(browser);
+  step("The resource server of the plans of client credentials: fapi-resource");
+  execFileSync("docker", ["compose", "-f", COMPOSE_FILE, "--profile", "fapi-resource", "up", "-d", "--wait", "fapi-resource"], {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      FAPI_RESOURCE_CLIENT_ID: resourceClient.id,
+      FAPI_RESOURCE_CLIENT_SECRET: resourceClient.secret,
+    },
+  });
+  fapiResourceStarted = true;
+}
+
+/** The suite's configuration of a FAPI plan, for a pair of clients. */
+function fapiConfig(description, [first, second], resource = { resourceUrl: FAPI_USERINFO }) {
+  return {
+    alias: ALIAS,
+    description,
+    server: { discoveryUrl: `${FAPI_ISSUER}/.well-known/openid-configuration` },
+    client: first.client,
+    client2: second.client,
+    ...(first.mtls === undefined ? {} : { mtls: first.mtls, mtls2: second.mtls }),
+    resource,
+  };
+}
+
+/** The variant of the FAPI 2.0 Message Signing plan, in the response mode `responseMode`. */
+function messageSigning(responseMode) {
+  return {
+    client_auth_type: "private_key_jwt",
+    sender_constrain: "dpop",
+    fapi_profile: "plain_fapi",
+    fapi_request_method: "signed_non_repudiation",
+    fapi_response_mode: responseMode,
+    openid: "openid_connect",
+    authorization_request_type: "simple",
+  };
+}
+
+/**
+ * The two clients of the FAPI 2.0 Message Signing plan, Issue-150: held to
+ * the profile, proving who they are with `private_key_jwt`, binding their
+ * tokens with DPoP, pushing every request as a signed request object, and
+ * answered in JARM signed with `PS256` when they ask (Decision 0098). Each
+ * key is RSA, so that the suite can try `RS256` and see it refused. Made
+ * once a run.
+ */
+async function messageSigningClients(browser) {
+  const seeded = await seedFapi(browser);
+  const name = "fapi2-message-signing";
+  if (!seeded.pairs.has(name)) {
+    const pair = [];
+    for (const index of [0, 1]) {
+      pair.push(await seeded.client(`FAPI 2.0 Message Signing, ${index + 1}`, {
+        grant_types: ["authorization_code", "refresh_token"],
+        security_profile: "fapi2_message_signing",
+        require_pushed_authorization_requests: true,
+        authentication_method: "private_key_jwt",
+        dpop_bound_access_tokens: true,
+        id_token_signed_response_alg: "PS256",
+        authorization_signed_response_alg: "PS256",
+      }, signingKey("PS256", `${name}-${index + 1}`)));
+    }
+    seeded.pairs.set(name, pair);
+  }
+  return seeded.pairs.get(name);
+}
+
 /** The links of the messages sent to `address`, newest first. */
 async function messageLinks(address) {
   const found = await (await fetch(`${MAIL}/api/v1/search?query=${encodeURIComponent(`to:"${address}"`)}`)).json();
@@ -379,12 +752,12 @@ async function makePerson(browser, tenant = TENANT) {
  * as `oidcc-registration-logo-uri` wants, and otherwise the first sign-in
  * page, which `oidcc-prompt-login` and `oidcc-max-age-1` made Hodor show.
  */
-async function throughHodor(page, shown) {
+async function throughHodor(page, shown, refuse = false) {
   const identifier = page.locator('input[name="identifier"]').first();
   const password = page.locator('input[name="password"]').first();
   // The question a client that is not first party asks, as every client
   // the suite registers is: allowed, once for each page that asks it.
-  const allow = page.getByRole("button", { name: "Allow" }).first();
+  const allow = page.getByRole("button", { name: refuse ? "Deny" : "Allow" }).first();
   let acted = "";
   const keep = async () => {
     if (acted === "") {
@@ -503,6 +876,22 @@ async function runModule(plan, entry, browser) {
   const page = await context.newPage();
   const visited = new Set();
   const shown = { shot: null };
+  // The tests in which the person refuses: the consent they gave is
+  // withdrawn first, so that Hodor asks again, and the person answers
+  // **Deny**, which sends `access_denied` back to the client.
+  const refuse = entry.testModule.endsWith("user-rejects-authentication");
+  // The test in which the browser goes to the authorization endpoint twice
+  // with one pushed reference, and signs in only the second time: it counts
+  // the visits the browser reports, so this browser reports each before it
+  // goes there, and leaves the first page as it is. Reported after, the
+  // answer to the second visit, Hodor's immediate refusal of the reused
+  // reference, could reach the suite before the report, which would take it
+  // for an answer to the first.
+  const twice = entry.testModule.includes("reused-request-uri-prior-to-auth-completion");
+  let visits = 0;
+  if (refuse && fapiSeeded !== null) {
+    await fapiSeeded.withdrawConsents();
+  }
   try {
     let state = await waitForState(module, ["CONFIGURED", "WAITING", "FINISHED"], 120);
     if (state === "CONFIGURED" && entry.testModule === "oidcc-server-rotate-keys") {
@@ -518,15 +907,24 @@ async function runModule(plan, entry, browser) {
     const until = Date.now() + 300_000;
     const unvisited = async () => {
       const browserState = (await suite("GET", `api/runner/browser/${module}`)) ?? {};
-      return (browserState.urls ?? []).filter((url) => !visited.has(url));
+      return (browserState.urls ?? []).filter((url) => twice || !visited.has(url));
     };
     while (state !== "FINISHED" && state !== "INTERRUPTED" && Date.now() < until) {
       for (const url of await unvisited()) {
         visited.add(url);
+        if (twice) {
+          visits += 1;
+          await suite("POST", `api/runner/browser/${module}/visit`, { query: { url } });
+        }
         await page.goto(url, { waitUntil: "domcontentloaded" }).catch(() => {});
+        if (twice && visits === 1) {
+          // The sign-in page, shown and left alone.
+          await page.waitForLoadState("networkidle").catch(() => {});
+          continue;
+        }
         // A test that sends the browser to the end-session endpoint is
         // signing the person out, not in.
-        const where = url.startsWith(END_SESSION) ? await throughLogout(page) : await throughHodor(page, shown);
+        const where = url.startsWith(END_SESSION) ? await throughLogout(page) : await throughHodor(page, shown, refuse);
         if (where === "left") {
           // The suite's page that takes the answer back to the suite.
           await page.locator("#submission_complete").waitFor({ timeout: 20_000 }).catch(() => {});
@@ -569,6 +967,9 @@ async function runPlan(name, config, variant, browser, label = name, responseTyp
     }
     if (responseType !== undefined && entry.variant?.response_type !== responseType) {
       continue;
+    }
+    if (name === "fapi-ciba-id1-test-plan" && cibaWaiting !== null) {
+      await denyWaitingCiba();
     }
     const result = await runModule(plan.id, entry, browser);
     console.log(`${result.result ?? result.status}\t${result.name}\t${SUITE}log-detail.html?log=${result.module}`);
@@ -622,6 +1023,246 @@ function logoutPlans(config, clients, browser) {
       "oidcc-frontchannel-rp-initiated-logout-certification-test-plan",
       { ...config, client: clients.frontchannel, client2: undefined, client_secret_post: undefined },
       variant, browser, `oidcc-frontchannel-rp-initiated-logout-certification-test-plan (${responseType})`);
+  }
+  return runners;
+}
+
+
+// ---------------------------------------------------------------------------
+// FAPI-CIBA, Issue-158: clients held to the profile, in a tenant of their
+// own whose backchannel authentication is on, and the authentication
+// device service the suite calls to approve.
+// ---------------------------------------------------------------------------
+
+const CIBA_TENANT = "conformance-ciba";
+const CIBA_ADMIN = `${HODOR}/t/${CIBA_TENANT}/api/v1/admin`;
+// The suite's notification endpoint of a ping client, as the worker
+// reaches it: through the relay, as the back-channel logout address is.
+const CIBA_NOTIFICATION = `http://${RELAY}/test/a/${ALIAS}/ciba-notification-endpoint`;
+// Where the suite asks for each request to be approved or denied:
+// `ciba-approver` of compose.yaml, which this script starts once it has
+// made what the approver needs.
+const CIBA_APPROVAL = "http://ciba-approver:8090/ciba?auth_req_id={auth_req_id}&action={action}";
+
+// The device service's key and the person, once the FAPI-CIBA tenant is
+// made, so that the requests still waiting can be denied before each test.
+let cibaWaiting = null;
+
+/**
+ * Denies, as the device service, every request still waiting for the
+ * person: the plan's tests leave requests unanswered, and Hodor refuses a
+ * sixth of one client waiting for the person.
+ */
+async function denyWaitingCiba() {
+  const call = async (method, path, body) => {
+    const response = await fetch(`${CIBA_ADMIN}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${cibaWaiting.key}`,
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await response.text();
+    // A request that ended meanwhile is no longer waiting: nothing to do.
+    if (!response.ok && response.status !== 404 && response.status !== 409) {
+      throw new Error(`${method} ${path}: ${response.status} ${text}`);
+    }
+    return text === "" ? null : JSON.parse(text);
+  };
+  const waiting = await call("GET", `/users/${cibaWaiting.user}/backchannel-authentication-requests`);
+  for (const request of waiting?.items ?? []) {
+    await call("POST", `/backchannel-authentication-requests/${encodeURIComponent(request.id)}:deny`, { user_id: cibaWaiting.user });
+  }
+}
+
+/** A request to the administration interface of the FAPI-CIBA tenant, which must succeed. */
+async function cibaAdmin(token, method, path, body) {
+  const response = await fetch(`${CIBA_ADMIN}${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`${method} ${path}: ${response.status} ${text}`);
+  }
+  return text === "" ? null : JSON.parse(text);
+}
+
+/**
+ * An RSA key pair for `PS256`, as the suite takes it, its private key in
+ * `jwks`, and as Hodor registers it, its public key alone: RSA, so that the
+ * suite can also sign with `RS256` and see it refused. And `certificate`,
+ * one the run's authority signed for the client, which the suite presents.
+ */
+function cibaCredentials(name, certificate) {
+  const key = signingKey("PS256", `${name}-${randomUUID()}`);
+  return {
+    jwks: key.jwks,
+    publicJwk: key.public,
+    subject: certificate.subject,
+    mtls: { cert: certificate.cert, key: certificate.key, ca: certificate.ca },
+  };
+}
+
+/**
+ * The tenant, its person, its policy, its authentication device service
+ * and two clients held to FAPI-CIBA in `mode`, proving who they are with
+ * `auth`, `private_key_jwt` or `mtls`; then the approver for them. Answers
+ * the plan's configuration.
+ */
+async function seedCiba(browser, mode, auth) {
+  step(`The tenant ${CIBA_TENANT}, its device service and two clients of FAPI-CIBA (${mode}, ${auth})`);
+  if (!cli("tenant", "list").split("\n").some((line) => line.startsWith(`${CIBA_TENANT} `))) {
+    cli("tenant", "create", "--slug", CIBA_TENANT, "--name", "Conformance, FAPI-CIBA");
+  }
+  await makePerson(browser, CIBA_TENANT);
+  const bootstrapped = cli("admin", "bootstrap", "--tenant", CIBA_TENANT, "--email", OPERATOR);
+  const token = printed(bootstrapped, "token");
+  const operator = printed(bootstrapped, "user");
+  await cibaAdmin(token, "PUT", "/backchannel-authentication", {
+    enabled: true, lifetime_seconds: 60, interval_seconds: 5,
+    device_service_assurance: "multi_factor",
+  });
+  const users = await cibaAdmin(token, "GET", "/users");
+  const person = (users.items ?? []).find((user) => JSON.stringify(user).includes(PERSON));
+  if (person === undefined) {
+    throw new Error(`${PERSON} is not among the users of ${CIBA_TENANT}`);
+  }
+  const account = await cibaAdmin(token, "POST", "/service-accounts", {
+    name: `Conformance device service ${randomUUID()}`, owners: [operator],
+  });
+  cli("admin", "grant", "--tenant", CIBA_TENANT, "--user", account.id, "--role", "authentication_device_service");
+  const deviceKey = (await cibaAdmin(token, "POST", `/service-accounts/${account.id}/api-keys`, {
+    name: "Conformance device service", scopes: ["backchannel-authentication:answer"],
+  })).api_key;
+  const application = printed(
+    cli("application", "add", "--tenant", CIBA_TENANT, "--name", "OpenID conformance suite, FAPI-CIBA", "--first-party"),
+    "application",
+  );
+  const client = async (name, certificate) => {
+    const credentials = cibaCredentials(name, certificate);
+    const settings = {
+      name: `FAPI-CIBA ${name}`,
+      type: "confidential",
+      grant_types: ["urn:openid:params:grant-type:ciba", "refresh_token"],
+      allowed_scopes: ["openid", "profile", "email", "offline_access"],
+      authentication_method: auth === "mtls" ? "tls_client_auth" : "private_key_jwt",
+      backchannel_token_delivery_mode: mode,
+      backchannel_authentication_request_signing_alg: "PS256",
+      tls_client_certificate_bound_access_tokens: true,
+      id_token_signed_response_alg: "PS256",
+      security_profile: "fapi_ciba",
+      ...(auth === "mtls" ? { tls_client_auth_subject_dn: credentials.subject } : {}),
+      ...(mode === "ping" ? { backchannel_client_notification_endpoint: CIBA_NOTIFICATION } : {}),
+    };
+    const made = await cibaAdmin(token, "POST", `/applications/${application}/clients`, settings);
+    await cibaAdmin(token, "POST", `/clients/${made.id}/keys`, { jwk: credentials.publicJwk });
+    return { id: made.id, ...credentials };
+  };
+  // An authority made for this run, given to the tenant, and a certificate
+  // it signs for each client: a client of `tls_client_auth` proves who it
+  // is with it, and every client's tokens are bound to it.
+  const tag = `ciba-${mode}-${auth === "mtls" ? "mtls" : "private-key"}`;
+  const { authority, made: issued } = certificates([`${tag}-first`, `${tag}-second`]);
+  await cibaAdmin(token, "POST", "/client-certificate-authorities",
+    { name: `Hodor conformance client authority, ${tag}, ${randomUUID()}`, certificate: authority });
+  const [first, second] = [await client("first", issued[`${tag}-first`]),
+    await client("second", issued[`${tag}-second`])];
+  cibaWaiting = { key: deviceKey, user: person.id };
+  step("The authentication device service the suite calls: ciba-approver");
+  execFileSync("docker", ["compose", "-f", COMPOSE_FILE, "--profile", "ciba", "up", "-d", "--wait", "ciba-approver"], {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      CIBA_DEVICE_SERVICE_KEY: deviceKey,
+      CIBA_USER_ID: person.id,
+      CIBA_CLIENT_ID: `${first.id},${second.id}`,
+    },
+  });
+  // `offline_access`: the device service's approval names no session of
+  // Hodor, and its refresh tokens last only with it (Decision 0100). The
+  // level asked for is the one the device service vouches for.
+  const suiteClient = (made) => ({
+    client_id: made.id,
+    scope: "openid profile email offline_access",
+    acr_value: "urn:hodor:acr:mfa",
+    jwks: made.jwks,
+    hint_type: "login_hint",
+    hint_value: PERSON,
+  });
+  return {
+    alias: ALIAS,
+    description: `Hodor, FAPI-CIBA (${mode}, ${auth})`,
+    server: { discoveryUrl: `${HODOR}/t/${CIBA_TENANT}/.well-known/openid-configuration` },
+    client: suiteClient(first),
+    client2: suiteClient(second),
+    mtls: first.mtls,
+    mtls2: second.mtls,
+    // A resource the access token must reach with the certificate it is
+    // bound to: UserInfo, for `openid`, at the address for mutual TLS,
+    // where the certificate is forwarded.
+    resource: { resourceUrl: `${MTLS}/t/${CIBA_TENANT}/oauth2/userinfo` },
+    automated_ciba_approval_url: CIBA_APPROVAL,
+  };
+}
+
+/**
+ * The runners of the FAPI plans, against the tenant `conformance-fapi`:
+ * the FAPI 2.0 Security Profile plan with OpenID Connect and with client
+ * credentials, for each way of proving who the client is, a signed
+ * assertion or a certificate, and each binding of its tokens, DPoP or the
+ * certificate, Issue-147; and the FAPI 1.0 Advanced plan for each way of
+ * proving who the client is, by value and pushed, plain and with JARM,
+ * Issue-153.
+ */
+function fapiPlans(browser) {
+  const runners = {};
+  const authentications = [["private-key", "private_key_jwt"], ["mtls", "mtls"]];
+  for (const [auth, clientAuthType] of authentications) {
+    for (const binding of ["dpop", "mtls"]) {
+      const common = { client_auth_type: clientAuthType, sender_constrain: binding };
+      runners[`fapi2-${auth}-${binding}`] = async () => {
+        const clients = await fapi2Clients(browser, auth, binding);
+        return runPlan("fapi2-security-profile-final-test-plan",
+          fapiConfig("Hodor, FAPI 2.0 Security Profile", clients),
+          { ...common, openid: "openid_connect", fapi_profile: "plain_fapi" }, browser,
+          `fapi2-security-profile-final-test-plan (${clientAuthType}, ${binding}, OpenID Connect)`);
+      };
+      runners[`fapi2-client-credentials-${auth}-${binding}`] = async () => {
+        // With DPoP the suite posts its question to `evaluate`; with tokens
+        // bound to the certificate it sends no body, and calls the stack's
+        // resource server instead (Decision 0114).
+        const bound = binding === "mtls";
+        if (bound) {
+          await startFapiResource(browser);
+        }
+        const scope = bound ? ACCOUNTS_SCOPE : EVALUATE_SCOPE;
+        const clients = (await fapi2Clients(browser, auth, binding))
+          .map((made) => ({ ...made, client: { ...made.client, scope } }));
+        return runPlan("fapi2-security-profile-final-test-plan",
+          fapiConfig("Hodor, FAPI 2.0 Security Profile, client credentials", clients,
+            bound ? { resourceUrl: FAPI_ACCOUNTS } : FAPI_EVALUATE_RESOURCE),
+          { ...common, openid: "plain_oauth", fapi_profile: "fapi_client_credentials_grant" }, browser,
+          `fapi2-security-profile-final-test-plan (${clientAuthType}, ${binding}, client credentials)`);
+      };
+    }
+    for (const [method, requestMethod] of [["by-value", "by_value"], ["pushed", "pushed"]]) {
+      for (const [mode, responseMode] of [["plain", "plain_response"], ["jarm", "jarm"]]) {
+        runners[`fapi1-${auth}-${method}-${mode}`] = async () => {
+          const clients = await fapi1Clients(browser, auth);
+          return runPlan("fapi1-advanced-final-test-plan",
+            fapiConfig("Hodor, FAPI 1.0 Advanced", clients),
+            { client_auth_type: clientAuthType, fapi_profile: "plain_fapi",
+              fapi_auth_request_method: requestMethod, fapi_response_mode: responseMode }, browser,
+            `fapi1-advanced-final-test-plan (${clientAuthType}, ${requestMethod}, ${responseMode})`);
+        };
+      }
+    }
   }
   return runners;
 }
@@ -782,6 +1423,30 @@ async function main() {
         }, { response_type: responseType }, browser,
         `oidcc-dynamic-certification-test-plan (${responseType})`);
       }])),
+      // Issues 147 and 153: the FAPI plans, whose clients are held to a
+      // security profile and call Hodor's address for mutual TLS.
+      ...fapiPlans(browser),
+      // Issue-150: the FAPI 2.0 Message Signing plan, with `private_key_jwt`
+      // and DPoP, against clients of the FAPI tenant held to the profile;
+      // plain, and with every answer in JARM.
+      ...Object.fromEntries([["fapi2-message-signing", "plain_response", "plain"],
+        ["fapi2-message-signing-jarm", "jarm", "JARM"]].map(([name, mode, shown]) => [name,
+        async () => runPlan("fapi2-message-signing-final-test-plan",
+          fapiConfig("Hodor, FAPI 2.0 Message Signing", await messageSigningClients(browser)),
+          messageSigning(mode), browser, `fapi2-message-signing-final-test-plan (${shown})`),
+      ])),
+      // Issue-158: the FAPI-CIBA plan, once for each mode and each way the
+      // client proves who it is, as the Foundation certifies each. Every
+      // run presents the client's certificate at the token endpoint, so
+      // each waits, in plans.json, for the stack's address for mutual TLS.
+      ...Object.fromEntries([["poll", "private_key_jwt"], ["ping", "private_key_jwt"], ["poll", "mtls"],
+        ["ping", "mtls"]].map(([mode, auth]) => [
+        `fapi-ciba-${mode}-${auth === "mtls" ? "mtls" : "private-key"}`,
+        async () => runPlan("fapi-ciba-id1-test-plan", await seedCiba(browser, mode, auth), {
+          client_auth_type: auth, ciba_mode: mode, fapi_ciba_profile: "plain_fapi",
+          client_registration: "static_client",
+        }, browser, `fapi-ciba-id1-test-plan (${mode}, ${auth})`),
+      ])),
     };
     // Every plan of plans.json has its runner here, and every runner its
     // entry there, so that continuous integration never gives a job to a
@@ -816,6 +1481,18 @@ async function main() {
       }
     }
     if (unexpected.length > 0) {
+      // What the suite's log says of each, for a run nobody can open the
+      // suite's pages of, such as one in continuous integration.
+      for (const result of unexpected) {
+        console.log(`\nWhy ${result.name} (${result.plan}) ended ${result.outcome}:`);
+        const log = await suite("GET", `api/log/${result.module}`).catch((error) => {
+          console.log(`  the log could not be read: ${error.message}`);
+          return [];
+        });
+        for (const line of whatFailed(log)) {
+          console.log(`  ${line}`);
+        }
+      }
       console.log(`\n${unexpected.length} tests did not end as expected.json expects for their plan.`);
       process.exitCode = 1;
     }

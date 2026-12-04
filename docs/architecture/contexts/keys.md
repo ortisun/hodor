@@ -257,7 +257,7 @@ The kernel's `SecretBox` port, which every context that keeps a secret uses, is 
 
 ## Encryption keys
 
-Issue-152. A client may encrypt what it sends a tenant, a request object today, to one of the tenant's encryption keys, which it finds in [the published key set](#the-published-key-set). Why they are built this way is [Decision 0048](../../decisions/0048-encryption.md) and [Decision 0096](../../decisions/0096-json-web-encryption-as-built.md).
+Issue-152. A client may encrypt what it sends a tenant, a [request object](oauth.md#encrypted-request-objects) or an [`id_token_hint`](oauth.md#an-encrypted-id_token_hint), to one of the tenant's encryption keys, which it finds in [the published key set](#the-published-key-set). Why they are built this way is [Decision 0048](../../decisions/0048-encryption.md) and [Decision 0096](../../decisions/0096-json-web-encryption-as-built.md).
 
 - **Two algorithms, each with keys of its own.** `RSA-OAEP-256`, an RSA key of 3072 bits that decrypts with OAEP, SHA-256 and MGF1 with SHA-256; and `ECDH-ES`, a P-256 key that agrees on a content key with the sender's ephemeral key, directly. Each decrypts its own algorithm and no other: the RSA key never opens `RSA-OAEP`, with SHA-1, and the elliptic curve key never opens `ECDH-ES+A128KW` or `ECDH-ES+A256KW`.
 - **Made by the local provider, always**, whatever `HODOR_KEY_PROVIDER` says ([choosing the provider](#choosing-the-provider)).
@@ -725,7 +725,7 @@ A tenant table under row-level security. The database holds the rules too:
 
 - a partial unique index allows one `active` row per tenant, use and algorithm, so two activations racing each other cannot both succeed;
 - checks tie the algorithm to the use, the public key to the algorithm, and each state to the times it needs;
-- the application role may not delete a version. A version is revoked, never removed, so that a signature can always be traced to the key that made it.
+- the application role may not delete a version. A version is revoked, never removed, so that a signature can always be traced to the key that made it. Only [the purge](tenant.md#deletion-and-the-purge) of a deleted tenant removes its versions, and with them its keys.
 
 When an activation replaces a version, the replaced version is written first and the activated one after, so that the unique index holds after every statement.
 

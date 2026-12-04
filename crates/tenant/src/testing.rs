@@ -4,22 +4,52 @@
 //! the PostgreSQL adapter both run it, which is what makes the fake a
 //! faithful stand-in in the use case tests.
 
-use crate::api::{DirectoryEntry, Slug, Tenant, TenantDirectory, TenantRepository};
+use crate::api::{
+    AuditChainEnd, Bound, ClaimId, Counter, DirectoryEntry, Fingerprint, IdempotencyKey,
+    IdempotencyStore, LimitedEndpoint, LockHolderId, NewClaim, ReportSigner, RequestLimiter,
+    ResourceLocks, Slug, StoredClaim, StoredKey, Tenant, TenantDirectory, TenantPurge,
+    TenantPurgeStore, TenantRepository, TenantStatus, Window, compact_report, report_signing_input,
+};
 use hodor_kernel::{
-    DomainError, TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory,
+    DomainError, PublicKey, SealedSecret, SignatureAlgorithm, SignatureVerifier, TenantContext,
+    TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-/// Tenants kept in memory, implementing both ports.
+/// Tenants kept in memory, implementing both ports. A tenant whose row is
+/// purged stays in the directory as deleted, as the directory of
+/// PostgreSQL keeps it.
 #[derive(Debug, Clone, Default)]
 pub struct InMemoryTenants {
     rows: Arc<Mutex<BTreeMap<TenantId, Tenant>>>,
+    purged: Arc<Mutex<BTreeMap<TenantId, DirectoryEntry>>>,
 }
 
 impl InMemoryTenants {
     fn rows(&self) -> std::sync::MutexGuard<'_, BTreeMap<TenantId, Tenant>> {
         self.rows.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn purged(&self) -> std::sync::MutexGuard<'_, BTreeMap<TenantId, DirectoryEntry>> {
+        self.purged.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Removes a tenant's row, keeping its directory entry as deleted.
+    fn purge_row(&self, tenant_id: TenantId) -> u64 {
+        let Some(tenant) = self.rows().remove(&tenant_id) else {
+            return 0;
+        };
+        self.purged().insert(tenant_id, entry(&tenant));
+        1
+    }
+
+    /// The status the directory gives a tenant, if it knows it.
+    fn status_of(&self, tenant_id: TenantId) -> Option<TenantStatus> {
+        self.rows()
+            .get(&tenant_id)
+            .map(Tenant::status)
+            .or_else(|| self.purged().get(&tenant_id).map(|entry| entry.status))
     }
 }
 
@@ -40,7 +70,9 @@ impl TenantRepository for InMemoryTenants {
             ));
         }
         let slug = &tenant.snapshot().slug;
-        if rows.values().any(|other| &other.snapshot().slug == slug) {
+        if rows.values().any(|other| &other.snapshot().slug == slug)
+            || self.purged().values().any(|other| &other.slug == slug)
+        {
             return Err(DomainError::conflict(
                 "tenant.slug_taken",
                 "another tenant already has this slug",
@@ -79,15 +111,22 @@ impl TenantRepository for InMemoryTenants {
 #[async_trait::async_trait]
 impl TenantDirectory for InMemoryTenants {
     async fn find_by_slug(&self, slug: &str) -> Result<Option<DirectoryEntry>, DomainError> {
-        Ok(self
+        let live = self
             .rows()
             .values()
             .find(|tenant| tenant.snapshot().slug.as_str() == slug)
-            .map(entry))
+            .map(entry);
+        Ok(live.or_else(|| {
+            self.purged()
+                .values()
+                .find(|entry| entry.slug.as_str() == slug)
+                .cloned()
+        }))
     }
 
     async fn list(&self) -> Result<Vec<DirectoryEntry>, DomainError> {
         let mut entries: Vec<DirectoryEntry> = self.rows().values().map(entry).collect();
+        entries.extend(self.purged().values().cloned());
         entries.sort_by(|a, b| a.slug.as_str().cmp(b.slug.as_str()));
         Ok(entries)
     }
@@ -310,4 +349,917 @@ async fn the_directory_follows_the_tenants(ports: &Ports<'_>, prefix: &str) {
             .all(|pair| pair[0].slug.as_str() <= pair[1].slug.as_str()),
         "the list is ordered by slug"
     );
+}
+
+/// Counters of [`RequestLimiter`] kept in memory, for the tests of the
+/// use case. Like the other fakes, it counts at once, whether the unit of
+/// work commits or not.
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryRequestLimiter {
+    counts: Arc<Mutex<CounterRows>>,
+}
+
+type CounterRows = BTreeMap<(TenantId, LimitedEndpoint, Bound, Vec<u8>, Timestamp), u32>;
+
+#[async_trait::async_trait]
+impl RequestLimiter for InMemoryRequestLimiter {
+    async fn count(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        counter: &Counter<'_>,
+    ) -> Result<u32, DomainError> {
+        let mut counts = self.counts.lock().unwrap_or_else(|e| e.into_inner());
+        let count = counts
+            .entry((
+                uow.tenant().tenant_id(),
+                counter.endpoint,
+                counter.bound,
+                counter.key.to_vec(),
+                counter.window.start,
+            ))
+            .or_insert(0);
+        *count += 1;
+        Ok(*count)
+    }
+}
+
+async fn count_once(
+    units_of_work: &dyn UnitOfWorkFactory,
+    limiter: &dyn RequestLimiter,
+    tenant: &TenantContext,
+    counter: &Counter<'_>,
+) -> u32 {
+    let mut uow = units_of_work.begin(tenant).await.expect("begin");
+    let count = limiter.count(uow.as_mut(), counter).await.expect("count");
+    uow.commit().await.expect("commit");
+    count
+}
+
+/// Runs the contract of [`RequestLimiter`]: each counter counts from one,
+/// apart from every other endpoint, bound, key, window and tenant.
+///
+/// # Panics
+///
+/// Panics when the implementation breaks the contract.
+pub async fn run_limiter_contract(
+    units_of_work: &dyn UnitOfWorkFactory,
+    limiter: &dyn RequestLimiter,
+) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let other = TenantContext::assume(TenantId::generate());
+    let window = Window::containing(MOMENT);
+    let address = [7_u8; 32];
+    let another_address = [8_u8; 32];
+    let counter = Counter {
+        endpoint: LimitedEndpoint::Token,
+        bound: Bound::Address,
+        key: &address,
+        window,
+    };
+    let whole = Counter {
+        bound: Bound::Tenant,
+        key: &[],
+        ..counter
+    };
+
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &counter).await,
+        1,
+        "a new counter"
+    );
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &counter).await,
+        2,
+        "the same counter"
+    );
+    assert_eq!(
+        count_once(units_of_work, limiter, &other, &counter).await,
+        1,
+        "another tenant's counter is its own"
+    );
+    let later = Counter {
+        window: Window::containing(window.end),
+        ..counter
+    };
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &later).await,
+        1,
+        "the next window"
+    );
+    let elsewhere = Counter {
+        key: &another_address,
+        ..counter
+    };
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &elsewhere).await,
+        1,
+        "another address"
+    );
+    let per_client = Counter {
+        bound: Bound::Client,
+        ..counter
+    };
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &per_client).await,
+        1,
+        "another bound"
+    );
+    let revocation = Counter {
+        endpoint: LimitedEndpoint::Revocation,
+        ..counter
+    };
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &revocation).await,
+        1,
+        "another endpoint"
+    );
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &whole).await,
+        1,
+        "the tenant's own"
+    );
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &whole).await,
+        2,
+        "the tenant's own again"
+    );
+    assert_eq!(
+        count_once(units_of_work, limiter, &other, &whole).await,
+        1,
+        "another tenant's own"
+    );
+    assert_eq!(
+        count_once(units_of_work, limiter, &tenant, &counter).await,
+        3,
+        "the first counter kept its count"
+    );
+}
+
+/// One idempotency key kept in memory.
+#[derive(Debug, Clone)]
+struct KeyRow {
+    id: ClaimId,
+    fingerprint: Fingerprint,
+    status: Option<u16>,
+    sealed_answer: Option<SealedSecret>,
+    claimed_until: Timestamp,
+    expires_at: Timestamp,
+}
+
+type KeyRows = BTreeMap<(TenantId, UserId, IdempotencyKey), KeyRow>;
+
+type LockRows = BTreeMap<(TenantId, String), (LockHolderId, Timestamp)>;
+
+/// Idempotency keys of [`IdempotencyStore`] kept in memory. Like the other
+/// fakes, it writes at once, whether the unit of work commits or not.
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryIdempotencyKeys {
+    rows: Arc<Mutex<KeyRows>>,
+}
+
+impl InMemoryIdempotencyKeys {
+    fn rows(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<(TenantId, UserId, IdempotencyKey), KeyRow>> {
+        self.rows.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// How many keys every tenant has, for tests.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.rows().len()
+    }
+
+    /// Whether no tenant has a key.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.rows().is_empty()
+    }
+}
+
+#[async_trait::async_trait]
+impl IdempotencyStore for InMemoryIdempotencyKeys {
+    async fn claim(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        claim: &NewClaim<'_>,
+    ) -> Result<StoredClaim, DomainError> {
+        let mut rows = self.rows();
+        let place = (uow.tenant().tenant_id(), claim.caller, claim.key.clone());
+        if let Some(row) = rows.get(&place) {
+            let free = row.expires_at <= claim.now
+                || (row.status.is_none() && row.claimed_until <= claim.now);
+            if !free {
+                return Ok(StoredClaim::Held(StoredKey {
+                    fingerprint: row.fingerprint,
+                    status: row.status,
+                    sealed_answer: row.sealed_answer.clone(),
+                }));
+            }
+        }
+        rows.insert(
+            place,
+            KeyRow {
+                id: claim.id,
+                fingerprint: claim.fingerprint,
+                status: None,
+                sealed_answer: None,
+                claimed_until: claim.claimed_until,
+                expires_at: claim.expires_at,
+            },
+        );
+        Ok(StoredClaim::Claimed)
+    }
+
+    async fn answer(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        claim: ClaimId,
+        status: u16,
+        sealed_answer: Option<&SealedSecret>,
+        _at: Timestamp,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        for ((owner, _, _), row) in self.rows().iter_mut() {
+            if *owner == tenant && row.id == claim {
+                row.status = Some(status);
+                row.sealed_answer = sealed_answer.cloned();
+            }
+        }
+        Ok(())
+    }
+
+    async fn release(&self, uow: &mut dyn UnitOfWork, claim: ClaimId) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        self.rows()
+            .retain(|(owner, _, _), row| !(*owner == tenant && row.id == claim));
+        Ok(())
+    }
+}
+
+/// Locks of [`ResourceLocks`] kept in memory.
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryResourceLocks {
+    rows: Arc<Mutex<LockRows>>,
+}
+
+impl InMemoryResourceLocks {
+    /// How many locks are held, in every tenant, for tests.
+    #[must_use]
+    pub fn held(&self) -> usize {
+        self.rows.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+}
+
+#[async_trait::async_trait]
+impl ResourceLocks for InMemoryResourceLocks {
+    async fn take(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        resource: &str,
+        holder: LockHolderId,
+        now: Timestamp,
+        until: Timestamp,
+    ) -> Result<bool, DomainError> {
+        let mut rows = self.rows.lock().unwrap_or_else(|e| e.into_inner());
+        let place = (uow.tenant().tenant_id(), resource.to_owned());
+        if rows
+            .get(&place)
+            .is_some_and(|(_, expires_at)| *expires_at > now)
+        {
+            return Ok(false);
+        }
+        rows.insert(place, (holder, until));
+        Ok(true)
+    }
+
+    async fn give_back(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        resource: &str,
+        holder: LockHolderId,
+    ) -> Result<(), DomainError> {
+        let mut rows = self.rows.lock().unwrap_or_else(|e| e.into_inner());
+        let place = (uow.tenant().tenant_id(), resource.to_owned());
+        if rows
+            .get(&place)
+            .is_some_and(|(held_by, _)| *held_by == holder)
+        {
+            rows.remove(&place);
+        }
+        Ok(())
+    }
+}
+
+fn contract_moment(seconds: i64) -> Timestamp {
+    Timestamp::from_unix_timestamp(1_800_000_000 + seconds).expect("moment")
+}
+
+async fn claim_once(
+    units_of_work: &dyn UnitOfWorkFactory,
+    keys: &dyn IdempotencyStore,
+    tenant: &TenantContext,
+    claim: &NewClaim<'_>,
+) -> StoredClaim {
+    let mut uow = units_of_work.begin(tenant).await.expect("begin");
+    let stored = keys.claim(uow.as_mut(), claim).await.expect("claim");
+    uow.commit().await.expect("commit");
+    stored
+}
+
+/// Runs the contract of [`IdempotencyStore`]: a key is claimed once per
+/// tenant and caller, held with its answer until its day passes, given
+/// back, and taken over when its claim passed without an answer.
+///
+/// # Panics
+///
+/// Panics when the implementation breaks the contract.
+pub async fn run_idempotency_contract(
+    units_of_work: &dyn UnitOfWorkFactory,
+    keys: &dyn IdempotencyStore,
+) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let other = TenantContext::assume(TenantId::generate());
+    let caller = UserId::generate();
+    let someone_else = UserId::generate();
+    let key = IdempotencyKey::parse("contract-key").expect("key");
+    let fingerprint = Fingerprint::from_bytes([1; 32]);
+    let new = |id: ClaimId, caller: UserId, now: i64| NewClaim {
+        id,
+        caller,
+        key: &key,
+        fingerprint,
+        now: contract_moment(now),
+        claimed_until: contract_moment(now + 60),
+        expires_at: contract_moment(now + 86_400),
+    };
+
+    let first = ClaimId::generate();
+    assert_eq!(
+        claim_once(units_of_work, keys, &tenant, &new(first, caller, 0)).await,
+        StoredClaim::Claimed,
+        "a new key"
+    );
+    let held = StoredClaim::Held(StoredKey {
+        fingerprint,
+        status: None,
+        sealed_answer: None,
+    });
+    assert_eq!(
+        claim_once(
+            units_of_work,
+            keys,
+            &tenant,
+            &new(ClaimId::generate(), caller, 1)
+        )
+        .await,
+        held,
+        "a key claimed and not answered"
+    );
+    assert_eq!(
+        claim_once(
+            units_of_work,
+            keys,
+            &tenant,
+            &new(ClaimId::generate(), someone_else, 1)
+        )
+        .await,
+        StoredClaim::Claimed,
+        "another caller's key of the same value"
+    );
+    assert_eq!(
+        claim_once(
+            units_of_work,
+            keys,
+            &other,
+            &new(ClaimId::generate(), caller, 1)
+        )
+        .await,
+        StoredClaim::Claimed,
+        "another tenant's key of the same caller and value"
+    );
+
+    // Answered, it is held with its answer until its day passes, even
+    // after its claim passed; another tenant's answer is not touched.
+    let sealed = SealedSecret::from_stored(vec![7, 7, 7]);
+    let mut uow = units_of_work.begin(&other).await.expect("begin");
+    keys.answer(uow.as_mut(), first, 201, Some(&sealed), contract_moment(2))
+        .await
+        .expect("answer from another tenant");
+    uow.commit().await.expect("commit");
+    assert_eq!(
+        claim_once(
+            units_of_work,
+            keys,
+            &tenant,
+            &new(ClaimId::generate(), caller, 3)
+        )
+        .await,
+        held,
+        "another tenant cannot answer a key"
+    );
+    let mut uow = units_of_work.begin(&tenant).await.expect("begin");
+    keys.answer(uow.as_mut(), first, 201, Some(&sealed), contract_moment(2))
+        .await
+        .expect("answer");
+    uow.commit().await.expect("commit");
+    let answered = StoredClaim::Held(StoredKey {
+        fingerprint,
+        status: Some(201),
+        sealed_answer: Some(sealed),
+    });
+    assert_eq!(
+        claim_once(
+            units_of_work,
+            keys,
+            &tenant,
+            &new(ClaimId::generate(), caller, 120)
+        )
+        .await,
+        answered,
+        "an answered key after its claim passed"
+    );
+    assert_eq!(
+        claim_once(
+            units_of_work,
+            keys,
+            &tenant,
+            &new(ClaimId::generate(), caller, 86_399)
+        )
+        .await,
+        answered,
+        "an answered key within its day"
+    );
+    assert_eq!(
+        claim_once(
+            units_of_work,
+            keys,
+            &tenant,
+            &new(ClaimId::generate(), caller, 86_400)
+        )
+        .await,
+        StoredClaim::Claimed,
+        "a key whose day passed is claimed again"
+    );
+
+    // A claim that passed without an answer is taken over; one given back
+    // is free at once.
+    let stale = IdempotencyKey::parse("stale").expect("key");
+    let claim = |id: ClaimId, now: i64| NewClaim {
+        id,
+        caller,
+        key: &stale,
+        fingerprint,
+        now: contract_moment(now),
+        claimed_until: contract_moment(now + 60),
+        expires_at: contract_moment(now + 86_400),
+    };
+    let abandoned = ClaimId::generate();
+    assert_eq!(
+        claim_once(units_of_work, keys, &tenant, &claim(abandoned, 0)).await,
+        StoredClaim::Claimed
+    );
+    let taker = ClaimId::generate();
+    assert_eq!(
+        claim_once(units_of_work, keys, &tenant, &claim(taker, 60)).await,
+        StoredClaim::Claimed,
+        "a claim past its 60 seconds without an answer"
+    );
+    // The abandoned claim no longer holds the key: giving it back does
+    // nothing, and its answer is not kept.
+    let mut uow = units_of_work.begin(&tenant).await.expect("begin");
+    keys.release(uow.as_mut(), abandoned)
+        .await
+        .expect("release");
+    keys.answer(uow.as_mut(), abandoned, 200, None, contract_moment(61))
+        .await
+        .expect("late answer");
+    uow.commit().await.expect("commit");
+    assert!(
+        matches!(
+            claim_once(
+                units_of_work,
+                keys,
+                &tenant,
+                &claim(ClaimId::generate(), 62)
+            )
+            .await,
+            StoredClaim::Held(StoredKey { status: None, .. })
+        ),
+        "the taker still holds it, unanswered"
+    );
+    let mut uow = units_of_work.begin(&tenant).await.expect("begin");
+    keys.release(uow.as_mut(), taker).await.expect("release");
+    uow.commit().await.expect("commit");
+    assert_eq!(
+        claim_once(
+            units_of_work,
+            keys,
+            &tenant,
+            &claim(ClaimId::generate(), 63)
+        )
+        .await,
+        StoredClaim::Claimed,
+        "a key given back"
+    );
+}
+
+async fn take_once(
+    units_of_work: &dyn UnitOfWorkFactory,
+    locks: &dyn ResourceLocks,
+    tenant: &TenantContext,
+    resource: &str,
+    holder: LockHolderId,
+    now: i64,
+) -> bool {
+    let mut uow = units_of_work.begin(tenant).await.expect("begin");
+    let taken = locks
+        .take(
+            uow.as_mut(),
+            resource,
+            holder,
+            contract_moment(now),
+            contract_moment(now + 30),
+        )
+        .await
+        .expect("take");
+    uow.commit().await.expect("commit");
+    taken
+}
+
+/// Runs the contract of [`ResourceLocks`]: a lock is held by one holder
+/// per tenant and resource until it is given back or its time passes.
+///
+/// # Panics
+///
+/// Panics when the implementation breaks the contract.
+pub async fn run_lock_contract(units_of_work: &dyn UnitOfWorkFactory, locks: &dyn ResourceLocks) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let other = TenantContext::assume(TenantId::generate());
+    let (first, second) = (LockHolderId::generate(), LockHolderId::generate());
+    let resource = "/clients/0193f1c2-0000-7000-8000-000000000000";
+
+    assert!(take_once(units_of_work, locks, &tenant, resource, first, 0).await);
+    assert!(
+        !take_once(units_of_work, locks, &tenant, resource, second, 1).await,
+        "held"
+    );
+    assert!(
+        take_once(units_of_work, locks, &tenant, "/groups/1", second, 1).await,
+        "another resource"
+    );
+    assert!(
+        take_once(units_of_work, locks, &other, resource, second, 1).await,
+        "another tenant's resource of the same path"
+    );
+
+    // Only its holder gives it back.
+    let mut uow = units_of_work.begin(&tenant).await.expect("begin");
+    locks
+        .give_back(uow.as_mut(), resource, second)
+        .await
+        .expect("not the holder");
+    uow.commit().await.expect("commit");
+    assert!(
+        !take_once(units_of_work, locks, &tenant, resource, second, 2).await,
+        "still held"
+    );
+    let mut uow = units_of_work.begin(&tenant).await.expect("begin");
+    locks
+        .give_back(uow.as_mut(), resource, first)
+        .await
+        .expect("give back");
+    uow.commit().await.expect("commit");
+    assert!(
+        take_once(units_of_work, locks, &tenant, resource, second, 3).await,
+        "given back"
+    );
+
+    // A lock whose time passed is taken over.
+    assert!(
+        !take_once(units_of_work, locks, &tenant, resource, first, 32).await,
+        "within its time"
+    );
+    assert!(
+        take_once(units_of_work, locks, &tenant, resource, first, 33).await,
+        "past its time"
+    );
+}
+
+/// What the in-memory purge store holds.
+#[derive(Debug, Default)]
+struct PurgeState {
+    tables: Vec<String>,
+    rows: BTreeMap<(String, TenantId), u64>,
+    records: BTreeMap<(TenantId, TenantId), TenantPurge>,
+    chains: BTreeMap<TenantId, AuditChainEnd>,
+    keys: BTreeMap<TenantId, Vec<String>>,
+    removals_before_failure: Option<usize>,
+}
+
+/// The purge's storage in memory: tables of row counts per tenant, beside
+/// [`InMemoryTenants`], whose rows are the table `tenant.tenant`.
+#[derive(Debug, Clone)]
+pub struct InMemoryPurgeStore {
+    tenants: InMemoryTenants,
+    state: Arc<Mutex<PurgeState>>,
+}
+
+/// The table the tenants themselves are in.
+const TENANT_TABLE: &str = "tenant.tenant";
+
+impl InMemoryPurgeStore {
+    /// A store of `tables`, in purge order, beside `tenants`. Include
+    /// `tenant.tenant` to have the tenants' own rows purged.
+    #[must_use]
+    pub fn new(tenants: InMemoryTenants, tables: &[&str]) -> Self {
+        Self {
+            tenants,
+            state: Arc::new(Mutex::new(PurgeState {
+                tables: tables.iter().map(|table| (*table).to_owned()).collect(),
+                ..PurgeState::default()
+            })),
+        }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, PurgeState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Puts `rows` rows of `tenant` in `table`.
+    pub fn put_rows(&self, table: &str, tenant: TenantId, rows: u64) {
+        *self
+            .state()
+            .rows
+            .entry((table.to_owned(), tenant))
+            .or_insert(0) += rows;
+    }
+
+    /// The rows of `tenant` left in every table, its own row included.
+    #[must_use]
+    pub fn rows_of(&self, tenant: TenantId) -> u64 {
+        let in_tables: u64 = self
+            .state()
+            .rows
+            .iter()
+            .filter(|((_, owner), _)| *owner == tenant)
+            .map(|(_, rows)| *rows)
+            .sum();
+        in_tables + u64::from(self.tenants.rows().contains_key(&tenant))
+    }
+
+    /// Gives `tenant` an audit chain that ends at `end`.
+    pub fn set_audit_chain_end(&self, tenant: TenantId, end: AuditChainEnd) {
+        self.state().chains.insert(tenant, end);
+    }
+
+    /// Gives `tenant` keys held elsewhere.
+    pub fn set_keys_held_elsewhere(&self, tenant: TenantId, keys: &[&str]) {
+        self.state()
+            .keys
+            .insert(tenant, keys.iter().map(|key| (*key).to_owned()).collect());
+    }
+
+    /// Lets `removals` more removals of rows succeed, then fails every
+    /// one, as a worker killed in the middle of a purge would.
+    pub fn fail_after(&self, removals: usize) {
+        self.state().removals_before_failure = Some(removals);
+    }
+
+    /// Lets every removal succeed again.
+    pub fn stop_failing(&self) {
+        self.state().removals_before_failure = None;
+    }
+
+    fn system_of(uow: &dyn UnitOfWork, tenants: &InMemoryTenants) -> Result<TenantId, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let is_system = tenants
+            .rows()
+            .get(&tenant)
+            .is_some_and(|row| row.snapshot().slug.is_system());
+        if is_system {
+            Ok(tenant)
+        } else {
+            Err(DomainError::internal(
+                "tenant.purge_outside_system",
+                "a tenant is purged only from inside the system tenant",
+            ))
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl TenantPurgeStore for InMemoryPurgeStore {
+    async fn due(&self, now: Timestamp, limit: u32) -> Result<Vec<TenantId>, DomainError> {
+        let finished: Vec<TenantId> = self
+            .state()
+            .records
+            .values()
+            .filter(|record| record.is_finished())
+            .map(|record| record.tenant_id)
+            .collect();
+        let mut due: Vec<TenantId> = self
+            .tenants
+            .rows()
+            .values()
+            .filter(|tenant| !tenant.is_system())
+            .filter(|tenant| match tenant.status() {
+                TenantStatus::PendingDeletion => tenant
+                    .snapshot()
+                    .deletion_scheduled_for
+                    .is_some_and(|date| date <= now),
+                TenantStatus::Deleted => !finished.contains(&tenant.id()),
+                _ => false,
+            })
+            .map(Tenant::id)
+            .collect();
+        due.extend(
+            self.tenants
+                .purged()
+                .keys()
+                .filter(|tenant| !finished.contains(tenant))
+                .copied(),
+        );
+        due.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        Ok(due)
+    }
+
+    async fn tables(&self) -> Result<Vec<String>, DomainError> {
+        Ok(self.state().tables.clone())
+    }
+
+    async fn audit_chain_end(
+        &self,
+        tenant: TenantId,
+    ) -> Result<Option<AuditChainEnd>, DomainError> {
+        Ok(self.state().chains.get(&tenant).copied())
+    }
+
+    async fn keys_held_elsewhere(&self, tenant: TenantId) -> Result<Vec<String>, DomainError> {
+        Ok(self.state().keys.get(&tenant).cloned().unwrap_or_default())
+    }
+
+    async fn get(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        tenant: TenantId,
+    ) -> Result<Option<TenantPurge>, DomainError> {
+        let system = uow.tenant().tenant_id();
+        Ok(self.state().records.get(&(system, tenant)).cloned())
+    }
+
+    async fn insert(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        purge: &TenantPurge,
+    ) -> Result<(), DomainError> {
+        let system = Self::system_of(uow, &self.tenants)?;
+        let mut state = self.state();
+        if state.records.contains_key(&(system, purge.tenant_id)) {
+            return Err(DomainError::conflict(
+                "tenant.purge_started",
+                "the purge of this tenant has started already",
+            ));
+        }
+        state
+            .records
+            .insert((system, purge.tenant_id), purge.clone());
+        Ok(())
+    }
+
+    async fn update(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        purge: &TenantPurge,
+    ) -> Result<(), DomainError> {
+        let system = Self::system_of(uow, &self.tenants)?;
+        let mut state = self.state();
+        let stored = state
+            .records
+            .get_mut(&(system, purge.tenant_id))
+            .filter(|stored| stored.version == purge.version)
+            .ok_or_else(|| {
+                DomainError::conflict(
+                    "tenant.purge_modified_concurrently",
+                    "the purge's record was changed by someone else",
+                )
+            })?;
+        *stored = TenantPurge {
+            version: purge.version + 1,
+            ..purge.clone()
+        };
+        Ok(())
+    }
+
+    async fn remove_rows(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        tenant: TenantId,
+        table: &str,
+    ) -> Result<u64, DomainError> {
+        Self::system_of(uow, &self.tenants)?;
+        if self.tenants.status_of(tenant) != Some(TenantStatus::Deleted) {
+            return Err(DomainError::internal(
+                "tenant.purge_of_a_live_tenant",
+                "only a deleted tenant is purged",
+            ));
+        }
+        {
+            let mut state = self.state();
+            if !state.tables.iter().any(|known| known == table) {
+                return Err(DomainError::internal(
+                    "tenant.purge_table_unknown",
+                    "not a tenant table",
+                ));
+            }
+            if let Some(left) = state.removals_before_failure.as_mut() {
+                if *left == 0 {
+                    return Err(DomainError::internal(
+                        "storage.unavailable",
+                        "the worker stopped",
+                    ));
+                }
+                *left -= 1;
+            }
+        }
+        if table == TENANT_TABLE {
+            return Ok(self.tenants.purge_row(tenant));
+        }
+        Ok(self
+            .state()
+            .rows
+            .remove(&(table.to_owned(), tenant))
+            .unwrap_or(0))
+    }
+}
+
+/// The public key every report of [`ReversingSigner`] is checked with.
+#[must_use]
+pub fn reversing_key() -> PublicKey {
+    PublicKey::P256 {
+        x: vec![1; 32],
+        y: vec![2; 32],
+    }
+}
+
+/// Signs a report with its signing input reversed, under the key version
+/// `reversing`: enough to see what is signed, and that a changed report
+/// does not verify with [`ReversingVerifier`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ReversingSigner;
+
+#[async_trait::async_trait]
+impl ReportSigner for ReversingSigner {
+    async fn sign(&self, _system: &TenantContext, payload: &[u8]) -> Result<String, DomainError> {
+        let input = report_signing_input("reversing", payload);
+        let signature: Vec<u8> = input.as_bytes().iter().rev().copied().collect();
+        Ok(compact_report(&input, &signature))
+    }
+
+    async fn public_key(
+        &self,
+        _system: &TenantContext,
+        key_id: &str,
+    ) -> Result<Option<PublicKey>, DomainError> {
+        Ok((key_id == "reversing").then(reversing_key))
+    }
+}
+
+/// Checks the signatures of [`ReversingSigner`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ReversingVerifier;
+
+impl SignatureVerifier for ReversingVerifier {
+    fn verify(
+        &self,
+        algorithm: SignatureAlgorithm,
+        key: &PublicKey,
+        message: &[u8],
+        signature: &[u8],
+    ) -> bool {
+        algorithm == SignatureAlgorithm::Es256
+            && *key == reversing_key()
+            && message.iter().rev().copied().collect::<Vec<u8>>() == signature
+    }
+}
+
+/// A purge service over `tenants`, with no table but `tenant.tenant`, the
+/// reversing signer and verifier, and a fake digest: enough for the
+/// interfaces that schedule deletions and read reports.
+#[must_use]
+pub fn in_memory_purge(
+    units_of_work: Arc<dyn UnitOfWorkFactory>,
+    tenants: InMemoryTenants,
+    clock: Arc<dyn hodor_kernel::Clock>,
+) -> crate::api::TenantPurgeService {
+    crate::api::TenantPurgeService::new(crate::api::PurgePorts {
+        units_of_work,
+        tenants: Arc::new(tenants.clone()),
+        directory: Arc::new(tenants.clone()),
+        store: Arc::new(InMemoryPurgeStore::new(tenants, &[TENANT_TABLE])),
+        signer: Arc::new(ReversingSigner),
+        verifier: Arc::new(ReversingVerifier),
+        digest: Arc::new(hodor_kernel::random::testing::FakeDigest),
+        clock,
+    })
 }

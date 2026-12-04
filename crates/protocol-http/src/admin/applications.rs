@@ -7,10 +7,12 @@
 //! answers, the one that creates the client and the one that makes a new
 //! secret, and no type here that holds one is `Debug`.
 
-use super::{Shared, authorize, body, failed, parameter, problem, respond, written};
+use super::{
+    PageBody, Shared, authorize, body, failed, list_query, parameter, problem, respond, written,
+};
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{RawPathParams, State};
+use axum::extract::{RawPathParams, RawQuery, State};
 use axum::http::StatusCode;
 use axum::http::header::HeaderMap;
 use axum::response::{IntoResponse, Response};
@@ -171,17 +173,22 @@ async fn list_applications(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
     headers: HeaderMap,
+    RawQuery(query): RawQuery,
 ) -> Response {
     respond(
         async {
             authorize(&state, &tenant, &headers, "GET", "/applications").await?;
-            let applications = state
+            let query = list_query(&hodor_oauth::api::APPLICATIONS, query.as_deref())?;
+            let found = state
                 .applications
-                .applications(&tenant)
+                .find_applications(&tenant, &query)
                 .await
                 .map_err(failed)?;
-            let items = applications.iter().map(ApplicationBody::from).collect();
-            Ok(Json(Items { items }).into_response())
+            let page = hodor_kernel::Page {
+                items: found.items.iter().map(ApplicationBody::from).collect(),
+                next_cursor: found.next_cursor,
+            };
+            Ok(Json(PageBody::from(page)).into_response())
         }
         .await,
     )
@@ -444,6 +451,9 @@ struct ClientBody {
     /// The address the signed-out page loads in a frame, or `null`.
     frontchannel_logout_uri: Option<String>,
     frontchannel_logout_session_required: bool,
+    /// The origins a browser calls the token endpoint, revocation and
+    /// UserInfo from, each as a browser writes it.
+    allowed_origins: Vec<String>,
     /// `public` or `pairwise`.
     subject_type: &'static str,
     /// The sector identifier address of a pairwise client, or `null`.
@@ -479,13 +489,15 @@ struct ClientBody {
     /// its tokens to the proof's key (RFC 9449).
     dpop_bound_access_tokens: bool,
     /// How a client with the backchannel authentication grant gets its
-    /// tokens, `poll`, or `null` without the grant.
+    /// tokens, `poll`, `ping` or `push`, or `null` without the grant.
     backchannel_token_delivery_mode: Option<&'static str>,
+    /// Where a client of the `ping` or `push` mode is notified, or `null`.
+    backchannel_client_notification_endpoint: Option<String>,
     /// The algorithm every backchannel authentication request of the
     /// client is signed with, or `null` when none is chosen.
     backchannel_authentication_request_signing_alg: Option<&'static str>,
-    /// The security profile it is held to, `fapi2_security` or
-    /// `fapi1_advanced`, or `null`.
+    /// The security profile it is held to, `fapi2_security`,
+    /// `fapi2_message_signing`, `fapi1_advanced` or `fapi_ciba`, or `null`.
     security_profile: Option<&'static str>,
     /// `web` or `native`, as a registration named it, or `null`.
     application_type: Option<&'static str>,
@@ -555,6 +567,7 @@ impl From<&Client> for ClientBody {
             backchannel_logout_session_required: settings.backchannel_logout_session_required,
             frontchannel_logout_uri: settings.frontchannel_logout_uri.clone(),
             frontchannel_logout_session_required: settings.frontchannel_logout_session_required,
+            allowed_origins: settings.allowed_origins.clone(),
             subject_type: settings.subject_type.as_str(),
             sector_identifier_uri: settings.sector_identifier_uri.clone(),
             jwks_uri: settings.jwks_uri.clone(),
@@ -588,6 +601,9 @@ impl From<&Client> for ClientBody {
             backchannel_token_delivery_mode: settings
                 .backchannel_delivery_mode
                 .map(BackchannelDeliveryMode::as_str),
+            backchannel_client_notification_endpoint: settings
+                .backchannel_notification_endpoint
+                .clone(),
             backchannel_authentication_request_signing_alg: settings
                 .backchannel_signing_algorithm
                 .map(BackchannelSigningAlgorithm::as_str),
@@ -680,6 +696,7 @@ struct NewClientBody {
     backchannel_logout_session_required: Option<bool>,
     frontchannel_logout_uri: Option<String>,
     frontchannel_logout_session_required: Option<bool>,
+    allowed_origins: Option<Vec<String>>,
     subject_type: Option<String>,
     sector_identifier_uri: Option<String>,
     jwks_uri: Option<String>,
@@ -700,6 +717,7 @@ struct NewClientBody {
     tls_client_certificate_bound_access_tokens: Option<bool>,
     dpop_bound_access_tokens: Option<bool>,
     backchannel_token_delivery_mode: Option<String>,
+    backchannel_client_notification_endpoint: Option<String>,
     backchannel_authentication_request_signing_alg: Option<String>,
     security_profile: Option<String>,
     browser_access_tokens: Option<MarkBody>,
@@ -792,12 +810,15 @@ struct ClientChangesBody {
     #[serde(default, deserialize_with = "present")]
     frontchannel_logout_uri: Option<Option<String>>,
     frontchannel_logout_session_required: Option<bool>,
+    /// Replaces the list.
+    allowed_origins: Option<Vec<String>>,
     subject_type: Option<String>,
     /// Left out: unchanged; `null`: removed; an address: replaced.
     #[serde(default, deserialize_with = "present")]
     sector_identifier_uri: Option<Option<String>>,
     /// Left out: unchanged, unless the change gives the client another
-    /// method than `private_key_jwt` and it asks for no encrypted answers;
+    /// method than `private_key_jwt`, `self_signed_tls_client_auth` or
+    /// `tls_client_auth` and it asks for no encrypted answers;
     /// `null`: removed; an address: replaced.
     #[serde(default, deserialize_with = "present")]
     jwks_uri: Option<Option<String>>,
@@ -841,6 +862,10 @@ struct ClientChangesBody {
     /// authentication grant away; `null`: removed; a mode: replaced.
     #[serde(default, deserialize_with = "present")]
     backchannel_token_delivery_mode: Option<Option<String>>,
+    /// Left out: unchanged while the mode is `ping` or `push`, removed
+    /// otherwise; `null`: removed; an address: replaced.
+    #[serde(default, deserialize_with = "present")]
+    backchannel_client_notification_endpoint: Option<Option<String>>,
     /// Left out: unchanged, unless the change takes the backchannel
     /// authentication grant away; `null`: removed; a name: replaced.
     #[serde(default, deserialize_with = "present")]
@@ -1057,6 +1082,7 @@ async fn list_clients(
     Extension(tenant): Extension<TenantContext>,
     headers: HeaderMap,
     parameters: RawPathParams,
+    RawQuery(query): RawQuery,
 ) -> Response {
     respond(
         async {
@@ -1064,13 +1090,17 @@ async fn list_clients(
             authorize(&state, &tenant, &headers, "GET", operation).await?;
             let id: ApplicationId =
                 parameter(&parameters, "application").ok_or_else(application_not_found)?;
-            let clients = state
+            let query = list_query(&hodor_oauth::api::CLIENTS, query.as_deref())?;
+            let found = state
                 .applications
-                .clients(&tenant, id)
+                .find_clients(&tenant, id, &query)
                 .await
                 .map_err(failed)?;
-            let items = clients.iter().map(ClientBody::from).collect();
-            Ok(Json(Items { items }).into_response())
+            let page = hodor_kernel::Page {
+                items: found.items.iter().map(ClientBody::from).collect(),
+                next_cursor: found.next_cursor,
+            };
+            Ok(Json(PageBody::from(page)).into_response())
         }
         .await,
     )
@@ -1168,6 +1198,7 @@ async fn create_client(
             settings.frontchannel_logout_uri = new.frontchannel_logout_uri;
             settings.frontchannel_logout_session_required =
                 new.frontchannel_logout_session_required.unwrap_or(false);
+            settings.allowed_origins = new.allowed_origins.unwrap_or_default();
             if let Some(subject_type) = new.subject_type {
                 settings.subject_type = SubjectType::parse(&subject_type).map_err(failed)?;
             }
@@ -1205,6 +1236,8 @@ async fn create_client(
                 settings.backchannel_delivery_mode =
                     Some(BackchannelDeliveryMode::parse(&mode).map_err(failed)?);
             }
+            settings.backchannel_notification_endpoint =
+                new.backchannel_client_notification_endpoint;
             if let Some(algorithm) = new.backchannel_authentication_request_signing_alg {
                 settings.backchannel_signing_algorithm =
                     Some(BackchannelSigningAlgorithm::parse(&algorithm).map_err(failed)?);
@@ -1343,6 +1376,17 @@ async fn change_client(
                 None if backchannel => now.backchannel_delivery_mode,
                 None => None,
             };
+            // The endpoint goes with a mode that is notified.
+            let backchannel_notification_endpoint =
+                match changes.backchannel_client_notification_endpoint {
+                    Some(given) => given,
+                    None if backchannel_delivery_mode
+                        .is_some_and(BackchannelDeliveryMode::notifies) =>
+                    {
+                        now.backchannel_notification_endpoint.clone()
+                    }
+                    None => None,
+                };
             let backchannel_signing_algorithm =
                 match changes.backchannel_authentication_request_signing_alg {
                     Some(Some(algorithm)) => {
@@ -1458,6 +1502,7 @@ async fn change_client(
                 frontchannel_logout_session_required: changes
                     .frontchannel_logout_session_required
                     .unwrap_or(now.frontchannel_logout_session_required),
+                allowed_origins: changes.allowed_origins.unwrap_or(now.allowed_origins),
                 subject_type: match changes.subject_type {
                     Some(given) => SubjectType::parse(&given).map_err(failed)?,
                     None => now.subject_type,
@@ -1465,12 +1510,12 @@ async fn change_client(
                 sector_identifier_uri: changes
                     .sector_identifier_uri
                     .unwrap_or(now.sector_identifier_uri),
-                // A client that moves away from `private_key_jwt` loses its
-                // address, as it loses its keys, unless it asks for
-                // encrypted answers, which its keys there are for.
+                // A client that moves to a method that keeps no signing
+                // keys loses its address, as it loses its keys, unless it
+                // asks for encrypted answers, which its keys there are for.
                 jwks_uri: match changes.jwks_uri {
                     Some(given) => given,
-                    None if method.uses_keys() || encrypted_answers => now.jwks_uri,
+                    None if method.keeps_signing_keys() || encrypted_answers => now.jwks_uri,
                     None => None,
                 },
                 default_max_age: changes.default_max_age.unwrap_or(now.default_max_age),
@@ -1512,6 +1557,7 @@ async fn change_client(
                     .dpop_bound_access_tokens
                     .unwrap_or(now.dpop_bound_access_tokens),
                 backchannel_delivery_mode,
+                backchannel_notification_endpoint,
                 backchannel_signing_algorithm,
                 security_profile: match changes.security_profile {
                     None => now.security_profile,

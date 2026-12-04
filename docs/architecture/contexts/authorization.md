@@ -20,7 +20,8 @@ A permission names something that can be done: a kind of resource and an action 
 | `users:write` | Creating users and suspending them |
 | `sessions:read` | Seeing a user's sessions |
 | `sessions:revoke` | Ending a session |
-| `audit:read` | Reading the audit log |
+| `audit:read` | Reading the audit log, exporting it, reading its chain head and anchor, and reading the tenant's [retention](tenant.md#retention-policy) |
+| `audit:write` | Setting the tenant's [retention](tenant.md#retention-policy): how long its audit records and ended sessions are kept |
 | `identity-providers:read` | Seeing the tenant's identity providers, without their secrets |
 | `identity-providers:write` | Adding, changing, enabling and disabling identity providers, and replacing their secrets |
 | `keys:read` | Listing a tenant's key versions, and its trust domains with their bundles |
@@ -50,6 +51,8 @@ A permission names something that can be done: a kind of resource and an action 
 | `certificate-authority:read` | Seeing the tenant's [certificate authority](keys.md#the-certificate-authority-of-a-tenant): its certificate, its request and its name constraints. Listed only on an installation that turns the authority on |
 | `certificate-authority:write` | Creating the tenant's certificate authority, installing its certificate and removing it, and withdrawing the intermediates it signed |
 | `certificate-authority:sign` | Signing the intermediates of the tenant's meshes with its certificate authority ([signing intermediates](keys.md#signing-intermediates)), and nothing else. Also the one scope of an API key or an access token that only signs |
+| `tenants:read` | Reading the reports of other tenants' purges. Used only in the system tenant ([tenants](../../api/admin-api.md#tenants)) |
+| `tenants:write` | Scheduling another tenant's deletion. Used only in the system tenant |
 | `backchannel-authentication:answer` | Listing the [backchannel authentication requests](oauth.md#through-an-authentication-device-service) waiting for a person, and approving or denying one on the person's behalf, as the tenant's authentication device service does, and nothing else. Also the one scope of that service's API key |
 
 ## Roles
@@ -59,7 +62,7 @@ A role is a named set of permissions. The roles of Hodor's administration are fi
 | Role | Permissions | Meant for |
 |---|---|---|
 | `tenant_administrator` | All of the above | The people who run a tenant |
-| `tenant_auditor` | `users:read`, `sessions:read`, `audit:read`, `identity-providers:read`, `keys:read`, `applications:read`, `assurance-levels:read`, `credentials:read`, `decisions:read`, `roles:read`, `bindings:read`, `policies:read`, `groups:read`, `organizations:read`, `workloads:read`, `webhooks:read`, `access-entries:read`, `certificate-authority:read` | People who must be able to see everything and change nothing |
+| `tenant_auditor` | `users:read`, `sessions:read`, `audit:read`, `identity-providers:read`, `keys:read`, `applications:read`, `assurance-levels:read`, `credentials:read`, `decisions:read`, `roles:read`, `bindings:read`, `policies:read`, `groups:read`, `organizations:read`, `workloads:read`, `webhooks:read`, `access-entries:read`, `certificate-authority:read`, `tenants:read` | People who must be able to see everything and change nothing |
 | `certificate_signer` | `certificate-authority:sign` | The workload that signs the intermediates of the tenant's meshes, such as the service account of `hodor-cert-manager-issuer`, and nothing else ([Decision 0071](../../decisions/0071-signing-intermediates.md)) |
 | `authentication_device_service` | `backchannel-authentication:answer` | The service account of the tenant's authentication device service, which reports a person's answer to a backchannel authentication request, and nothing else ([Decision 0100](../../decisions/0100-approving-a-backchannel-authentication-request.md)) |
 
@@ -236,6 +239,8 @@ A batch holds at most 100 requests and gives one answer per request, in order; a
 
 Applications ask through [the Authorization API](../../api/api-spec.md#authorization-api): `evaluate`, `batch` and `simulate` under `/t/{slug}/api/v1/authorization`. The context owns what is decided; the API only reads the caller's token, builds the request and writes the answer.
 
+Every request under that path is the limited endpoint `authorization_api` of [limits on requests](tenant.md#limits-on-requests), counted per address and per tenant before the caller's token is read: past a bound it is answered `429` with the code `request.too_many_requests`, `Retry-After` and the `RateLimit` headers, and nothing is evaluated. The defaults are high, 30,000 a minute from one address, since a proxy such as [`hodor-ext-authz`](../../operations/hodor-ext-authz.md) asks for every request of the applications behind it from a few addresses.
+
 ### Who may ask
 
 The caller presents an **access token of the tenant**, issued by [Hodor's token endpoint](oauth.md#token-endpoint-and-client-authentication) and checked as UserInfo checks one: signed by a published key of the tenant, from the tenant's issuer, not expired, presented with its certificate when it is [bound to one](oauth.md#certificate-bound-access-tokens), presented as `Authorization: DPoP` with a proof of its key when it is bound to a key with [DPoP](oauth.md#dpop), and still in force in [the register of access tokens](oauth.md#revocation-introspection-and-metadata), so a revoked token is refused at once.
@@ -245,6 +250,8 @@ The caller presents an **access token of the tenant**, issued by [Hodor's token 
 - **`authz:explain`** adds the policies that decided, and a simulation's trace, to the answer. Without it the caller gets the stable reason code only.
 
 A token of another tenant fails the signature and issuer checks, whatever its body says.
+
+Every answer carries `x-fapi-interaction-id`, as UserInfo's does ([UserInfo](oauth.md#userinfo)): the caller's own when it is one UUID, otherwise the request's identifier. The conformance stack's plans of FAPI 2.0 client credentials call `evaluate` as their protected resource ([conformance](../../operations/conformance.md)).
 
 The caller may instead present the **API key** of a service account or an agent ([API keys](credential.md#api-keys)), as the bearer token. The key must be good in the tenant and its holder a workload that may act. It needs no audience: it stands for the application it names, whose resource server is the one asked about, and its scopes open the routes as a token's do. A key of another tenant is unknown here.
 
@@ -266,14 +273,14 @@ The binaries resolve a subject's attributes through the identity and OAuth conte
 
 | Subject | Attributes |
 |---|---|
-| A user | `status` (`active`, `suspended`, …), `kind` (`human`, `service_account` or `agent`), `groups`, the identifiers of every group the user is in, directly or through other groups, and `organizations`, the identifiers of the organizations the user is a member of |
+| A user | `status` (`active`, `suspended`, …), `kind` (`human`, `service_account` or `agent`), `groups`, the identifiers of every group the user is in, directly or through other groups, and `organizations`, the identifiers of the organizations the user is a member of. And each [custom attribute](identity.md#custom-attributes) the person has a value of, by its name: a text or a date as a string, an integer as a number, a boolean as itself. No custom attribute can take one of the four names before it |
 | A client | `application` (its application's identifier), `client_type` (`confidential` or `public`) and `enabled`; and `principal`, the identifier of the service account or agent it acts as, only when it is [bound to one](oauth.md#clients-that-act-as-a-workload) |
 
 A token made by [token exchange](oauth.md#token-exchange) names the person in `sub` and the agent in `act`: an application that asks about the token's subject asks about the person, and may pass the agent as an asserted attribute when its policy cares. A [service account or an agent](identity.md#service-accounts-and-agents) is a user. The token of a client that acts as one names it in `sub`, so an application that asks about the token's subject asks about the workload, with the subject kind `user`, and the roles assigned to the workload decide.
 
 A subject Hodor does not know, including an identifier that is not one of its own, has no attributes, as for any engine. The attributes are given to the engine and never written back to the caller.
 
-A user's attributes, their groups and their organizations are read together, in one transaction, at every decision; nothing of them is kept from one decision to the next.
+A user's attributes, their custom attributes, their groups and their organizations are read together, in one transaction, at every decision; nothing of them is kept from one decision to the next. A person whose `department` changed is decided by the new one on the next decision.
 
 ### The cost of a decision
 
@@ -331,7 +338,7 @@ Every decision an application asks for is recorded, whichever engine made it, in
 | Effect and reason | `allow`, `deny` or `indeterminate`, and the stable reason code |
 | Engine and policy version | The engine that decided, and the revision or version it decided with |
 | Time and duration | When it was decided, and how long it took in microseconds |
-| Input | What the engine was given, with the tenant's masks applied: the subject's resolved attributes, the asserted attributes when the binding trusts them, the resource's attributes, the context's attributes and the application |
+| Input | What the engine was given, with the tenant's masks applied: the subject's resolved attributes, the asserted attributes when the binding trusts them, the resource's attributes, the context's attributes and the application. Of the subject, only what Hodor resolves of its own, the attributes of the table [above](#what-hodor-knows-about-a-subject) before a person's custom attributes: **a custom attribute's value is never recorded**, whatever the masks say ([Decision 0113](../../decisions/0113-custom-attributes.md)) |
 | Masked | The paths that were masked, never what they held |
 
 ### The tenant's settings
@@ -412,6 +419,8 @@ A condition reads four variables:
 subject.attributes.department == resource.attributes.department
   && context.time < "2027-01-01T00:00:00Z"
 ```
+
+`subject.attributes.department` here is a [custom attribute](identity.md#custom-attributes) of the tenant's schema. A person without a value of it has no such member: a condition that reads it **fails**, as below, and never allows; `has(subject.attributes.department)` asks first. A date is text, `YYYY-MM-DD`, so comparing two compares the days.
 
 **When a role is defined, every condition is checked**, and the role is refused if one fails:
 
@@ -1045,7 +1054,7 @@ All three are tenant tables under row-level security. The files and the reports 
 | Assigning and revoking roles through the administration interface. Today the only way to give a role is [the bootstrap command](../../api/admin-api.md#the-first-administrator), and there is no way to take one away | Phase 2 |
 | Conditions on per-resource access control lists, on policies that target a resource kind, and static type checking of conditions | Not planned before 0.2.0 ([Decision 0023](../../decisions/0023-what-0.2.0-holds.md), [Decision 0025](../../decisions/0025-condition-language.md)) |
 | The administration interface asking through the engine contract instead of the check above | With the management of Issue-80 |
-| Limits on the number of requests to the Authorization API, per client | When the limits of the OAuth endpoints are built |
+| A bound per client at the Authorization API: the caller is known only once its token or key is checked, which a limit is meant to spare; it is bounded per address and per tenant ([limits on requests](tenant.md#limits-on-requests)) | When a tenant needs it |
 | The record of decisions | Issue-76 |
 | Retention of the decisions instances upload, and joining them to the record of decisions | Issue-76 |
 | A discovery bundle, so that a shared instance learns the tenants it answers without listing them in its configuration | When the number of tenants calls for it |

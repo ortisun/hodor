@@ -1,6 +1,6 @@
 # Decision 0092: The FAPI 2.0 Security Profile is built first, as one check of a client's settings that is made again at every request; a refresh token of such a client is kept, and bound to the client's key or certificate
 
-Status: Proposed (requested by the project owner, who asked for every OpenID certification profile). It builds part of [Decision 0052](0052-security-profiles.md).
+Status: Proposed (requested by the project owner, who asked for every OpenID certification profile). It builds part of [Decision 0052](0052-security-profiles.md). [Decision 0102](0102-finishing-dpop-security-profiles-and-encryption.md) keeps a registered client from any profile and stops open registration in a tenant that holds a client of one.
 
 ## Context
 

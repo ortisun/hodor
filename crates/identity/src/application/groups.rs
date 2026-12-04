@@ -5,6 +5,7 @@ use crate::domain::group::{
     Group, GroupEvent, GroupMember, GroupName, check_nesting, effective_groups,
 };
 use crate::domain::user::UserStatus;
+use hodor_kernel::list::ListQuery;
 use hodor_kernel::{
     Caller, Clock, Cursor, DomainError, DomainEvent, EventEnvelope, EventMetadata, GroupId, Page,
     PageRequest, TenantContext, UnitOfWork, UnitOfWorkFactory, UserId,
@@ -119,6 +120,21 @@ impl GroupService {
         id: GroupId,
     ) -> Result<Group, DomainError> {
         self.load(uow, id).await
+    }
+
+    /// The page of the tenant's groups a list's query asks for: its
+    /// filters, its search and its order ([`GROUPS`](crate::api::GROUPS)).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn find(
+        &self,
+        tenant: &TenantContext,
+        query: &ListQuery,
+    ) -> Result<Page<Group>, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.groups.find(uow.as_mut(), query).await
     }
 
     /// Returns the tenant's groups in the order they were created, a page

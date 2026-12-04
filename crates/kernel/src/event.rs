@@ -9,6 +9,7 @@ use crate::error::DomainError;
 use crate::id::{ClientActorId, CorrelationId, EventId, TenantId, UserId};
 use crate::uow::UnitOfWork;
 use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
 
 /// Who caused an event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,10 +62,16 @@ pub struct EventMetadata {
     pub actor: Actor,
     /// The request or job that caused it.
     pub correlation_id: CorrelationId,
+    /// The address the request that caused it came from, when a request
+    /// did: set from [`crate::origin::current_address`] when the event is
+    /// made. Events stored before it existed read as having none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<IpAddr>,
 }
 
 impl EventMetadata {
-    /// Creates metadata for an event happening now.
+    /// Creates metadata for an event happening now, with the address of
+    /// the request being answered, if any.
     #[must_use]
     pub fn new(
         tenant_id: TenantId,
@@ -78,6 +85,7 @@ impl EventMetadata {
             occurred_at: clock.now(),
             actor,
             correlation_id,
+            address: crate::origin::current_address(),
         }
     }
 }
@@ -217,5 +225,40 @@ mod tests {
         let a = EventMetadata::new(tenant_id, Actor::Anonymous, correlation_id, &clock);
         let b = EventMetadata::new(tenant_id, Actor::Anonymous, correlation_id, &clock);
         assert_ne!(a.event_id, b.event_id);
+    }
+
+    #[tokio::test]
+    async fn metadata_takes_the_address_of_the_request_being_answered() {
+        let clock = FixedClock::at(Timestamp::UNIX_EPOCH);
+        let address: IpAddr = "2001:db8::7".parse().expect("address");
+        let made = crate::origin::with_address(Some(address), async {
+            EventMetadata::new(
+                TenantId::generate(),
+                Actor::Anonymous,
+                CorrelationId::generate(),
+                &clock,
+            )
+        })
+        .await;
+        assert_eq!(made.address, Some(address));
+        let json = serde_json::to_string(&made).expect("serializable");
+        assert!(json.contains("\"address\":\"2001:db8::7\""), "{json}");
+        assert_eq!(
+            serde_json::from_str::<EventMetadata>(&json).expect("deserializable"),
+            made
+        );
+
+        let outside = EventMetadata::new(
+            TenantId::generate(),
+            Actor::System,
+            CorrelationId::generate(),
+            &clock,
+        );
+        assert_eq!(outside.address, None);
+        assert!(
+            !serde_json::to_string(&outside)
+                .expect("serializable")
+                .contains("address")
+        );
     }
 }

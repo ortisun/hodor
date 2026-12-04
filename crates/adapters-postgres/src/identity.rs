@@ -2,14 +2,18 @@
 //!
 //! See `docs/architecture/contexts/identity.md`, "Storage".
 
+use crate::listing::{self, Bound, Listed};
 use crate::uow::{connection, database_error};
 use hodor_identity::api::{
-    IdentifierId, IdentifierKind, LoginIdentifier, NormalizedIdentifier, PostalAddress, Profile,
-    StandardClaims, User, UserKind, UserRepository, UserSnapshot, UserStatus, WorkloadRepository,
+    AttributeValues, IdentifierId, IdentifierKind, LoginIdentifier, NormalizedIdentifier,
+    PostalAddress, Profile, StandardClaims, User, UserKind, UserRepository, UserSnapshot,
+    UserStatus, WorkloadRepository,
 };
+use hodor_kernel::Page;
+use hodor_kernel::list::ListQuery;
 use hodor_kernel::{DomainError, TenantId, Timestamp, UnitOfWork, UserId};
 use sqlx::postgres::PgRow;
-use sqlx::types::Uuid;
+use sqlx::types::{Json, Uuid};
 use sqlx::{PgConnection, Row};
 
 const VALUE_CONSTRAINT: &str = "user_identifier_value_unique";
@@ -124,7 +128,7 @@ async fn load_user(
 ) -> Result<Option<User>, DomainError> {
     let row: Option<PgRow> = sqlx::query(concat!(
         "SELECT id, kind, status, status_reason, display_name, locale, created_at, updated_at, \
-         version, ",
+         version, attributes, ",
         claim_columns!(),
         r#" FROM identity."user" WHERE tenant_id = $1 AND id = $2"#
     ))
@@ -147,6 +151,9 @@ async fn load_user(
     let updated_at: Timestamp = row.try_get("updated_at").map_err(read)?;
     let version: i32 = row.try_get("version").map_err(read)?;
     let claims = claims_of(&row).map_err(read)?;
+    let Json(attributes): Json<AttributeValues> = row
+        .try_get("attributes")
+        .map_err(|_| corrupted("attributes"))?;
 
     let rows: Vec<IdentifierRow> = sqlx::query_as(
         "SELECT id, kind, value_normalized, value_display, verified_at, is_primary, created_at
@@ -188,6 +195,7 @@ async fn load_user(
             locale,
         },
         claims,
+        attributes,
         identifiers,
         created_at,
         updated_at,
@@ -235,8 +243,8 @@ impl UserRepository for PgUserRepository {
                    (tenant_id, id, kind, status, status_reason, display_name, locale,
                     created_at, updated_at, version, "#,
             claim_columns!(),
-            ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-             $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)"
+            ", attributes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, \
+             $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)"
         ))
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -249,6 +257,7 @@ impl UserRepository for PgUserRepository {
         .bind(state.updated_at)
         .bind(version);
         bind_claims(query, &state.claims)
+            .bind(Json(&state.attributes))
             .execute(&mut *connection)
             .await
             .map_err(|e| database_error(&e))?;
@@ -314,6 +323,22 @@ impl UserRepository for PgUserRepository {
         Ok(users)
     }
 
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<User>, DomainError> {
+        let tenant = uow.tenant().tenant_id().as_uuid();
+        let ids = listing::find(connection(uow)?, tenant, &USERS, &[], query).await?;
+        let mut found = Vec::with_capacity(ids.len());
+        for (id, position) in ids {
+            if let Some(item) = self.get(uow, UserId::from_uuid(id)).await? {
+                found.push((item, position));
+            }
+        }
+        Ok(query.page(found))
+    }
+
     async fn update(&self, uow: &mut dyn UnitOfWork, user: &User) -> Result<(), DomainError> {
         let tenant = uow.tenant().tenant_id();
         let state = user.snapshot();
@@ -329,7 +354,8 @@ impl UserRepository for PgUserRepository {
                    birthdate = $17, zoneinfo = $18, phone_number = $19,
                    phone_number_verified = $20, address_formatted = $21,
                    address_street_address = $22, address_locality = $23,
-                   address_region = $24, address_postal_code = $25, address_country = $26
+                   address_region = $24, address_postal_code = $25, address_country = $26,
+                   attributes = $27
                WHERE tenant_id = $1 AND id = $2 AND version = $8"#,
         )
         .bind(tenant.as_uuid())
@@ -341,6 +367,7 @@ impl UserRepository for PgUserRepository {
         .bind(state.updated_at)
         .bind(version);
         let updated = bind_claims(query, &state.claims)
+            .bind(Json(&state.attributes))
             .execute(&mut *connection)
             .await
             .map_err(|e| database_error(&e))?
@@ -374,6 +401,46 @@ impl UserRepository for PgUserRepository {
             .await
             .map_err(|e| database_error(&e))?;
         insert_identifiers(connection, tenant, user).await
+    }
+
+    async fn attribute_values(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        name: &str,
+    ) -> Result<Vec<serde_json::Value>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let values: Vec<Json<serde_json::Value>> = sqlx::query_scalar(
+            r#"SELECT attributes -> $2 FROM identity."user"
+               WHERE tenant_id = $1 AND attributes ? $2"#,
+        )
+        .bind(tenant.as_uuid())
+        .bind(name)
+        .fetch_all(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(values.into_iter().map(|Json(value)| value).collect())
+    }
+
+    async fn remove_attribute(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        name: &str,
+        now: Timestamp,
+    ) -> Result<u64, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let removed = sqlx::query(
+            r#"UPDATE identity."user"
+               SET attributes = attributes - $2, updated_at = $3, version = version + 1
+               WHERE tenant_id = $1 AND attributes ? $2"#,
+        )
+        .bind(tenant.as_uuid())
+        .bind(name)
+        .bind(now)
+        .execute(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?
+        .rows_affected();
+        Ok(removed)
     }
 }
 
@@ -425,6 +492,28 @@ impl WorkloadRepository for PgWorkloadRepository {
             }
         }
         Ok(users)
+    }
+
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        kind: UserKind,
+        query: &ListQuery,
+    ) -> Result<Page<User>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let connection = connection(uow)?;
+        let scope = [
+            ("row.kind = $value", Bound::Text(kind.as_str().to_owned())),
+            ("row.status <> $value", Bound::Text("deleted".to_owned())),
+        ];
+        let ids = listing::find(connection, tenant.as_uuid(), &WORKLOADS, &scope, query).await?;
+        let mut found = Vec::with_capacity(ids.len());
+        for (id, position) in ids {
+            if let Some(user) = load_user(connection, tenant, id).await? {
+                found.push((user, position));
+            }
+        }
+        Ok(query.page(found))
     }
 
     async fn owners(
@@ -498,3 +587,54 @@ impl WorkloadRepository for PgWorkloadRepository {
         Ok(())
     }
 }
+
+/// The users, as [the lists](listing) read them.
+const USERS: Listed = Listed {
+    from: "identity.\"user\" AS row",
+    filters: &[
+        ("status", "row.status = $value"),
+        ("kind", "row.kind = $value"),
+        (
+            "email",
+            "row.id IN (SELECT identifier.user_id FROM identity.user_identifier AS identifier \
+             WHERE identifier.kind = 'email' AND identifier.value_normalized = $value)",
+        ),
+        (
+            "username",
+            "row.id IN (SELECT identifier.user_id FROM identity.user_identifier AS identifier \
+             WHERE identifier.kind = 'username' AND identifier.value_normalized = $value)",
+        ),
+    ],
+    sorts: &[
+        ("created_at", "row.created_at"),
+        ("updated_at", "row.updated_at"),
+        (
+            "display_name",
+            "lower(coalesce(row.display_name, '')) COLLATE \"C\"",
+        ),
+    ],
+    search: &[
+        "lower(coalesce(row.display_name, '')) COLLATE \"C\" LIKE $value",
+        "row.id IN (SELECT identifier.user_id FROM identity.user_identifier AS identifier \
+         WHERE identifier.value_normalized COLLATE \"C\" LIKE $value)",
+    ],
+};
+
+/// The service accounts or the agents, as [the lists](listing) read them;
+/// the kind and the leaving out of the deleted are the list's scope.
+const WORKLOADS: Listed = Listed {
+    from: "identity.\"user\" AS row",
+    filters: &[(
+        "status",
+        "(CASE WHEN row.status = 'active' THEN 'active' ELSE 'disabled' END) = $value",
+    )],
+    sorts: &[
+        ("created_at", "row.created_at"),
+        ("updated_at", "row.updated_at"),
+        (
+            "name",
+            "lower(coalesce(row.display_name, '')) COLLATE \"C\"",
+        ),
+    ],
+    search: &["lower(coalesce(row.display_name, '')) COLLATE \"C\" LIKE $value"],
+};

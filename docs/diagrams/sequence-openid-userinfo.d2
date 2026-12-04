@@ -1,0 +1,17 @@
+# OpenID Provider, second part: a relying party reads the person's claims at
+# UserInfo. The numbers are the steps of the numbered list under the diagram.
+# Shown in docs/protocols/sequences.md, section "3. OpenID Provider".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+relying: Relying party {class: [actor; participant]; icon: ../../site/diagrams/icons/web-application.svg}
+server: hodor-server {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+oauth: oauth {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+identity: identity {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+keys: keys {class: [hodor; participant]; icon: ../../site/diagrams/icons/key.svg}
+
+relying -> server: "① UserInfo, with the bearer token" {class: flow}
+oauth -> keys: "② the published keys" {class: flow}
+oauth -> identity: "③ the person" {class: flow}
+server -> relying: "④ the claims of the token's scopes" {class: reply}

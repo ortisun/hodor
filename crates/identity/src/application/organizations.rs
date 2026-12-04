@@ -8,6 +8,7 @@ use crate::domain::organization::{
     OrganizationEvent, OrganizationName, Tree, Unit, UnitChange, UnitId, UnitKind, check_placement,
 };
 use crate::domain::user::UserStatus;
+use hodor_kernel::list::ListQuery;
 use hodor_kernel::{
     Caller, Clock, Cursor, DomainError, OrganizationId, Page, PageRequest, TenantContext,
     UnitOfWork, UnitOfWorkFactory, UserId,
@@ -302,6 +303,21 @@ impl OrganizationService {
     ) -> Result<Organization, DomainError> {
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.load(uow.as_mut(), id).await
+    }
+
+    /// The page of the tenant's organizations a list's query asks for: its
+    /// filters, its search and its order ([`ORGANIZATIONS`](crate::api::ORGANIZATIONS)).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn find(
+        &self,
+        tenant: &TenantContext,
+        query: &ListQuery,
+    ) -> Result<Page<Organization>, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.organizations.find(uow.as_mut(), query).await
     }
 
     /// Returns the tenant's organizations in the order they were created.

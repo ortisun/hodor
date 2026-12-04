@@ -1,6 +1,6 @@
 # Decision 0096: JSON Web Encryption is built as Hodor's own layer over `aws-lc-rs`, refusing everything outside a short list with one error; a tenant's two encryption keys are made by the local provider, each decrypts its own algorithm and is published only while active
 
-Status: Proposed (requested by the project owner, who asked for every OpenID certification profile). It builds [Decision 0048](0048-encryption.md).
+Status: Proposed (requested by the project owner, who asked for every OpenID certification profile). It builds [Decision 0048](0048-encryption.md). What it left for later, an `id_token_hint` encrypted to the tenant, is built as [Decision 0102](0102-finishing-dpop-security-profiles-and-encryption.md) says.
 
 ## Context
 

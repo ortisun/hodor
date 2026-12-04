@@ -41,6 +41,9 @@ This guide has no monitoring page yet: the audit events of applications are list
 **Many ways for a client to prove who it is**
 :   A secret, a key that signs an assertion, a certificate in mutual TLS, or the identity a service mesh gives a workload. [Client authentication methods](concepts.md#client-authentication-methods)
 
+**Applications that run in a browser**
+:   A single-page application calls the token endpoint, the revocation endpoint and UserInfo from its own origin, which its client lists among its allowed origins. [Allowed origin](concepts.md#allowed-origin)
+
 **Revocation and introspection**
 :   An application ends a token before it expires, and a resource server asks whether a token is still good. [Checking a token](how-it-works.md#a-service-calling-another-service)
 
@@ -60,8 +63,6 @@ This guide has no monitoring page yet: the audit events of applications are list
 
 ## What is not built yet
 
-- Limits on the number of requests to the token, revocation and introspection endpoints, per client and per address, come with Issue-159 ([Milestone 20](../../product/epics.md#milestone-20-limits-origins-and-breached-passwords)).
-- Calling the token endpoint and UserInfo from a browser on another origin comes with the origins of a client, Issue-160 ([Milestone 20](../../product/epics.md#milestone-20-limits-origins-and-breached-passwords)).
 - Every setting of a client in the administration console comes with Issue-174 ([Milestone 23](../../product/epics.md#milestone-23-the-consoles-completed)); until then, some settings are made through the administration interface or `hodor-cli`.
 - The device authorization grant, for devices without a browser, comes with Issue-195 ([Milestone 27](../../product/epics.md#milestone-27-devices-assertions-and-detailed-requests)).
 - Removing a client: an administrator disables it; only a client that registered itself removes itself. Not scheduled.

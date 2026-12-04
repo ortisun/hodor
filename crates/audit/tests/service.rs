@@ -1,7 +1,9 @@
 //! The audit use cases, run against the in-memory log.
 
 use hodor_audit::api::{AuditHandler, AuditService, ChainBreak, Verification};
-use hodor_audit::testing::{InMemoryAuditLog, Ports, run_contract, sample_event};
+use hodor_audit::testing::{
+    InMemoryAuditLog, Ports, run_contract, run_search_contract, sample_event,
+};
 use hodor_kernel::clock::testing::FixedClock;
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::uow::testing::InMemoryUnitOfWorkFactory;
@@ -67,6 +69,17 @@ async fn the_in_memory_log_passes_the_contract() {
 }
 
 #[tokio::test]
+async fn the_in_memory_log_passes_the_search_contract() {
+    let units_of_work = InMemoryUnitOfWorkFactory::default();
+    let log = InMemoryAuditLog::default();
+    run_search_contract(Ports {
+        units_of_work: &units_of_work,
+        log: &log,
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn every_event_becomes_one_record_carrying_what_the_event_carried() {
     let world = world();
     let event = sample_event(world.tenant.tenant_id(), "identity.user_created", 4);
@@ -116,7 +129,9 @@ async fn a_chain_of_many_records_verifies_and_is_listed_a_page_at_a_time() {
     assert_eq!(
         world.verify().await,
         Verification {
-            records: 1_203,
+            start: 0,
+            last: 1_203,
+            kept_agreed: 0,
             broken: None
         }
     );
@@ -135,7 +150,9 @@ async fn a_tenant_with_no_records_verifies() {
     assert_eq!(
         world.verify().await,
         Verification {
-            records: 0,
+            start: 0,
+            last: 0,
+            kept_agreed: 0,
             broken: None
         }
     );
@@ -203,7 +220,7 @@ async fn the_same_event_is_not_recorded_twice() {
             uow.commit().await.expect("commit");
         }
     }
-    assert_eq!(world.verify().await.records, 1);
+    assert_eq!(world.verify().await.records(), 1);
 }
 
 #[tokio::test]
@@ -218,7 +235,9 @@ async fn a_changed_record_is_found_at_its_place() {
     assert_eq!(
         world.verify().await,
         Verification {
-            records: 6,
+            start: 0,
+            last: 6,
+            kept_agreed: 0,
             broken: Some((7, ChainBreak::ContentsChanged))
         }
     );
@@ -253,7 +272,9 @@ async fn a_removed_record_is_found_where_the_gap_is() {
     assert_eq!(
         world.verify().await,
         Verification {
-            records: 3,
+            start: 0,
+            last: 3,
+            kept_agreed: 0,
             broken: Some((5, ChainBreak::SequenceOutOfOrder))
         }
     );
@@ -299,4 +320,227 @@ async fn records_are_read_a_page_at_a_time_with_a_cursor() {
         .await
         .expect_err("refused");
     assert_eq!(error.code(), "request.cursor_invalid");
+}
+
+/// A world whose clock is far enough past the records to cut them.
+fn world_at(days: i64) -> World {
+    let units_of_work = InMemoryUnitOfWorkFactory::default();
+    let log = InMemoryAuditLog::default();
+    let service = AuditService::new(
+        Arc::new(units_of_work.clone()),
+        Arc::new(log.clone()),
+        Arc::new(FakeDigest),
+        Arc::new(FixedClock::at(Timestamp::UNIX_EPOCH + Duration::days(days))),
+    );
+    World {
+        handler: AuditHandler::new(service.clone()),
+        service,
+        log,
+        units_of_work,
+        tenant: TenantContext::assume(TenantId::generate()),
+    }
+}
+
+#[tokio::test]
+async fn retention_cuts_the_start_records_an_anchor_and_the_chain_verifies_from_it() {
+    // Records are recorded at day 100; the clock reads day 200.
+    let world = world_at(200);
+    let shared = AuditService::new(
+        Arc::new(world.units_of_work.clone()),
+        Arc::new(world.log.clone()),
+        Arc::new(FakeDigest),
+        Arc::new(FixedClock::at(Timestamp::UNIX_EPOCH + Duration::days(100))),
+    );
+    for number in 0..7 {
+        let event = sample_event(world.tenant.tenant_id(), "test.happened", number);
+        let mut uow = world
+            .units_of_work
+            .begin(&world.tenant)
+            .await
+            .expect("begin");
+        shared.record(uow.as_mut(), &event).await.expect("recorded");
+        uow.commit().await.expect("commit");
+    }
+
+    let error = world
+        .service
+        .apply_retention(&world.tenant, 29, 100)
+        .await
+        .expect_err("too short");
+    assert_eq!(error.code(), "audit.retention_too_short");
+    // Younger than the retention: nothing goes.
+    assert_eq!(
+        world
+            .service
+            .apply_retention(&world.tenant, 365, 100)
+            .await
+            .expect("nothing"),
+        None
+    );
+    assert!(world.units_of_work.committed_events().is_empty());
+
+    let anchor = world
+        .service
+        .apply_retention(&world.tenant, 30, 4)
+        .await
+        .expect("cut")
+        .expect("an anchor");
+    assert_eq!((anchor.through.sequence, anchor.removed), (4, 4));
+    let events = world.units_of_work.committed_events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_type, "audit.chain_cut");
+    assert_eq!(events[0].payload["through_sequence"], 4);
+    assert_eq!(events[0].payload["removed"], 4);
+    assert_eq!(
+        events[0].payload["through_hash"].as_str().map(str::len),
+        Some(64)
+    );
+
+    let verification = world.verify().await;
+    assert!(verification.is_intact(), "{verification:?}");
+    assert_eq!((verification.start, verification.last), (4, 7));
+    let (head, kept_anchor) = world.service.chain(&world.tenant).await.expect("chain");
+    assert_eq!(head.sequence, 7);
+    assert_eq!(kept_anchor, Some(anchor));
+
+    // A record removed after the anchor, outside the cut, is found.
+    world.log.remove(world.tenant.tenant_id(), 0);
+    assert_eq!(
+        world.verify().await.broken,
+        Some((6, ChainBreak::SequenceOutOfOrder))
+    );
+}
+
+#[tokio::test]
+async fn an_export_is_a_run_without_gaps_that_verifies_on_its_own() {
+    use hodor_audit::api::{end_line, record_line, start_line, verify_export};
+    let world = world();
+    world.happen(&world.tenant, 12).await;
+
+    let whole = world
+        .service
+        .export(&world.tenant, "acme", None, None)
+        .await
+        .expect("export");
+    assert_eq!(whole.records.len(), 12);
+    assert_eq!(whole.start.after.sequence, 0);
+    assert_eq!(whole.next, None);
+
+    let part = world
+        .service
+        .export(&world.tenant, "acme", Some(5), Some(8))
+        .await
+        .expect("export");
+    assert_eq!(
+        part.records
+            .iter()
+            .map(|record| record.sequence)
+            .collect::<Vec<_>>(),
+        [5, 6, 7, 8]
+    );
+    assert_eq!(part.start.after.sequence, 4);
+    assert_eq!(part.last.sequence, 8);
+    let mut lines = vec![start_line(&part.start)];
+    lines.extend(part.records.iter().map(record_line));
+    lines.push(end_line(part.records.len() as u64, part.last, part.next));
+    let found = verify_export(&lines.join("\n"), &[], &FakeDigest).expect("readable");
+    assert!(found.verification.is_intact(), "{found:?}");
+
+    // Past the end is kept within the chain; from after to is refused.
+    let clamped = world
+        .service
+        .export(&world.tenant, "acme", Some(10), Some(500))
+        .await
+        .expect("export");
+    assert_eq!(clamped.records.len(), 3);
+    let error = world
+        .service
+        .export(&world.tenant, "acme", Some(9), Some(3))
+        .await
+        .expect_err("refused");
+    assert_eq!(error.code(), "request.query_invalid");
+
+    // Another tenant's export holds only its own records.
+    let other = TenantContext::assume(TenantId::generate());
+    let theirs = world
+        .service
+        .export(&other, "other", None, None)
+        .await
+        .expect("export");
+    assert!(theirs.records.is_empty());
+    assert_eq!(theirs.start.tenant_id, other.tenant_id());
+}
+
+#[tokio::test]
+async fn a_chain_is_verified_against_the_hashes_kept_outside() {
+    let world = world();
+    world.happen(&world.tenant, 6).await;
+    let records = world
+        .service
+        .list(&world.tenant, 0, 10)
+        .await
+        .expect("list");
+    let kept: std::collections::BTreeMap<u64, [u8; 32]> =
+        [(3, records[2].hash), (6, records[5].hash)].into();
+    let verification = world
+        .service
+        .verify_against(&world.tenant, kept.clone())
+        .await
+        .expect("verify");
+    assert!(verification.is_intact());
+    assert_eq!(verification.kept_agreed, 2);
+
+    let mut later = kept;
+    later.insert(9, [1; 32]);
+    assert_eq!(
+        world
+            .service
+            .verify_against(&world.tenant, later)
+            .await
+            .expect("verify")
+            .broken,
+        Some((9, ChainBreak::EndsBeforeKeptHash))
+    );
+}
+
+#[tokio::test]
+async fn a_search_reads_a_page_and_a_cursor_in_its_order() {
+    use hodor_audit::api::AuditQuery;
+    let world = world();
+    world.happen(&world.tenant, 5).await;
+    let query = AuditQuery::read([("sort", "-sequence"), ("limit", "2")]).expect("query");
+    let first = world
+        .service
+        .search(&world.tenant, &query)
+        .await
+        .expect("search");
+    assert_eq!(
+        first
+            .items
+            .iter()
+            .map(|record| record.sequence)
+            .collect::<Vec<_>>(),
+        [5, 4]
+    );
+    let cursor = first.next_cursor.expect("more");
+    assert_eq!(cursor.as_str(), "-4");
+    let next = AuditQuery::read([
+        ("sort", "-sequence"),
+        ("limit", "2"),
+        ("cursor", cursor.as_str()),
+    ])
+    .expect("query");
+    let second = world
+        .service
+        .search(&world.tenant, &next)
+        .await
+        .expect("search");
+    assert_eq!(
+        second
+            .items
+            .iter()
+            .map(|record| record.sequence)
+            .collect::<Vec<_>>(),
+        [3, 2]
+    );
 }

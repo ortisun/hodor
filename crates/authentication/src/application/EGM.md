@@ -37,6 +37,9 @@ the tenant the unit of work is bound to.
   - `insert(uow, token)`: stores a new token.
   - `replace_earlier(uow, purpose, email, now)`: marks every unused token of
     the purpose for the email address as replaced.
+  - `replace_earlier_of_user(uow, purpose, user, now)`: the same for every
+    unused token of the purpose given to the user, whatever its address: a
+    second link to a new address replaces the first.
   - `find(uow, hash, purpose) -> Option<VerificationToken>`: loads the token
     with the given hash and purpose, whether or not it is still good.
   - `use_up(uow, hash, purpose, now) -> Option<VerificationToken>`: uses the
@@ -66,6 +69,15 @@ the tenant the unit of work is bound to.
     `authentication.failed` and no session (`service.rs:demanded`).
   - `cancel(tenant, id, secret)`: ends a sign-in; ending one that has already
     ended changes nothing.
+  - A sign-in proven with a temporary password answers `Pending` with the
+    step `new_password` (`NEW_PASSWORD`) once nothing else is left, from
+    `submit` and `describe`; any other submission is
+    `authentication.unexpected_step`.
+    `awaiting_new_password(tenant, id, secret) -> UserId` answers the person
+    of a sign-in that waits for one, else `Invalid`
+    `authentication.unexpected_step`; `complete_with_new_password(tenant, id,
+    secret) -> SignIn` records `TemporaryPasswordReplaced` and completes it,
+    after `AccountService::replace_temporary_password` set the password.
   - When the step put a factor in use (`FlowEngine::submit_step` answers
     `enrolled`), `submit` records `SecondFactorEnrolled` in a unit of work of
     its own, whatever becomes of the sign-in, and carries the recovery codes
@@ -104,6 +116,38 @@ the tenant the unit of work is bound to.
     changed. Refusals are the identity context's: `Invalid`
     `identity.display_name_invalid` or `identity.claim_invalid`, and
     `Conflict` when the person was changed at the same moment.
+
+  - `request_own_email_change(tenant, user, AccountRequest, caller)`: the
+    person asks for a link to a new address; counted as recovery is, by the
+    asking key. The answer is the same whatever the address: an address of
+    another account is sent `EmailInUse` instead of a link, the person's own
+    is `Conflict` `identity.identifier_duplicate`, a malformed one `Invalid`
+    `identity.email_invalid`.
+  - `request_email_change(tenant, user, email, caller) -> Timestamp`: an
+    administrator's request, which says `identity.identifier_taken` when the
+    address belongs to someone else, and answers when the link expires.
+  - Both send `EmailChangeVerification` with a link to `confirm-email`,
+    replacing any earlier link of the user (`replace_earlier_of_user`), and
+    record `EmailChangeRequested`.
+  - `confirm_email_change(tenant, token, caller) -> String`: uses the token
+    up, makes the new address the person's verified primary address and
+    removes the earlier one (`IdentityService::replace_email_in`), sends
+    `EmailChanged` to the earlier address and records `EmailChanged` with
+    the person as the actor. A token that is not good is `NotFound`
+    `authentication.verification_token_invalid`.
+  - `change_own_password(tenant, OwnPasswordChange { user, session, current,
+    new, address }, caller)`: counted by the account's key (`counted_key`);
+    checks the current password, sets the new one by the tenant's policy,
+    ends every other session with the reason `password_changed`, sends
+    `PasswordChanged` and records `PasswordChanged`.
+  - `give_temporary_password(tenant, user, password, caller)`: an
+    administrator's; sets it marked temporary by the policy, ends every
+    session with the reason `password_given`, sends `PasswordChanged` and
+    records `TemporaryPasswordGiven`. A workload is refused with
+    `authentication.workload_password_refused`.
+  - `replace_temporary_password(tenant, user, password, caller)`: the
+    password the person chooses at the `new_password` step, by the policy;
+    the temporary one cannot be chosen again.
 
 ### Attempt counting (`guard.rs`)
 

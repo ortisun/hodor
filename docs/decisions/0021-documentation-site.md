@@ -1,6 +1,6 @@
 # Decision 0021: The documentation site is built from `docs/` with MkDocs and Material, and published on GitHub Pages from `develop`
 
-Status: Proposed (the site was requested by the project owner; the choices here wait for their review)
+Status: Proposed (the site was requested by the project owner; the choices here wait for their review). [Decision 0108](0108-diagrams-are-drawn-with-d2.md) supersedes what this page says about Mermaid: the diagrams are drawn with D2 into pictures that are committed, and the site no longer loads Mermaid. Everything else on this page stands.
 
 ## Context
 

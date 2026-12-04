@@ -5,24 +5,26 @@
 //! them and checked by the OAuth context, so that a value refused there
 //! is refused here with the same code.
 
+use crate::lists::{ListOptions, every};
 use crate::{caller, existing};
 use clap::Subcommand;
 use hodor_adapters_crypto::{OsRandom, Sha256Digest};
 use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy};
 use hodor_adapters_postgres::{
-    Database, PgApplicationStore, PgClaimMapperStore, PgClientStore, PgResourceServerStore,
-    PgTenantDirectory, PgTenantRepository,
+    Database, PgApplicationStore, PgClaimMapperStore, PgClientRegistrationStore, PgClientStore,
+    PgResourceServerStore, PgTenantDirectory, PgTenantRepository,
 };
 use hodor_identity::api::UserKind;
 use hodor_kernel::{DomainError, ErrorKind, SystemClock, TenantContext, UserId};
 use hodor_oauth::api::{
-    Application, ApplicationId, ApplicationPorts, ApplicationService, ApplicationSettings,
-    AuthenticationMethod, BackchannelSigningAlgorithm, BrowserAccessTokens, CertificateSubject,
-    ClaimMapper, ClaimMapperId, ClaimMapperPorts, ClaimMapperService, ClaimMapperSettings,
-    ClaimSource, ClaimTarget, Client, ClientId, ClientSettings, ClientType, CreateClient,
-    CreateResourceServer, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm,
-    LinkerdIdentity, RequestObjectAlgorithm, ResourceServerSettings, ResponseType, RotateSecret,
-    ScopeDefinition, SecurityProfile, SpiffeId, Status, SubjectType,
+    APPLICATIONS, Application, ApplicationId, ApplicationPorts, ApplicationService,
+    ApplicationSettings, AuthenticationMethod, BackchannelDeliveryMode,
+    BackchannelSigningAlgorithm, BrowserAccessTokens, CLIENTS, CertificateSubject, ClaimMapper,
+    ClaimMapperId, ClaimMapperPorts, ClaimMapperService, ClaimMapperSettings, ClaimSource,
+    ClaimTarget, Client, ClientId, ClientSettings, ClientType, CreateClient, CreateResourceServer,
+    EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm, LinkerdIdentity,
+    RequestObjectAlgorithm, ResourceServerSettings, ResponseType, RotateSecret, ScopeDefinition,
+    SecurityProfile, SpiffeId, Status, SubjectType,
 };
 use hodor_tenant::api::TenantService;
 use std::fmt::Write as _;
@@ -45,11 +47,13 @@ pub(crate) enum ApplicationCommand {
         #[arg(long)]
         first_party: bool,
     },
-    /// List the tenant's applications.
+    /// List the tenant's applications that the options read.
     List {
         /// Slug of the tenant.
         #[arg(long)]
         tenant: String,
+        #[command(flatten)]
+        list: ListOptions,
     },
     /// Stop an application's clients from getting tokens.
     Disable {
@@ -177,6 +181,12 @@ pub(crate) enum ClientCommand {
         /// frame; only with a front-channel logout address.
         #[arg(long)]
         frontchannel_logout_session_required: bool,
+        /// An origin a program running in a browser calls the token
+        /// endpoint, the revocation endpoint and UserInfo from: a scheme, a
+        /// host and a port, such as `https://app.example.com`, with no
+        /// path. Given once per origin, at most 10.
+        #[arg(long = "allowed-origin")]
+        allowed_origins: Vec<String>,
         /// How it knows a person: `public` unless given, or `pairwise`, by
         /// an identifier of its sector alone.
         #[arg(long)]
@@ -279,9 +289,21 @@ pub(crate) enum ClientCommand {
         /// requests is signed with, `ES256`, `RS256` or `PS256`.
         #[arg(long)]
         backchannel_signing_alg: Option<String>,
+        /// For a client with the grant `urn:openid:params:grant-type:ciba`:
+        /// how it gets its tokens, `poll` unless given, `ping` or `push`.
+        #[arg(long)]
+        backchannel_delivery_mode: Option<String>,
+        /// Where a client of the `ping` or `push` mode is notified: an
+        /// HTTPS address, checked by the same guarded client as a
+        /// back-channel logout address.
+        #[arg(long)]
+        backchannel_notification_endpoint: Option<String>,
         /// Hold it to a security profile, whose rules it must keep when it
         /// is saved and at every request: `fapi2_security`, the FAPI 2.0
-        /// Security Profile, or `fapi1_advanced`, FAPI 1.0 Advanced.
+        /// Security Profile, `fapi2_message_signing`, FAPI 2.0 Message
+        /// Signing, `fapi1_advanced`, FAPI 1.0 Advanced, or `fapi_ciba`,
+        /// FAPI-CIBA. Refused while the tenant's registration is on and
+        /// allows `open`.
         #[arg(long)]
         security_profile: Option<String>,
         /// Mark it for access tokens through the browser, which the
@@ -298,7 +320,7 @@ pub(crate) enum ClientCommand {
         )]
         browser_access_token_scopes: Vec<String>,
     },
-    /// List an application's clients.
+    /// List an application's clients that the options read.
     List {
         /// Slug of the tenant.
         #[arg(long)]
@@ -306,6 +328,8 @@ pub(crate) enum ClientCommand {
         /// The application's identifier.
         #[arg(long)]
         application: String,
+        #[command(flatten)]
+        list: ListOptions,
     },
     /// Give a client a new secret, printed once.
     RotateSecret {
@@ -364,10 +388,12 @@ pub(crate) enum MapperCommand {
         #[arg(long = "target", required = true)]
         targets: Vec<String>,
         /// Where the value comes from: `attribute`, `groups`,
-        /// `group_member`, `organization` or `constant`.
+        /// `group_member`, `organization`, `constant` or
+        /// `custom_attribute`.
         #[arg(long)]
         source: String,
-        /// The attribute of an `attribute` or `organization` source.
+        /// The attribute of an `attribute`, `organization` or
+        /// `custom_attribute` source.
         #[arg(long)]
         attribute: Option<String>,
         /// The group of a `group_member` source.
@@ -480,7 +506,10 @@ pub(crate) async fn open(
         digest: Arc::new(Sha256Digest),
         random: Arc::new(OsRandom),
         clock,
-    });
+    })
+    // A client is not held to a security profile while the tenant allows
+    // open registration.
+    .with_registration_settings(Arc::new(PgClientRegistrationStore));
     // The command-line tool is one of the places allowed to establish a
     // tenant context: the operator names the tenant.
     Ok((TenantContext::assume(entry.tenant_id), service))
@@ -534,11 +563,14 @@ pub(crate) async fn run_application(
                 application.name()
             ))
         }
-        ApplicationCommand::List { tenant } => {
+        ApplicationCommand::List { tenant, list } => {
             let (tenant, service) = open(database, &tenant).await?;
-            Ok(service
-                .applications(&tenant)
-                .await?
+            let applications = every(list.query(&APPLICATIONS)?, |query| {
+                let (service, tenant) = (&service, &tenant);
+                async move { service.find_applications(tenant, &query).await }
+            })
+            .await?;
+            Ok(applications
                 .iter()
                 .map(application_line)
                 .collect::<Vec<_>>()
@@ -626,6 +658,7 @@ pub(crate) async fn run_client(
             backchannel_logout_session_required,
             frontchannel_logout_uri,
             frontchannel_logout_session_required,
+            allowed_origins,
             subject_type,
             sector_identifier_uri,
             jwks_uri,
@@ -651,6 +684,8 @@ pub(crate) async fn run_client(
             bound_tokens,
             dpop_bound_tokens,
             backchannel_signing_alg,
+            backchannel_delivery_mode,
+            backchannel_notification_endpoint,
             security_profile,
             browser_access_tokens,
             browser_access_token_scopes,
@@ -719,6 +754,7 @@ pub(crate) async fn run_client(
             settings.backchannel_logout_session_required = backchannel_logout_session_required;
             settings.frontchannel_logout_uri = frontchannel_logout_uri;
             settings.frontchannel_logout_session_required = frontchannel_logout_session_required;
+            settings.allowed_origins = allowed_origins;
             if let Some(subject_type) = subject_type {
                 settings.subject_type = SubjectType::parse(&subject_type)?;
             }
@@ -767,6 +803,10 @@ pub(crate) async fn run_client(
                 .as_deref()
                 .map(BackchannelSigningAlgorithm::parse)
                 .transpose()?;
+            if let Some(mode) = backchannel_delivery_mode.as_deref() {
+                settings.backchannel_delivery_mode = Some(BackchannelDeliveryMode::parse(mode)?);
+            }
+            settings.backchannel_notification_endpoint = backchannel_notification_endpoint;
             settings.security_profile = security_profile
                 .as_deref()
                 .map(SecurityProfile::parse)
@@ -816,11 +856,16 @@ pub(crate) async fn run_client(
         ClientCommand::List {
             tenant,
             application,
+            list,
         } => {
             let (tenant, service) = open(database, &tenant).await?;
-            Ok(service
-                .clients(&tenant, application_id(&application)?)
-                .await?
+            let application = application_id(&application)?;
+            let clients = every(list.query(&CLIENTS)?, |query| {
+                let (service, tenant) = (&service, &tenant);
+                async move { service.find_clients(tenant, application, &query).await }
+            })
+            .await?;
+            Ok(clients
                 .iter()
                 .map(client_line)
                 .collect::<Vec<_>>()
@@ -908,7 +953,9 @@ fn source_of(
 fn source_line(source: &ClaimSource) -> String {
     let written = source.to_json();
     match source {
-        ClaimSource::Attribute(_) | ClaimSource::Organization(_) => format!(
+        ClaimSource::Attribute(_)
+        | ClaimSource::Organization(_)
+        | ClaimSource::CustomAttribute(_) => format!(
             "{}:{}",
             source.kind(),
             written["attribute"].as_str().unwrap_or_default()

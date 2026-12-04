@@ -5,7 +5,8 @@
 
 use hodor_adapters_postgres::testing::TestDatabase;
 use hodor_adapters_postgres::{
-    ExpiredKind, ExpiredRowCleanup, PgApplicationStore, PgBackchannelRequestStore, PgClientStore,
+    ExpiredKind, ExpiredRowCleanup, PgApplicationStore, PgBackchannelNotificationStore,
+    PgBackchannelRequestStore, PgClientStore, PgDueBackchannelNotifications,
 };
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{Clock as _, SystemClock, TenantContext, TenantId, UnitOfWorkFactory, UserId};
@@ -16,7 +17,8 @@ use hodor_oauth::api::{
     ClientStore as _, ClientType, GrantType, NewBackchannelRequest, SignedInPerson,
 };
 use hodor_oauth::testing::{
-    BackchannelRequestStorePorts, DistinctRandom, run_backchannel_request_contract,
+    BackchannelNotificationStorePorts, BackchannelRequestStorePorts, DistinctRandom,
+    run_backchannel_notification_contract, run_backchannel_request_contract,
 };
 use hodor_session::api::{Assurance, SessionId};
 use time::Duration;
@@ -29,6 +31,20 @@ async fn the_postgres_store_of_requests_passes_the_contract() {
         applications: &PgApplicationStore,
         clients: &PgClientStore,
         requests: &PgBackchannelRequestStore,
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_postgres_store_of_notifications_passes_the_contract() {
+    let database = TestDatabase::start().await;
+    run_backchannel_notification_contract(BackchannelNotificationStorePorts {
+        units_of_work: database.app(),
+        applications: &PgApplicationStore,
+        clients: &PgClientStore,
+        requests: &PgBackchannelRequestStore,
+        notifications: &PgBackchannelNotificationStore,
+        due: &PgDueBackchannelNotifications::new(database.platform().clone()),
     })
     .await;
 }
@@ -104,6 +120,7 @@ async fn an_approved_request(
             binding_message: None,
             lifetime: Duration::seconds(120),
             interval: Duration::seconds(5),
+            delivery_mode: BackchannelDeliveryMode::Poll,
         },
         now,
         &DistinctRandom,
@@ -277,7 +294,7 @@ async fn the_database_keeps_the_rules_of_requests_and_clients() {
     // A client keeps its mode and algorithm only with the grant.
     for (change, constraint) in [
         (
-            "backchannel_token_delivery_mode = 'ping'",
+            "backchannel_token_delivery_mode = 'pull'",
             "client_backchannel_delivery_mode_known",
         ),
         (

@@ -14,6 +14,9 @@ The [architecture overview](../architecture/overview.md#c4-level-1-context) name
 
 - [How Hodor works](how-hodor-works.md)
 - [Applications: signing people in with OAuth 2.0 and OpenID Connect](applications/README.md)
+- [Tenants](tenants/README.md)
+- [People and their accounts](people/README.md)
+- [The audit log: searched, kept and exported](audit/README.md)
 
 ## Features of Hodor
 
@@ -48,7 +51,7 @@ The [architecture overview](../architecture/overview.md#c4-level-1-context) name
 :   Other systems learn what happens in a tenant through signed webhooks that are retried when they fail. [The webhooks context](../architecture/contexts/webhooks.md)
 
 **An audit log that shows tampering**
-:   Every change and every sign-in is recorded, and the records are chained with SHA-256 so that a changed record is found. [The audit context](../architecture/contexts/audit.md)
+:   Every change and every sign-in is recorded with its address and client, chained with SHA-256 so that a changed record is found, searched, kept for the tenant's time and exported to be verified anywhere. [The audit log](audit/README.md)
 
 **Three ways to administer**
 :   The administration console in the browser, the administration interface for programs, and `hodor-cli` for operators. [The administration interface](../api/admin-api.md) and [the admin console](../architecture/admin-console.md)
@@ -69,8 +72,9 @@ Each capability has a guide of its own, shaped the same way: what it is, how it 
 | Guide | What it covers | Status |
 |---|---|---|
 | [Applications](applications/README.md) | Applications that sign people in with OAuth 2.0 and OpenID Connect, and services that get tokens for themselves | Available |
-| Tenants | Creating a tenant, its address and its settings | Coming |
-| People and sign-in | Registering, signing in, sessions and accounts | Coming |
+| [Tenants](tenants/README.md) | Creating a tenant, its address and its settings, and deleting it | In part: deleting a tenant |
+| [People and their accounts](people/README.md) | Managing a person, changing an email address, temporary passwords and the tenant's policies for people, and [custom attributes](people/give-people-custom-attributes.md); registering and signing in to come | Available in part |
+| [The audit log](audit/README.md) | Searching the audit log, keeping it for the tenant's time, exporting it and verifying it without the database | Available |
 | OpenID Connect | ID tokens, UserInfo, discovery, logout and the claims of a person | Coming |
 | Federation | Signing in through other identity providers and directories | Coming |
 | Multi-factor authentication | Second factors, passkeys, assurance levels and step-up | Coming |

@@ -3,11 +3,14 @@
 //! See `docs/architecture/contexts/identity.md`, "Organizations" and
 //! "Storage".
 
+use crate::listing::{self, Listed};
 use crate::uow::{connection, database_error};
 use hodor_identity::api::{
     Membership, Organization, OrganizationName, OrganizationRepository, OrganizationSnapshot, Unit,
     UnitId, UnitKind,
 };
+use hodor_kernel::Page;
+use hodor_kernel::list::ListQuery;
 use hodor_kernel::{DomainError, OrganizationId, Timestamp, UnitOfWork, UserId};
 use sqlx::types::Uuid;
 use std::collections::{BTreeMap, BTreeSet};
@@ -198,6 +201,22 @@ impl OrganizationRepository for PgOrganizationRepository {
         .await
         .map_err(|error| database_error(&error))?;
         rows.into_iter().map(organization_from).collect()
+    }
+
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        query: &ListQuery,
+    ) -> Result<Page<Organization>, DomainError> {
+        let tenant = uow.tenant().tenant_id().as_uuid();
+        let ids = listing::find(connection(uow)?, tenant, &ORGANIZATIONS, &[], query).await?;
+        let mut found = Vec::with_capacity(ids.len());
+        for (id, position) in ids {
+            if let Some(item) = self.get(uow, OrganizationId::from_uuid(id)).await? {
+                found.push((item, position));
+            }
+        }
+        Ok(query.page(found))
     }
 
     async fn update(
@@ -490,3 +509,15 @@ impl OrganizationRepository for PgOrganizationRepository {
         Self::memberships(uow, rows).await
     }
 }
+
+/// The organizations, as [the lists](listing) read them.
+const ORGANIZATIONS: Listed = Listed {
+    from: "identity.organization AS row",
+    filters: &[("name", "row.name_normalized = $value")],
+    sorts: &[
+        ("created_at", "row.created_at"),
+        ("updated_at", "row.updated_at"),
+        ("name", "row.name_normalized COLLATE \"C\""),
+    ],
+    search: &["row.name_normalized COLLATE \"C\" LIKE $value"],
+};

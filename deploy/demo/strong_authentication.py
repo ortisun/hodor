@@ -43,7 +43,9 @@ from demo import (
 )
 from external_identities import completed, post_form, query_of, rejected
 
-PASSWORD = "correct horse battery staple"
+# Made for each run, so that no list of breached passwords holds it: the
+# server refuses a new password that one does (Decision 0107).
+PASSWORD = "demonstration-" + secrets.token_urlsafe(18)
 REDIRECT_URI = "http://127.0.0.1:8765/callback"
 PHISHING_RESISTANT = "urn:example:acr:phishing-resistant"
 MULTI_FACTOR = "urn:hodor:acr:mfa"

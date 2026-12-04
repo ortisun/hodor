@@ -1,0 +1,36 @@
+# OAuth 2.0 authorization code with PKCE, second part: the authorization
+# response carries the code back to the client, in one of three response
+# modes. The numbers are the steps of the numbered list under the diagram.
+# Shown in docs/protocols/sequences.md, section "2. OAuth 2.0 Authorization
+# Code with PKCE".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+client: Client {class: [actor; participant]; icon: ../../site/diagrams/icons/web-application.svg}
+browser: Browser {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+server: hodor-server {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+oauth: oauth {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+keys: keys {class: [hodor; participant]; icon: ../../site/diagrams/icons/key.svg}
+
+formpost: "response_mode=form_post" {
+  class: sequence-group
+  server -> browser: "① a page that posts the code" {class: reply}
+  browser -> client: "② POST code, state, iss" {class: flow}
+}
+
+jwt: "response_mode=jwt, query.jwt, fragment.jwt or form_post.jwt" {
+  class: sequence-group
+  oauth -> keys: "③ sign the response" {class: flow}
+  server -> browser: "④ the signed response" {class: reply}
+  browser -> client: "⑤ response" {class: flow}
+  client."check the signature, iss,\naud and exp, then read\nthe code and the state" {class: note}
+}
+
+query: "The query, by default" {
+  class: sequence-group
+  server -> browser: "⑥ 302 to the redirect address" {class: reply}
+  browser -> client: "⑦ code, state, iss" {class: flow}
+}
+
+client."verify the state and iss" {class: note}

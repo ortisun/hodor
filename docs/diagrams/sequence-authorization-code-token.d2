@@ -1,0 +1,30 @@
+# OAuth 2.0 authorization code with PKCE, third part: the client redeems the
+# code at the token endpoint. The numbers are the steps of the numbered list
+# under the diagram. Shown in docs/protocols/sequences.md, section "2. OAuth
+# 2.0 Authorization Code with PKCE".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+client: Client {class: [actor; participant]; icon: ../../site/diagrams/icons/web-application.svg}
+server: hodor-server {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+oauth: oauth {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+keys: keys {class: [hodor; participant]; icon: ../../site/diagrams/icons/key.svg}
+
+client -> server: "① redeem the code" {class: flow}
+server -> oauth: "② the token request" {class: flow}
+oauth."authenticate the client,\nload the code by its hash" {class: note}
+oauth."check the PKCE verifier,\nthe client and the\nredirect address" {class: note}
+
+used: "The code was already used" {
+  class: sequence-group
+  oauth."revoke the grant and every\ntoken derived from it" {class: note}
+  server -> client: "③ 400 invalid_grant" {class: reply}
+}
+
+valid: "Valid" {
+  class: sequence-group
+  oauth -> keys: "④ sign the access token" {class: flow}
+  oauth."create the refresh token\nfamily, store its hash only" {class: note}
+  server -> client: "⑤ 200, the tokens" {class: reply}
+}
