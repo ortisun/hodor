@@ -48,6 +48,8 @@ fn configured(issuer: &str) -> IdentityProvider {
             creates_users: true,
             trusts_email: false,
             directory: None,
+            apple: None,
+            microsoft: None,
             custom_attributes: Default::default(),
         },
         SealedSecret::from_stored(vec![1]),

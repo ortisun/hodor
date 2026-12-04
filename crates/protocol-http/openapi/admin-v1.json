@@ -3010,6 +3010,8 @@
               "enum": [
                 "openid_connect",
                 "github",
+                "apple",
+                "microsoft",
                 "ldap",
                 "saml"
               ]
@@ -21594,7 +21596,9 @@
           "directory",
           "saml",
           "metadata_address",
-          "custom_attributes"
+          "custom_attributes",
+          "apple",
+          "microsoft"
         ],
         "properties": {
           "id": {
@@ -21610,6 +21614,8 @@
             "enum": [
               "openid_connect",
               "github",
+              "apple",
+              "microsoft",
               "ldap",
               "saml"
             ]
@@ -21647,7 +21653,7 @@
               "null"
             ],
             "format": "uri",
-            "description": "The address to register at the provider. `null` for a directory, which nobody leaves for."
+            "description": "The address to register at the provider: for Apple, its form post address, the return address registered at Apple. `null` for a directory, which nobody leaves for, and for a SAML provider, which is given `metadata_address`."
           },
           "created_at": {
             "type": "string",
@@ -21705,6 +21711,28 @@
             ],
             "format": "uri",
             "description": "Hodor's metadata for a SAML identity provider, to give it; `null` for every other kind."
+          },
+          "apple": {
+            "description": "What only an Apple provider has; `null` for every other kind. Its private key is never answered.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AppleSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "microsoft": {
+            "description": "What only a provider of Microsoft accounts of several organizations has; `null` for every other kind.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MicrosoftSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -21725,7 +21753,7 @@
           "issuer": {
             "type": "string",
             "format": "uri",
-            "description": "May be left out for the kind `github`."
+            "description": "May be left out for the kinds `github`, `apple` and `microsoft`."
           },
           "client_id": {
             "type": "string",
@@ -21734,7 +21762,7 @@
           "client_secret": {
             "type": "string",
             "writeOnly": true,
-            "description": "Required for every kind but `saml`, which has none."
+            "description": "Required for every kind but `saml`, which has none. For `apple`, Apple's private key, the `.p8` file in PEM, which is handed to the key provider and never answered."
           },
           "scopes": {
             "type": "array",
@@ -21750,6 +21778,8 @@
             "enum": [
               "openid_connect",
               "github",
+              "apple",
+              "microsoft",
               "ldap",
               "saml"
             ],
@@ -21779,6 +21809,12 @@
                 "department": "dept"
               }
             ]
+          },
+          "apple": {
+            "$ref": "#/components/schemas/AppleInput"
+          },
+          "microsoft": {
+            "$ref": "#/components/schemas/MicrosoftInput"
           }
         }
       },
@@ -21829,6 +21865,12 @@
                 "department": "dept"
               }
             ]
+          },
+          "apple": {
+            "$ref": "#/components/schemas/AppleChanges"
+          },
+          "microsoft": {
+            "$ref": "#/components/schemas/MicrosoftInput"
           }
         }
       },
@@ -21842,8 +21884,14 @@
           "client_secret": {
             "type": "string",
             "writeOnly": true
+          },
+          "key_id": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{10}$",
+            "description": "For Apple, and only for Apple: the identifier of the new key. Required with an Apple provider's new key."
           }
-        }
+        },
+        "description": "A new client secret. For Apple, the new private key and its identifier, together."
       },
       "DirectorySettings": {
         "type": "object",
@@ -29617,6 +29665,99 @@
             "type": "string",
             "maxLength": 16384,
             "description": "`syslog` only: 1 to 4 certificates in PEM."
+          }
+        }
+      },
+      "AppleSettings": {
+        "type": "object",
+        "description": "Sign in with Apple: the team and the key at Apple. The key itself is handed to the key provider and never answered.",
+        "required": [
+          "team_id",
+          "key_id"
+        ],
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{10}$",
+            "description": "The identifier of the team at Apple."
+          },
+          "key_id": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{10}$",
+            "description": "The identifier Apple gave the private key. Changed only with the key."
+          }
+        }
+      },
+      "MicrosoftSettings": {
+        "type": "object",
+        "description": "Which Microsoft tenants a provider of Microsoft accounts lets in: those listed, or any.",
+        "required": [
+          "allowed_tenants",
+          "any_tenant"
+        ],
+        "properties": {
+          "allowed_tenants": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100,
+            "description": "The Microsoft tenants whose people may sign in, sorted. Empty when `any_tenant` is true."
+          },
+          "any_tenant": {
+            "type": "boolean",
+            "description": "Whether people of any organization may sign in."
+          }
+        }
+      },
+      "AppleInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Sign in with Apple's settings as given. The key is given as `client_secret`.",
+        "required": [
+          "team_id",
+          "key_id"
+        ],
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{10}$"
+          },
+          "key_id": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{10}$"
+          }
+        }
+      },
+      "AppleChanges": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A change of Apple's settings. The key identifier changes only with the key, through the client secret.",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{10}$"
+          }
+        }
+      },
+      "MicrosoftInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The Microsoft tenants let in: a list of 1 to 100, or `any_tenant` true, never both and never neither. Replaced whole in a change.",
+        "properties": {
+          "allowed_tenants": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1,
+            "maxItems": 100
+          },
+          "any_tenant": {
+            "type": "boolean",
+            "default": false
           }
         }
       }

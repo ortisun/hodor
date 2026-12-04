@@ -160,6 +160,30 @@ impl KeyProvider for FakeKeyProvider {
         })
     }
 
+    /// Imports an ES256 key whose document is DER, a sequence, and
+    /// answers a made-up public key, as for one it makes.
+    async fn import(
+        &self,
+        tenant: &TenantContext,
+        version: KeyVersionId,
+        algorithm: KeyAlgorithm,
+        private_key: &Secret<Vec<u8>>,
+    ) -> Result<GeneratedKey, DomainError> {
+        if algorithm != KeyAlgorithm::Es256 {
+            return Err(DomainError::invalid(
+                "keys.algorithm_unsupported",
+                "only a key for ES256 is imported",
+            ));
+        }
+        if private_key.expose().first() != Some(&0x30) {
+            return Err(DomainError::invalid(
+                "keys.import_invalid",
+                "the key to import is not a private key on P-256",
+            ));
+        }
+        self.generate(tenant, version, algorithm).await
+    }
+
     async fn sign(
         &self,
         tenant: &TenantContext,
@@ -1138,6 +1162,10 @@ pub struct ProviderPorts<'a> {
     /// The layer that encrypts to the provider's encryption keys, for a
     /// provider that makes them; `None` for one that refuses to.
     pub encryption: Option<&'a dyn JsonWebEncryption>,
+    /// A private key on P-256 made elsewhere, a PKCS#8 document, and its
+    /// public key, for a provider that imports; `None` for one that
+    /// refuses to.
+    pub import: Option<(&'a Secret<Vec<u8>>, &'a PublicKey)>,
 }
 
 impl std::fmt::Debug for ProviderPorts<'_> {
@@ -1147,6 +1175,7 @@ impl std::fmt::Debug for ProviderPorts<'_> {
             .field("signing", &self.signing)
             .field("data", &self.data)
             .field("encryption", &self.encryption.is_some())
+            .field("import", &self.import.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -1264,6 +1293,24 @@ pub async fn run_provider_contract(ports: ProviderPorts<'_>) {
             .generate(&tenant(), KeyVersionId::generate(), KeyAlgorithm::A256Gcm)
             .await;
         assert!(refused.is_err(), "a provider without data keys makes none");
+    }
+    match ports.import {
+        Some((document, public)) => {
+            an_imported_key_signs_as_its_document_does(&ports, document, public).await;
+        }
+        None => {
+            let refused = ports
+                .provider
+                .import(
+                    &tenant(),
+                    KeyVersionId::generate(),
+                    KeyAlgorithm::Es256,
+                    &Secret::new(vec![0x30, 0]),
+                )
+                .await
+                .expect_err("a provider that does not import refuses");
+            assert_eq!(refused.code(), "keys.import_unsupported");
+        }
     }
     match ports.encryption {
         Some(encryption) => {
@@ -1459,6 +1506,91 @@ async fn two_keys_are_never_the_same(ports: &ProviderPorts<'_>) {
     let second = made_by(ports.provider, &tenant, algorithm).await;
     assert_ne!(first.public_key(), second.public_key());
     assert_ne!(first.material(), second.material());
+}
+
+async fn an_imported_key_signs_as_its_document_does(
+    ports: &ProviderPorts<'_>,
+    document: &Secret<Vec<u8>>,
+    public: &PublicKey,
+) {
+    let (tenant, elsewhere) = (self::tenant(), self::tenant());
+    let id = KeyVersionId::generate();
+    let imported = ports
+        .provider
+        .import(&tenant, id, KeyAlgorithm::Es256, document)
+        .await
+        .expect("the provider imports the key");
+    assert_eq!(
+        imported.public_key.as_ref(),
+        Some(public),
+        "the public key is the document's"
+    );
+    let version = KeyVersion::create(
+        id,
+        KeyAlgorithm::Es256,
+        ports.provider.name_for(KeyAlgorithm::Es256),
+        imported,
+        MOMENT,
+    )
+    .expect("what the provider answered is a version of ES256")
+    .0;
+    let message = b"a message signed with an imported key";
+    let checked = KeyAlgorithm::Es256
+        .signature()
+        .expect("a signing algorithm");
+    let signature = ports
+        .provider
+        .sign(&tenant, &version, message, SignatureEncoding::Jose)
+        .await
+        .expect("an imported key signs");
+    assert!(
+        ports.verifier.verify(checked, public, message, &signature),
+        "the signature checks with the document's public key"
+    );
+    refuses(
+        ports,
+        &elsewhere,
+        &version,
+        "an imported key in another tenant",
+    )
+    .await;
+    let other = made_by(ports.provider, &tenant, KeyAlgorithm::Es256).await;
+    refuses(
+        ports,
+        &tenant,
+        &with_material(&other, version.material()),
+        "an imported key's material on another identifier",
+    )
+    .await;
+    // Another algorithm, and a document that is no key, are refused.
+    let refused = ports
+        .provider
+        .import(
+            &tenant,
+            KeyVersionId::generate(),
+            KeyAlgorithm::Rs256,
+            document,
+        )
+        .await
+        .expect_err("only ES256 is imported");
+    assert_eq!(refused.code(), "keys.algorithm_unsupported");
+    for bad in [
+        Vec::new(),
+        b"not a key".to_vec(),
+        vec![0x30, 0x03, 0x02, 0x01, 0x00],
+    ] {
+        let refused = ports
+            .provider
+            .import(
+                &tenant,
+                KeyVersionId::generate(),
+                KeyAlgorithm::Es256,
+                &Secret::new(bad),
+            )
+            .await
+            .expect_err("a document that is no key is refused");
+        assert_eq!(refused.code(), "keys.import_invalid");
+    }
 }
 
 async fn refuses(

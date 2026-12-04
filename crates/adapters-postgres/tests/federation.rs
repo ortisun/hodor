@@ -63,6 +63,8 @@ fn create(alias: &str) -> CreateProvider {
             creates_users: true,
             trusts_email: false,
             directory: None,
+            apple: None,
+            microsoft: None,
             custom_attributes: Default::default(),
         },
         client_secret: Secret::from(SECRET.to_owned()),
@@ -313,6 +315,8 @@ async fn a_directory_comes_back_with_its_own_settings() {
                     creates_users: true,
                     trusts_email: true,
                     directory: Some(settings.clone()),
+                    apple: None,
+                    microsoft: None,
                     custom_attributes: Default::default(),
                 },
                 client_secret: Secret::from("the bind password".to_owned()),
@@ -377,6 +381,8 @@ async fn a_saml_provider_comes_back_with_its_own_settings() {
                     trusts_email: true,
                     directory: None,
                     saml: Some(saml),
+                    apple: None,
+                    microsoft: None,
                     custom_attributes: Default::default(),
                 },
                 client_secret: Secret::from(String::new()),
@@ -449,8 +455,8 @@ async fn expired_pending_authorizations_are_removed_in_every_tenant_and_no_other
                         code_verifier: SealedSecret::from_stored(vec![1]),
                         redirect_uri: "https://hodor.example/callback".to_owned(),
                         expires_at,
-                        saml_answer: None,
-                        saml_receipt_hash: None,
+                        kept_answer: None,
+                        receipt_hash: None,
                     },
                 )
                 .await
@@ -487,4 +493,219 @@ async fn expired_pending_authorizations_are_removed_in_every_tenant_and_no_other
             .expect("take");
         assert!(found.is_some());
     }
+}
+
+/// The keys context's imported keys, as the federation context reaches
+/// them: what the composition roots wire.
+struct Held(hodor_keys::api::ImportedKeys);
+
+#[async_trait::async_trait]
+impl hodor_federation::api::HeldKeys for Held {
+    async fn hold(
+        &self,
+        tenant: &TenantContext,
+        private_key: &Secret<String>,
+    ) -> Result<hodor_federation::api::HeldKey, hodor_kernel::DomainError> {
+        let key = self.0.import_pem(tenant, private_key).await?;
+        Ok(hodor_federation::api::HeldKey {
+            id: hodor_federation::api::HeldKeyId::from_uuid(key.id.as_uuid()),
+            provider: key.provider,
+            material: key.material.as_bytes().to_vec(),
+            public_key: key.public_key,
+        })
+    }
+
+    async fn sign(
+        &self,
+        tenant: &TenantContext,
+        key: &hodor_federation::api::HeldKey,
+        message: &[u8],
+    ) -> Result<Vec<u8>, hodor_kernel::DomainError> {
+        let key = hodor_keys::api::ImportedKey {
+            id: hodor_keys::api::KeyVersionId::from_uuid(key.id.as_uuid()),
+            provider: key.provider.clone(),
+            material: hodor_keys::api::KeyMaterial::from_stored(key.material.clone()),
+            public_key: key.public_key.clone(),
+        };
+        self.0.sign(tenant, &key, message).await
+    }
+}
+
+#[tokio::test]
+async fn apples_key_is_held_by_the_key_provider_and_nowhere_in_the_database() {
+    use hodor_adapters_crypto::testing::SigningKey;
+    use hodor_federation::api::{AppleSettings, HeldKeys as _, MicrosoftSettings};
+    let database = TestDatabase::start().await;
+    let root = Arc::new(
+        SecretKeys::parse(&Secret::new(format!(
+            "test:{}",
+            SecretKeys::generate(&OsRandom).expose()
+        )))
+        .expect("keys"),
+    );
+    let held = Arc::new(Held(hodor_keys::api::ImportedKeys::new(Arc::new(
+        LocalKeyProvider::new(root),
+    ))));
+    let service = service(&database).with_held_keys(held.clone());
+    let tenant = TenantContext::assume(TenantId::generate());
+    let apple_key = SigningKey::p256();
+    let p8 = apple_key.p8();
+    let mut command = create("apple");
+    command.kind = ProviderKind::Apple;
+    command.settings.issuer = "https://appleid.apple.com".to_owned();
+    command.settings.client_id = "com.example.signin".to_owned();
+    command.settings.scopes = ProviderSettings::default_scopes_for(ProviderKind::Apple);
+    command.settings.apple = Some(AppleSettings {
+        team_id: "A1B2C3D4E5".to_owned(),
+        key_id: "KEY1234567".to_owned(),
+    });
+    command.client_secret = Secret::new(p8.clone());
+    let provider = service
+        .create_provider(&tenant, command, Caller::system())
+        .await
+        .expect("create");
+    let read = service
+        .provider(&tenant, provider.id())
+        .await
+        .expect("read");
+    // Compared field by field: the database keeps times to the
+    // microsecond, and some clocks give nanoseconds.
+    assert_eq!(read.snapshot().kind, ProviderKind::Apple);
+    assert_eq!(read.snapshot().settings, provider.snapshot().settings);
+    assert_eq!(read.snapshot().held_key, provider.snapshot().held_key);
+    let key = read.snapshot().held_key.clone().expect("a held key");
+    assert_eq!(key.public_key, apple_key.public_key());
+
+    // The document, and the key in it, are nowhere in the database.
+    let everything: String = sqlx::query_scalar(
+        r#"SELECT concat(
+               (SELECT string_agg(to_jsonb(t)::text || encode(t.apple_key_material, 'base64'), '')
+                FROM federation.identity_provider t),
+               (SELECT string_agg(to_jsonb(t)::text, '') FROM platform.outbox t))"#,
+    )
+    .fetch_one(database.owner())
+    .await
+    .expect("dump");
+    let body: String = p8
+        .lines()
+        .filter(|line| !line.starts_with("-----"))
+        .collect();
+    assert!(
+        everything.contains("A1B2C3D4E5"),
+        "the dump saw the provider"
+    );
+    assert!(
+        !everything.contains(&body),
+        "the document is stored nowhere"
+    );
+    assert!(!everything.contains("PRIVATE KEY"));
+
+    // It signs for this tenant, and for no other.
+    let signature = held.sign(&tenant, &key, b"m").await.expect("signed");
+    assert_eq!(signature.len(), 64);
+    let elsewhere = TenantContext::assume(TenantId::generate());
+    assert!(held.sign(&elsewhere, &key, b"m").await.is_err());
+
+    // A file that is not a key is refused, and nothing is stored.
+    let mut bad = create("bad-apple");
+    bad.kind = ProviderKind::Apple;
+    bad.settings = command_settings_of(&read);
+    bad.client_secret =
+        Secret::new("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----".to_owned());
+    let error = service
+        .create_provider(&tenant, bad, Caller::system())
+        .await
+        .expect_err("refused");
+    assert_eq!(error.code(), "federation.client_secret_invalid");
+
+    // A new key goes with its identifier, and only so.
+    let error = service
+        .change_provider_secret(
+            &tenant,
+            provider.id(),
+            &Secret::new(SigningKey::p256().p8()),
+            Caller::system(),
+        )
+        .await
+        .expect_err("refused without its identifier");
+    assert_eq!(error.code(), "federation.apple_invalid");
+    let new_key = SigningKey::p256();
+    service
+        .change_provider_secret_with_key(
+            &tenant,
+            provider.id(),
+            &Secret::new(new_key.p8()),
+            Some("NEWKEY7890"),
+            Caller::system(),
+        )
+        .await
+        .expect("a new key");
+    let read = service
+        .provider(&tenant, provider.id())
+        .await
+        .expect("read");
+    assert_eq!(
+        read.snapshot().held_key.as_ref().map(|key| &key.public_key),
+        Some(&new_key.public_key())
+    );
+    assert_eq!(
+        read.snapshot()
+            .settings
+            .apple
+            .as_ref()
+            .map(|apple| apple.key_id.as_str()),
+        Some("NEWKEY7890")
+    );
+
+    // The database refuses settings of one kind on another.
+    for statement in [
+        "UPDATE federation.identity_provider SET apple_key_material = NULL WHERE kind = 'apple'",
+        "UPDATE federation.identity_provider SET apple_key_id = 'short' WHERE kind = 'apple'",
+        "UPDATE federation.identity_provider SET microsoft_any_tenant = true WHERE kind = 'apple'",
+    ] {
+        let refused = sqlx::query(statement).execute(database.owner()).await;
+        assert!(refused.is_err(), "{statement}");
+    }
+
+    // A Microsoft provider's tenants come back sorted, and the database
+    // holds one way or the other.
+    let mut microsoft = create("microsoft");
+    microsoft.kind = ProviderKind::Microsoft;
+    microsoft.settings.issuer = "https://login.microsoftonline.com/organizations/v2.0".to_owned();
+    microsoft.settings.microsoft = Some(MicrosoftSettings {
+        allowed_tenants: vec![
+            "72f988bf-86f1-41af-91ab-2d7cd011db47".to_owned(),
+            "3c2d1e0f-5a4b-4c51-8d0e-2b7a0193f1e4".to_owned(),
+        ],
+        any_tenant: false,
+    });
+    let created = service
+        .create_provider(&tenant, microsoft, Caller::system())
+        .await
+        .expect("create");
+    let read = service.provider(&tenant, created.id()).await.expect("read");
+    assert_eq!(
+        read.snapshot()
+            .settings
+            .microsoft
+            .as_ref()
+            .map(|microsoft| microsoft.allowed_tenants.clone()),
+        Some(vec![
+            "3c2d1e0f-5a4b-4c51-8d0e-2b7a0193f1e4".to_owned(),
+            "72f988bf-86f1-41af-91ab-2d7cd011db47".to_owned(),
+        ])
+    );
+    for statement in [
+        "UPDATE federation.identity_provider SET microsoft_any_tenant = true WHERE kind = 'microsoft'",
+        "UPDATE federation.identity_provider SET microsoft_allowed_tenants = '{}' WHERE kind = 'microsoft'",
+        "UPDATE federation.identity_provider SET microsoft_allowed_tenants = NULL WHERE kind = 'microsoft'",
+        "UPDATE federation.identity_provider SET apple_team_id = 'A1B2C3D4E5' WHERE kind = 'microsoft'",
+    ] {
+        let refused = sqlx::query(statement).execute(database.owner()).await;
+        assert!(refused.is_err(), "{statement}");
+    }
+}
+
+fn command_settings_of(provider: &hodor_federation::api::IdentityProvider) -> ProviderSettings {
+    provider.snapshot().settings.clone()
 }

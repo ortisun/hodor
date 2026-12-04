@@ -33,7 +33,7 @@ The value types that go with them:
   - `new(units_of_work, providers, links, secrets, clock)`.
   - `allowing_directory_hosts(hosts)`: the `host:port` values this installation may connect to as directories.
   - `allowing_development_hosts(hosts)`: hosts whose issuer may use plain HTTP.
-- Administration methods, each of which opens and commits its own unit of work:
+- Administration methods, each of which opens and commits its own unit of work. `create_provider`, `change_provider`, `change_provider_secret`, `change_provider_secret_with_key` and `set_provider_status` take the time cut to the microsecond (`hodor_kernel::to_the_microsecond`), as PostgreSQL keeps it, so the provider they answer has the times a later read answers:
   - `create_provider`
   - `change_provider`
   - `change_provider_secret`

@@ -64,8 +64,8 @@ export function ComingBackPage({ tenant, client, text, go, leave, path, provider
     const finish = async () => {
       if (state?.startsWith(LINK_MARK) === true) {
         const linking =
-          binding === "saml"
-            ? receipt === null
+          binding !== null
+            ? receipt === null || error !== null
               ? null
               : { receipt }
             : error !== null || code === null
@@ -75,9 +75,14 @@ export function ComingBackPage({ tenant, client, text, go, leave, path, provider
         return said === "signed-out" ? () => go("sign-in") : () => go("identities", said);
       }
       let proof: { code: string } | { receipt: string };
-      if (binding === "saml") {
-        // Hodor kept a SAML response and sent this browser here with a
-        // receipt for it. Without one, there is nothing it could use.
+      if (binding !== null) {
+        // Apple posted that the person cancelled there, or could not go on.
+        if (binding === "form_post" && error !== null) {
+          return () => go("sign-in", "provider-cancelled");
+        }
+        // Hodor kept a SAML response or Apple's answer and sent this
+        // browser here with a receipt for it. Without one, there is
+        // nothing it could use.
         if (state === null || receipt === null) {
           return () => go("sign-in", "provider-refused");
         }

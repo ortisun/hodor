@@ -14,11 +14,12 @@ pub mod testing;
 
 /// What other crates may use from this context.
 pub mod api {
+    pub use crate::application::apple::{MAX_POSTED_USER_BYTES, form_post_address};
     pub use crate::application::github::GitHubClient;
     pub use crate::application::openid::{AuthorizationRequest, OpenIdClient, VerifiedIdentity};
     pub use crate::application::ports::{
-        DirectoryAnswer, DirectoryClient, DirectoryEntry, DirectoryQuery, LinkStore, LockoutPolicy,
-        PendingAuthorizationStore, ProviderStore,
+        DirectoryAnswer, DirectoryClient, DirectoryEntry, DirectoryQuery, HeldKeys, LinkStore,
+        LockoutPolicy, PendingAuthorizationStore, ProviderStore,
     };
     pub use crate::application::saml::{
         MAX_SAML_POSTED_BYTES, SamlClient, saml_assertion_consumer_address, saml_metadata_address,
@@ -39,11 +40,12 @@ pub mod api {
         PROVIDER_KINDS, PROVIDER_STATUSES, PROVIDERS, provider_matches, provider_named,
         provider_value,
     };
-    pub use crate::domain::pending_authorization::{PendingAuthorization, SamlAnswer};
+    pub use crate::domain::pending_authorization::{KeptAnswer, PendingAuthorization};
     pub use crate::domain::provider::{
-        Alias, ClaimAttributes, CustomAttributes, DirectorySettings, IdentityProvider,
-        LONGEST_CLAIM_VALUE, MAX_CUSTOM_ATTRIBUTES, ProviderId, ProviderKind, ProviderSettings,
-        ProviderSnapshot, ProviderStatus, SamlSettings, claims_from, custom_values_from,
-        directory_host,
+        Alias, AppleSettings, ClaimAttributes, CustomAttributes, DirectorySettings, HeldKey,
+        HeldKeyId, IdentityProvider, LONGEST_CLAIM_VALUE, MAX_ALLOWED_TENANTS,
+        MAX_CUSTOM_ATTRIBUTES, MicrosoftSettings, PERSONAL_ACCOUNTS_TENANT, ProviderId,
+        ProviderKind, ProviderSettings, ProviderSnapshot, ProviderStatus, SamlSettings,
+        claims_from, custom_values_from, directory_host, is_tenant_identifier,
     };
 }

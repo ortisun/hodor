@@ -328,9 +328,11 @@ address.
   overview with the sign-in-again notice. Adding a key goes through
   `askToCreate` (`webauthn.ts`) and `client.finishKey`.
 - `ComingBackPage.tsx:ComingBackPage({ ...PageProps, provider, answer })` -
-  from the `ProviderAnswer`: with `binding === "saml"` it needs `state` and
-  `receipt`; otherwise any `error`, or a missing `code` or `state`, means
-  `go("sign-in", "provider-cancelled")`. It then calls
+  from the `ProviderAnswer`: with `binding` `"saml"` or `"form_post"` it
+  needs `state` and `receipt`, and with `"form_post"` an `error`, which
+  Apple posts when the person cancelled, means
+  `go("sign-in", "provider-cancelled")`; otherwise any `error`, or a
+  missing `code` or `state`, means `go("sign-in", "provider-cancelled")`. It then calls
   `client.currentSignIn()` (a `null` answer means `provider-refused`) and
   `client.finishWithProvider(provider, state, { code } | { receipt })`;
   `completed` means `go("account")` (or `leave(continueTo)`), `pending`, a

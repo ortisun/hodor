@@ -270,6 +270,7 @@ A tenant may offer [identity providers](../architecture/contexts/federation.md#s
 | `POST /interaction/sign-in/providers/{alias}/password` | Sign in through a directory, with an identifier and a password |
 | `POST /interaction/sign-in/providers/{alias}/saml` | Where a SAML identity provider posts its response |
 | `GET /interaction/sign-in/providers/{alias}/saml/metadata` | Hodor's metadata for a SAML identity provider |
+| `POST /interaction/sign-in/providers/{alias}/form-post` | Where Apple posts its answer |
 
 `GET /interaction/sign-in/providers` needs no sign-in and answers with what the sign-in page shows, enabled providers only:
 
@@ -317,6 +318,16 @@ Only then is the answer used: the person is signed in, or the reason it was refu
 
 `GET /interaction/sign-in/providers/{alias}/saml/metadata` needs no sign-in and answers with Hodor's metadata for that provider, `application/samlmetadata+xml`, for an administrator to give the identity provider. A provider of another kind, or none, is `404`.
 
+#### Apple
+
+For a provider of the kind `apple`, choosing it answers with the address at Apple, as for any provider, asking for `response_mode=form_post`. Apple then makes the browser post its answer, from Apple's site, to `POST /interaction/sign-in/providers/{alias}/form-post`, form-encoded with `code`, `state` and, at the person's first authorization, `user`; or with `error` and `state` when the person cancelled. That route [works as the SAML one does](../architecture/contexts/federation.md#when-apples-answer-arrives):
+
+- It needs no cookie and no CSRF token, and its `Origin` is not checked. It changes nothing but the pending authorization of an Apple provider whose state hashes to `state`, and only once: it claims it with the hash of a new random receipt, exchanges the code at Apple, checks the ID token against that pending authorization's nonce, and keeps only the answer there. A `state` no pending authorization has is not checked at all, and nothing is asked of Apple for it.
+- Its body is at most the interaction interface's usual size; `user` is read only when it is JSON of at most 1024 bytes.
+- It answers `303 See Other` to `/t/{slug}/account/providers/{alias}/callback?binding=form_post&state={state}&receipt={receipt}`, whether or not a pending authorization was found, and without `state` and `receipt` when the state is not a plain token of at most 80 characters. When Apple posted `error`, the answer is `303` to the same page with `error`, a plain word of at most 64 characters, and `state`, and nothing is claimed. An alias that is not an alias is `404`, as is any alias when the server has no keys to keep secrets with; a failure of storage is `500`.
+
+The page then finishes with `POST /interaction/sign-in/providers/{alias}/callback`, the state and the receipt, as for SAML.
+
 | Situation | Status | Code |
 |---|---|---|
 | The tenant has no enabled provider with this alias | `404` | `federation.provider_not_found` |
@@ -363,7 +374,7 @@ A page on another site must not be able to make a person's browser act on their 
 
 Bodies must be JSON, which a plain cross-site form cannot send.
 
-The route a SAML identity provider posts its response to is outside all three, because another site is the one that sends it. It can do nothing but keep a response, once, on the pending authorization its relay state names; the response is read only when this origin's page finishes the sign-in with the cookie and the token ([above](#saml-identity-providers)).
+The route a SAML identity provider posts its response to, and the one Apple posts its answer to, are outside all three, because another site is the one that sends them. Each can do nothing but keep an answer, once, on the pending authorization its state names; the answer is used only when this origin's page finishes the sign-in with the cookie and the token ([above](#saml-identity-providers)).
 
 Starting a sign-in is the one changing request that carries no CSRF token, since there is no sign-in yet to derive one from. It is covered by the origin check, and a forged start does no harm: it gives the browser a fresh sign-in that nobody has typed anything into.
 

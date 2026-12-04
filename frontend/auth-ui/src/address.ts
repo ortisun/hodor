@@ -174,12 +174,17 @@ export interface ProviderAnswer {
   error: string | null;
   /**
    * `saml` when a SAML identity provider's response was posted to Hodor,
-   * which sent the browser here with the state and a receipt instead of a
-   * code.
+   * `form_post` when Apple's answer was, which sent the browser here with
+   * the state and a receipt instead of a code.
    */
-  binding: "saml" | null;
-  /** What Hodor gave the browser that carried a SAML response. */
+  binding: "saml" | "form_post" | null;
+  /** What Hodor gave the browser that carried a posted answer. */
   receipt: string | null;
+}
+
+/** The bindings of an answer posted to Hodor; any other word is none. */
+function bindingOf(word: string | null): ProviderAnswer["binding"] {
+  return word === "saml" || word === "form_post" ? word : null;
 }
 
 export function providerAnswerOf(search: string): ProviderAnswer {
@@ -188,7 +193,7 @@ export function providerAnswerOf(search: string): ProviderAnswer {
     code: query.get("code"),
     state: query.get("state"),
     error: query.get("error"),
-    binding: query.get("binding") === "saml" ? "saml" : null,
+    binding: bindingOf(query.get("binding")),
     receipt: query.get("receipt"),
   };
 }

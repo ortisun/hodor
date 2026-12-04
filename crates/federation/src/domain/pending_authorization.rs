@@ -27,25 +27,30 @@ pub struct PendingAuthorization {
     pub redirect_uri: String,
     /// When the pending authorization can no longer be finished.
     pub expires_at: Timestamp,
-    /// What the response a SAML identity provider posted said, checked when
-    /// it arrived. Kept once; `None` until then, and for every other kind.
-    /// The response itself is never kept.
-    pub saml_answer: Option<SamlAnswer>,
+    /// What the answer a provider posted by a form said, a SAML identity
+    /// provider's response or Apple's, checked when it arrived. Kept once;
+    /// `None` until then, and for every other kind. What was posted is
+    /// never kept.
+    pub kept_answer: Option<KeptAnswer>,
     /// The SHA-256 of the receipt given to the browser that posted the
-    /// response that claimed this pending authorization: only that browser
-    /// can finish with the answer.
-    pub saml_receipt_hash: Option<[u8; 32]>,
+    /// answer that claimed this pending authorization: only that browser
+    /// can finish with it.
+    pub receipt_hash: Option<[u8; 32]>,
 }
 
-/// What a SAML response said, once it was checked on arrival.
+/// What an answer posted by a form said, a SAML response or Apple's, once
+/// it was checked on arrival.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SamlAnswer {
+pub enum KeptAnswer {
     /// It passed every check: who the person is.
     Verified {
-        /// The `NameID`.
+        /// The `NameID`, or the subject of Apple's ID token.
         subject: Subject,
         /// The address, if the identity provider gave one.
         email: Option<String>,
+        /// Whether the provider vouched for the address. A SAML response
+        /// never says.
+        email_verified: bool,
         /// The name, if the identity provider gave one.
         name: Option<String>,
         /// The standard claims the provider's claim attributes gave, by the
@@ -59,11 +64,18 @@ pub enum SamlAnswer {
     },
 }
 
-/// Reasons a SAML response is refused for that are not the checks of
-/// `hodor-saml`.
-const OTHER_REFUSALS: [&str; 3] = ["another_kind", "certificate_unusable", "subject"];
+/// Reasons an answer is refused for that are not the checks of
+/// `hodor-saml`: of a SAML response, and of Apple's answer, whose ID token
+/// failed a check or whose code could not be exchanged.
+const OTHER_REFUSALS: [&str; 5] = [
+    "another_kind",
+    "certificate_unusable",
+    "subject",
+    "answer_refused",
+    "provider_unavailable",
+];
 
-impl SamlAnswer {
+impl KeptAnswer {
     /// The reason of a refusal read from storage, as its fixed name.
     #[must_use]
     pub fn refusal_named(name: &str) -> Option<&'static str> {

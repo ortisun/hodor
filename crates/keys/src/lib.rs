@@ -23,6 +23,7 @@ pub mod api {
     pub use crate::application::authority::{
         AuthorityPorts, AuthorityService, Intermediate, NewAuthority,
     };
+    pub use crate::application::imported::{ImportedKey, ImportedKeys, MAX_IMPORTED_PEM_BYTES};
     pub use crate::application::ports::{
         AuthorityStore, CertificateWriter, DueRefreshes, FirstFormatSecrets, IntermediateStore,
         KeyProvider, KeyStore, SealingStateStore, ToBeSigned, TrustDomainStore,

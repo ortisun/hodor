@@ -5,6 +5,8 @@
 //! it lists is tried without a token, with tokens that are not good, with
 //! a role that lacks the permission and with another tenant's token.
 
+#[path = "support/held_keys.rs"]
+mod held_keys_support;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
@@ -354,7 +356,8 @@ async fn world_with_keys(with_keys: bool) -> World {
         Arc::new(FakeSecretBox),
         clock.clone(),
     )
-    .allowing_directory_hosts(&["ldap.example.com:636".to_owned()]);
+    .allowing_directory_hosts(&["ldap.example.com:636".to_owned()])
+    .with_held_keys(Arc::new(held_keys_support::Held::new()));
 
     let keys = with_keys.then(|| {
         KeyService::new(
@@ -14173,4 +14176,196 @@ async fn the_posture_finds_a_failing_domain_one_whose_lookups_fail_and_a_lost_on
         .await;
     assert_eq!(read.body["status"], "verified");
     assert_eq!(read.body["lookup_failing_since"], "1970-01-02T00:00:00Z");
+}
+
+#[tokio::test]
+async fn an_administrator_adds_apple_whose_key_is_never_written_out() {
+    use hodor_adapters_crypto::testing::SigningKey;
+    let world = world().await;
+    let key = SigningKey::p256();
+    let created = world
+        .as_administrator(
+            Method::POST,
+            "/identity-providers",
+            Some(serde_json::json!({
+                "alias": "apple",
+                "kind": "apple",
+                "display_name": "Apple",
+                "client_id": "com.example.signin",
+                "client_secret": key.p8(),
+                "apple": { "team_id": "A1B2C3D4E5", "key_id": "KEY1234567" },
+            })),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    assert_eq!(created.body["issuer"], "https://appleid.apple.com");
+    assert_eq!(created.body["scopes"], serde_json::json!(["name", "email"]));
+    assert_eq!(
+        created.body["apple"],
+        serde_json::json!({ "team_id": "A1B2C3D4E5", "key_id": "KEY1234567" })
+    );
+    assert_eq!(created.body["microsoft"], serde_json::Value::Null);
+    assert_eq!(
+        created.body["callback_address"],
+        "https://auth.example/t/acme/interaction/sign-in/providers/apple/form-post",
+        "Apple posts its answer to the form post address"
+    );
+    let written = created.body.to_string();
+    let body: String = key
+        .p8()
+        .lines()
+        .filter(|line| !line.starts_with("-----"))
+        .collect();
+    assert!(!written.contains(&body) && !written.contains("PRIVATE KEY"));
+    let id = created.body["id"].as_str().expect("id").to_owned();
+
+    // The team changes; the key identifier only with the key.
+    let changed = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/identity-providers/{id}"),
+            Some(serde_json::json!({ "apple": { "team_id": "Z9Y8X7W6V5" } })),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{:?}", changed.body);
+    assert_eq!(changed.body["apple"]["team_id"], "Z9Y8X7W6V5");
+    assert_eq!(changed.body["apple"]["key_id"], "KEY1234567");
+    let refused = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/identity-providers/{id}"),
+            Some(serde_json::json!({ "apple": { "key_id": "NEWKEY7890" } })),
+        )
+        .await;
+    assert_eq!(refused.code(), "request.body_invalid", "{:?}", refused.body);
+
+    let secret = format!("/identity-providers/{id}/client-secret");
+    let without_identifier = world
+        .as_administrator(
+            Method::PUT,
+            &secret,
+            Some(serde_json::json!({ "client_secret": SigningKey::p256().p8() })),
+        )
+        .await;
+    assert_eq!(without_identifier.code(), "federation.apple_invalid");
+    let not_a_key = world
+        .as_administrator(
+            Method::PUT,
+            &secret,
+            Some(serde_json::json!({ "client_secret": "not a key", "key_id": "NEWKEY7890" })),
+        )
+        .await;
+    assert_eq!(not_a_key.code(), "federation.client_secret_invalid");
+    let replaced = world
+        .as_administrator(
+            Method::PUT,
+            &secret,
+            Some(serde_json::json!({ "client_secret": SigningKey::p256().p8(), "key_id": "NEWKEY7890" })),
+        )
+        .await;
+    assert_eq!(
+        replaced.status,
+        StatusCode::NO_CONTENT,
+        "{:?}",
+        replaced.body
+    );
+    let read = world
+        .as_administrator(Method::GET, &format!("/identity-providers/{id}"), None)
+        .await;
+    assert_eq!(read.body["apple"]["key_id"], "NEWKEY7890");
+
+    // A key identifier is Apple's only.
+    let other = world
+        .as_administrator(
+            Method::POST,
+            "/identity-providers",
+            Some(new_provider("example")),
+        )
+        .await;
+    let other_id = other.body["id"].as_str().expect("id");
+    let refused = world
+        .as_administrator(
+            Method::PUT,
+            &format!("/identity-providers/{other_id}/client-secret"),
+            Some(serde_json::json!({ "client_secret": "another", "key_id": "NEWKEY7890" })),
+        )
+        .await;
+    assert_eq!(refused.code(), "federation.apple_invalid");
+    // And Apple's settings are Apple's only.
+    let mut misplaced = new_provider("misplaced");
+    misplaced["apple"] = serde_json::json!({ "team_id": "A1B2C3D4E5", "key_id": "KEY1234567" });
+    let refused = world
+        .as_administrator(Method::POST, "/identity-providers", Some(misplaced))
+        .await;
+    assert_eq!(refused.code(), "federation.apple_invalid");
+}
+
+#[tokio::test]
+async fn an_administrator_adds_microsoft_with_the_organizations_it_lets_in() {
+    let world = world().await;
+    let created = world
+        .as_administrator(
+            Method::POST,
+            "/identity-providers",
+            Some(serde_json::json!({
+                "alias": "microsoft",
+                "kind": "microsoft",
+                "display_name": "Microsoft",
+                "client_id": "6731de76-14a6-49ae-97bc-6eba6914391e",
+                "client_secret": "the-secret-at-microsoft",
+                "microsoft": { "allowed_tenants": [
+                    "72f988bf-86f1-41af-91ab-2d7cd011db47",
+                    "3c2d1e0f-5a4b-4c51-8d0e-2b7a0193f1e4",
+                ] },
+            })),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    assert_eq!(
+        created.body["issuer"],
+        "https://login.microsoftonline.com/organizations/v2.0"
+    );
+    assert_eq!(
+        created.body["microsoft"],
+        serde_json::json!({
+            "allowed_tenants": [
+                "3c2d1e0f-5a4b-4c51-8d0e-2b7a0193f1e4",
+                "72f988bf-86f1-41af-91ab-2d7cd011db47",
+            ],
+            "any_tenant": false,
+        })
+    );
+    assert_eq!(
+        created.body["callback_address"],
+        "https://auth.example/t/acme/account/providers/microsoft/callback"
+    );
+    let path = format!(
+        "/identity-providers/{}",
+        created.body["id"].as_str().expect("id")
+    );
+    // Replaced whole.
+    let changed = world
+        .as_administrator(
+            Method::PATCH,
+            &path,
+            Some(serde_json::json!({ "microsoft": { "any_tenant": true } })),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{:?}", changed.body);
+    assert_eq!(
+        changed.body["microsoft"],
+        serde_json::json!({ "allowed_tenants": [], "any_tenant": true })
+    );
+    for refused in [
+        serde_json::json!({ "microsoft": {} }),
+        serde_json::json!({ "microsoft": { "allowed_tenants": ["contoso.onmicrosoft.com"] } }),
+        serde_json::json!({ "microsoft": { "allowed_tenants": ["72f988bf-86f1-41af-91ab-2d7cd011db47"], "any_tenant": true } }),
+        serde_json::json!({ "trusts_email": true }),
+        serde_json::json!({ "issuer": "https://login.microsoftonline.com/consumers/v2.0" }),
+    ] {
+        let reply = world
+            .as_administrator(Method::PATCH, &path, Some(refused.clone()))
+            .await;
+        assert_eq!(reply.code(), "federation.microsoft_invalid", "{refused}");
+    }
 }

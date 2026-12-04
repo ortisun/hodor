@@ -1,9 +1,10 @@
 //! In-memory stores and the contract every implementation passes.
 
 use crate::api::{
-    Alias, ExternalIdentity, IdentityProvider, LinkId, LinkStore, PendingAuthorization,
-    PendingAuthorizationStore, ProviderId, ProviderKind, ProviderSettings, ProviderSnapshot,
-    ProviderStatus, ProviderStore, SamlAnswer, Subject,
+    Alias, AppleSettings, ExternalIdentity, HeldKey, HeldKeyId, IdentityProvider, KeptAnswer,
+    LinkId, LinkStore, MicrosoftSettings, PendingAuthorization, PendingAuthorizationStore,
+    ProviderId, ProviderKind, ProviderSettings, ProviderSnapshot, ProviderStatus, ProviderStore,
+    Subject,
 };
 use hodor_authentication::api::TransactionId;
 use hodor_kernel::{
@@ -301,7 +302,7 @@ impl PendingAuthorizationStore for InMemoryFederation {
             unclaimed(*owner, pending, tenant, provider_id, state_hash, now)
         });
         Ok(found.map(|(_, pending)| {
-            pending.saml_receipt_hash = Some(receipt_hash);
+            pending.receipt_hash = Some(receipt_hash);
             pending.clone()
         }))
     }
@@ -312,7 +313,7 @@ impl PendingAuthorizationStore for InMemoryFederation {
         provider_id: ProviderId,
         state_hash: [u8; 32],
         receipt_hash: [u8; 32],
-        answer: &SamlAnswer,
+        answer: &KeptAnswer,
     ) -> Result<bool, DomainError> {
         let tenant = uow.tenant().tenant_id();
         let mut pending = self.pending();
@@ -320,11 +321,11 @@ impl PendingAuthorizationStore for InMemoryFederation {
             *owner == tenant
                 && pending.provider_id == provider_id
                 && pending.state_hash == state_hash
-                && pending.saml_receipt_hash == Some(receipt_hash)
-                && pending.saml_answer.is_none()
+                && pending.receipt_hash == Some(receipt_hash)
+                && pending.kept_answer.is_none()
         });
         Ok(found.is_some_and(|(_, pending)| {
-            pending.saml_answer = Some(answer.clone());
+            pending.kept_answer = Some(answer.clone());
             true
         }))
     }
@@ -364,7 +365,7 @@ fn unclaimed(
         && pending.provider_id == provider_id
         && pending.state_hash == state_hash
         && pending.expires_at > now
-        && pending.saml_receipt_hash.is_none()
+        && pending.receipt_hash.is_none()
 }
 
 /// The ports under test.
@@ -399,6 +400,8 @@ fn provider(alias: &str, issuer: &str) -> IdentityProvider {
             trusts_email: false,
             directory: None,
             saml: None,
+            apple: None,
+            microsoft: None,
             custom_attributes: Default::default(),
         },
         SealedSecret::from_stored(vec![0, 159, 146, 150, 255]),
@@ -422,6 +425,79 @@ fn link(
         linked_at: at,
         last_used_at: at,
     }
+}
+
+/// An Apple provider whose key the key provider holds.
+fn apple_provider(alias: &str, key_id: &str) -> IdentityProvider {
+    let mut provider = IdentityProvider::create(
+        Alias::parse(alias).expect("alias"),
+        ProviderKind::Apple,
+        ProviderSettings {
+            display_name: "Apple".to_owned(),
+            issuer: "https://appleid.apple.com".to_owned(),
+            client_id: "com.example.signin".to_owned(),
+            scopes: vec!["name".to_owned(), "email".to_owned()],
+            creates_users: true,
+            trusts_email: false,
+            directory: None,
+            saml: None,
+            apple: Some(AppleSettings {
+                team_id: "A1B2C3D4E5".to_owned(),
+                key_id: key_id.to_owned(),
+            }),
+            microsoft: None,
+            custom_attributes: Default::default(),
+        },
+        SealedSecret::from_stored(vec![1, 2, 3]),
+        &[],
+        Timestamp::UNIX_EPOCH,
+    )
+    .expect("an Apple provider");
+    provider
+        .hold_key(held_key(), key_id, Timestamp::UNIX_EPOCH)
+        .expect("a key");
+    provider
+}
+
+/// A key as a key provider answers it.
+fn held_key() -> HeldKey {
+    HeldKey {
+        id: HeldKeyId::generate(),
+        provider: "local".to_owned(),
+        material: vec![0, 1, 2, 255],
+        public_key: hodor_kernel::PublicKey::P256 {
+            x: vec![1; 32],
+            y: vec![2; 32],
+        },
+    }
+}
+
+/// A provider of Microsoft accounts of several organizations.
+fn microsoft_provider(alias: &str, allowed: &[&str], any_tenant: bool) -> IdentityProvider {
+    IdentityProvider::create(
+        Alias::parse(alias).expect("alias"),
+        ProviderKind::Microsoft,
+        ProviderSettings {
+            display_name: "Microsoft".to_owned(),
+            issuer: "https://login.microsoftonline.com/organizations/v2.0".to_owned(),
+            client_id: "6731de76-14a6-49ae-97bc-6eba6914391e".to_owned(),
+            scopes: ProviderSettings::default_scopes(),
+            creates_users: true,
+            trusts_email: false,
+            directory: None,
+            saml: None,
+            apple: None,
+            microsoft: Some(MicrosoftSettings {
+                allowed_tenants: allowed.iter().map(|&tenant| tenant.to_owned()).collect(),
+                any_tenant,
+            }),
+            custom_attributes: Default::default(),
+        },
+        SealedSecret::from_stored(vec![4, 5, 6]),
+        &[],
+        Timestamp::UNIX_EPOCH,
+    )
+    .expect("a Microsoft provider")
 }
 
 macro_rules! within {
@@ -553,6 +629,69 @@ pub async fn run_contract(ports: Ports<'_>) {
     assert_eq!(after.snapshot().client_secret.as_bytes(), [9, 9, 9]);
     assert_eq!(after.snapshot().updated_at, later);
     assert_eq!(after.snapshot().version, 1);
+
+    // Apple's settings and the key the key provider holds, and Microsoft's
+    // tenants, come back as they were stored; another tenant sees none of
+    // them.
+    let apple = apple_provider("apple", "KEY1234567");
+    let microsoft = microsoft_provider(
+        "microsoft",
+        &[
+            "72f988bf-86f1-41af-91ab-2d7cd011db47",
+            "3c2d1e0f-5a4b-4c51-8d0e-2b7a0193f1e4",
+        ],
+        false,
+    );
+    let anyone = microsoft_provider("anyone", &[], true);
+    within!(ports, &tenant, |uow| {
+        for provider in [&apple, &microsoft, &anyone] {
+            ports.providers.insert(uow, provider).await.expect("insert");
+        }
+    });
+    for provider in [&apple, &microsoft, &anyone] {
+        let stored = within!(ports, &tenant, |uow| ports
+            .providers
+            .get(uow, provider.id())
+            .await
+            .expect("get"))
+        .expect("stored");
+        assert_eq!(&stored, provider);
+        assert!(
+            within!(ports, &elsewhere, |uow| ports
+                .providers
+                .get(uow, provider.id())
+                .await
+                .expect("get"))
+            .is_none()
+        );
+    }
+    // A new key, with its identifier, replaces the old one.
+    let mut rekeyed = apple.clone();
+    let new_key = held_key();
+    rekeyed
+        .hold_key(new_key.clone(), "NEWKEY7890", later)
+        .expect("a new key");
+    within!(ports, &tenant, |uow| ports
+        .providers
+        .update(uow, &rekeyed)
+        .await
+        .expect("update"));
+    let rekeyed = within!(ports, &tenant, |uow| ports
+        .providers
+        .get(uow, apple.id())
+        .await
+        .expect("get"))
+    .expect("stored");
+    assert_eq!(rekeyed.snapshot().held_key.as_ref(), Some(&new_key));
+    assert_eq!(
+        rekeyed
+            .snapshot()
+            .settings
+            .apple
+            .as_ref()
+            .map(|apple| apple.key_id.as_str()),
+        Some("NEWKEY7890")
+    );
 
     // A change based on what was read before that one is refused.
     let mut stale = read;
@@ -762,8 +901,8 @@ pub async fn run_contract(ports: Ports<'_>) {
         redirect_uri: "https://hodor.example.com/t/acme/account/providers/google/callback"
             .to_owned(),
         expires_at: later,
-        saml_answer: None,
-        saml_receipt_hash: None,
+        kept_answer: None,
+        receipt_hash: None,
     };
     assert!(
         within!(ports, &tenant, |uow| ports
@@ -852,7 +991,7 @@ pub async fn run_contract(ports: Ports<'_>) {
         .expect("put"));
     let before = later - time::Duration::seconds(1);
     let owner = &tenant;
-    let refused = |reason| SamlAnswer::Refused { reason };
+    let refused = |reason| KeptAnswer::Refused { reason };
     let claim = |provider: ProviderId, state: [u8; 32], receipt: [u8; 32], at: Timestamp| {
         let ports = ports.clone();
         async move {
@@ -867,7 +1006,7 @@ pub async fn run_contract(ports: Ports<'_>) {
         }
     };
     let google_id = google.id();
-    let answer = |receipt: [u8; 32], answer: SamlAnswer| {
+    let answer = |receipt: [u8; 32], answer: KeptAnswer| {
         let ports = ports.clone();
         async move {
             let mut unit = ports.units_of_work.begin(owner).await.expect("begin");
@@ -913,9 +1052,10 @@ pub async fn run_contract(ports: Ports<'_>) {
         !answer([5; 32], refused("signature")).await,
         "only the response that claimed it answers it"
     );
-    let verified = SamlAnswer::Verified {
+    let verified = KeptAnswer::Verified {
         subject: Subject::parse("saml-subject").expect("subject"),
         email: Some("ana@example.com".to_owned()),
+        email_verified: true,
         name: None,
         claims: [("given_name", "Ana"), ("address.locality", "São Paulo")]
             .into_iter()
@@ -933,8 +1073,8 @@ pub async fn run_contract(ports: Ports<'_>) {
         .await
         .expect("take"))
     .expect("the pending");
-    assert_eq!(taken.saml_answer, Some(verified));
-    assert_eq!(taken.saml_receipt_hash, Some([9; 32]));
+    assert_eq!(taken.kept_answer, Some(verified));
+    assert_eq!(taken.receipt_hash, Some([9; 32]));
 
     // A refusal comes back with its reason.
     within!(ports, &tenant, |uow| ports
@@ -950,7 +1090,7 @@ pub async fn run_contract(ports: Ports<'_>) {
         .await
         .expect("take"))
     .expect("the pending");
-    assert_eq!(taken.saml_answer, Some(refused("another_kind")));
+    assert_eq!(taken.kept_answer, Some(refused("another_kind")));
 
     // Expired pending authorizations are removed, a batch at a time, in
     // their tenant only; one that has not expired stays.

@@ -1,8 +1,8 @@
 //! What the federation context needs from storage.
 
 use crate::domain::link::{ExternalIdentity, LinkId, Subject};
-use crate::domain::pending_authorization::{PendingAuthorization, SamlAnswer};
-use crate::domain::provider::{Alias, IdentityProvider, ProviderId};
+use crate::domain::pending_authorization::{KeptAnswer, PendingAuthorization};
+use crate::domain::provider::{Alias, HeldKey, IdentityProvider, ProviderId};
 use hodor_authentication::api::{LockoutRules, TransactionId};
 use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
 use hodor_kernel::{Secret, TenantContext};
@@ -218,7 +218,7 @@ pub trait PendingAuthorizationStore: Send + Sync {
         provider_id: ProviderId,
         state_hash: [u8; 32],
         receipt_hash: [u8; 32],
-        answer: &SamlAnswer,
+        answer: &KeptAnswer,
     ) -> Result<bool, DomainError>;
 
     /// Removes up to `limit` pending authorizations of the tenant that had
@@ -304,6 +304,38 @@ pub trait DirectoryClient: Send + Sync {
         query: &DirectoryQuery,
         password: &Secret<String>,
     ) -> Result<DirectoryAnswer, DomainError>;
+}
+
+/// Keys the key provider holds for providers, such as Apple's: handed to
+/// it once and used through it. Filled by the composition root with the
+/// keys context's imported keys.
+#[async_trait::async_trait]
+pub trait HeldKeys: Send + Sync {
+    /// Hands a private key, one PEM block of a PKCS#8 document on P-256,
+    /// to the key provider that makes signing keys, and answers what Hodor
+    /// keeps of it. The document is not kept.
+    ///
+    /// # Errors
+    ///
+    /// Returns `federation.client_secret_invalid` if the document is not
+    /// such a key, and what the key provider answers otherwise.
+    async fn hold(
+        &self,
+        tenant: &TenantContext,
+        private_key: &Secret<String>,
+    ) -> Result<HeldKey, DomainError>;
+
+    /// Signs `message` with a held key, with ES256, in the JOSE encoding.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the key provider cannot or will not sign.
+    async fn sign(
+        &self,
+        tenant: &TenantContext,
+        key: &HeldKey,
+        message: &[u8],
+    ) -> Result<Vec<u8>, DomainError>;
 }
 
 /// The tenant's rules for counting attempts. They belong to the tenant

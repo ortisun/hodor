@@ -1,13 +1,19 @@
 //! Identity providers: who a tenant trusts to vouch for people.
 
 use hodor_identity::api::{ClaimField, StandardClaims, is_attribute_name};
-use hodor_kernel::{DomainError, SealedSecret, Timestamp};
+use hodor_kernel::{DomainError, PublicKey, SealedSecret, Timestamp};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
 hodor_kernel::define_id!(
     /// Identifies an identity provider of a tenant.
     ProviderId
+);
+
+hodor_kernel::define_id!(
+    /// Identifies a key the key provider holds for a provider, such as
+    /// Apple's.
+    HeldKeyId
 );
 
 /// The most identity providers a tenant may have.
@@ -63,6 +69,12 @@ pub enum ProviderKind {
     Ldap,
     /// A SAML identity provider: Hodor is its service provider.
     Saml,
+    /// Sign in with Apple: OpenID Connect, with a client secret Hodor
+    /// signs and an answer posted by a form.
+    Apple,
+    /// Microsoft accounts of several organizations: OpenID Connect, with
+    /// an issuer for each organization.
+    Microsoft,
 }
 
 impl ProviderKind {
@@ -74,6 +86,8 @@ impl ProviderKind {
             Self::GitHub => "github",
             Self::Ldap => "ldap",
             Self::Saml => "saml",
+            Self::Apple => "apple",
+            Self::Microsoft => "microsoft",
         }
     }
 
@@ -88,6 +102,8 @@ impl ProviderKind {
             "github" => Ok(Self::GitHub),
             "ldap" => Ok(Self::Ldap),
             "saml" => Ok(Self::Saml),
+            "apple" => Ok(Self::Apple),
+            "microsoft" => Ok(Self::Microsoft),
             _ => Err(stored_data_invalid()),
         }
     }
@@ -480,6 +496,181 @@ pub fn directory_host(address: &str) -> Option<String> {
         .then(|| format!("{}:{port}", host.to_ascii_lowercase()))
 }
 
+/// What only Sign in with Apple has: the team and the key at Apple. The
+/// key itself is held by the key provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppleSettings {
+    /// The identifier of the team at Apple.
+    pub team_id: String,
+    /// The identifier Apple gave the private key. Changed only with the
+    /// key.
+    pub key_id: String,
+}
+
+/// Whether `value` is an identifier Apple gives: 10 uppercase letters and
+/// digits.
+fn is_apple_identifier(value: &str) -> bool {
+    value.len() == 10
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+fn apple_invalid(message: &'static str) -> DomainError {
+    DomainError::invalid("federation.apple_invalid", message)
+}
+
+impl AppleSettings {
+    fn checked(self) -> Result<Self, DomainError> {
+        if !is_apple_identifier(&self.team_id) || !is_apple_identifier(&self.key_id) {
+            return Err(apple_invalid(
+                "a team identifier and a key identifier are 10 uppercase letters and digits",
+            ));
+        }
+        Ok(self)
+    }
+}
+
+/// The Microsoft tenant of personal Microsoft accounts, which a provider of
+/// `organizations` never lets in.
+pub const PERSONAL_ACCOUNTS_TENANT: &str = "9188040d-6c67-4c5b-b112-36a304b66dad";
+/// The most Microsoft tenants a provider lists.
+pub const MAX_ALLOWED_TENANTS: usize = 100;
+/// Where a Microsoft issuer names its organization in the description.
+pub(crate) const TENANT_PLACE: &str = "{tenantid}";
+const ORGANIZATIONS: &str = "/organizations/v2.0";
+const COMMON: &str = "/common/v2.0";
+
+/// What only a provider of Microsoft accounts of several organizations
+/// has: which organizations it lets in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MicrosoftSettings {
+    /// The Microsoft tenants whose people may sign in, lowercase and
+    /// sorted. Empty when any tenant is let in.
+    pub allowed_tenants: Vec<String>,
+    /// Whether people of any organization may sign in.
+    pub any_tenant: bool,
+}
+
+/// Whether `value` is a UUID written in lowercase, as Microsoft writes a
+/// tenant's identifier.
+#[must_use]
+pub fn is_tenant_identifier(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 36
+        && bytes.iter().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                *byte == b'-'
+            } else {
+                byte.is_ascii_digit() || (b'a'..=b'f').contains(byte)
+            }
+        })
+}
+
+fn microsoft_invalid(message: &'static str) -> DomainError {
+    DomainError::invalid("federation.microsoft_invalid", message)
+}
+
+/// Whether a Microsoft issuer is of `organizations`, which never lets in
+/// personal accounts.
+#[must_use]
+pub(crate) fn is_organizations_issuer(issuer: &str) -> bool {
+    issuer.ends_with(ORGANIZATIONS)
+}
+
+/// The issuer a Microsoft provider's description names: the configured
+/// one with `organizations` or `common` replaced by `{tenantid}`. `None`
+/// for an issuer that ends in neither.
+#[must_use]
+pub(crate) fn microsoft_template(issuer: &str) -> Option<String> {
+    [ORGANIZATIONS, COMMON].into_iter().find_map(|segment| {
+        issuer
+            .strip_suffix(segment)
+            .map(|base| format!("{base}/{TENANT_PLACE}/v2.0"))
+    })
+}
+
+impl MicrosoftSettings {
+    /// Whether a token of the Microsoft tenant `tenant` is let in by this
+    /// provider, of `issuer`.
+    #[must_use]
+    pub fn lets_in(&self, issuer: &str, tenant: &str) -> bool {
+        if is_organizations_issuer(issuer) && tenant == PERSONAL_ACCOUNTS_TENANT {
+            return false;
+        }
+        self.any_tenant || self.allowed_tenants.iter().any(|allowed| allowed == tenant)
+    }
+
+    fn checked(mut self, issuer: &str, trusts_email: bool) -> Result<Self, DomainError> {
+        self.allowed_tenants = self
+            .allowed_tenants
+            .into_iter()
+            .map(|tenant| tenant.trim().to_owned())
+            .collect();
+        self.allowed_tenants.sort();
+        self.allowed_tenants.dedup();
+        if !self
+            .allowed_tenants
+            .iter()
+            .all(|tenant| is_tenant_identifier(tenant))
+        {
+            return Err(microsoft_invalid(
+                "a Microsoft tenant is its identifier, a UUID in lowercase",
+            ));
+        }
+        if self.allowed_tenants.is_empty() == !self.any_tenant {
+            return Err(microsoft_invalid(
+                "a Microsoft provider lists the tenants it lets in, or lets in any, never both and never neither",
+            ));
+        }
+        if self.allowed_tenants.len() > MAX_ALLOWED_TENANTS {
+            return Err(microsoft_invalid(
+                "a Microsoft provider lists at most 100 tenants",
+            ));
+        }
+        if is_organizations_issuer(issuer)
+            && self
+                .allowed_tenants
+                .iter()
+                .any(|tenant| tenant == PERSONAL_ACCOUNTS_TENANT)
+        {
+            return Err(microsoft_invalid(
+                "a provider of work and school accounts never lets in the tenant of personal accounts",
+            ));
+        }
+        if self.any_tenant && trusts_email {
+            return Err(microsoft_invalid(
+                "a Microsoft provider that lets in any organization cannot trust its addresses",
+            ));
+        }
+        Ok(self)
+    }
+}
+
+/// A key the key provider holds for a provider, such as Apple's: what
+/// Hodor keeps of it. The private key is not in it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct HeldKey {
+    /// The identifier it was handed to the key provider under.
+    pub id: HeldKeyId,
+    /// The key provider that holds it, such as `local` or `openbao`.
+    pub provider: String,
+    /// The key, as only that key provider can use it.
+    pub material: Vec<u8>,
+    /// Its public key.
+    pub public_key: PublicKey,
+}
+
+impl std::fmt::Debug for HeldKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeldKey")
+            .field("id", &self.id)
+            .field("provider", &self.provider)
+            .field("material", &format_args!("{} bytes", self.material.len()))
+            .finish_non_exhaustive()
+    }
+}
+
 /// What an administrator decides about a provider, apart from its alias,
 /// its kind and its secret. Checked as a whole: a provider never holds a
 /// setting that breaks a rule.
@@ -504,6 +695,12 @@ pub struct ProviderSettings {
     /// What only a SAML identity provider has. There for the kind `saml`
     /// and for no other.
     pub saml: Option<SamlSettings>,
+    /// What only Sign in with Apple has. There for the kind `apple` and
+    /// for no other.
+    pub apple: Option<AppleSettings>,
+    /// What only a provider of Microsoft accounts of several organizations
+    /// has. There for the kind `microsoft` and for no other.
+    pub microsoft: Option<MicrosoftSettings>,
     /// Which of the provider's claims or attributes gives which of the
     /// tenant's custom attributes, for a provider of any kind.
     pub custom_attributes: CustomAttributes,
@@ -521,10 +718,11 @@ impl ProviderSettings {
     #[must_use]
     pub fn default_scopes_for(kind: ProviderKind) -> Vec<String> {
         match kind {
-            ProviderKind::OpenIdConnect => {
+            ProviderKind::OpenIdConnect | ProviderKind::Microsoft => {
                 ["openid", "email", "profile"].map(str::to_owned).to_vec()
             }
             ProviderKind::GitHub => ["read:user", "user:email"].map(str::to_owned).to_vec(),
+            ProviderKind::Apple => ["name", "email"].map(str::to_owned).to_vec(),
             ProviderKind::Ldap | ProviderKind::Saml => Vec::new(),
         }
     }
@@ -536,6 +734,8 @@ impl ProviderSettings {
         match kind {
             ProviderKind::OpenIdConnect | ProviderKind::Ldap | ProviderKind::Saml => None,
             ProviderKind::GitHub => Some("https://github.com"),
+            ProviderKind::Apple => Some("https://appleid.apple.com"),
+            ProviderKind::Microsoft => Some("https://login.microsoftonline.com/organizations/v2.0"),
         }
     }
 
@@ -602,6 +802,11 @@ impl ProviderSettings {
             }
         } else {
             check_issuer(&self.issuer, development_hosts)?;
+            if kind == ProviderKind::Microsoft && microsoft_template(&self.issuer).is_none() {
+                return Err(microsoft_invalid(
+                    "a Microsoft provider's issuer ends in `/organizations/v2.0` or `/common/v2.0`",
+                ));
+            }
         }
         let id_length = self.client_id.chars().count();
         // A SAML identity provider knows Hodor by an entity identifier
@@ -636,12 +841,23 @@ impl ProviderSettings {
         }
         // An OpenID Connect provider issues no ID token unless asked for
         // `openid`; other kinds have no scope that must be there.
-        let needs_openid = kind == ProviderKind::OpenIdConnect;
+        let needs_openid = matches!(kind, ProviderKind::OpenIdConnect | ProviderKind::Microsoft);
         // A directory and a SAML identity provider are asked for nothing
-        // by scope; every other kind is asked for something.
-        if scopes.is_empty() != (is_directory || is_saml)
+        // by scope; Apple for its two scopes or none; every other kind is
+        // asked for something.
+        let is_apple = kind == ProviderKind::Apple;
+        let count_fits = if is_directory || is_saml {
+            scopes.is_empty()
+        } else {
+            is_apple || !scopes.is_empty()
+        };
+        if !count_fits
             || scopes.len() > MAX_SCOPES
             || (needs_openid && !scopes.iter().any(|scope| scope == "openid"))
+            || (is_apple
+                && !scopes
+                    .iter()
+                    .all(|scope| scope == "name" || scope == "email"))
         {
             return Err(scopes_invalid());
         }
@@ -665,6 +881,25 @@ impl ProviderSettings {
                 return Err(DomainError::invalid(
                     "federation.saml_invalid",
                     "a SAML provider has a single sign-on address and a certificate, and no other kind of provider has",
+                ));
+            }
+        };
+        self.apple = match (is_apple, self.apple) {
+            (true, Some(apple)) => Some(apple.checked()?),
+            (false, None) => None,
+            _ => {
+                return Err(apple_invalid(
+                    "Sign in with Apple has a team identifier and a key identifier, and no other kind of provider has",
+                ));
+            }
+        };
+        let is_microsoft = kind == ProviderKind::Microsoft;
+        self.microsoft = match (is_microsoft, self.microsoft) {
+            (true, Some(microsoft)) => Some(microsoft.checked(&self.issuer, self.trusts_email)?),
+            (false, None) => None,
+            _ => {
+                return Err(microsoft_invalid(
+                    "a Microsoft provider says which tenants it lets in, and no other kind of provider does",
                 ));
             }
         };
@@ -750,8 +985,12 @@ pub struct ProviderSnapshot {
     pub kind: ProviderKind,
     /// What an administrator decided about it.
     pub settings: ProviderSettings,
-    /// The client secret, sealed.
+    /// The client secret, sealed. Empty for a SAML provider and for
+    /// Apple, whose key is held by the key provider instead.
     pub client_secret: SealedSecret,
+    /// Apple's private key, as the key provider holds it. There for the
+    /// kind `apple` once it is given, and for no other.
+    pub held_key: Option<HeldKey>,
     /// Whether it signs people in.
     pub status: ProviderStatus,
     /// When it was added.
@@ -791,6 +1030,7 @@ impl IdentityProvider {
                 kind,
                 settings: settings.checked_for(kind, development_hosts)?,
                 client_secret,
+                held_key: None,
                 status: ProviderStatus::Enabled,
                 created_at: now,
                 updated_at: now,
@@ -842,6 +1082,13 @@ impl IdentityProvider {
         now: Timestamp,
     ) -> Result<bool, DomainError> {
         let settings = settings.checked_for(self.state.kind, development_hosts)?;
+        let key_of =
+            |settings: &ProviderSettings| settings.apple.as_ref().map(|apple| apple.key_id.clone());
+        if key_of(&settings) != key_of(&self.state.settings) {
+            return Err(apple_invalid(
+                "Apple's key identifier changes only with its key, by changing the secret",
+            ));
+        }
         if settings == self.state.settings {
             return Ok(false);
         }
@@ -854,6 +1101,35 @@ impl IdentityProvider {
     pub fn change_secret(&mut self, client_secret: SealedSecret, now: Timestamp) {
         self.state.client_secret = client_secret;
         self.state.updated_at = now;
+    }
+
+    /// Holds Apple's key, handed to the key provider, and its identifier at
+    /// Apple: both together, never one without the other.
+    ///
+    /// # Errors
+    ///
+    /// Returns `federation.apple_invalid` for a provider of another kind,
+    /// or a key identifier that breaks its rule.
+    pub fn hold_key(
+        &mut self,
+        key: HeldKey,
+        key_id: &str,
+        now: Timestamp,
+    ) -> Result<(), DomainError> {
+        let Some(apple) = self.state.settings.apple.as_ref() else {
+            return Err(apple_invalid(
+                "only Sign in with Apple is given a key with its identifier",
+            ));
+        };
+        let apple = AppleSettings {
+            team_id: apple.team_id.clone(),
+            key_id: key_id.to_owned(),
+        }
+        .checked()?;
+        self.state.settings.apple = Some(apple);
+        self.state.held_key = Some(key);
+        self.state.updated_at = now;
+        Ok(())
     }
 
     /// Sets the status. Returns whether anything changed.
@@ -968,8 +1244,256 @@ mod tests {
             trusts_email: false,
             directory: None,
             saml: None,
+            apple: None,
+            microsoft: None,
             custom_attributes: Default::default(),
         }
+    }
+
+    fn apple_settings() -> ProviderSettings {
+        ProviderSettings {
+            issuer: "https://appleid.apple.com".to_owned(),
+            client_id: "com.example.signin".to_owned(),
+            scopes: ProviderSettings::default_scopes_for(ProviderKind::Apple),
+            apple: Some(AppleSettings {
+                team_id: "A1B2C3D4E5".to_owned(),
+                key_id: "KEY1234567".to_owned(),
+            }),
+            ..settings()
+        }
+    }
+
+    fn microsoft_settings(issuer: &str, allowed: &[&str], any_tenant: bool) -> ProviderSettings {
+        ProviderSettings {
+            issuer: issuer.to_owned(),
+            microsoft: Some(MicrosoftSettings {
+                allowed_tenants: allowed.iter().map(|&tenant| tenant.to_owned()).collect(),
+                any_tenant,
+            }),
+            ..settings()
+        }
+    }
+
+    const ORGANIZATIONS_ISSUER: &str = "https://login.microsoftonline.com/organizations/v2.0";
+    const COMMON_ISSUER: &str = "https://login.microsoftonline.com/common/v2.0";
+    const CONTOSO: &str = "72f988bf-86f1-41af-91ab-2d7cd011db47";
+    const FABRIKAM: &str = "3c2d1e0f-5a4b-4c51-8d0e-2b7a0193f1e4";
+
+    fn code(result: Result<ProviderSettings, DomainError>) -> String {
+        result.map_or_else(|error| error.code().to_owned(), |_| "ok".to_owned())
+    }
+
+    #[test]
+    fn apples_settings_keep_to_their_rules() {
+        let checked = apple_settings()
+            .checked_for(ProviderKind::Apple, &[])
+            .expect("valid");
+        assert_eq!(checked.scopes, ["name", "email"]);
+        let mut none = apple_settings();
+        none.scopes = Vec::new();
+        assert_eq!(code(none.checked_for(ProviderKind::Apple, &[])), "ok");
+
+        let mut openid = apple_settings();
+        openid.scopes = vec!["openid".to_owned(), "email".to_owned()];
+        assert_eq!(
+            code(openid.checked_for(ProviderKind::Apple, &[])),
+            "federation.scopes_invalid"
+        );
+        for (team_id, key_id) in [
+            ("a1b2c3d4e5", "KEY1234567"),
+            ("A1B2C3D4E", "KEY1234567"),
+            ("A1B2C3D4E5", "KEY-123456"),
+            ("A1B2C3D4E5", ""),
+        ] {
+            let mut given = apple_settings();
+            given.apple = Some(AppleSettings {
+                team_id: team_id.to_owned(),
+                key_id: key_id.to_owned(),
+            });
+            assert_eq!(
+                code(given.checked_for(ProviderKind::Apple, &[])),
+                "federation.apple_invalid",
+                "{team_id} {key_id}"
+            );
+        }
+        let mut missing = apple_settings();
+        missing.apple = None;
+        assert_eq!(
+            code(missing.checked_for(ProviderKind::Apple, &[])),
+            "federation.apple_invalid"
+        );
+        let mut elsewhere = settings();
+        elsewhere.apple = apple_settings().apple;
+        assert_eq!(
+            code(elsewhere.checked_for(ProviderKind::OpenIdConnect, &[])),
+            "federation.apple_invalid"
+        );
+    }
+
+    #[test]
+    fn apples_key_identifier_changes_only_with_its_key() {
+        let mut provider = IdentityProvider::create(
+            Alias::parse("apple").expect("alias"),
+            ProviderKind::Apple,
+            apple_settings(),
+            SealedSecret::from_stored(vec![1]),
+            &[],
+            Timestamp::UNIX_EPOCH,
+        )
+        .expect("created");
+        let mut other_key = apple_settings();
+        other_key.apple = Some(AppleSettings {
+            team_id: "A1B2C3D4E5".to_owned(),
+            key_id: "NEWKEY7890".to_owned(),
+        });
+        let error = provider
+            .change(other_key, &[], Timestamp::UNIX_EPOCH)
+            .expect_err("refused");
+        assert_eq!(error.code(), "federation.apple_invalid");
+        let mut other_team = apple_settings();
+        other_team.apple = Some(AppleSettings {
+            team_id: "Z9Y8X7W6V5".to_owned(),
+            key_id: "KEY1234567".to_owned(),
+        });
+        assert!(
+            provider
+                .change(other_team, &[], Timestamp::UNIX_EPOCH)
+                .expect("the team changes")
+        );
+        let key = HeldKey {
+            id: HeldKeyId::generate(),
+            provider: "local".to_owned(),
+            material: vec![1],
+            public_key: PublicKey::P256 {
+                x: vec![1; 32],
+                y: vec![2; 32],
+            },
+        };
+        provider
+            .hold_key(key.clone(), "NEWKEY7890", Timestamp::UNIX_EPOCH)
+            .expect("a new key with its identifier");
+        assert_eq!(provider.snapshot().held_key.as_ref(), Some(&key));
+        assert_eq!(
+            provider
+                .hold_key(key, "bad", Timestamp::UNIX_EPOCH)
+                .expect_err("refused")
+                .code(),
+            "federation.apple_invalid"
+        );
+    }
+
+    #[test]
+    fn a_microsoft_provider_lists_its_tenants_or_lets_in_any() {
+        let checked =
+            microsoft_settings(ORGANIZATIONS_ISSUER, &[CONTOSO, FABRIKAM, CONTOSO], false)
+                .checked_for(ProviderKind::Microsoft, &[])
+                .expect("valid");
+        assert_eq!(
+            checked.microsoft.expect("settings").allowed_tenants,
+            [FABRIKAM, CONTOSO],
+            "sorted, once each"
+        );
+        assert_eq!(
+            code(
+                microsoft_settings(COMMON_ISSUER, &[], true)
+                    .checked_for(ProviderKind::Microsoft, &[])
+            ),
+            "ok"
+        );
+        assert_eq!(
+            code(
+                microsoft_settings(COMMON_ISSUER, &[PERSONAL_ACCOUNTS_TENANT], false)
+                    .checked_for(ProviderKind::Microsoft, &[])
+            ),
+            "ok",
+            "personal accounts may be listed for `common`"
+        );
+        let many: Vec<String> = (0..=MAX_ALLOWED_TENANTS)
+            .map(|index| format!("00000000-0000-0000-0000-{index:012x}"))
+            .collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        for (issuer, allowed, any_tenant) in [
+            (ORGANIZATIONS_ISSUER, &[][..], false),
+            (ORGANIZATIONS_ISSUER, &[CONTOSO][..], true),
+            (
+                ORGANIZATIONS_ISSUER,
+                &["72F988BF-86F1-41AF-91AB-2D7CD011DB47"][..],
+                false,
+            ),
+            (
+                ORGANIZATIONS_ISSUER,
+                &["contoso.onmicrosoft.com"][..],
+                false,
+            ),
+            (ORGANIZATIONS_ISSUER, &[PERSONAL_ACCOUNTS_TENANT][..], false),
+            (ORGANIZATIONS_ISSUER, &many[..], false),
+            (
+                "https://login.microsoftonline.com/72f988bf-86f1-41af-91ab-2d7cd011db47/v2.0",
+                &[CONTOSO][..],
+                false,
+            ),
+            (
+                "https://login.microsoftonline.com/consumers/v2.0",
+                &[CONTOSO][..],
+                false,
+            ),
+        ] {
+            assert_eq!(
+                code(
+                    microsoft_settings(issuer, allowed, any_tenant)
+                        .checked_for(ProviderKind::Microsoft, &[])
+                ),
+                "federation.microsoft_invalid",
+                "{issuer} {allowed:?} {any_tenant}"
+            );
+        }
+        let mut trusting = microsoft_settings(ORGANIZATIONS_ISSUER, &[], true);
+        trusting.trusts_email = true;
+        assert_eq!(
+            code(trusting.checked_for(ProviderKind::Microsoft, &[])),
+            "federation.microsoft_invalid",
+            "an address of any organization is never trusted"
+        );
+        let mut trusting = microsoft_settings(ORGANIZATIONS_ISSUER, &[CONTOSO], false);
+        trusting.trusts_email = true;
+        assert_eq!(
+            code(trusting.checked_for(ProviderKind::Microsoft, &[])),
+            "ok"
+        );
+        let mut elsewhere = settings();
+        elsewhere.microsoft = microsoft_settings(ORGANIZATIONS_ISSUER, &[CONTOSO], false).microsoft;
+        assert_eq!(
+            code(elsewhere.checked_for(ProviderKind::OpenIdConnect, &[])),
+            "federation.microsoft_invalid"
+        );
+    }
+
+    #[test]
+    fn a_microsoft_provider_lets_in_its_tenants_and_never_personal_accounts_through_organizations()
+    {
+        let listed = MicrosoftSettings {
+            allowed_tenants: vec![CONTOSO.to_owned()],
+            any_tenant: false,
+        };
+        assert!(listed.lets_in(ORGANIZATIONS_ISSUER, CONTOSO));
+        assert!(!listed.lets_in(ORGANIZATIONS_ISSUER, FABRIKAM));
+        let any = MicrosoftSettings {
+            allowed_tenants: Vec::new(),
+            any_tenant: true,
+        };
+        assert!(any.lets_in(ORGANIZATIONS_ISSUER, FABRIKAM));
+        assert!(!any.lets_in(ORGANIZATIONS_ISSUER, PERSONAL_ACCOUNTS_TENANT));
+        assert!(any.lets_in(COMMON_ISSUER, PERSONAL_ACCOUNTS_TENANT));
+        assert_eq!(
+            microsoft_template(ORGANIZATIONS_ISSUER).as_deref(),
+            Some("https://login.microsoftonline.com/{tenantid}/v2.0")
+        );
+        assert_eq!(
+            microsoft_template(COMMON_ISSUER).as_deref(),
+            Some("https://login.microsoftonline.com/{tenantid}/v2.0")
+        );
+        assert!(is_tenant_identifier(CONTOSO));
+        assert!(!is_tenant_identifier("72f988bf86f141af91ab2d7cd011db47"));
     }
 
     #[test]
@@ -1161,6 +1685,8 @@ mod tests {
             trusts_email: false,
             directory: Some(directory),
             saml: None,
+            apple: None,
+            microsoft: None,
             custom_attributes: Default::default(),
         }
         .checked_for(ProviderKind::Ldap, &["ldap.dev:389".to_owned()])
@@ -1252,6 +1778,8 @@ mod tests {
                 "https://idp.example.com/sso",
                 certificate,
             )),
+            apple: None,
+            microsoft: None,
             custom_attributes: Default::default(),
         }
         .checked_for(ProviderKind::Saml, &[])

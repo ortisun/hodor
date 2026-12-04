@@ -194,6 +194,11 @@ pub fn interaction_routes(state: InteractionState) -> Router {
             "/sign-in/providers/{alias}/saml/metadata",
             get(saml_metadata),
         )
+        // Apple's page posts its answer the same way, from Apple's site.
+        .route(
+            "/sign-in/providers/{alias}/form-post",
+            post(receive_form_post),
+        )
         .with_state(state)
 }
 
@@ -270,6 +275,18 @@ struct SamlPost {
     response: String,
     #[serde(rename = "RelayState", default)]
     relay_state: String,
+}
+
+/// What Apple posts to the form post address: `code` and `state`, and
+/// `user` at the person's first authorization; or `error` and `state`.
+#[derive(Deserialize)]
+struct FormPost {
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    state: String,
+    user: Option<String>,
+    error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1367,6 +1384,77 @@ async fn receive_saml_response(
         location.push_str(&post.relay_state);
         location.push_str("&receipt=");
         location.push_str(&receipt);
+    }
+    match HeaderValue::from_str(&location) {
+        Ok(location) => (StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response(),
+        Err(_) => provider_not_found(),
+    }
+}
+
+/// An error Apple posted that may be written into an address: a plain
+/// word of at most 64 characters.
+fn is_plain_word(error: &str) -> bool {
+    (1..=64).contains(&error.len())
+        && error
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+/// Where Apple posts its answer: as for a SAML response, the answer is
+/// checked as it arrives, against the pending authorization its state
+/// names, only its answer is kept there, and the browser is sent to the
+/// page that finishes. What the browser is told is the same whatever was
+/// found.
+async fn receive_form_post(
+    State(state): State<InteractionState>,
+    Extension(tenant): Extension<TenantContext>,
+    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    parameters: RawPathParams,
+    posted: Result<axum::Form<FormPost>, axum::extract::rejection::FormRejection>,
+) -> Response {
+    let (Some(external), Some(alias)) = (
+        &state.external,
+        alias_of(&parameters).filter(|alias| Alias::parse(alias).is_ok()),
+    ) else {
+        return provider_not_found();
+    };
+    let mut location = format!("/t/{slug}/account/providers/{alias}/callback?binding=form_post");
+    if let Ok(axum::Form(post)) = posted {
+        let plain_state = is_plain_token(&post.state);
+        match post.error {
+            // The person cancelled, or Apple could not go on: nothing is
+            // claimed, and the page says so.
+            Some(error) => {
+                if is_plain_word(&error) {
+                    location.push_str("&error=");
+                    location.push_str(&error);
+                }
+                if plain_state {
+                    location.push_str("&state=");
+                    location.push_str(&post.state);
+                }
+            }
+            None if plain_state => {
+                let receipt = match external
+                    .keep_form_post(
+                        &tenant,
+                        &alias,
+                        &post.state,
+                        &post.code,
+                        post.user.as_deref(),
+                    )
+                    .await
+                {
+                    Ok(receipt) => receipt,
+                    Err(error) => return Problem::from(error).into_response(),
+                };
+                location.push_str("&state=");
+                location.push_str(&post.state);
+                location.push_str("&receipt=");
+                location.push_str(&receipt);
+            }
+            None => {}
+        }
     }
     match HeaderValue::from_str(&location) {
         Ok(location) => (StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response(),

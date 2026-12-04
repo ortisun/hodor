@@ -131,6 +131,12 @@ describe("the page a provider sends people back to", () => {
       binding: "saml",
       receipt: "ghi",
     });
+    expect(providerAnswerOf("?binding=form_post&state=def&receipt=ghi")).toEqual({
+      ...nothing,
+      state: "def",
+      binding: "form_post",
+      receipt: "ghi",
+    });
     expect(providerAnswerOf("?binding=other&state=def").binding).toBeNull();
   });
 });

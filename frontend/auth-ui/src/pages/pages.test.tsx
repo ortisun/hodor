@@ -1831,6 +1831,28 @@ describe("the page a provider sends people back to", () => {
     }
   });
 
+  it("presents the state and the receipt of Apple's posted answer, and no code", async () => {
+    const { props, sent, go } = page({
+      "GET /sign-in": [pending("identifier")],
+      "POST /sign-in/providers/apple/callback": [json(200, { status: "completed" })],
+    });
+    render(<ComingBackPage {...props} provider="apple" answer={{ ...saml, binding: "form_post" }} />);
+    await waitFor(() => expect(go).toHaveBeenCalledWith("account"));
+    expect(sent.at(-1)).toMatchObject({
+      path: "/sign-in/providers/apple/callback",
+      body: { state: "the-state", receipt: "the-receipt" },
+    });
+    expect(sent.at(-1)?.body).not.toHaveProperty("code");
+  });
+
+  it("says the person cancelled at Apple, and asks the server nothing", async () => {
+    const { props, sent: requests, go } = page({});
+    const cancelled = { ...saml, binding: "form_post" as const, receipt: null, error: "user_cancelled_authorize" };
+    render(<ComingBackPage {...props} provider="apple" answer={cancelled} />);
+    await waitFor(() => expect(go).toHaveBeenCalledWith("sign-in", "provider-cancelled"));
+    expect(requests).toEqual([]);
+  });
+
   it("goes to the sign-in page, saying nothing against the provider, when a second factor is asked next", async () => {
     const { props, go } = page({
       "GET /sign-in": [pending("identifier")],
@@ -3029,7 +3051,10 @@ describe("the provider's page, for a link", () => {
       expires_at: "2026-12-05T09:00:00Z",
       csrf_token: "of-the-session",
     });
-  const answer = (state: string, more: Partial<{ code: string | null; error: string | null; receipt: string | null; binding: "saml" | null }> = {}) => ({
+  const answer = (
+    state: string,
+    more: Partial<{ code: string | null; error: string | null; receipt: string | null; binding: "saml" | "form_post" | null }> = {},
+  ) => ({
     code: "the-code",
     state,
     error: null,
@@ -3059,6 +3084,28 @@ describe("the provider's page, for a link", () => {
     );
     await waitFor(() => expect(go).toHaveBeenCalledWith("identities", "identity-linked"));
     expect(sent.at(-1)?.body).toEqual({ receipt: "r-1", state: "link-abc" });
+  });
+
+  it("finishes an Apple link with its receipt, and refuses a cancelled one", async () => {
+    const { props, sent, go } = page({
+      "GET /session": [session],
+      "POST /links/apple/callback": [json(200, { status: "linked" })],
+    });
+    render(
+      <ComingBackPage {...props} provider="apple" answer={answer("link-abc", { code: null, binding: "form_post", receipt: "r-1" })} />,
+    );
+    await waitFor(() => expect(go).toHaveBeenCalledWith("identities", "identity-linked"));
+    expect(sent.at(-1)?.body).toEqual({ receipt: "r-1", state: "link-abc" });
+    cleanup();
+    const cancelled = page({ "GET /session": [session] });
+    render(
+      <ComingBackPage
+        {...cancelled.props}
+        provider="apple"
+        answer={answer("link-abc", { code: null, binding: "form_post", error: "user_cancelled_authorize" })}
+      />,
+    );
+    await waitFor(() => expect(cancelled.go).toHaveBeenCalledWith("identities", "link-refused"));
   });
 
   it("says an identity linked already, and any other refusal in the same words", async () => {

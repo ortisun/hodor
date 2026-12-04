@@ -2,6 +2,8 @@
 //! contexts on their in-memory ports and a provider that signs real
 //! tokens. Above all: the ways an account must not be reachable.
 
+#[path = "support/held_keys.rs"]
+mod held_keys_support;
 #[path = "support/personal_data.rs"]
 mod personal_data_support;
 use axum::Router;
@@ -21,10 +23,11 @@ use hodor_authentication::testing::{
 use hodor_credential::api::{CredentialService, NewPassword, PasswordRules};
 use hodor_credential::testing::{FakeHasher, InMemoryPasswords};
 use hodor_federation::api::{
-    CreateProvider, DirectoryAnswer, DirectoryClient, DirectoryQuery, DirectorySettings,
-    EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn, FederationService, GitHubClient,
-    LockoutPolicy, OpenIdClient, ProviderId, ProviderKind, ProviderSettings, ProviderStatus,
-    SamlAnswer, SamlClient, SamlSettings, saml_service_provider,
+    AppleSettings, CreateProvider, DirectoryAnswer, DirectoryClient, DirectoryQuery,
+    DirectorySettings, EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn,
+    FederationService, GitHubClient, KeptAnswer, LockoutPolicy, MicrosoftSettings, OpenIdClient,
+    ProviderId, ProviderKind, ProviderSettings, ProviderStatus, SamlClient, SamlSettings,
+    saml_service_provider,
 };
 use hodor_federation::testing::InMemoryFederation;
 use hodor_identity::api::{
@@ -150,6 +153,14 @@ struct World {
     clock: Arc<FixedClock>,
     units_of_work: InMemoryUnitOfWorkFactory,
     provider: TestProvider,
+    /// A provider acting as Sign in with Apple, at Apple's addresses.
+    apple: TestProvider,
+    /// A provider acting as Microsoft's identity platform, at its
+    /// addresses.
+    microsoft: TestProvider,
+    /// The key that signs ID tokens as Apple and as Microsoft: RS256, as
+    /// both sign.
+    platform_key: SigningKey,
     github: FakeGitHub,
     key: SigningKey,
     federation: FederationService,
@@ -174,6 +185,8 @@ fn settings(creates_users: bool) -> ProviderSettings {
         trusts_email: false,
         directory: None,
         // Given only where the tenant's schema has the attribute.
+        apple: None,
+        microsoft: None,
         custom_attributes: [
             ("department", "dept"),
             ("badge_number", "badge"),
@@ -237,6 +250,19 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
 
     let key = SigningKey::p256();
     let provider = TestProvider::new(ISSUER, &[("key-1", &key)]);
+    let platform_key = SigningKey::rsa();
+    let apple = TestProvider::at(
+        APPLE,
+        APPLE,
+        apple_description(),
+        &[("apple-key", &platform_key)],
+    );
+    let microsoft = TestProvider::at(
+        MICROSOFT,
+        ORGANIZATIONS,
+        microsoft_description(),
+        &[("microsoft-key", &platform_key)],
+    );
     let stores = InMemoryFederation::default();
     // A directory in a container is reached in the clear at a private
     // address: both lists name it, as they would on a development stack.
@@ -249,9 +275,14 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         clock.clone(),
     )
     .allowing_development_hosts(&hosts)
-    .allowing_directory_hosts(&hosts);
+    .allowing_directory_hosts(&hosts)
+    .with_held_keys(Arc::new(held_keys_support::Held::new()));
     let openid = OpenIdClient::new(
-        Arc::new(provider.clone()),
+        Arc::new(Providers {
+            elsewhere: provider.clone(),
+            apple: apple.clone(),
+            microsoft: microsoft.clone(),
+        }),
         Arc::new(AwsLcVerifier),
         digest.clone(),
         Arc::new(SequentialRandom::default()),
@@ -402,6 +433,9 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         clock,
         units_of_work,
         provider,
+        apple,
+        microsoft,
+        platform_key,
         github,
         key,
         federation,
@@ -1428,6 +1462,8 @@ impl World {
                         creates_users: true,
                         trusts_email: false,
                         directory: None,
+                        apple: None,
+                        microsoft: None,
                         custom_attributes: Default::default(),
                     },
                     client_secret: Secret::from(CLIENT_SECRET.to_owned()),
@@ -1776,6 +1812,8 @@ async fn directory_world(trusts_email: bool) -> DirectoryWorld {
                         .collect(),
                         ..DirectorySettings::new(BASE, "(uid={identifier})")
                     }),
+                    apple: None,
+                    microsoft: None,
                     custom_attributes: Default::default(),
                 },
                 client_secret: Secret::from(BIND_PASSWORD.to_owned()),
@@ -2040,6 +2078,8 @@ async fn a_directory_that_is_not_on_the_list_cannot_be_added() {
                     creates_users: true,
                     trusts_email: false,
                     directory: Some(DirectorySettings::new(BASE, "(uid={identifier})")),
+                    apple: None,
+                    microsoft: None,
                     custom_attributes: Default::default(),
                 },
                 client_secret: Secret::from(BIND_PASSWORD.to_owned()),
@@ -2087,6 +2127,8 @@ async fn saml_world() -> (World, TestIdentityProvider) {
                         .collect(),
                         ..SamlSettings::new(SAML_SIGN_ON, identity_provider.certificate_pem())
                     }),
+                    apple: None,
+                    microsoft: None,
                     custom_attributes: [("department", "departmentNumber")]
                         .into_iter()
                         .map(|(name, attribute)| (name.to_owned(), attribute.to_owned()))
@@ -2576,7 +2618,7 @@ async fn a_saml_response_is_checked_when_it_arrives_and_only_its_answer_is_kept(
             .pending_authorizations()
             .into_iter()
             .find(|pending| pending.state_hash == Sha256Digest.sha256(relay_state.as_bytes()))
-            .and_then(|pending| pending.saml_answer)
+            .and_then(|pending| pending.kept_answer)
     };
 
     // A good response: who the person is is known before anyone finishes.
@@ -2591,7 +2633,7 @@ async fn a_saml_response_is_checked_when_it_arrives_and_only_its_answer_is_kept(
     );
     let posted = world.post_saml(&response, &leaving.relay_state).await;
     match answer_of(&leaving.relay_state) {
-        Some(SamlAnswer::Verified { subject, email, .. }) => {
+        Some(KeptAnswer::Verified { subject, email, .. }) => {
             assert_eq!(subject.expose(), "corp-0042");
             assert_eq!(email.as_deref(), Some("bia@corp.example"));
         }
@@ -2611,7 +2653,7 @@ async fn a_saml_response_is_checked_when_it_arrives_and_only_its_answer_is_kept(
     world.post_saml(&junk, &leaving.relay_state).await;
     assert_eq!(
         answer_of(&leaving.relay_state),
-        Some(SamlAnswer::Refused {
+        Some(KeptAnswer::Refused {
             reason: "malformed"
         })
     );
@@ -2969,4 +3011,714 @@ async fn a_person_unlinks_an_identity_but_never_their_last_way_in() {
     assert_eq!(recorded[0]["through"], "account_page");
     let (_, reply) = world.sign_in("subject-of-ana", None).await;
     rejected(&reply);
+}
+
+// Sign in with Apple, and Microsoft accounts of several organizations,
+// against providers that answer at their addresses with tokens of their
+// shapes. Nothing reaches either.
+
+const APPLE: &str = "https://appleid.apple.com";
+const APPLE_CLIENT: &str = "com.example.signin";
+const APPLE_SUBJECT: &str = "001234.5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d.1234";
+const MICROSOFT: &str = "https://login.microsoftonline.com";
+const ORGANIZATIONS: &str = "https://login.microsoftonline.com/organizations/v2.0";
+const MICROSOFT_CLIENT: &str = "6731de76-14a6-49ae-97bc-6eba6914391e";
+const CONTOSO: &str = "72f988bf-86f1-41af-91ab-2d7cd011db47";
+const ELSEWHERE: &str = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9";
+
+fn apple_description() -> Value {
+    json!({
+        "issuer": APPLE,
+        "authorization_endpoint": format!("{APPLE}/auth/authorize"),
+        "token_endpoint": format!("{APPLE}/auth/token"),
+        "jwks_uri": format!("{APPLE}/auth/keys"),
+        "response_types_supported": ["code"],
+        "response_modes_supported": ["query", "fragment", "form_post"],
+        "subject_types_supported": ["pairwise"],
+        "id_token_signing_alg_values_supported": ["RS256"],
+        "scopes_supported": ["openid", "email", "name"],
+        "token_endpoint_auth_methods_supported": ["client_secret_post"],
+    })
+}
+
+fn microsoft_description() -> Value {
+    json!({
+        "issuer": "https://login.microsoftonline.com/{tenantid}/v2.0",
+        "authorization_endpoint": format!("{MICROSOFT}/organizations/oauth2/v2.0/authorize"),
+        "token_endpoint": format!("{MICROSOFT}/organizations/oauth2/v2.0/token"),
+        "jwks_uri": format!("{MICROSOFT}/organizations/discovery/v2.0/keys"),
+        "response_modes_supported": ["query", "fragment", "form_post"],
+        "id_token_signing_alg_values_supported": ["RS256"],
+    })
+}
+
+/// Sends each request to the provider at whose address it is.
+struct Providers {
+    elsewhere: TestProvider,
+    apple: TestProvider,
+    microsoft: TestProvider,
+}
+
+#[async_trait::async_trait]
+impl HttpClient for Providers {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, DomainError> {
+        if request.url.starts_with(APPLE) {
+            self.apple.send(request).await
+        } else if request.url.starts_with(MICROSOFT) {
+            self.microsoft.send(request).await
+        } else {
+            self.elsewhere.send(request).await
+        }
+    }
+}
+
+/// The world with an Apple provider `apple` in acme, whose key at Apple is
+/// the one answered.
+async fn apple_world() -> (World, SigningKey) {
+    let world = world().await;
+    let apple_key = SigningKey::p256();
+    let mut settings = settings(true);
+    settings.display_name = "Apple".to_owned();
+    settings.issuer = APPLE.to_owned();
+    settings.client_id = APPLE_CLIENT.to_owned();
+    settings.scopes = ProviderSettings::default_scopes_for(ProviderKind::Apple);
+    settings.custom_attributes = Default::default();
+    settings.apple = Some(AppleSettings {
+        team_id: "A1B2C3D4E5".to_owned(),
+        key_id: "KEY1234567".to_owned(),
+    });
+    world
+        .federation
+        .create_provider(
+            &world.acme,
+            CreateProvider {
+                alias: "apple".to_owned(),
+                kind: ProviderKind::Apple,
+                settings,
+                client_secret: Secret::new(apple_key.p8()),
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("an Apple provider");
+    (world, apple_key)
+}
+
+/// Where Apple's page posts, and what it posted.
+struct ApplePost<'a> {
+    code: &'a str,
+    state: &'a str,
+    user: Option<&'a str>,
+    error: Option<&'a str>,
+}
+
+impl Browser {
+    /// Starts a sign-in in acme and chooses Apple: the browser is sent to
+    /// Apple, asking for its answer by a form post.
+    async fn leave_for_apple(&mut self, world: &World) -> Departure {
+        let started = self
+            .send(world, Method::POST, "/t/acme/interaction/sign-in", None)
+            .await;
+        assert_eq!(started.status, StatusCode::CREATED, "{:?}", started.body);
+        let chosen = self
+            .send(
+                world,
+                Method::POST,
+                "/t/acme/interaction/sign-in/providers/apple",
+                None,
+            )
+            .await;
+        assert_eq!(chosen.status, StatusCode::OK, "{:?}", chosen.body);
+        let redirect = chosen.body["redirect"].as_str().expect("an address");
+        let (address, query) = redirect.split_once('?').expect("a query");
+        assert_eq!(address, format!("{APPLE}/auth/authorize"));
+        let sent: HashMap<String, String> = form_urlencoded::parse(query.as_bytes())
+            .into_owned()
+            .collect();
+        assert_eq!(sent["response_mode"], "form_post");
+        assert_eq!(sent["scope"], "name email");
+        assert_eq!(
+            sent["redirect_uri"],
+            format!("{PUBLIC}/t/acme/interaction/sign-in/providers/apple/form-post")
+        );
+        assert!(!sent.contains_key("code_challenge"), "Apple takes no PKCE");
+        Departure {
+            state: sent["state"].clone(),
+            nonce: sent["nonce"].clone(),
+        }
+    }
+
+    /// Finishes on the page the browser was sent to, with what its address
+    /// carries.
+    async fn finish_apple(&mut self, world: &World, posted: &Posted) -> Reply {
+        let query = posted
+            .location
+            .split_once('?')
+            .map_or("", |(_, query)| query);
+        let carried: HashMap<String, String> = form_urlencoded::parse(query.as_bytes())
+            .into_owned()
+            .collect();
+        let mut body = json!({ "state": carried.get("state").cloned().unwrap_or_default() });
+        if let Some(receipt) = carried.get("receipt") {
+            body["receipt"] = json!(receipt);
+        }
+        self.send(
+            world,
+            Method::POST,
+            "/t/acme/interaction/sign-in/providers/apple/callback",
+            Some(body),
+        )
+        .await
+    }
+}
+
+impl World {
+    /// Apple's page makes a browser post its answer. No cookie goes with
+    /// it, and its origin is Apple's.
+    async fn post_from_apple(&self, post: &ApplePost<'_>) -> Posted {
+        let mut form = form_urlencoded::Serializer::new(String::new());
+        form.append_pair("state", post.state);
+        if let Some(error) = post.error {
+            form.append_pair("error", error);
+        } else {
+            form.append_pair("code", post.code);
+        }
+        if let Some(user) = post.user {
+            form.append_pair("user", user);
+        }
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri("/t/acme/interaction/sign-in/providers/apple/form-post")
+            .header(header::HOST, HOST)
+            .header(header::ORIGIN, APPLE)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(form.finish()))
+            .expect("request");
+        let response = self
+            .router
+            .clone()
+            .oneshot(request)
+            .await
+            .expect("response");
+        Posted {
+            status: response.status(),
+            location: response
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .to_owned(),
+        }
+    }
+
+    /// Makes Apple answer `code` with an ID token as Apple writes one.
+    fn apple_vouches(&self, code: &str, nonce: &str, change: impl FnOnce(&mut Value)) {
+        let mut claims = json!({
+            "iss": APPLE,
+            "aud": APPLE_CLIENT,
+            "exp": NOW + 600,
+            "iat": NOW - 5,
+            "sub": APPLE_SUBJECT,
+            "nonce": nonce,
+            "c_hash": "kGfCNg2eLKgSs3mtKfz0lw",
+            "email": "abc123xyz@privaterelay.appleid.com",
+            "email_verified": "true",
+            "is_private_email": "true",
+            "auth_time": NOW - 10,
+            "nonce_supported": true,
+            "real_user_status": 2,
+        });
+        change(&mut claims);
+        let token = self
+            .platform_key
+            .token(&json!({ "kid": "apple-key", "alg": "RS256" }), &claims);
+        self.apple.answer_code(code, &token);
+    }
+
+    /// The client secret Hodor sent Apple with each exchange.
+    fn apple_client_secrets(&self) -> Vec<String> {
+        self.apple
+            .requests()
+            .into_iter()
+            .filter(|request| request.url == format!("{APPLE}/auth/token"))
+            .map(|request| {
+                let form: HashMap<String, String> =
+                    form_urlencoded::parse(request.body.as_deref().unwrap_or_default())
+                        .into_owned()
+                        .collect();
+                assert!(!form.contains_key("code_verifier"));
+                form["client_secret"].clone()
+            })
+            .collect()
+    }
+
+    /// One whole sign-in through Apple, posting `user`.
+    async fn sign_in_with_apple(&self, user: Option<&str>) -> Reply {
+        let mut browser = Browser::default();
+        let leaving = browser.leave_for_apple(self).await;
+        self.apple_vouches("apple-code", &leaving.nonce, |_| {});
+        let posted = self
+            .post_from_apple(&ApplePost {
+                code: "apple-code",
+                state: &leaving.state,
+                user,
+                error: None,
+            })
+            .await;
+        assert_eq!(posted.status, StatusCode::SEE_OTHER);
+        let expected = format!(
+            "/t/acme/account/providers/apple/callback?binding=form_post&state={}&receipt=",
+            leaving.state
+        );
+        assert!(
+            posted.location.starts_with(&expected),
+            "{}",
+            posted.location
+        );
+        browser.finish_apple(self, &posted).await
+    }
+}
+
+fn decoded(part: &str) -> Value {
+    let bytes = base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, part)
+        .expect("base64");
+    serde_json::from_slice(&bytes).expect("JSON")
+}
+
+#[tokio::test]
+async fn a_person_signs_in_with_apple_by_a_form_post_and_is_the_same_user_every_time() {
+    let (world, apple_key) = apple_world().await;
+    let finished = world
+        .sign_in_with_apple(Some(
+            r#"{"name":{"firstName":"Ana","lastName":"Silva"},"email":"someone@else.example"}"#,
+        ))
+        .await;
+    assert_eq!(
+        finished.sign_in_status(),
+        "completed",
+        "{:?}",
+        finished.body
+    );
+    let user = world
+        .identity
+        .find_by_login(&world.acme, "abc123xyz@privaterelay.appleid.com")
+        .await
+        .expect("find")
+        .expect("created with the address Apple vouches for");
+    assert_eq!(
+        user.snapshot().profile.display_name.as_deref(),
+        Some("Ana Silva")
+    );
+    assert_eq!(user.snapshot().claims.given_name.as_deref(), Some("Ana"));
+    assert_eq!(user.snapshot().claims.family_name.as_deref(), Some("Silva"));
+    assert_eq!(world.user_with("someone@else.example").await, None);
+
+    // The name Apple posts again is a suggestion for a new person only.
+    let again = world
+        .sign_in_with_apple(Some(r#"{"name":{"firstName":"Eve","lastName":"Other"}}"#))
+        .await;
+    assert_eq!(again.sign_in_status(), "completed", "{:?}", again.body);
+    let same = world
+        .identity
+        .find_by_login(&world.acme, "abc123xyz@privaterelay.appleid.com")
+        .await
+        .expect("find")
+        .expect("the same");
+    assert_eq!(same.id(), user.id());
+    assert_eq!(
+        same.snapshot().profile.display_name.as_deref(),
+        Some("Ana Silva")
+    );
+    assert_eq!(world.count("identity.user_created"), 1);
+
+    // Each exchange went with a client secret of its own, signed by the
+    // key Apple made, with Apple's identifiers, for five minutes.
+    let secrets = world.apple_client_secrets();
+    assert_eq!(secrets.len(), 2);
+    for secret in secrets {
+        let parts: Vec<&str> = secret.split('.').collect();
+        assert_eq!(parts.len(), 3);
+        assert_eq!(
+            decoded(parts[0]),
+            json!({ "alg": "ES256", "kid": "KEY1234567" })
+        );
+        let claims = decoded(parts[1]);
+        assert_eq!(claims["iss"], "A1B2C3D4E5");
+        assert_eq!(claims["sub"], APPLE_CLIENT);
+        assert_eq!(claims["aud"], APPLE);
+        assert_eq!(claims["iat"], NOW);
+        assert_eq!(claims["exp"], NOW + 300);
+        let signature =
+            base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, parts[2])
+                .expect("base64");
+        assert!(hodor_kernel::SignatureVerifier::verify(
+            &AwsLcVerifier,
+            hodor_kernel::SignatureAlgorithm::Es256,
+            &apple_key.public_key(),
+            format!("{}.{}", parts[0], parts[1]).as_bytes(),
+            &signature,
+        ));
+    }
+    assert!(world.refusals().is_empty(), "{:?}", world.refusals());
+}
+
+/// A change of the claims of a token.
+type ChangeClaims = Box<dyn Fn(&mut Value)>;
+
+#[tokio::test]
+async fn apples_answer_is_refused_for_another_nonce_issuer_or_signature() {
+    let (world, _) = apple_world().await;
+    let cases: [(&str, ChangeClaims, bool); 3] = [
+        (
+            "another nonce",
+            Box::new(|claims: &mut Value| claims["nonce"] = json!("another-request")),
+            false,
+        ),
+        (
+            "another issuer",
+            Box::new(|claims: &mut Value| claims["iss"] = json!("https://evil.example")),
+            false,
+        ),
+        ("another signer", Box::new(|_: &mut Value| {}), true),
+    ];
+    for (case, change, forged) in cases {
+        let mut browser = Browser::default();
+        let leaving = browser.leave_for_apple(&world).await;
+        if forged {
+            let mut claims = json!({
+                "iss": APPLE, "aud": APPLE_CLIENT, "exp": NOW + 600, "iat": NOW,
+                "sub": APPLE_SUBJECT, "nonce": leaving.nonce,
+                "email": "abc123xyz@privaterelay.appleid.com", "email_verified": "true",
+            });
+            change(&mut claims);
+            let token =
+                SigningKey::rsa().token(&json!({ "kid": "apple-key", "alg": "RS256" }), &claims);
+            world.apple.answer_code("apple-code", &token);
+        } else {
+            world.apple_vouches("apple-code", &leaving.nonce, |claims| change(claims));
+        }
+        let posted = world
+            .post_from_apple(&ApplePost {
+                code: "apple-code",
+                state: &leaving.state,
+                user: None,
+                error: None,
+            })
+            .await;
+        assert_eq!(posted.status, StatusCode::SEE_OTHER, "{case}");
+        rejected(&browser.finish_apple(&world, &posted).await);
+    }
+    assert_eq!(
+        world.refusals(),
+        ["answer_refused", "answer_refused", "answer_refused"]
+    );
+    assert_eq!(world.count("identity.user_created"), 0);
+}
+
+#[tokio::test]
+async fn an_apple_answer_for_another_state_is_exchanged_for_nobody() {
+    let (world, _) = apple_world().await;
+    let mut browser = Browser::default();
+    let leaving = browser.leave_for_apple(&world).await;
+    world.apple_vouches("apple-code", &leaving.nonce, |_| {});
+    // A state no sign-in is waiting with: nothing is asked of Apple.
+    let posted = world
+        .post_from_apple(&ApplePost {
+            code: "apple-code",
+            state: "a-state-nobody-has",
+            user: None,
+            error: None,
+        })
+        .await;
+    assert_eq!(posted.status, StatusCode::SEE_OTHER);
+    assert!(posted.location.contains("&receipt="));
+    assert!(world.apple_client_secrets().is_empty());
+    rejected(
+        &browser
+            .finish_apple(&world, &Posted::form_post_with_state_only(&leaving.state))
+            .await,
+    );
+    assert_eq!(world.refusals(), ["no_response"]);
+}
+
+#[tokio::test]
+async fn an_apple_answer_obtained_by_someone_else_cannot_be_finished_in_their_browser() {
+    let (world, _) = apple_world().await;
+    let mut attacker = Browser::default();
+    let theirs = attacker.leave_for_apple(&world).await;
+    // The victim's browser posts the victim's answer to the attacker's
+    // request; the attacker knows the state, not the receipt.
+    world.apple_vouches("apple-code", &theirs.nonce, |_| {});
+    let posted = world
+        .post_from_apple(&ApplePost {
+            code: "apple-code",
+            state: &theirs.state,
+            user: None,
+            error: None,
+        })
+        .await;
+    assert!(posted.location.contains("&receipt="));
+    rejected(
+        &attacker
+            .finish_apple(&world, &Posted::form_post_with_state_only(&theirs.state))
+            .await,
+    );
+    assert_eq!(world.refusals(), ["receipt_mismatch"]);
+    // A second answer for the same state is never exchanged.
+    world
+        .post_from_apple(&ApplePost {
+            code: "apple-code",
+            state: &theirs.state,
+            user: None,
+            error: None,
+        })
+        .await;
+    assert_eq!(world.apple_client_secrets().len(), 1);
+}
+
+#[tokio::test]
+async fn a_cancelled_apple_sign_in_and_an_address_in_the_state_are_never_written_back() {
+    let (world, _) = apple_world().await;
+    let mut browser = Browser::default();
+    let leaving = browser.leave_for_apple(&world).await;
+    let posted = world
+        .post_from_apple(&ApplePost {
+            code: "",
+            state: &leaving.state,
+            user: None,
+            error: Some("user_cancelled_authorize"),
+        })
+        .await;
+    assert_eq!(posted.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        posted.location,
+        format!(
+            "/t/acme/account/providers/apple/callback?binding=form_post&error=user_cancelled_authorize&state={}",
+            leaving.state
+        )
+    );
+    for (state, error) in [
+        ("https://evil.example/landing", None),
+        ("a-state", Some("<script>")),
+    ] {
+        let posted = world
+            .post_from_apple(&ApplePost {
+                code: "apple-code",
+                state,
+                user: None,
+                error,
+            })
+            .await;
+        assert_eq!(posted.status, StatusCode::SEE_OTHER);
+        assert!(!posted.location.contains("evil") && !posted.location.contains("script"));
+    }
+    assert!(
+        world.apple_client_secrets().is_empty(),
+        "nothing was claimed"
+    );
+    // The sign-in can still go on with Apple's real answer.
+    world.apple_vouches("apple-code", &leaving.nonce, |_| {});
+    let posted = world
+        .post_from_apple(&ApplePost {
+            code: "apple-code",
+            state: &leaving.state,
+            user: None,
+            error: None,
+        })
+        .await;
+    let finished = browser.finish_apple(&world, &posted).await;
+    assert_eq!(
+        finished.sign_in_status(),
+        "completed",
+        "{:?}",
+        finished.body
+    );
+}
+
+#[tokio::test]
+async fn the_apple_provider_of_one_tenant_takes_no_answer_in_another() {
+    let (world, _) = apple_world().await;
+    let mut browser = Browser::default();
+    let leaving = browser.leave_for_apple(&world).await;
+    world.apple_vouches("apple-code", &leaving.nonce, |_| {});
+    let body = form_urlencoded::Serializer::new(String::new())
+        .append_pair("code", "apple-code")
+        .append_pair("state", &leaving.state)
+        .finish();
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/t/globex/interaction/sign-in/providers/apple/form-post")
+        .header(header::HOST, HOST)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .expect("request");
+    let response = world
+        .router
+        .clone()
+        .oneshot(request)
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(
+        world.apple_client_secrets().is_empty(),
+        "globex has no Apple provider, and acme's pending authorization is not globex's"
+    );
+}
+
+impl Posted {
+    /// The page's address after Apple's post, as somebody who knows only
+    /// the state would write it.
+    fn form_post_with_state_only(state: &str) -> Self {
+        Self {
+            status: StatusCode::SEE_OTHER,
+            location: format!(
+                "/t/acme/account/providers/apple/callback?binding=form_post&state={state}"
+            ),
+        }
+    }
+}
+
+/// The world with a Microsoft provider `microsoft` in acme that lets in
+/// Contoso only.
+async fn microsoft_world() -> World {
+    let world = world().await;
+    let mut settings = settings(true);
+    settings.display_name = "Microsoft".to_owned();
+    settings.issuer = ORGANIZATIONS.to_owned();
+    settings.client_id = MICROSOFT_CLIENT.to_owned();
+    settings.custom_attributes = Default::default();
+    settings.microsoft = Some(MicrosoftSettings {
+        allowed_tenants: vec![CONTOSO.to_owned()],
+        any_tenant: false,
+    });
+    world
+        .federation
+        .create_provider(
+            &world.acme,
+            CreateProvider {
+                alias: "microsoft".to_owned(),
+                kind: ProviderKind::Microsoft,
+                settings,
+                client_secret: Secret::from("the-secret-at-microsoft".to_owned()),
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("a Microsoft provider");
+    world
+}
+
+impl World {
+    /// One whole sign-in through Microsoft by a person of `tenant`.
+    async fn sign_in_with_microsoft(&self, tenant: &str, change: impl FnOnce(&mut Value)) -> Reply {
+        let mut browser = Browser::default();
+        let started = browser
+            .send(self, Method::POST, "/t/acme/interaction/sign-in", None)
+            .await;
+        assert_eq!(started.status, StatusCode::CREATED);
+        let chosen = browser
+            .send(
+                self,
+                Method::POST,
+                "/t/acme/interaction/sign-in/providers/microsoft",
+                None,
+            )
+            .await;
+        assert_eq!(chosen.status, StatusCode::OK, "{:?}", chosen.body);
+        let redirect = chosen.body["redirect"].as_str().expect("an address");
+        let (address, query) = redirect.split_once('?').expect("a query");
+        assert_eq!(
+            address,
+            format!("{MICROSOFT}/organizations/oauth2/v2.0/authorize")
+        );
+        let sent: HashMap<String, String> = form_urlencoded::parse(query.as_bytes())
+            .into_owned()
+            .collect();
+        let mut claims = json!({
+            "ver": "2.0",
+            "iss": format!("{MICROSOFT}/{tenant}/v2.0"),
+            "sub": "AAAAAAAAAAAAAAAAAAAAAIkzqFVrSaSaFHy782bbtaQ",
+            "aud": MICROSOFT_CLIENT,
+            "exp": NOW + 3600,
+            "iat": NOW - 5,
+            "nbf": NOW - 5,
+            "name": "Ana Silva",
+            "preferred_username": "ana@contoso.example",
+            "oid": "00000000-0000-0000-66f3-3332eca7ea81",
+            "email": "ana@contoso.example",
+            "xms_edov": true,
+            "tid": tenant,
+            "nonce": sent["nonce"],
+        });
+        change(&mut claims);
+        let token = self.platform_key.token(
+            &json!({ "typ": "JWT", "alg": "RS256", "kid": "microsoft-key" }),
+            &claims,
+        );
+        self.microsoft.answer_code("microsoft-code", &token);
+        browser
+            .come_back(self, "acme", "microsoft", "microsoft-code", &sent["state"])
+            .await
+    }
+}
+
+#[tokio::test]
+async fn a_person_of_an_allowed_organization_signs_in_with_microsoft() {
+    let world = microsoft_world().await;
+    let finished = world.sign_in_with_microsoft(CONTOSO, |_| {}).await;
+    assert_eq!(
+        finished.sign_in_status(),
+        "completed",
+        "{:?}",
+        finished.body
+    );
+    let ana = world
+        .user_with("ana@contoso.example")
+        .await
+        .expect("created: the organization owns the address's domain");
+    let again = world.sign_in_with_microsoft(CONTOSO, |_| {}).await;
+    assert_eq!(again.sign_in_status(), "completed");
+    assert_eq!(world.user_with("ana@contoso.example").await, Some(ana));
+    assert_eq!(world.count("identity.user_created"), 1);
+    // The secret went to Microsoft's token endpoint, as for any provider.
+    assert_eq!(world.microsoft.requests_to("/oauth2/v2.0/token"), 2);
+}
+
+#[tokio::test]
+async fn a_person_of_an_organization_not_allowed_or_of_another_issuer_is_refused() {
+    let world = microsoft_world().await;
+    rejected(&world.sign_in_with_microsoft(ELSEWHERE, |_| {}).await);
+    // The issuer of an allowed organization, on a token of another.
+    rejected(
+        &world
+            .sign_in_with_microsoft(ELSEWHERE, |claims| {
+                claims["iss"] = json!(format!("{MICROSOFT}/{CONTOSO}/v2.0"));
+            })
+            .await,
+    );
+    // The organization allowed, the token of another issuer altogether.
+    rejected(
+        &world
+            .sign_in_with_microsoft(CONTOSO, |claims| {
+                claims["iss"] = json!(format!("https://sts.windows.net/{CONTOSO}/"));
+            })
+            .await,
+    );
+    assert_eq!(
+        world.refusals(),
+        ["answer_refused", "answer_refused", "answer_refused"]
+    );
+    assert_eq!(world.user_with("ana@contoso.example").await, None);
+}
+
+#[tokio::test]
+async fn an_address_microsoft_does_not_vouch_for_creates_nobody() {
+    let world = microsoft_world().await;
+    let reply = world
+        .sign_in_with_microsoft(CONTOSO, |claims| {
+            claims.as_object_mut().expect("claims").remove("xms_edov");
+        })
+        .await;
+    rejected(&reply);
+    assert_eq!(world.user_with("ana@contoso.example").await, None);
 }

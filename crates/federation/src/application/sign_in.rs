@@ -6,6 +6,7 @@
 //! identity is never let into an existing account because of an email
 //! address.
 
+use crate::application::apple::{self, PostedName};
 use crate::application::github::GitHubClient;
 use crate::application::openid::{OpenIdClient, VerifiedIdentity};
 use crate::application::ports::{
@@ -15,7 +16,7 @@ use crate::application::saml::{self, SamlClient};
 use crate::application::service::FederationService;
 use crate::domain::event::FederationEvent;
 use crate::domain::link::Subject;
-use crate::domain::pending_authorization::{PendingAuthorization, SamlAnswer};
+use crate::domain::pending_authorization::{KeptAnswer, PendingAuthorization};
 use crate::domain::provider::{
     IDENTIFIER_PLACE, IdentityProvider, LONGEST_CLAIM_VALUE, ProviderId, ProviderKind, claims_from,
     custom_values_from,
@@ -272,7 +273,20 @@ impl ExternalSignIn {
         let mark = if link_user.is_some() { LINK_MARK } else { "" };
         let mut redirect_uri = self.callback_address(tenant_slug, provider.alias().as_str());
         let request = match provider.snapshot().kind {
-            ProviderKind::OpenIdConnect => {
+            ProviderKind::OpenIdConnect | ProviderKind::Microsoft => {
+                self.openid
+                    .begin_marked(&provider, &redirect_uri, mark)
+                    .await?
+            }
+            ProviderKind::Apple => {
+                // Apple posts its answer to the form post address, which
+                // is where it is sent back to and what the code is
+                // exchanged with.
+                redirect_uri = apple::form_post_address(
+                    &self.public_url,
+                    tenant_slug,
+                    provider.alias().as_str(),
+                );
                 self.openid
                     .begin_marked(&provider, &redirect_uri, mark)
                     .await?
@@ -315,8 +329,8 @@ impl ExternalSignIn {
             code_verifier: self.secrets.seal(tenant, CODE_VERIFIER, &verifier).await?,
             redirect_uri,
             expires_at: self.clock.now() + PENDING_LIFETIME,
-            saml_answer: None,
-            saml_receipt_hash: None,
+            kept_answer: None,
+            receipt_hash: None,
         };
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.pending.put(uow.as_mut(), &pending).await?;
@@ -412,7 +426,7 @@ impl ExternalSignIn {
         // is kept, never the response.
         let service_provider = saml::service_provider_at(&pending.redirect_uri);
         let answer = match saml::settings_of(&provider) {
-            None => SamlAnswer::Refused {
+            None => KeptAnswer::Refused {
                 reason: "another_kind",
             },
             Some(settings) => match SamlClient::finish(
@@ -423,9 +437,12 @@ impl ExternalSignIn {
                 &pending.nonce,
                 self.clock.now(),
             ) {
-                Ok(identity) => SamlAnswer::Verified {
+                Ok(identity) => KeptAnswer::Verified {
                     subject: identity.subject,
                     email: identity.email,
+                    // SAML has no way of saying whether an address is
+                    // vouched for; that is the provider's setting.
+                    email_verified: false,
                     name: identity.name,
                     claims: ClaimField::ALL
                         .into_iter()
@@ -442,7 +459,114 @@ impl ExternalSignIn {
                         }))
                         .collect(),
                 },
-                Err(reason) => SamlAnswer::Refused { reason },
+                Err(reason) => KeptAnswer::Refused { reason },
+            },
+        };
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.pending
+            .answer(
+                uow.as_mut(),
+                provider.id(),
+                state_hash,
+                receipt_hash,
+                &answer,
+            )
+            .await?;
+        uow.commit().await?;
+        Ok(receipt)
+    }
+
+    /// Checks the answer Apple posted, as it arrives: claims the pending
+    /// authorization of this Apple provider whose state hashes to `state`,
+    /// exchanges `code` with a client secret the key provider signs, checks
+    /// the ID token against that pending authorization's nonce, and keeps
+    /// only the answer there, with the name posted in `user`. Answers with
+    /// a new receipt for the browser that posted it, whether or not there
+    /// was a pending authorization: the caller answers the same way.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn keep_form_post(
+        &self,
+        tenant: &TenantContext,
+        alias: &str,
+        state: &str,
+        code: &str,
+        user: Option<&str>,
+    ) -> Result<String, DomainError> {
+        let receipt = self.saml.receipt();
+        let provider = match self.enabled(tenant, alias).await {
+            Ok(provider) if provider.snapshot().kind == ProviderKind::Apple => provider,
+            Ok(_) => return Ok(receipt),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(receipt),
+            Err(error) => return Err(error),
+        };
+        if state.is_empty() || code.is_empty() || code.len() > 2048 {
+            return Ok(receipt);
+        }
+        let state_hash = self.digest.sha256(state.as_bytes());
+        let receipt_hash = self.digest.sha256(receipt.as_bytes());
+        // Claimed first, in one step: of several answers posted at once for
+        // one sign-in, only the one that claims it is exchanged.
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        let pending = self
+            .pending
+            .claim(
+                uow.as_mut(),
+                provider.id(),
+                state_hash,
+                receipt_hash,
+                self.clock.now(),
+            )
+            .await?;
+        uow.commit().await?;
+        // Nothing is asked of Apple for a state no sign-in is waiting with.
+        let Some(pending) = pending else {
+            return Ok(receipt);
+        };
+
+        let answered = match apple::client_secret(
+            self.federation.held_keys()?,
+            tenant,
+            &provider,
+            self.clock.now(),
+        )
+        .await
+        {
+            Ok(client_secret) => {
+                self.openid
+                    .finish(
+                        &provider,
+                        &client_secret,
+                        &pending.redirect_uri,
+                        code,
+                        &Secret::new(String::new()),
+                        &pending.nonce,
+                    )
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        let answer = match answered {
+            Ok(identity) => {
+                let name = PostedName::read(user);
+                KeptAnswer::Verified {
+                    subject: identity.subject,
+                    email: identity.email,
+                    email_verified: identity.email_verified,
+                    name: name.display_name(),
+                    claims: name.claims(),
+                }
+            }
+            // Only the reason is kept: the refusal is recorded when the
+            // sign-in finishes, as a SAML response's is.
+            Err(error) => KeptAnswer::Refused {
+                reason: if error.code() == "federation.identity_not_verified" {
+                    "answer_refused"
+                } else {
+                    "provider_unavailable"
+                },
             },
         };
         let mut uow = self.units_of_work.begin(tenant).await?;
@@ -522,11 +646,17 @@ impl ExternalSignIn {
             Err(error) => return Err(error),
         };
 
-        if provider.snapshot().kind == ProviderKind::Saml {
-            return Ok(
-                Self::finish_with_saml(self.digest.as_ref(), &provider, pending, input)
-                    .map(|identity| (provider.clone(), identity)),
-            );
+        if matches!(
+            provider.snapshot().kind,
+            ProviderKind::Saml | ProviderKind::Apple
+        ) {
+            return Ok(Self::finish_with_kept_answer(
+                self.digest.as_ref(),
+                &provider,
+                pending,
+                input,
+            )
+            .map(|identity| (provider.clone(), identity)));
         }
         let Some(code) = input.field("code") else {
             return refuse("answer_incomplete");
@@ -540,7 +670,7 @@ impl ExternalSignIn {
             .map_err(|_| hodor_kernel::sealing::unreadable("the code verifier is not text"))?;
         let client_secret = self.federation.client_secret(tenant, &provider).await?;
         let answered = match provider.snapshot().kind {
-            ProviderKind::OpenIdConnect => {
+            ProviderKind::OpenIdConnect | ProviderKind::Microsoft => {
                 self.openid
                     .finish(
                         &provider,
@@ -553,8 +683,10 @@ impl ExternalSignIn {
                     .await
             }
             // A directory has no pending authorization to finish, and a
-            // SAML provider was finished above.
-            ProviderKind::Ldap | ProviderKind::Saml => return refuse("another_kind"),
+            // SAML provider and Apple were finished above.
+            ProviderKind::Ldap | ProviderKind::Saml | ProviderKind::Apple => {
+                return refuse("another_kind");
+            }
             ProviderKind::GitHub => {
                 self.github
                     .finish(
@@ -580,10 +712,11 @@ impl ExternalSignIn {
         Ok(Ok((provider, identity)))
     }
 
-    /// Finishes the pending authorization of a SAML sign-in with the
-    /// answer kept for it, checked against this sign-in's request when it
-    /// arrived, for the browser that carried it.
-    fn finish_with_saml(
+    /// Finishes the pending authorization of a sign-in whose answer was
+    /// posted by a form, a SAML response or Apple's, with the answer kept
+    /// for it, checked against this sign-in's request when it arrived, for
+    /// the browser that carried it.
+    fn finish_with_kept_answer(
         digest: &dyn Digest,
         provider: &IdentityProvider,
         pending: &PendingAuthorization,
@@ -591,7 +724,7 @@ impl ExternalSignIn {
     ) -> Result<VerifiedIdentity, Refusal> {
         let refuse = |reason| Err(Refusal::new(Some(provider.id()), reason));
         let (Some(answer), Some(kept_receipt)) =
-            (pending.saml_answer.as_ref(), pending.saml_receipt_hash)
+            (pending.kept_answer.as_ref(), pending.receipt_hash)
         else {
             return refuse("no_response");
         };
@@ -606,10 +739,11 @@ impl ExternalSignIn {
             return refuse("receipt_mismatch");
         }
         match answer {
-            SamlAnswer::Refused { reason } => refuse(reason),
-            SamlAnswer::Verified {
+            KeptAnswer::Refused { reason } => refuse(reason),
+            KeptAnswer::Verified {
                 subject,
                 email,
+                email_verified,
                 name,
                 claims,
             } => {
@@ -625,9 +759,7 @@ impl ExternalSignIn {
                 Ok(VerifiedIdentity {
                     subject: subject.clone(),
                     email: email.clone(),
-                    // SAML has no way of saying whether an address is
-                    // vouched for; that is the provider's setting.
-                    email_verified: false,
+                    email_verified: *email_verified,
                     name: name.clone(),
                     locale: None,
                     claims: kept,

@@ -167,6 +167,10 @@ nav:
           - guide/people/manage-your-own-account.md
           - guide/people/security.md
           - guide/people/troubleshooting.md
+      - Identity providers:
+          - guide/identity-providers/README.md
+          - guide/identity-providers/add-sign-in-with-apple.md
+          - guide/identity-providers/add-microsoft-accounts.md
       - The audit log:
           - guide/audit/README.md
           - guide/audit/how-it-works.md
@@ -375,6 +379,7 @@ nav:
       - decisions/0121-alerts-and-audit-streams.md
       - decisions/0122-a-persons-data-exported-and-erased.md
       - decisions/0123-verified-domains.md
+      - decisions/0124-apple-and-microsoft-accounts-of-any-organization.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md
