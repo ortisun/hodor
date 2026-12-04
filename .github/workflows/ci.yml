@@ -213,6 +213,12 @@ jobs:
       - name: Run the demonstration of Milestone 19
         working-directory: .
         run: python3 deploy/demo/backchannel_authentication.py
+      - name: Run the demonstration of Milestone 20
+        working-directory: .
+        run: python3 deploy/demo/limits_origins_and_breached_passwords.py
+      - name: Run the demonstration of Milestone 21
+        working-directory: .
+        run: python3 deploy/demo/administration_interface.py
       # Last: its second worker removes the ended sessions and delivered
       # messages of every tenant of the stack.
       - name: Run the demonstration of Milestone 6
