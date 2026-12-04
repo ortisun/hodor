@@ -11,7 +11,7 @@ modules are private; other crates use the `api` module.
 ## Interface
 
 - `lib.rs: pub mod api` re-exports:
-  - Ports: `UserRepository`, `GroupRepository`, `GroupPolicy`, `OrganizationRepository`, `WorkloadRepository`, `WorkloadAccess`.
+  - Ports: `UserRepository`, `GroupRepository`, `GroupPolicy`, `OrganizationRepository`, `WorkloadRepository`, `WorkloadAccess`, `PersonAccess`.
   - Use cases: `CreateUser`, `IdentityService` (with `with_groups` and `with_organizations`, which take a user marked Deleted out of every group and organization), `GroupService`, `OrganizationService`, `WorkloadService` with `CreateWorkload` and `ChangeWorkload`, and the revocation reasons `WORKLOAD_DISABLED` and `WORKLOAD_DELETED`.
   - Service accounts and agents: `Workload`, `WorkloadStatus`, `WorkloadEvent`, `MAX_WORKLOAD_OWNERS` and the pure rules `checked_owners` and `workload_profile`.
   - Organizations: `Organization`, `OrganizationName`, `OrganizationSnapshot`, `OrganizationEvent`, `Unit`, `UnitId`, `UnitKind`, `UnitChange`, `Membership`, `Tree`, `MAX_UNIT_LEVELS` and the pure rule `check_placement`.

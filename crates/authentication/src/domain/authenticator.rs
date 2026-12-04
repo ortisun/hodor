@@ -103,6 +103,11 @@ pub enum StepOutcome {
     /// The step proved the candidate's identity by this authenticator's
     /// factor.
     Proven,
+    /// The step proved the candidate's identity with a password marked
+    /// temporary: the sign-in goes on through its other steps, and then
+    /// waits for a new password before it completes. Only a step may
+    /// answer this, never an alternative.
+    ProvenWithTemporaryPassword,
     /// The step established who is signing in and proved it, at once.
     /// Only an alternative may answer this.
     Authenticated {

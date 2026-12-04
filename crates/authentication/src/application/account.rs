@@ -1,9 +1,10 @@
-//! Registration and password recovery.
+//! Registration, password recovery, and a person's address and password.
 //!
-//! Both are proved through a mailbox: the person asks, receives a link by
-//! email and finishes with the token the link carries. See
-//! `docs/architecture/contexts/authentication.md`, "Registration and
-//! password recovery".
+//! Registration, recovery and a change of address are proved through a
+//! mailbox: the person asks, receives a link by email and finishes with the
+//! token the link carries. See `docs/architecture/contexts/authentication.md`,
+//! "Registration and password recovery" and "A person's address and
+//! password".
 
 use crate::application::guard::AttemptGuard;
 use crate::application::ports::VerificationTokenStore;
@@ -18,11 +19,11 @@ use hodor_identity::api::{
     User, UserKind,
 };
 use hodor_kernel::{
-    Caller, Clock, Digest, DomainError, ErrorKind, EventEnvelope, EventMetadata, RandomSource,
-    Secret, TenantContext, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
+    Actor, Caller, Clock, Digest, DomainError, ErrorKind, EventEnvelope, EventMetadata,
+    RandomSource, Secret, TenantContext, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
 };
 use hodor_notification::api::{EnqueueMessage, Locale, Notifier, Template};
-use hodor_session::api::SessionService;
+use hodor_session::api::{SessionId, SessionService};
 use hodor_tenant::api::{BreachedUnreachable, RegistrationPolicy, TenantService, TenantSnapshot};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -41,6 +42,28 @@ pub struct AccountRequest<'a> {
     /// Where the request came from, used to limit requests.
     pub address: Option<&'a str>,
 }
+
+/// A person's own password, as they change it on the account page.
+#[derive(Debug, Clone, Copy)]
+pub struct OwnPasswordChange<'a> {
+    /// The signed-in person.
+    pub user: UserId,
+    /// The session that asks, which stays.
+    pub session: SessionId,
+    /// The password the person has now.
+    pub current: &'a Secret<String>,
+    /// The password they choose.
+    pub new: &'a Secret<String>,
+    /// Where the request came from, used to limit attempts.
+    pub address: Option<&'a str>,
+}
+
+/// The reason sessions end when a person changes their own password.
+const PASSWORD_CHANGED: &str = "password_changed";
+
+/// The reason sessions end when an administrator gives a person a
+/// temporary password.
+const PASSWORD_GIVEN: &str = "password_given";
 
 /// The use cases of registration and password recovery.
 #[derive(Clone)]
@@ -525,6 +548,422 @@ impl AccountService {
         Ok(user_id)
     }
 
+    /// Asks, for the signed-in person, to make `request.email` their
+    /// address. A link goes to an address no other person has; a note with
+    /// no link to one another person has. The answer is the same in both
+    /// cases. The caller has checked that the sign-in is recent.
+    ///
+    /// # Errors
+    ///
+    /// Returns `RateLimited` if too much was asked about this address or
+    /// from this address, `Invalid` with `identity.email_invalid` for a
+    /// value that is not an address, and `Conflict` with
+    /// `identity.identifier_duplicate` for the person's own address.
+    pub async fn request_own_email_change(
+        &self,
+        tenant: &TenantContext,
+        user: UserId,
+        request: AccountRequest<'_>,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        let settings = self.tenants.get(tenant).await?;
+        let settings = settings.snapshot();
+        self.admit(tenant, settings, "email_change", &request, caller)
+            .await?;
+        let (person, email) = self.email_change_of(tenant, user, request.email).await?;
+        let locale = locale_of(&[person.snapshot().profile.locale.as_deref(), request.locale]);
+        let taken = self
+            .identity
+            .find_by_login(tenant, email.normalized())
+            .await?
+            .is_some();
+
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        if taken {
+            let variables = [("tenant_name", settings.display_name.clone())];
+            self.enqueue(
+                uow.as_mut(),
+                email.display(),
+                Template::EmailInUse,
+                locale,
+                &variables,
+                self.clock.now() + NOTICE_LIFETIME,
+            )
+            .await?;
+        } else {
+            self.send_link(
+                uow.as_mut(),
+                settings,
+                TokenPurpose::EmailChange,
+                &email,
+                Some(user),
+                locale,
+            )
+            .await?;
+            self.record(
+                uow.as_mut(),
+                caller,
+                &AuthenticationEvent::EmailChangeRequested { user_id: user },
+            )?;
+        }
+        uow.commit().await
+    }
+
+    /// Asks, for an administrator, to make `email` a person's address: a
+    /// link goes to it, and nothing changes until it is followed. Answers
+    /// when the link stops working.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` with `identity.user_not_found`, `Invalid` with
+    /// `identity.email_invalid` or `identity.workload_identifier_refused`,
+    /// and `Conflict` with `identity.identifier_taken` when another person
+    /// has the address, `identity.identifier_duplicate` when the person
+    /// has it, and `identity.invalid_transition` for a deleted person.
+    pub async fn request_email_change(
+        &self,
+        tenant: &TenantContext,
+        user: UserId,
+        email: &str,
+        caller: Caller,
+    ) -> Result<Timestamp, DomainError> {
+        let (person, email) = self.email_change_of(tenant, user, email).await?;
+        if self
+            .identity
+            .find_by_login(tenant, email.normalized())
+            .await?
+            .is_some()
+        {
+            return Err(DomainError::conflict(
+                "identity.identifier_taken",
+                "this login identifier is already in use",
+            ));
+        }
+        let settings = self.tenants.get(tenant).await?;
+        let settings = settings.snapshot();
+        let locale = locale_of(&[person.snapshot().profile.locale.as_deref()]);
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        let expires_at = self
+            .send_link(
+                uow.as_mut(),
+                settings,
+                TokenPurpose::EmailChange,
+                &email,
+                Some(user),
+                locale,
+            )
+            .await?;
+        self.record(
+            uow.as_mut(),
+            caller,
+            &AuthenticationEvent::EmailChangeRequested { user_id: user },
+        )?;
+        uow.commit().await?;
+        Ok(expires_at)
+    }
+
+    /// Finishes a change of address with the token the link carried: the
+    /// new address becomes the person's verified primary address in place
+    /// of the previous one, which is told. Answers the new address.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` with `authentication.verification_token_invalid`
+    /// if the token is unknown, used, replaced or expired, if the person
+    /// was removed, or if another person took the address meanwhile, in
+    /// which case the token is spent.
+    pub async fn confirm_email_change(
+        &self,
+        tenant: &TenantContext,
+        token: &str,
+        caller: Caller,
+    ) -> Result<String, DomainError> {
+        let hash = self.hash_of(token)?;
+        let found = self
+            .good_token(tenant, &hash, TokenPurpose::EmailChange)
+            .await?;
+        let user_id = found.snapshot().user_id.ok_or_else(invalid_token)?;
+        // Whoever holds the link proved they read the new mailbox, for the
+        // person the link was made for.
+        let caller = Caller {
+            actor: Actor::User(user_id),
+            ..caller
+        };
+        let person = match self.identity.get(tenant, user_id).await {
+            Ok(user)
+                if user.kind() == UserKind::Human
+                    && user.status() != hodor_identity::api::UserStatus::Deleted =>
+            {
+                user
+            }
+            Ok(_) => return Err(invalid_token()),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Err(invalid_token()),
+            Err(error) => return Err(error),
+        };
+        let previous = person
+            .primary_identifier(IdentifierKind::Email)
+            .map(|identifier| identifier.value.display().to_owned());
+        let email = found.snapshot().email.clone();
+        let settings = self.tenants.get(tenant).await?;
+        let settings = settings.snapshot();
+
+        self.use_up(tenant, &hash, TokenPurpose::EmailChange)
+            .await?;
+
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.identity
+            .replace_email_in(uow.as_mut(), user_id, &email, caller)
+            .await
+            .map_err(|error| match error.code() {
+                "identity.identifier_taken" | "identity.identifier_duplicate" => invalid_token(),
+                _ => error,
+            })?;
+        if let Some(previous) = previous {
+            let variables = [("tenant_name", settings.display_name.clone())];
+            self.enqueue(
+                uow.as_mut(),
+                &previous,
+                Template::EmailChanged,
+                locale_of(&[
+                    person.snapshot().profile.locale.as_deref(),
+                    Some(found.snapshot().locale.as_str()),
+                ]),
+                &variables,
+                self.clock.now() + NOTICE_LIFETIME,
+            )
+            .await?;
+        }
+        self.record(
+            uow.as_mut(),
+            caller,
+            &AuthenticationEvent::EmailChanged { user_id },
+        )?;
+        uow.commit().await?;
+        Ok(email)
+    }
+
+    /// Changes the signed-in person's own password: the current one must
+    /// be right, and is counted as a password at sign-in is. Every other
+    /// session of the person ends, and the person is told.
+    ///
+    /// # Errors
+    ///
+    /// Returns `RateLimited` with `authentication.too_many_attempts` while
+    /// a lockout is in force, `Unauthenticated` with
+    /// `credential.current_password_wrong`, and what the credential
+    /// context refuses of the new password.
+    pub async fn change_own_password(
+        &self,
+        tenant: &TenantContext,
+        change: OwnPasswordChange<'_>,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        let person = self.identity.get(tenant, change.user).await?;
+        let settings = self.tenants.get(tenant).await?;
+        let settings = settings.snapshot();
+        let key = self.counted_key(&person);
+        self.guard
+            .admit(
+                tenant,
+                &lockout_rules(settings),
+                key,
+                change.address,
+                caller,
+            )
+            .await?;
+        let own_names = own_names(&person);
+        self.credentials
+            .change_password(
+                tenant,
+                change.user,
+                change.current,
+                NewPassword {
+                    password: change.new,
+                    rules: password_rules(settings),
+                    own_names: &own_names,
+                },
+                caller,
+            )
+            .await?;
+        self.guard.succeeded(tenant, key).await?;
+        self.sessions
+            .revoke_all_for_user(
+                tenant,
+                change.user,
+                Some(change.session),
+                PASSWORD_CHANGED,
+                caller,
+            )
+            .await?;
+        self.tell_password_changed(tenant, settings, &person, caller, |user_id| {
+            AuthenticationEvent::PasswordChanged { user_id }
+        })
+        .await
+    }
+
+    /// Gives a person a temporary password, for an administrator: checked
+    /// as any new password is and marked temporary. Every session of the
+    /// person ends, and the person is told.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` with `identity.user_not_found`, `Invalid` with
+    /// `authentication.workload_password_refused` for a service account
+    /// or an agent, `Conflict` with `identity.invalid_transition` for a
+    /// deleted person, and what the credential context refuses.
+    pub async fn give_temporary_password(
+        &self,
+        tenant: &TenantContext,
+        user: UserId,
+        password: &Secret<String>,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        let person = self.identity.get(tenant, user).await?;
+        if person.kind().is_workload() {
+            return Err(DomainError::invalid(
+                "authentication.workload_password_refused",
+                "a service account or an agent has no password",
+            ));
+        }
+        if person.status() == hodor_identity::api::UserStatus::Deleted {
+            return Err(DomainError::conflict(
+                "identity.invalid_transition",
+                "a user that is deleted cannot be changed",
+            ));
+        }
+        let settings = self.tenants.get(tenant).await?;
+        let settings = settings.snapshot();
+        let own_names = own_names(&person);
+        self.credentials
+            .set_password(
+                tenant,
+                user,
+                NewPassword {
+                    password,
+                    rules: password_rules(settings),
+                    own_names: &own_names,
+                },
+                true,
+                caller,
+            )
+            .await?;
+        self.sessions
+            .revoke_all_for_user(tenant, user, None, PASSWORD_GIVEN, caller)
+            .await?;
+        self.tell_password_changed(tenant, settings, &person, caller, |user_id| {
+            AuthenticationEvent::TemporaryPasswordGiven { user_id }
+        })
+        .await
+    }
+
+    /// Sets the password a person chose in place of a temporary one, at
+    /// the end of a sign-in: by the tenant's policy, without the mark. The
+    /// temporary password is the current one, so it is refused as reused.
+    ///
+    /// # Errors
+    ///
+    /// What the credential context refuses of the password.
+    pub async fn replace_temporary_password(
+        &self,
+        tenant: &TenantContext,
+        user: UserId,
+        password: &Secret<String>,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        let person = self.identity.get(tenant, user).await?;
+        let settings = self.tenants.get(tenant).await?;
+        let own_names = own_names(&person);
+        self.credentials
+            .set_password(
+                tenant,
+                user,
+                NewPassword {
+                    password,
+                    rules: password_rules(settings.snapshot()),
+                    own_names: &own_names,
+                },
+                false,
+                caller,
+            )
+            .await
+    }
+
+    /// The person a change of address is for, and the address, checked.
+    async fn email_change_of(
+        &self,
+        tenant: &TenantContext,
+        user: UserId,
+        typed: &str,
+    ) -> Result<(User, NormalizedIdentifier), DomainError> {
+        let email = NormalizedIdentifier::parse(IdentifierKind::Email, typed)?;
+        let person = self.identity.get(tenant, user).await?;
+        if person.kind().is_workload() {
+            return Err(DomainError::invalid(
+                "identity.workload_identifier_refused",
+                "a service account or an agent has no login identifier",
+            ));
+        }
+        if person.status() == hodor_identity::api::UserStatus::Deleted {
+            return Err(DomainError::conflict(
+                "identity.invalid_transition",
+                "a user that is deleted cannot be changed",
+            ));
+        }
+        if person.identifier_matching(&email).is_some() {
+            return Err(DomainError::conflict(
+                "identity.identifier_duplicate",
+                "the user already has this login identifier",
+            ));
+        }
+        Ok((person, email))
+    }
+
+    /// Tells a person, at their primary address if they have one, that
+    /// their password changed, and records `event`.
+    async fn tell_password_changed(
+        &self,
+        tenant: &TenantContext,
+        settings: &TenantSnapshot,
+        person: &User,
+        caller: Caller,
+        event: impl FnOnce(UserId) -> AuthenticationEvent + Send,
+    ) -> Result<(), DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        if let Some(address) = person.primary_identifier(IdentifierKind::Email) {
+            let variables = [("tenant_name", settings.display_name.clone())];
+            self.enqueue(
+                uow.as_mut(),
+                address.value.display(),
+                Template::PasswordChanged,
+                locale_of(&[person.snapshot().profile.locale.as_deref()]),
+                &variables,
+                self.clock.now() + NOTICE_LIFETIME,
+            )
+            .await?;
+        }
+        self.record(uow.as_mut(), caller, &event(person.id()))?;
+        uow.commit().await
+    }
+
+    /// What a person's attempts are counted by: the key the identifier
+    /// step counts their own identifier by, as a step-up does.
+    fn counted_key(&self, person: &User) -> [u8; 32] {
+        let counted = person
+            .primary_identifier(IdentifierKind::Email)
+            .or_else(|| person.primary_identifier(IdentifierKind::Username))
+            .map_or_else(
+                || format!("user:{}", person.id()),
+                |identifier| {
+                    format!(
+                        "{}:{}",
+                        identifier.value.kind().as_str(),
+                        identifier.value.normalized()
+                    )
+                },
+            );
+        self.digest.sha256(counted.as_bytes())
+    }
+
     /// Counts one request against the address asked about and the address
     /// it came from. The counts are kept apart from those of sign-in and
     /// from each other by `scope`.
@@ -606,11 +1045,22 @@ impl AccountService {
         email: &NormalizedIdentifier,
         user_id: Option<UserId>,
         locale: Locale,
-    ) -> Result<(), DomainError> {
+    ) -> Result<Timestamp, DomainError> {
         let now = self.clock.now();
-        self.tokens
-            .replace_earlier(uow, purpose, email.normalized(), now)
-            .await?;
+        match (purpose, user_id) {
+            // A person's newer request replaces their earlier link, whatever
+            // address it went to.
+            (TokenPurpose::EmailChange, Some(user)) => {
+                self.tokens
+                    .replace_earlier_of_user(uow, purpose, user, now)
+                    .await?;
+            }
+            _ => {
+                self.tokens
+                    .replace_earlier(uow, purpose, email.normalized(), now)
+                    .await?;
+            }
+        }
         let (token, secret) = VerificationToken::issue(
             purpose,
             email.normalized(),
@@ -625,6 +1075,7 @@ impl AccountService {
         let (template, page) = match purpose {
             TokenPurpose::Registration => (Template::EmailVerification, "complete-registration"),
             TokenPurpose::PasswordRecovery => (Template::PasswordRecovery, "reset-password"),
+            TokenPurpose::EmailChange => (Template::EmailChangeVerification, "confirm-email"),
         };
         let expires_at = token.snapshot().expires_at;
         let variables = [
@@ -640,7 +1091,8 @@ impl AccountService {
             &variables,
             expires_at,
         )
-        .await
+        .await?;
+        Ok(expires_at)
     }
 
     /// The token goes in the fragment, which a browser never sends to a
@@ -697,6 +1149,15 @@ impl AccountService {
         uow.record_event(EventEnvelope::new(metadata, event)?);
         Ok(())
     }
+}
+
+/// A person's login identifiers, which their password may not be.
+fn own_names(person: &User) -> Vec<&str> {
+    person
+        .identifiers()
+        .iter()
+        .map(|identifier| identifier.value.normalized())
+        .collect()
 }
 
 #[cfg(test)]

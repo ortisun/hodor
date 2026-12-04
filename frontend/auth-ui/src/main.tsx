@@ -30,6 +30,11 @@ import { defaultThemeSlug, themes } from "./astryx-themes";
 import { Client } from "./client";
 import { chooseMessages } from "./messages";
 
+/** The page a completed sign-in goes back to, when nothing else is said. */
+function afterSignInOf(continuation: ReturnType<typeof continuationOf>): PageName {
+  return continuation === "security" || continuation === "profile" ? continuation : "account";
+}
+
 const root = document.getElementById("root");
 const place = placeOf(window.location.pathname);
 
@@ -45,9 +50,10 @@ if (root !== null && place !== null) {
   // What a provider sent back is read once and taken out of the address,
   // so that the code stays out of the browser's history.
   const token = tokenOf(window.location.hash);
-  // The token of a link to sign in is read once and taken out of the
-  // address, so that it does not stay in the browser's history.
-  if (place.page === "sign-in-link") {
+  // The token of a link to sign in, or to confirm a new address, is read
+  // once and taken out of the address, so that it does not stay in the
+  // browser's history.
+  if (place.page === "sign-in-link" || place.page === "confirm-email") {
     window.history.replaceState(null, "", window.location.pathname);
   }
   if (notice !== null || place.page === "provider-callback") {
@@ -73,8 +79,10 @@ if (root !== null && place !== null) {
         signInAgain={continuationOf(window.location.search) !== null}
         forApplication={continuesAuthorization(window.location.search)}
         loginHint={loginHintOf(window.location.search)}
-        afterSignIn={continuationOf(window.location.search) === "security" ? "security" : "account"}
-        reauthenticate={() => window.location.assign(signInAgainPath(place.tenant))}
+        afterSignIn={afterSignInOf(continuationOf(window.location.search))}
+        reauthenticate={() =>
+          window.location.assign(signInAgainPath(place.tenant, place.page === "profile" ? "profile" : "security"))
+        }
         continuesLogout={continuesLogout(window.location.search)}
       />
     </Theme>,

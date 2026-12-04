@@ -38,7 +38,23 @@ Rules:
 - Marking a user Deleted removes their login identifiers and clears the display name, the locale and the standard claims. This is the erasure step of a data subject's deletion request.
 - Each successful change produces one event (see [events](#events)).
 - Marking a user Deleted also takes them out of every group.
+- **Suspending a person ends what they hold.** In the same unit of work, every session of the person ends and every grant is revoked, with the refresh token families and access tokens issued from them, through the port `PersonAccess` ([removing and suspending](#removing-and-suspending-a-person)). Reactivating brings nothing back.
 - **Only a person may sign in**: a user may sign in when they are of kind `human` and Active. Every part of a sign-in asks this one rule, the completion included, so a service account or an agent can never be given a session.
+
+### Removing and suspending a person
+
+An administrator manages a person's life through [the administration interface](../../api/admin-api.md#a-users-life) ([Decision 0111](../../decisions/0111-managing-people.md)):
+
+| Operation | From | To | What else happens, in the same unit of work |
+|---|---|---|---|
+| Suspend, with a reason | Active | Suspended | Every session of the person ends and every grant is revoked, with the reason `user_suspended` |
+| Reactivate | Suspended, or Deactivated | Active | Nothing comes back: what the suspension ended stays ended. A Deactivated person needs a login identifier left, or `identity.identifier_required` |
+| Remove | Pending, Active, Suspended or Deactivated | Deleted, through Deactivated | The person is erased as marking Deleted says, taken out of every group and organization, and every session ends and every grant is revoked, with the reason `user_removed`. Removing a Deleted person changes nothing |
+
+- **Only a person is removed this way.** A service account or an agent is deleted by [its own operation](#its-lifecycle), which also revokes its API keys; removing one here is refused with `identity.workload_removal_refused`.
+- **Ending is asked of the other contexts.** The identity context depends on neither the session nor the OAuth context: it asks through `PersonAccess`, which the composition root implements with the object that ends a [deprovisioned](provisioning.md#deprovisioning) person's access and a workload's. Without it, as in a test that gives none, the transitions are made and nothing else ends.
+- **A removed person's tokens stop working.** Their sessions are ended; their refresh tokens are refused at once; their access tokens are no longer in force for introspection and UserInfo, and the administration interface refuses the token of a person who may not sign in. An access token a resource server checks by its signature alone is good until it expires, at most its lifetime, as for every revocation ([what ends a family](oauth.md#what-ends-a-family)).
+- Each transition records its event with the administrator as the actor, and the OAuth and session contexts record theirs.
 
 ## Login identifiers
 
@@ -84,6 +100,22 @@ Normalization is idempotent: normalizing an already normalized value changes not
 - A verified identifier stays verified. Verifying it again changes nothing and produces no event.
 - An identifier can be removed, except the last one of a user who is not Deactivated or Deleted: such a user would have no way to sign in.
 - Removing the primary identifier of a kind makes the oldest remaining identifier of that kind primary.
+
+### Changing a person's email address
+
+A person's email address is changed by the person on [the account page](../hosted-pages.md#a-persons-account) or by an administrator through [the administration interface](../../api/admin-api.md#changing-a-persons-email-address). Either way the new address is proved before it is used ([Decision 0111](../../decisions/0111-managing-people.md)):
+
+1. **Asking.** A link is sent to the new address, carried by a verification token of [the authentication context](authentication.md#changing-an-email-address) that names the person and the address and lives 24 hours. **Nothing is added to the person**: the new address is not a login identifier, finds nobody at a sign-in and receives no recovery link while it waits.
+2. **Following the link.** The authentication context asks this context to replace the address, in one change of the person: the new address is added already verified and made the primary address, and the previous primary address is removed. The person keeps every other identifier.
+
+| Rule | Why |
+|---|---|
+| A new address is never a login identifier before it is verified | Whoever owns an address typed by mistake, or by someone with the person's session, could otherwise recover the account |
+| The new address must be free in the tenant when the link is followed, or the change is refused and the link spent | Two people never share an address; one taken while the link waited is not taken over |
+| A person who is Deleted, or a service account or an agent, has no address to change | Refused with `identity.invalid_transition` or `identity.workload_identifier_refused` |
+| Replacing records `identity.identifier_added`, `identity.identifier_verified`, `identity.primary_identifier_changed` and `identity.identifier_removed` | The audit log shows each part, with who followed the link as the actor; never an address |
+
+An address an administrator gives when [creating a person](../../api/admin-api.md#creating-a-user) is the exception, as before: it is a login identifier at once, not yet verified, because the administrator vouches for it, and the person verifies it by recovering a password.
 
 ### Finding a user at sign-in
 
@@ -345,6 +377,11 @@ A group's name and description are not personal data, but they can say a great d
 | Get user | Returns a user of the current tenant by identifier |
 | Find user by login | Returns the user that a typed login identifier belongs to, if any |
 | Activate, suspend, reactivate, deactivate, restore, mark deleted | Apply the transition |
+| Suspend, with what the person holds ended | Applies the transition and asks `PersonAccess` to end the person's sessions and grants, in one unit of work |
+| Reactivate a person | Reactivates a Suspended user, or restores a Deactivated one |
+| Remove a person | Deactivates and marks Deleted, takes the person out of every group and organization, and asks `PersonAccess` to end their sessions and grants, in one unit of work; a Deleted person is answered as they are |
+| Change a person | Replaces the display name, the locale and the username together; a username given replaces the person's, none removes it |
+| Replace an email address | Adds a verified address, makes it primary and removes the previous primary address, in one change: for the authentication context, when a link is followed |
 | Add, verify, remove a login identifier; choose the primary | Apply the change |
 | Change profile | Replace the display name and locale |
 | Change standard claims | Replace the [standard claims](#standard-claims) of a person |
@@ -383,6 +420,7 @@ Every use case that changes a user loads it, applies the change, stores it and r
 | `InvitationRepository` | Store invitations, withdraw the pending one of an organization and address, find one by the hash of its token, use one up at most once, list an organization's pending invitations |
 | `OrganizationRepository` | Store, load, change and delete organizations with optimistic locking; store, change and delete units; take an organization's lock on its tree; add, change and remove memberships; list units, members and a user's organizations; find a page of a list's query |
 | `WorkloadRepository` | List the workloads of one kind that are not Deleted, a page at a time, or a page of a list's query; read, replace and forget a workload's owners |
+| `PersonAccess` | Ends whatever a person holds, their sessions and grants with what was issued from them, in the caller's unit of work, when they are suspended or removed. Implemented in the composition root by the same object as `WorkloadAccess` |
 | `WorkloadAccess` | Ends whatever a workload holds, its access tokens first, in the caller's unit of work, and revokes its API keys when it is deleted. Implemented in the composition root with the OAuth and session contexts, which this context does not depend on, by the same object that ends a deprovisioned person's access ([provisioning](provisioning.md#deprovisioning)) |
 
 Every method works inside the tenant of the unit of work it is given.

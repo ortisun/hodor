@@ -4,7 +4,7 @@ The `credential` context owns what a user proves their identity with. It stores 
 
 It does not decide whether a sign-in succeeds. That belongs to the `authentication` context, which also counts failed attempts and locks accounts. The credential context only says whether a secret is right.
 
-This page specifies passwords (Milestone 1), access tokens, authenticator applications, security keys, passkeys and recovery codes (Milestone 4), the API keys of service accounts and agents (Milestone 8, Issue-94), and the refusal of passwords found in breach lists (Milestone 20, Issue-161).
+This page specifies passwords (Milestone 1), access tokens, authenticator applications, security keys, passkeys and recovery codes (Milestone 4), the API keys of service accounts and agents (Milestone 8, Issue-94), the refusal of passwords found in breach lists (Milestone 20, Issue-161), and temporary passwords and the ways a password is given (Milestone 21, Issue-164).
 
 ## Passwords
 
@@ -14,7 +14,7 @@ A user has at most one password.
 |---|---|
 | The hash of the password | To check a typed password without being able to recover it |
 | When it was last changed | For display and for policies about age |
-| Whether it must be changed at the next sign-in | Set when an administrator chooses a password for someone |
+| Whether it must be changed at the next sign-in | Set when an administrator gives someone a [temporary password](#temporary-passwords) |
 | The hashes of the previous passwords, up to the history depth | To refuse reusing a recent password |
 
 The password itself is never stored, logged, placed in an event or returned by any operation. In memory it is held in a type that cannot be printed and is wiped when dropped.
@@ -63,6 +63,27 @@ When the source cannot be read, because the service does not answer in time, ans
 Either way the event `credential.breach_check_unavailable` is recorded and reaches the audit log. A check made before a token is used up, which stores nothing, records it only when it refuses; the step that stores the password records the one that allows. A password is recorded once.
 
 Nothing of the password reaches a log: not the password, not its hash, not the five characters, and not the address of the request, whose path holds them. A failure is logged with the kind of source and the error's code.
+
+### Who gives a password
+
+Every way a password reaches a user ends in this context, which judges it by the same rules each time, the list of breached passwords included ([Decision 0111](../../decisions/0111-managing-people.md)):
+
+| Who | Through | Use case | Marked temporary |
+|---|---|---|---|
+| The person, registering or accepting an invitation | [The hosted pages](../hosted-pages.md#registering-and-recovering) | Check password, then set password | No |
+| The person, recovering | The link sent to their address | Check new password, then set password | No |
+| The person, on the account page | [`PUT /interaction/password`](../../api/interaction-api.md#changing-ones-password), with the current password | Change password | No |
+| The person, at a sign-in that proved a temporary password | [The `new_password` step](authentication.md#choosing-a-new-password-at-a-sign-in) | Set password | No |
+| An administrator | [`PUT /users/{user_id}/password`](../../api/admin-api.md#giving-a-temporary-password) | Set password | Always |
+
+### Temporary passwords
+
+A **temporary password** is one an administrator gave, which the person must replace. It is a password like any other, hashed and checked the same way, with the mark `must_change` set:
+
+- **Only an administrator sets the mark**, and an administrator never gives a password without it. There is no way to give a person a password that someone else keeps knowing.
+- **Verifying answers the mark**: a right password is `verified`, with whether it must be changed. The [authentication context](authentication.md#choosing-a-new-password-at-a-sign-in) acts on it: the sign-in waits for a new password before any session starts.
+- **Any other password clears it**: setting one without the mark, or the person changing their own, replaces the record and its mark together.
+- **The temporary password is the current one**, so the history refuses it as the new one, `credential.password_reused`, whatever the history depth.
 
 ### How a password is hashed
 
@@ -358,10 +379,10 @@ Removing takes away the user's set. The credential context does not remove a set
 
 | Use case | What it does |
 |---|---|
-| Set password | Gives a user a password without asking for the current one: at registration, at recovery, or when an administrator resets it. Checks the rules, moves the current hash to the history, stores the new one |
+| Set password | Gives a user a password without asking for the current one: at registration, at recovery, at a sign-in that proved a temporary one, or, marked temporary, when an administrator gives one. Checks the rules, moves the current hash to the history, stores the new one with its mark |
 | Check new password | Says whether a password would be accepted for a user, by the same rules as setting it, without storing anything. Lets a caller refuse a password before doing something that cannot be undone, such as using up a recovery token |
 | Check password | The same for a person not created yet, at registration and on accepting an invitation: every rule but the history |
-| Change password | The user replaces their own password: the current one must verify first |
+| Change password | The user replaces their own password: the current one must verify first, or `credential.current_password_wrong`. The new one carries no mark |
 | Issue access token | Makes a token for a user with a lifetime and a note of what it is for, and returns it once |
 | Authenticate access token | Says which user and token a presented token belongs to, or nothing |
 | Revoke access token | Ends a token |
@@ -400,7 +421,7 @@ Removing takes away the user's set. The credential context does not remove a set
 
 | Event type | When |
 |---|---|
-| `credential.password_set` | A password was set or reset; says whether it must be changed at the next sign-in |
+| `credential.password_set` | A password was set or reset; says whether it must be changed at the next sign-in, `must_change`, which is true exactly when an administrator gave a temporary password |
 | `credential.password_changed` | A user changed their own password |
 | `credential.password_removed` | A password was removed |
 | `credential.breach_check_unavailable` | The list of breached passwords could not be read for a new password; carries the user, when there is one, and whether the password was refused or allowed |

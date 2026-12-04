@@ -4,7 +4,7 @@ The `authentication` context decides whether someone has proved who they are. It
 
 It owns no users, credentials or sessions. It asks the `identity` context who a login identifier belongs to, asks the `credential` context whether a secret is right, and asks the `session` context to start a session. What it owns is the procedure: which steps, in which order, with which protections.
 
-This page specifies signing in with a login identifier and a password (Milestone 1), with an external identity (Milestone 2), the steps a flow may require only sometimes, which carry the second factors of Milestone 4, signing in with a passkey alone, signing in with a code or a link sent by email, and enrolling a second factor during a sign-in (Milestone 9). The same mechanism carries every later method.
+This page specifies signing in with a login identifier and a password (Milestone 1), with an external identity (Milestone 2), the steps a flow may require only sometimes, which carry the second factors of Milestone 4, signing in with a passkey alone, signing in with a code or a link sent by email, enrolling a second factor during a sign-in (Milestone 9), and choosing a new password at a sign-in that proved a temporary one, changing one's own password and email address (Milestone 21). The same mechanism carries every later method.
 
 ## Flows
 
@@ -265,6 +265,27 @@ Under a tenant that [requires a second factor](tenant.md#authentication-policy),
 
 The pages are described in [the hosted pages](../hosted-pages.md#enrolling-a-second-factor-during-a-sign-in).
 
+### Choosing a new password at a sign-in
+
+A person whose password is [temporary](credential.md#temporary-passwords), given by an administrator, chooses a new one during the sign-in that proves it, before any session starts ([Decision 0111](../../decisions/0111-managing-people.md)). It is not a step of the flow: it comes after every step, as a last thing the sign-in waits for, `new_password`.
+
+1. The password step proves the temporary password. The credential context says the password must be changed, and the transaction keeps that the sign-in **needs a new password**.
+2. The sign-in goes on through its other steps as any sign-in does: a second factor the person has, or the enrollment of one under the tenant's policy.
+3. When every step is satisfied, the sign-in does not complete. It waits for `new_password`.
+4. The person chooses a new password. It is checked by the tenant's [password policy](tenant.md#password-policy), the list of breached passwords and the person's history, in which the temporary password is the current one. A password that is not acceptable is refused with the credential context's code, and the sign-in still waits: nothing is counted as a rejection.
+5. The password is set without the mark, and the sign-in completes as [any sign-in completes](#completing-a-sign-in): the person is loaded again, the assurance checked, and the session started.
+
+| Rule | Why |
+|---|---|
+| The new password is chosen after every step, second factors included | Whoever holds a stolen temporary password without the person's second factor cannot change the person's password and lock them out |
+| There is no way past `new_password` but choosing one. The person can only abandon the sign-in, and the next one with the temporary password asks again | No session starts on a password someone else knows |
+| Only a sign-in that proved the password with the password step asks. A sign-in with a passkey, a code or a link by email or an identity provider does not, and the mark stays until the password is used or changed | The temporary password was not used; the person who signs in another way may still change it on the account page |
+| Submitting any step while the sign-in waits for `new_password`, or a new password while it waits for a step, is `authentication.unexpected_step` | The sign-in advances through what it waits for only |
+| Choosing records `credential.password_set`, without the mark, and `authentication.temporary_password_replaced`, then `authentication.succeeded` | The audit log shows that the person, not the administrator, chose the password in use |
+| A step-up that proves a temporary password asks for a new one too | The same rule wherever the password is proved |
+
+The pages are described in [the hosted pages](../hosted-pages.md#choosing-a-new-password-at-a-sign-in).
+
 ### What makes a flow valid
 
 A flow is checked before it can be used. It is valid when:
@@ -298,6 +319,7 @@ Each execution of a flow is a **transaction**: the server-side record of how far
 | Session raised | For a step-up only: the session the sign-in raises instead of starting one |
 | Challenge | The challenge the current step asked for, if it needs one. Empty again once the step is submitted |
 | Enrollment begun | The kind and the identifier of the [enrollment](#enrolling-a-second-factor-during-a-sign-in) this sign-in began, if any. Kept when the step is rejected, empty again once it is satisfied |
+| Needs a new password | Whether the password step proved a [temporary password](#choosing-a-new-password-at-a-sign-in), so that the sign-in waits for `new_password` once its steps are satisfied |
 | Rejections | How many times a step was rejected in this transaction |
 | Expires at | Ten minutes after the start |
 | Client | The address and browser description, passed on to the session |
@@ -349,6 +371,7 @@ A lockout can be used to keep a real user out by failing on purpose. That is the
 When the last step is satisfied:
 
 1. The candidate is loaded again and must be allowed to sign in. This is the last check, made at the moment of completion. Only an Active person is: a [service account or an agent](identity.md#service-accounts-and-agents) is refused here even if a step was somehow satisfied for it, as it is by the password step, the passkey alternative, an external identity, a step-up and password recovery, which all ask the same rule.
+   A sign-in that [needs a new password](#choosing-a-new-password-at-a-sign-in) reaches this point only once the person chose one.
 2. The satisfied methods must reach [what the sign-in must reach](#what-a-sign-in-must-reach), with the tenant's policy as it is now. If they do not, the sign-in fails as in step 1: `authentication.failed` is recorded and no session starts.
 3. The transaction is marked completed. Only one request can do this.
 4. A session is started for the user, with the methods that were satisfied, the assurance they amount to, the tenant's session timeouts and the client details. A [step-up](#step-up) raises its session instead.
@@ -370,6 +393,11 @@ Marking the transaction completed and starting the session are two separate writ
 | `authentication.email_sign_in_sent` | A code or a link to sign in was sent; carries the user and the method, `email_code` or `email_link`. Not recorded when the address belongs to nobody |
 | `authentication.second_factor_enrolled` | A person put a second factor in use during a sign-in; carries the user and the kind, `authenticator_application`, `security_key` or `passkey`. The credential context records its own events of the same change |
 | `authentication.password_reset` | A person chose a new password with a recovery link; carries the user |
+| `authentication.temporary_password_replaced` | A person chose a new password in place of a temporary one, during a sign-in; carries the user |
+| `authentication.temporary_password_given` | An administrator gave a person a temporary password; carries the user. The actor is the administrator |
+| `authentication.password_changed` | A person changed their own password on the account page; carries the user |
+| `authentication.email_change_requested` | A link to change a person's address was sent; carries the user. The actor is the person or the administrator who asked. Not recorded when the person asked for an address another person has |
+| `authentication.email_changed` | A person followed the link, and their address was replaced; carries the user |
 
 No event carries an email address, a token, a code or a link.
 
@@ -421,10 +449,11 @@ A verification token is what a link carries. It is 32 random bytes written as 64
 |---|---|---|
 | `registration` | 24 hours | An email address that has no account yet |
 | `password_recovery` | 1 hour | A user |
+| `email_change` | 24 hours | A user, and the new address the link was sent to |
 
 A token is good while it is unused, unexpired and not replaced by a newer one of the same purpose for the same address or user.
 
-The link in the message has the form `{public address}/t/{slug}/account/{page}#token={token}`, where the page is `complete-registration` or `reset-password`. The token is in the fragment, the part after `#`, which a browser never sends to a server and never includes in a `Referer` header: it does not reach access logs. The page reads it and sends it in the body of the request that finishes. The pages are described in [the hosted pages](../hosted-pages.md).
+The link in the message has the form `{public address}/t/{slug}/account/{page}#token={token}`, where the page is `complete-registration`, `reset-password` or `confirm-email`. The token is in the fragment, the part after `#`, which a browser never sends to a server and never includes in a `Referer` header: it does not reach access logs. The page reads it and sends it in the body of the request that finishes. The pages are described in [the hosted pages](../hosted-pages.md).
 
 The public address is the installation's `HODOR_PUBLIC_URL` setting.
 
@@ -488,6 +517,64 @@ Finishing is not limited. A token cannot be guessed, and no password is hashed u
 Making a token and putting its message in the [message queue](notification.md) happen in one transaction: there is never a token nobody was told about, nor a message whose link was never good.
 
 Finishing spans several contexts, each of which commits on its own. The order above is chosen so that a failure part-way never leaves a hole: once the token is used up, anything that fails afterwards costs the person a new request, never a second use of the token or an account without a password that anyone can reach.
+
+## A person's address and password
+
+A signed-in person changes their own email address and password on [the account page](../hosted-pages.md#a-persons-account), through [the interaction interface](../../api/interaction-api.md#a-persons-address-and-password); an administrator changes a person's address and gives a temporary password through [the administration interface](../../api/admin-api.md#a-users-life). `AccountService` holds these use cases, beside registration and recovery ([Decision 0111](../../decisions/0111-managing-people.md)).
+
+### Changing an email address
+
+A new address is proved through its mailbox before it is used, as registration proves one; until then it is not a login identifier ([changing a person's email address](identity.md#changing-a-persons-email-address)).
+
+**Asking, by the person.** The person gives the new address on the account page.
+
+| Rule | Why |
+|---|---|
+| Asking needs a [recent sign-in](#proving-oneself-again), within five minutes, or is refused with `authentication.recent_sign_in_required` before anything is read | Someone who finds a browser left signed in must not move the account to an address of their own |
+| Asking is limited like asking for a recovery link, by the new address and by the address of the request, with the tenant's lockout policy, in counts of its own | Nobody fills a mailbox with messages |
+| An address that is not well formed is refused with `identity.email_invalid`; the person's own primary address with `identity.identifier_duplicate` | Both are what the person typed, and say nothing about anyone else |
+| Otherwise the answer is the same whether the address is free or another person's | Asking must not tell whether an address has an account |
+
+| The new address | What happens | Message sent |
+|---|---|---|
+| Has no account in the tenant | An `email_change` token is made for the person and the address, in place of any earlier one of the person | `email_change_verification`, with the link, to the new address, in the person's language |
+| Is another person's | Nothing changes | `email_in_use`, with no link, to that address |
+
+**Asking, by an administrator.** The same, without a recent sign-in and without the limit, which an administrator's requests do not need; an address another person has is refused with `identity.identifier_taken`, since the administrator may see the tenant's people, and one the person has already with `identity.identifier_duplicate`. The person must be a person who is not Deleted.
+
+**Finishing.** Whoever holds the link presents its token, signed in or not: the link may be opened on another device.
+
+1. The token is looked up. An unknown, used, replaced or expired token is refused, all four in the same way, `authentication.verification_token_invalid`.
+2. The person is loaded; one who is Deleted is refused in the same way.
+3. The token is used up. Only one request gets past this point.
+4. The identity context replaces the address: the new one added verified and made primary, the previous primary address removed. An address another person took while the link waited is refused in the same way, and the token is spent.
+5. `email_changed` is sent to the previous address, so that its owner hears of a change they did not make.
+
+The new address's count of failed attempts is not touched, and no session ends: the person who followed the link proved they read the new mailbox, and nothing else changed.
+
+### Changing one's own password
+
+The person gives their current password and a new one.
+
+1. The attempt is counted, before the current password is looked at, against the person, by the key their [step-ups](#step-up) are counted by, and against the address of the request, with the tenant's lockout rules: the counts of the password at sign-in. While a lockout is in force the answer is `authentication.too_many_attempts`.
+2. The credential context checks the current password, `credential.current_password_wrong` when it is wrong, and the new one by the tenant's policy and the list of breached passwords; the new one is stored without the mark of a temporary password.
+3. The count is cleared, as a right password at sign-in clears it.
+4. Every other session of the person ends, with the reason `password_changed`. The session that asked stays.
+5. `password_changed` is sent to the person's primary address.
+
+No recent sign-in is needed: the current password is the proof.
+
+### A temporary password given by an administrator
+
+An administrator gives a person a [temporary password](credential.md#temporary-passwords), for a person who cannot use recovery, such as one whose address is wrong or whose mail does not arrive.
+
+1. The person must be a person who is not Deleted.
+2. The password is set, marked temporary, by the tenant's policy and the list of breached passwords: an administrator cannot give a weak or a breached one either.
+3. Every session of the person ends, with the reason `password_given`.
+4. `password_changed` is sent to the person's primary address, if they have one.
+5. `authentication.temporary_password_given` is recorded with the administrator as the actor, beside `credential.password_set` with `must_change`.
+
+At the person's next sign-in with it, they [choose a new one](#choosing-a-new-password-at-a-sign-in) before any session starts.
 
 ## Invitations to an organization
 
@@ -594,6 +681,11 @@ Every change, by the person or by an administrator, is recorded through the even
 | Complete registration | Uses a registration token: creates the user and sets the password |
 | Request recovery | Sends a recovery link if the address belongs to a user who may sign in |
 | Reset password | Uses a recovery token: sets the password and ends the user's sessions |
+| Choose a new password | For a sign-in waiting for `new_password`: sets the password without the mark and completes the sign-in |
+| Request an email change | For the signed-in person, or for an administrator: sends a link to the new address, or a note that it has an account |
+| Confirm an email change | Uses an `email_change` token: replaces the person's address and tells the previous one |
+| Change own password | For the signed-in person: checks the current password, sets the new one, ends the person's other sessions |
+| Give a temporary password | For an administrator: sets a password marked temporary and ends the person's sessions |
 
 ### Ports
 
@@ -625,6 +717,7 @@ This context calls the `identity`, `credential`, `session`, `tenant` and `notifi
 | `raised_session_id` | `uuid` | Null unless the transaction is a step-up. The session of the session context; not a database foreign key |
 | `challenge` | `bytea` | Null unless the current step asked for one |
 | `enrollment_kind` | `text` | `authenticator_application`, `security_key` or `passkey`; null unless the sign-in began an enrollment that is not finished |
+| `new_password_required` | `boolean` | Whether the sign-in waits for `new_password` once its steps are satisfied (migration 0155) |
 | `enrollment_id` | `uuid` | The enrollment of the application, or the registration of the key, in the credential context; not a database foreign key. Null exactly when `enrollment_kind` is |
 | `rejections` | `integer` | |
 | `status` | `text` | `in_progress`, `completed`, `failed`, `cancelled` |
@@ -652,10 +745,10 @@ Primary key: `tenant_id`, `subject_kind`, `subject_key`.
 | Column | Type | Notes |
 |---|---|---|
 | `tenant_id`, `id` | `uuid` | Primary key |
-| `purpose` | `text` | `registration` or `password_recovery` |
+| `purpose` | `text` | `registration`, `password_recovery` or `email_change` (migration 0154) |
 | `token_hash` | `bytea` | SHA-256 of the token; unique within the tenant |
 | `email` | `text` | The normalized address the link was sent to |
-| `user_id` | `uuid` | The user, for `password_recovery`; null for `registration` |
+| `user_id` | `uuid` | The user, for `password_recovery` and `email_change`; null for `registration` |
 | `locale` | `text` | The language asked for, used for later messages |
 | `created_at`, `expires_at` | `timestamptz` | |
 | `used_at` | `timestamptz` | Null until the token is used up |
@@ -680,7 +773,7 @@ All four are tenant tables under row-level security. The worker removes the rows
 | Item | Planned in |
 |---|---|
 | Editing flows and simulating them | Phase 4 |
-| Setting the tenant's second factor policy from the administration interface or the console. Today the command-line tool sets it | With the tenant settings of the administration interface, after 0.2.0 |
+| Setting the tenant's second factor policy from the console. The administration interface and the command-line tool set it | With the console's screens, Issue-175 |
 | Enrolling a second factor during a sign-in for a person whose tenant does not require one, or in a step-up an application asked for. Today it is offered only under the policy, in a sign-in that proved its first factor | Not planned |
 | Telling a person by email that a second factor was put in use for their account | With the account console |
 | Serializing two enrollments of one person finishing at the same moment in two sign-ins. Today both factors may be put in use | Not planned |
@@ -691,7 +784,7 @@ All four are tenant tables under row-level security. The worker removes the rows
 | Further authenticators, risk signals, recognizing a user's own device | Phases 3 and 4 |
 | Signing in the browser that asked from a link opened on another device, such as a phone. Today a link signs in only the browser that asked for it, opened there | Not planned |
 | Marking an address verified when a code or a link sent to it is used, as password recovery does | Not planned |
-| Making a user choose a new password when the current one is marked as temporary. The mark is stored and returned by the credential context, but sign-in does not act on it yet | With the administration interface, Issue-29, which is what sets the mark |
 | Signing the person in at the end of registration or recovery. Today the person signs in with the password just chosen | With the account console, Phase 2 |
-| Changing or adding an email address on an existing account, with verification | Phase 2, account self-service |
+| Adding a second email address to an account, beside the primary one. Today an address is changed, replacing the primary one | Not scheduled |
+| A temporary password that expires on its own, or one Hodor makes and shows once | Not scheduled |
 | Removing old transactions, counters and verification tokens | Later in Phase 1 |

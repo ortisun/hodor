@@ -44,7 +44,7 @@ These reads answer `ETag`, and so does every successful change of what they read
 | A group, an organization | `GET /groups/{group_id}`, `GET /organizations/{organization_id}` |
 | A service account, an agent | `GET /service-accounts/{service_account_id}`, `GET /agents/{agent_id}` |
 | A webhook endpoint, with its subscriptions | `GET /webhook-endpoints/{endpoint_id}` |
-| Each of the tenant's settings | `GET /scim-deprovisioning`, `GET /breached-passwords`, `GET /email-sign-in`, `GET /pushed-authorization-requests`, `GET /dpop`, `GET /session-management`, `GET /backchannel-authentication`, `GET /request-limits`, `GET /assurance-levels`, `GET /decision-log` |
+| Each of the tenant's settings | `GET /password-policy`, `GET /session-policy`, `GET /second-factor-policy`, `GET /registration-policy`, `GET /scim-deprovisioning`, `GET /breached-passwords`, `GET /email-sign-in`, `GET /pushed-authorization-requests`, `GET /dpop`, `GET /session-management`, `GET /backchannel-authentication`, `GET /request-limits`, `GET /assurance-levels`, `GET /decision-log` |
 
 A page of a list is not a version of anything and carries no tag.
 
@@ -82,7 +82,7 @@ Every change of a resource in the table above takes `If-Match`, and its successf
 
 | Change | The tag of |
 |---|---|
-| `POST /users/{user_id}:suspend`, `PUT /users/{user_id}/claims` | The user |
+| `PATCH /users/{user_id}`, `DELETE /users/{user_id}`, `POST /users/{user_id}:suspend`, `POST /users/{user_id}:reactivate`, `PUT /users/{user_id}/claims` | The user |
 | `PATCH /identity-providers/{provider_id}`, `PUT /identity-providers/{provider_id}/client-secret`, `POST /identity-providers/{provider_id}:disable`, `POST /identity-providers/{provider_id}:enable` | The provider |
 | `POST /keys/{key_set}:rotate`, `POST /keys/{key_set}/versions/{version_id}:revoke` | The key set |
 | `PUT /trust-domains/{trust_domain_id}`, `DELETE /trust-domains/{trust_domain_id}` | The trust domain |
@@ -105,13 +105,13 @@ Every change of a resource in the table above takes `If-Match`, and its successf
 | `PATCH`, `DELETE`, `:disable` and `:enable` of `/service-accounts/{service_account_id}` and `/agents/{agent_id}` | The service account or the agent |
 | `DELETE /webhook-endpoints/{endpoint_id}`, `PUT /webhook-endpoints/{endpoint_id}/subscriptions`, `POST /webhook-endpoints/{endpoint_id}:rotate-secret` | The endpoint |
 | `PUT /assurance-levels`, `PUT /request-limits` | The setting. **Required** |
-| `PUT` of every other setting: `/scim-deprovisioning`, `/breached-passwords`, `/email-sign-in`, `/pushed-authorization-requests`, `/dpop`, `/session-management`, `/backchannel-authentication`, `/decision-log` | The setting |
+| `PUT` of every other setting: `/password-policy`, `/session-policy`, `/second-factor-policy`, `/registration-policy`, `/scim-deprovisioning`, `/breached-passwords`, `/email-sign-in`, `/pushed-authorization-requests`, `/dpop`, `/session-management`, `/backchannel-authentication`, `/decision-log` | The setting |
 
 **Required** means a change without `If-Match` is refused with `428`. These three documents hold a list of entries and are replaced whole, so a caller builds the new one from what it read; without a tag, it would silently remove an entry another administrator added in between. Every other change is made without `If-Match` when none is sent, as before.
 
 A `PUT` that makes a role or a binding that does not exist yet has no version to match: it is answered as the operation answers, without `If-Match` being compared.
 
-These changes add or remove an entry that no read of one resource shows, and take no `If-Match`: ending a session; removing a person's factor or withdrawing their consent; answering a backchannel authentication request; declaring or removing a permission; giving or taking away a role; adding or taking out a member of a group; the units, members and invitations of an organization; delivering a webhook again; and the API keys of service accounts and agents. Each is only ever added or removed whole. Scheduling another tenant's deletion, `DELETE /tenants/{slug}` of the system tenant, takes none either: no read of one resource shows that tenant, and its own state refuses a second deletion with `409` and `tenant.invalid_transition`.
+These changes add or remove an entry that no read of one resource shows, and take no `If-Match`: sending a link to change a person's email address, `POST /users/{user_id}:change-email`, and giving a temporary password, `PUT /users/{user_id}/password`, neither of which any read shows until the person acts; ending a session; removing a person's factor or withdrawing their consent; answering a backchannel authentication request; declaring or removing a permission; giving or taking away a role; adding or taking out a member of a group; the units, members and invitations of an organization; delivering a webhook again; and the API keys of service accounts and agents. Each is only ever added or removed whole. Scheduling another tenant's deletion, `DELETE /tenants/{slug}` of the system tenant, takes none either: no read of one resource shows that tenant, and its own state refuses a second deletion with `409` and `tenant.invalid_transition`.
 
 #### One change at a time
 
@@ -210,7 +210,7 @@ hodor-cli user list --tenant acme --filter status=suspended --search ana --sort=
 
 ## How the conventions are built
 
-This part is for whoever adds an operation to the interface, as Issues 164, 165 and 166 do.
+This part is for whoever adds an operation to the interface, as Issues 164, 165 and 166 do. Issue-164 added the changes of a person and the four policies for people this way.
 
 One layer, `crates/protocol-http/src/admin/conventions.rs`, wraps every route of the administration interface and of the console interface. It works from three tables in `crates/protocol-http/src/admin.rs`:
 

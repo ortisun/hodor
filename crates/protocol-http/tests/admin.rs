@@ -103,6 +103,32 @@ struct World {
     /// The administrator of Acme and their token.
     administrator: UserId,
     administrator_token: String,
+    /// The messages queued for people, such as a link to a new address.
+    messages: hodor_notification::testing::InMemoryMessages,
+    /// People's passwords.
+    credentials: hodor_credential::api::CredentialService,
+    /// People's change of address, as the account page finishes it.
+    accounts: hodor_authentication::api::AccountService,
+}
+
+/// Ends a person's sessions when they are suspended or removed, as the
+/// server's revoker does with their sessions and grants.
+struct EndSessions(SessionService);
+
+#[async_trait::async_trait]
+impl hodor_identity::api::PersonAccess for EndSessions {
+    async fn revoke_access(
+        &self,
+        uow: &mut dyn hodor_kernel::UnitOfWork,
+        person: UserId,
+        reason: &'static str,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        self.0
+            .revoke_all_for_user_in(uow, person, None, reason, caller)
+            .await
+            .map(|_| ())
+    }
 }
 
 /// The applications use cases on in-memory stores.
@@ -304,9 +330,10 @@ async fn world_with_keys(with_keys: bool) -> World {
     let audit = AuditService::new(
         units(),
         Arc::new(InMemoryAuditLog::default()),
-        digest,
+        digest.clone(),
         clock.clone(),
     );
+    let identity = identity.with_person_access(Arc::new(EndSessions(sessions.clone())));
 
     let providers = InMemoryFederation::default();
     let federation = FederationService::new(
@@ -426,7 +453,34 @@ async fn world_with_keys(with_keys: bool) -> World {
         });
     let idempotency_keys = hodor_tenant::testing::InMemoryIdempotencyKeys::default();
     let resource_locks = hodor_tenant::testing::InMemoryResourceLocks::default();
+    let messages = hodor_notification::testing::InMemoryMessages::default();
+    let credentials = hodor_credential::api::CredentialService::new(
+        units(),
+        Arc::new(hodor_credential::testing::InMemoryPasswords::default()),
+        Arc::new(hodor_credential::testing::FakeHasher::default()),
+        clock.clone(),
+    );
+    let accounts = hodor_authentication::api::AccountService::new(
+        units(),
+        Arc::new(hodor_authentication::testing::InMemoryVerificationTokens::default()),
+        identity.clone(),
+        credentials.clone(),
+        sessions.clone(),
+        tenants.clone(),
+        hodor_notification::api::Notifier::new(Arc::new(messages.clone()), clock.clone()),
+        hodor_authentication::api::AttemptGuard::new(
+            units(),
+            Arc::new(hodor_authentication::testing::InMemoryAttempts::default()),
+            digest.clone(),
+            clock.clone(),
+        ),
+        digest,
+        Arc::new(SequentialRandom::default()),
+        clock.clone(),
+        "https://auth.example",
+    );
     let state = AdminState {
+        accounts: accounts.clone(),
         tokens: tokens.clone(),
         authorization: authorization.clone(),
         identity: identity.clone(),
@@ -544,6 +598,9 @@ async fn world_with_keys(with_keys: bool) -> World {
         resource_locks,
         administrator: UserId::generate(),
         administrator_token: String::new(),
+        messages,
+        credentials,
+        accounts,
     };
     let acme = world.acme.clone();
     let (administrator, token) = world
@@ -869,7 +926,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 187);
+    assert_eq!(served.len(), 200);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -9647,4 +9704,525 @@ async fn a_platform_administrator_deletes_a_tenant_from_the_system_tenant_only()
         .await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
     assert_eq!(reply.code(), "tenant.purge_report_not_found");
+}
+
+/// Creates a person of Acme with a session, and their own token of this
+/// interface, and answers them with the session's token.
+async fn signed_in_person(world: &World, email: &str) -> (UserId, String, SessionToken) {
+    let acme = world.acme.clone();
+    let (user, token) = world
+        .person(&acme, email, &[Role::TenantAdministrator])
+        .await;
+    let session = world.start_session(user).await;
+    (user, token, session)
+}
+
+#[tokio::test]
+async fn removing_a_person_erases_them_and_ends_their_sessions_and_tokens() {
+    let world = world().await;
+    let (ana, ana_token, session) = signed_in_person(&world, "ana@example.com").await;
+
+    let removed = world
+        .as_administrator(Method::DELETE, &format!("/users/{ana}"), None)
+        .await;
+
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+    let read = world
+        .as_administrator(Method::GET, &format!("/users/{ana}"), None)
+        .await;
+    assert_eq!(read.body["status"], "deleted");
+    assert_eq!(read.body["identifiers"], serde_json::json!([]));
+    assert!(
+        world
+            .sessions
+            .find_by_token(&world.acme, session.expose())
+            .await
+            .expect("looked up")
+            .is_none(),
+        "the session ended"
+    );
+    let with_their_token = world
+        .send(
+            Method::GET,
+            "/t/acme/api/v1/admin/users",
+            Some(&format!("Bearer {ana_token}")),
+            None,
+        )
+        .await;
+    assert_eq!(with_their_token.status, StatusCode::UNAUTHORIZED);
+    // The address is free again.
+    let again = world
+        .as_administrator(
+            Method::POST,
+            "/users",
+            Some(serde_json::json!({ "email": "ana@example.com" })),
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::CREATED);
+    // Removing again changes nothing.
+    let twice = world
+        .as_administrator(Method::DELETE, &format!("/users/{ana}"), None)
+        .await;
+    assert_eq!(twice.status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn a_service_account_is_not_removed_as_a_person() {
+    let world = world().await;
+    let workload = world
+        .identity
+        .create(
+            &world.acme,
+            CreateUser {
+                kind: UserKind::ServiceAccount,
+                identifiers: Vec::new(),
+                profile: Profile::default(),
+                confirmed: true,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("workload")
+        .id();
+
+    let refused = world
+        .as_administrator(Method::DELETE, &format!("/users/{workload}"), None)
+        .await;
+
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.code(), "identity.workload_removal_refused");
+}
+
+#[tokio::test]
+async fn suspending_ends_the_sessions_and_reactivating_lets_the_person_back() {
+    let world = world().await;
+    let (ana, _, session) = signed_in_person(&world, "ana@example.com").await;
+
+    let suspended = world
+        .as_administrator(
+            Method::POST,
+            &format!("/users/{ana}:suspend"),
+            Some(serde_json::json!({ "reason": "on leave" })),
+        )
+        .await;
+    assert_eq!(suspended.status, StatusCode::OK);
+    assert!(
+        world
+            .sessions
+            .find_by_token(&world.acme, session.expose())
+            .await
+            .expect("looked up")
+            .is_none(),
+        "the session ended with the suspension"
+    );
+
+    let reactivated = world
+        .as_administrator(Method::POST, &format!("/users/{ana}:reactivate"), None)
+        .await;
+    assert_eq!(reactivated.status, StatusCode::OK);
+    assert_eq!(reactivated.body["status"], "active");
+    assert_eq!(reactivated.body["status_reason"], serde_json::Value::Null);
+
+    let again = world
+        .as_administrator(Method::POST, &format!("/users/{ana}:reactivate"), None)
+        .await;
+    assert_eq!(again.status, StatusCode::CONFLICT);
+    assert_eq!(again.code(), "identity.invalid_transition");
+    let unknown = world
+        .as_administrator(Method::POST, &format!("/users/{ana}:promote"), None)
+        .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_administrator_changes_a_persons_name_locale_and_username() {
+    let world = world().await;
+    let created = world
+        .as_administrator(
+            Method::POST,
+            "/users",
+            Some(serde_json::json!({
+                "email": "ana@example.com", "display_name": "Ana", "locale": "pt-BR"
+            })),
+        )
+        .await;
+    let id = created.body["id"].as_str().expect("identifier").to_owned();
+    world
+        .as_administrator(
+            Method::POST,
+            "/users",
+            Some(serde_json::json!({ "email": "bia@example.com", "username": "bia" })),
+        )
+        .await;
+
+    let changed = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/users/{id}"),
+            Some(serde_json::json!({ "display_name": "Ana Souza", "username": "ana.souza" })),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK);
+    assert_eq!(changed.body["display_name"], "Ana Souza");
+    assert_eq!(changed.body["locale"], "pt-BR");
+    let values: Vec<&str> = changed.body["identifiers"]
+        .as_array()
+        .expect("identifiers")
+        .iter()
+        .filter_map(|identifier| identifier["value"].as_str())
+        .collect();
+    assert!(values.contains(&"ana.souza"), "{values:?}");
+    assert!(changed.headers.get(header::ETAG).is_some());
+
+    let removed = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/users/{id}"),
+            Some(serde_json::json!({ "locale": null, "username": null })),
+        )
+        .await;
+    assert_eq!(removed.status, StatusCode::OK);
+    assert_eq!(removed.body["locale"], serde_json::Value::Null);
+    assert_eq!(
+        removed.body["identifiers"].as_array().map(Vec::len),
+        Some(1)
+    );
+
+    let taken = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/users/{id}"),
+            Some(serde_json::json!({ "username": "Bia" })),
+        )
+        .await;
+    assert_eq!(taken.status, StatusCode::CONFLICT);
+    assert_eq!(taken.code(), "identity.identifier_taken");
+    let invalid = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/users/{id}"),
+            Some(serde_json::json!({ "status": "active" })),
+        )
+        .await;
+    assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn an_administrator_sends_a_link_to_a_new_address_which_changes_nothing_until_followed() {
+    let world = world().await;
+    let created = world
+        .as_administrator(
+            Method::POST,
+            "/users",
+            Some(serde_json::json!({ "email": "ana@example.com" })),
+        )
+        .await;
+    let id = created.body["id"].as_str().expect("identifier").to_owned();
+    world
+        .as_administrator(
+            Method::POST,
+            "/users",
+            Some(serde_json::json!({ "email": "bia@example.com" })),
+        )
+        .await;
+
+    let sent = world
+        .as_administrator(
+            Method::POST,
+            &format!("/users/{id}:change-email"),
+            Some(serde_json::json!({ "email": "ana.souza@example.com" })),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::ACCEPTED);
+    assert_eq!(sent.body["email"], "ana.souza@example.com");
+    assert_eq!(sent.body["expires_at"], "1970-01-02T00:00:00Z");
+    let unchanged = world
+        .as_administrator(Method::GET, &format!("/users/{id}"), None)
+        .await;
+    assert_eq!(unchanged.body["identifiers"][0]["value"], "ana@example.com");
+
+    let message = world
+        .messages
+        .of_tenant(world.acme.tenant_id())
+        .pop()
+        .expect("a message");
+    assert_eq!(message.snapshot().recipient, "ana.souza@example.com");
+    let token = message.snapshot().variables["link"]
+        .split_once("#token=")
+        .expect("a token")
+        .1
+        .to_owned();
+    world
+        .accounts
+        .confirm_email_change(&world.acme, &token, Caller::system())
+        .await
+        .expect("followed");
+    let changed = world
+        .as_administrator(Method::GET, &format!("/users/{id}"), None)
+        .await;
+    assert_eq!(
+        changed.body["identifiers"][0]["value"],
+        "ana.souza@example.com"
+    );
+    assert_eq!(changed.body["identifiers"][0]["verified"], true);
+
+    let taken = world
+        .as_administrator(
+            Method::POST,
+            &format!("/users/{id}:change-email"),
+            Some(serde_json::json!({ "email": "bia@example.com" })),
+        )
+        .await;
+    assert_eq!(taken.status, StatusCode::CONFLICT);
+    assert_eq!(taken.code(), "identity.identifier_taken");
+    let malformed = world
+        .as_administrator(
+            Method::POST,
+            &format!("/users/{id}:change-email"),
+            Some(serde_json::json!({ "email": "not an address" })),
+        )
+        .await;
+    assert_eq!(malformed.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(malformed.code(), "identity.email_invalid");
+}
+
+#[tokio::test]
+async fn a_temporary_password_ends_the_sessions_and_must_be_replaced() {
+    let world = world().await;
+    let (ana, _, session) = signed_in_person(&world, "ana@example.com").await;
+
+    let given = world
+        .as_administrator(
+            Method::PUT,
+            &format!("/users/{ana}/password"),
+            Some(serde_json::json!({ "password": "plum orbit tundra seventy" })),
+        )
+        .await;
+
+    assert_eq!(given.status, StatusCode::NO_CONTENT);
+    assert!(
+        world
+            .sessions
+            .find_by_token(&world.acme, session.expose())
+            .await
+            .expect("looked up")
+            .is_none()
+    );
+    let check = world
+        .credentials
+        .verify_password(
+            &world.acme,
+            Some(ana),
+            &hodor_kernel::Secret::from("plum orbit tundra seventy".to_owned()),
+        )
+        .await
+        .expect("verified");
+    assert_eq!(
+        check,
+        hodor_credential::api::PasswordCheck::Verified { must_change: true }
+    );
+    let message = world
+        .messages
+        .of_tenant(world.acme.tenant_id())
+        .pop()
+        .expect("a message");
+    assert_eq!(
+        message.snapshot().template,
+        hodor_notification::api::Template::PasswordChanged
+    );
+
+    let short = world
+        .as_administrator(
+            Method::PUT,
+            &format!("/users/{ana}/password"),
+            Some(serde_json::json!({ "password": "short" })),
+        )
+        .await;
+    assert_eq!(short.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(short.code(), "credential.password_too_short");
+}
+
+#[tokio::test]
+async fn another_tenants_administrator_cannot_manage_acmes_people() {
+    let world = world().await;
+    let (ana, _, session) = signed_in_person(&world, "ana@example.com").await;
+    let globex = world.globex.clone();
+    let (_, globex_token) = world
+        .person(&globex, "root@globex.example", &[Role::TenantAdministrator])
+        .await;
+    let as_globex = |method: Method, path: String, body: Option<serde_json::Value>| {
+        let token = format!("Bearer {globex_token}");
+        let world = &world;
+        async move {
+            world
+                .send(
+                    method,
+                    &format!("/t/globex/api/v1/admin{path}"),
+                    Some(&token),
+                    body,
+                )
+                .await
+        }
+    };
+
+    for (method, path, body) in [
+        (Method::DELETE, format!("/users/{ana}"), None),
+        (
+            Method::PATCH,
+            format!("/users/{ana}"),
+            Some(serde_json::json!({ "display_name": "Mallory" })),
+        ),
+        (Method::POST, format!("/users/{ana}:reactivate"), None),
+        (
+            Method::POST,
+            format!("/users/{ana}:change-email"),
+            Some(serde_json::json!({ "email": "mallory@example.com" })),
+        ),
+        (
+            Method::PUT,
+            format!("/users/{ana}/password"),
+            Some(serde_json::json!({ "password": "mallory knows this one" })),
+        ),
+    ] {
+        let reply = as_globex(method.clone(), path.clone(), body).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    assert!(
+        world
+            .sessions
+            .find_by_token(&world.acme, session.expose())
+            .await
+            .expect("looked up")
+            .is_some(),
+        "nothing of Acme's changed"
+    );
+    assert!(world.messages.of_tenant(world.acme.tenant_id()).is_empty());
+}
+
+#[tokio::test]
+async fn the_four_policies_for_people_are_read_and_replaced() {
+    let world = world().await;
+
+    let password = world
+        .as_administrator(Method::GET, "/password-policy", None)
+        .await;
+    assert_eq!(password.status, StatusCode::OK);
+    assert_eq!(
+        password.body,
+        serde_json::json!({ "min_length": 12, "max_length": 128, "history_depth": 5 })
+    );
+    let replaced = world
+        .replace(
+            "/password-policy",
+            Some(serde_json::json!({ "min_length": 15, "max_length": 128, "history_depth": 10 })),
+        )
+        .await;
+    assert_eq!(replaced.status, StatusCode::OK);
+    assert_eq!(replaced.body["min_length"], 15);
+    let too_short = world
+        .replace(
+            "/password-policy",
+            Some(serde_json::json!({ "min_length": 4, "max_length": 128, "history_depth": 10 })),
+        )
+        .await;
+    assert_eq!(too_short.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(too_short.code(), "tenant.settings_invalid");
+
+    let session = world
+        .replace(
+            "/session-policy",
+            Some(serde_json::json!({
+                "idle_timeout_seconds": 900, "absolute_timeout_seconds": 28800
+            })),
+        )
+        .await;
+    assert_eq!(session.status, StatusCode::OK);
+    assert_eq!(session.body["idle_timeout_seconds"], 900);
+
+    let second_factor = world
+        .as_administrator(Method::GET, "/second-factor-policy", None)
+        .await;
+    assert_eq!(
+        second_factor.body,
+        serde_json::json!({ "second_factor": "not_required" })
+    );
+    let required = world
+        .replace(
+            "/second-factor-policy",
+            Some(serde_json::json!({ "second_factor": "required" })),
+        )
+        .await;
+    assert_eq!(required.body["second_factor"], "required");
+
+    let registration = world
+        .replace(
+            "/registration-policy",
+            Some(serde_json::json!({ "registration": "open" })),
+        )
+        .await;
+    assert_eq!(registration.body["registration"], "open");
+    let unknown = world
+        .replace(
+            "/registration-policy",
+            Some(serde_json::json!({ "registration": "sometimes" })),
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(unknown.code(), "request.body_invalid");
+
+    let settings = world.tenants.get(&world.acme).await.expect("tenant");
+    let settings = &settings.snapshot().settings;
+    assert_eq!(settings.password.min_length, 15);
+    assert_eq!(settings.session.absolute_timeout_seconds, 28800);
+    // Globex keeps its own.
+    let globex = world.tenants.get(&world.globex).await.expect("tenant");
+    assert_eq!(globex.snapshot().settings.password.min_length, 12);
+}
+
+#[tokio::test]
+async fn removing_and_giving_a_password_are_in_the_audit_log_under_the_administrators_name() {
+    let world = world().await;
+    let (ana, _, _) = signed_in_person(&world, "ana@example.com").await;
+    world
+        .as_administrator(
+            Method::PUT,
+            &format!("/users/{ana}/password"),
+            Some(serde_json::json!({ "password": "plum orbit tundra seventy" })),
+        )
+        .await;
+    world
+        .as_administrator(Method::DELETE, &format!("/users/{ana}"), None)
+        .await;
+    world.record_audit().await;
+
+    let mut records = Vec::new();
+    let mut path = "/audit-records?limit=200".to_owned();
+    for _ in 0..20 {
+        let page = world.as_administrator(Method::GET, &path, None).await;
+        records.extend(page.body["items"].as_array().expect("items").clone());
+        match page.body["next_cursor"].as_str() {
+            Some(cursor) => path = format!("/audit-records?limit=200&cursor={cursor}"),
+            None => break,
+        }
+    }
+    for action in [
+        "credential.password_set",
+        "authentication.temporary_password_given",
+        "identity.user_deactivated",
+        "identity.user_deleted",
+        "session.revoked",
+    ] {
+        let record = records
+            .iter()
+            .find(|record| record["action"] == action)
+            .unwrap_or_else(|| panic!("{action} is recorded"));
+        assert_eq!(record["actor"]["kind"], "user", "{action}");
+        assert_eq!(
+            record["actor"]["id"],
+            world.administrator.to_string(),
+            "{action}"
+        );
+    }
+    let everything = serde_json::Value::Array(records).to_string();
+    assert!(!everything.contains("plum orbit tundra seventy"));
 }

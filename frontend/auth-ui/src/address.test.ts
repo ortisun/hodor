@@ -28,6 +28,7 @@ describe("placeOf", () => {
     expect(placeOf("/t/acme/account/sign-out")).toEqual({ tenant: "acme", page: "sign-out" });
     expect(placeOf("/t/acme/account/sign-in-link")).toEqual({ tenant: "acme", page: "sign-in-link" });
     expect(placeOf("/t/acme/account/signed-out")).toEqual({ tenant: "acme", page: "signed-out" });
+    expect(placeOf("/t/acme/account/confirm-email")).toEqual({ tenant: "acme", page: "confirm-email" });
   });
 
   it("goes on to the finish of a logout only when the address says so in its own words", () => {
@@ -142,8 +143,10 @@ describe("signing in again", () => {
     expect(continuationOf("?continue=authorization")).toBe("authorization");
     expect(continuationOf("?continue=security")).toBe("security");
     expect(continuationOf("?continue=account")).toBe("account");
+    expect(continuationOf("?continue=profile")).toBe("profile");
     expect(continuationOf("?continue=https://elsewhere.example")).toBeNull();
     expect(continuationOf("")).toBeNull();
     expect(signInAgainPath("acme")).toBe("/t/acme/account/sign-in?continue=security");
+    expect(signInAgainPath("acme", "profile")).toBe("/t/acme/account/sign-in?continue=profile");
   });
 });

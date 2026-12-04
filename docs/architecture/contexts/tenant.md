@@ -135,7 +135,7 @@ Settings are the tenant's policies. Other contexts read them; only the tenant co
 | Reject passwords found in [breach lists](credential.md#passwords-found-in-breach-lists) | Yes | Yes or no |
 | When the breach list cannot be read | Allow the password | Allow or refuse; either way the audit log records it |
 
-The two breach settings are read and set with `hodor-cli tenant breached-passwords --slug <slug> [--reject <on|off>] [--when-unreachable <allow|refuse>]`, or with `GET` and `PUT /breached-passwords` of [the administration interface](../../api/admin-api.md#breached-passwords), and recorded as `tenant.settings_changed`.
+The length and the history are read and set with `GET` and `PUT /password-policy` of [the administration interface](../../api/admin-api.md#the-tenants-policies-for-people), or with `hodor-cli tenant password-policy --slug <slug> [--min-length <8 to 128>] [--max-length <length>] [--history-depth <0 to 24>]`. A new policy applies to passwords given after it; passwords already set are not judged again. The two breach settings are read and set with `hodor-cli tenant breached-passwords --slug <slug> [--reject <on|off>] [--when-unreachable <allow|refuse>]`, or with `GET` and `PUT /breached-passwords` of [the administration interface](../../api/admin-api.md#breached-passwords), and recorded as `tenant.settings_changed`.
 
 ### Session policy
 
@@ -143,6 +143,8 @@ The two breach settings are read and set with `hodor-cli tenant breached-passwor
 |---|---|---|
 | Idle timeout | 30 minutes | 1 minute to the absolute timeout |
 | Absolute timeout | 12 hours | idle timeout to 30 days |
+
+The policy is read and set with `GET` and `PUT /session-policy` of [the administration interface](../../api/admin-api.md#the-tenants-policies-for-people), in seconds, or with `hodor-cli tenant session-policy --slug <slug> [--idle-seconds <seconds>] [--absolute-seconds <seconds>]`. A session takes its timeouts when it starts: a new policy applies to sessions that start after it, and those already started keep theirs.
 
 ### Lockout policy
 
@@ -160,6 +162,8 @@ The two breach settings are read and set with `hodor-cli tenant breached-passwor
 | Closed (default) | Only administrators and invitations create users |
 | Open | Anyone can register |
 
+The policy is read and set with `GET` and `PUT /registration-policy` of [the administration interface](../../api/admin-api.md#the-tenants-policies-for-people), or with `hodor-cli tenant registration --slug <slug> --policy <open|closed>`, and applies to requests that arrive after it. Closing registration ends no account and no link already sent: a link to finish a registration sent while it was open is still good.
+
 ### Authentication policy
 
 | Setting | Default | Allowed |
@@ -170,7 +174,7 @@ The two breach settings are read and set with `hodor-cli tenant breached-passwor
 
 When a second factor is required, no sign-in to the tenant completes with one factor ([what a sign-in must reach](authentication.md#what-a-sign-in-must-reach)). Settings stored before this policy existed read as the default.
 
-The policy is set with `hodor-cli tenant second-factor --slug <slug> --policy required` (or `not-required`). Turning it on asks every person who has no second factor yet to [set one up during their next sign-in](authentication.md#enrolling-a-second-factor-during-a-sign-in), after the first factor. A tenant that would rather have people enroll before has them add one from [their security page](../hosted-pages.md#a-persons-own-factors) first, or an operator enrolls one with `hodor-cli totp`.
+The policy is set with `hodor-cli tenant second-factor --slug <slug> --policy required` (or `not-required`), or read and set with `GET` and `PUT /second-factor-policy` of [the administration interface](../../api/admin-api.md#the-tenants-policies-for-people). Turning it on asks every person who has no second factor yet to [set one up during their next sign-in](authentication.md#enrolling-a-second-factor-during-a-sign-in), after the first factor. A tenant that would rather have people enroll before has them add one from [their security page](../hosted-pages.md#a-persons-own-factors) first, or an operator enrolls one with `hodor-cli totp`.
 
 ### Email sign-in policy
 
@@ -529,6 +533,9 @@ Resolving a request starts from a slug, before any tenant is known, so it cannot
 | `hodor-cli tenant purge-report --slug <slug>` | Reads the report of a deleted tenant's purge from the system tenant, and checks its signature with the key version it names | The report as JSON, then `signature verified with key <kid>`; exits with a non-zero status if the purge has not finished or the signature does not hold |
 | `hodor-cli tenant second-factor --slug <slug> --policy <required\|not-required>` | Sets the [authentication policy](#authentication-policy) | The policy now in force |
 | `hodor-cli tenant breached-passwords --slug <slug> [--reject <on\|off>] [--when-unreachable <allow\|refuse>]` | Sets the [password policy](#password-policy) on breached passwords; what is not given stays as it was | The policy now in force: `<slug> breached-passwords reject <on\|off> when-unreachable <allow\|refuse>` |
+| `hodor-cli tenant password-policy --slug <slug> [--min-length <8 to 128>] [--max-length <length>] [--history-depth <0 to 24>]` | Sets the length and history of the [password policy](#password-policy); what is not given stays as it was | The policy now in force: `<slug> password-policy min-length <n> max-length <n> history-depth <n>` |
+| `hodor-cli tenant session-policy --slug <slug> [--idle-seconds <seconds>] [--absolute-seconds <seconds>]` | Sets the [session policy](#session-policy); what is not given stays as it was | The policy now in force: `<slug> session-policy idle-seconds <n> absolute-seconds <n>` |
+| `hodor-cli tenant registration --slug <slug> [--policy <open\|closed>]` | Sets the [registration policy](#registration-policy); without `--policy`, prints it | The policy now in force: `<slug> registration <open\|closed>` |
 | `hodor-cli tenant group-depth --slug <slug> --depth <1 to 10>` | Sets the [group policy](#group-policy) | The depth now allowed |
 | `hodor-cli tenant email-sign-in --slug <slug> [--code <on\|off>] [--link <on\|off>]` | Sets the [email sign-in policy](#email-sign-in-policy); what is not given stays as it was | The policy now in force: `<slug> email-sign-in code <on\|off> link <on\|off>` |
 | `hodor-cli tenant scim-deprovisioning --slug <slug> --policy <deactivate\|delete>` | Sets the [SCIM deprovisioning policy](#scim-deprovisioning-policy) | The policy now in force |

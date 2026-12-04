@@ -71,6 +71,11 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `GET /users` | `users:read` | List users, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `GET /users/{user_id}` | `users:read` | Read one user |
 | `POST /users/{user_id}:suspend` | `users:write` | Suspend a user |
+| `PATCH /users/{user_id}` | `users:write` | Change a person's display name, locale or username |
+| `DELETE /users/{user_id}` | `users:write` | Remove a person: erase them and end their sessions and grants |
+| `POST /users/{user_id}:reactivate` | `users:write` | Let a suspended or deactivated person sign in again |
+| `POST /users/{user_id}:change-email` | `users:write` | Send a link to a new address, which replaces the person's once followed |
+| `PUT /users/{user_id}/password` | `credentials:write` | Give a person a temporary password, which they replace at their next sign-in |
 | `PUT /users/{user_id}/claims` | `users:write` | Replace a person's standard claims |
 | `GET /users/{user_id}/sessions` | `sessions:read` | List a user's active sessions |
 | `GET /users/{user_id}/factors` | `credentials:read` | List a user's second factors and how many recovery codes are left |
@@ -146,6 +151,14 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PATCH /resource-servers/{resource_server_id}` | `applications:write` | Change its name or its scopes |
 | `GET /scim-deprovisioning` | `users:read` | Read the tenant's SCIM deprovisioning policy |
 | `PUT /scim-deprovisioning` | `users:write` | Set it |
+| `GET /password-policy` | `users:read` | Read the tenant's password policy: lengths and history |
+| `PUT /password-policy` | `users:write` | Set it |
+| `GET /session-policy` | `users:read` | Read how long the tenant's sessions last |
+| `PUT /session-policy` | `users:write` | Set it |
+| `GET /second-factor-policy` | `users:read` | Read whether every sign-in to the tenant must prove a second factor |
+| `PUT /second-factor-policy` | `users:write` | Set it |
+| `GET /registration-policy` | `users:read` | Read whether anyone may register |
+| `PUT /registration-policy` | `users:write` | Set it |
 | `GET /breached-passwords` | `users:read` | Read whether new passwords found in breach lists are refused, and what happens when the list cannot be read |
 | `PUT /breached-passwords` | `users:write` | Set it |
 | `GET /email-sign-in` | `users:read` | Read whether people of the tenant may sign in with a code or a link by email |
@@ -293,7 +306,7 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 
 `username`, `display_name` and `locale` are optional. A username is a second login identifier, primary of its kind, with the [rules of usernames](../architecture/contexts/identity.md#normalization), and what UserInfo answers as `preferred_username`. The answer is `201` with the user.
 
-The user is created active, with the address not yet verified and without a password. The person chooses a password by [recovering it](interaction-api.md#registering-and-recovering-a-password), which also verifies the address. An administrator never knows or sets anyone's password.
+The user is created active, with the address not yet verified and without a password. The person chooses a password by [recovering it](interaction-api.md#registering-and-recovering-a-password), which also verifies the address, or an administrator [gives a temporary one](#giving-a-temporary-password), which the person replaces at their first sign-in. An administrator never knows the password a person uses.
 
 An address or a username that already has an account is refused with `409` and `identity.identifier_taken`. This interface may say so: its caller is allowed to see the tenant's users.
 
@@ -334,9 +347,99 @@ The audit log records `identity.profile_changed`, with the user and never a valu
 
 `limit` is 50 unless given, and at most 200. `next_cursor` is absent on the last page; otherwise it is passed back as `cursor` to get the next one. A cursor that is not one this interface gave out is refused with `422`.
 
-### Suspending a user
+### A user's life
 
-`POST /users/{user_id}:suspend` with `{ "reason": "left the company" }` answers `200` with the user. A suspended user cannot sign in, and their sessions end with the next request each one makes. A reason is required. Suspending a user who is not active is refused with `409`.
+An administrator suspends, reactivates and removes a person ([the identity context](../architecture/contexts/identity.md#removing-and-suspending-a-person), [Decision 0111](../decisions/0111-managing-people.md)). Each change takes `If-Match` with the user's tag, and is in the audit log with the administrator as the actor.
+
+**Suspending.** `POST /users/{user_id}:suspend` with `{ "reason": "left the company" }` answers `200` with the user. A suspended person cannot sign in, and, in the same change, every session of theirs ends and every grant is revoked, with the refresh tokens and access tokens issued from it. A reason is required, `422` and `identity.suspension_reason_missing` without one. Suspending a user who is not active is refused with `409` and `identity.invalid_transition`.
+
+**Reactivating.** `POST /users/{user_id}:reactivate`, without a body, answers `200` with the user, now active. It lets a Suspended person sign in again, or restores a Deactivated one, such as a person a SCIM client deactivated. Nothing comes back: the sessions and grants the suspension ended stay ended, and the person signs in again.
+
+| Situation | Status | Code |
+|---|---|---|
+| The user is Pending, Active or Deleted | `409` | `identity.invalid_transition` |
+| A Deactivated person has no login identifier left | `422` | `identity.identifier_required` |
+| No such user | `404` | `identity.user_not_found` |
+
+**Removing.** `DELETE /users/{user_id}` answers `204`. The person is deactivated if they were not, and marked Deleted at once: their login identifiers, display name, locale and standard claims are erased, they leave every group and organization, and only their identifier remains, so that the audit log and other references stay readable. In the same change every session of theirs ends and every grant is revoked: their refresh tokens are refused at once, their access tokens are no longer in force for introspection and UserInfo, and their tokens of this interface are refused. A removal cannot be undone; suspend a person who may come back. Removing a person who is already Deleted answers `204` and changes nothing.
+
+| Situation | Status | Code |
+|---|---|---|
+| The user is a service account or an agent, which is deleted by [its own operation](#service-accounts-and-agents) | `422` | `identity.workload_removal_refused` |
+| No such user | `404` | `identity.user_not_found` |
+
+The audit log records `identity.user_deactivated` and `identity.user_deleted`, the groups and organizations left, and the session and OAuth contexts' events of what ended, each with the administrator as the actor.
+
+### Changing a person
+
+`PATCH /users/{user_id}` changes a person's display name, locale and username:
+
+```json
+{ "display_name": "Ana Souza", "locale": "en", "username": "ana.souza" }
+```
+
+Each member is optional, and one left out stays as it was. `null` removes the display name, the locale or the username. A username given replaces the person's username, or adds one when they have none; it is a login identifier with the [rules of usernames](../architecture/contexts/identity.md#normalization), and what UserInfo answers as `preferred_username`. The email address is changed by [its own operation](#changing-a-persons-email-address), which proves it first. The answer is `200` with the user, and its new `ETag`.
+
+| Situation | Status | Code |
+|---|---|---|
+| A display name of more than 200 characters, or a locale that is not a language tag | `422` | `identity.display_name_invalid`, `identity.locale_invalid` |
+| A username that breaks its rules | `422` | `identity.username_invalid` |
+| Another user of the tenant has the username | `409` | `identity.identifier_taken` |
+| Removing the username of a person who has no other login identifier | `409` | `identity.last_identifier` |
+| A username for a service account or an agent | `422` | `identity.workload_identifier_refused` |
+| The user is marked Deleted | `409` | `identity.invalid_transition` |
+| No such user | `404` | `identity.user_not_found` |
+
+The audit log records `identity.profile_changed` for the name and the locale, and `identity.identifier_added` and `identity.identifier_removed` for the username, with the user and never a value.
+
+### Changing a person's email address
+
+`POST /users/{user_id}:change-email` with the new address:
+
+```json
+{ "email": "ana.souza@example.com" }
+```
+
+answers `202`:
+
+```json
+{ "email": "ana.souza@example.com", "expires_at": "2026-12-04T10:00:00Z" }
+```
+
+A link is sent to the new address, in the person's language, and nothing else changes yet: the new address is [not a login identifier](../architecture/contexts/identity.md#changing-a-persons-email-address) until the person follows the link, within 24 hours. Following it makes the new address the person's verified primary address in place of the previous one, which is told. A newer request replaces the earlier link. The user's tag does not change until the link is followed, so this operation takes no `If-Match`.
+
+| Situation | Status | Code |
+|---|---|---|
+| Not an email address | `422` | `identity.email_invalid` |
+| Another user of the tenant has the address | `409` | `identity.identifier_taken` |
+| It is the person's address already | `409` | `identity.identifier_duplicate` |
+| The user is a service account or an agent | `422` | `identity.workload_identifier_refused` |
+| The user is marked Deleted | `409` | `identity.invalid_transition` |
+| No such user | `404` | `identity.user_not_found` |
+
+The audit log records `authentication.email_change_requested` with the administrator as the actor, and, when the person follows the link, `authentication.email_changed` and the identity context's events of the new and the previous address, with the person as the actor. Neither address is in any event.
+
+### Giving a temporary password
+
+`PUT /users/{user_id}/password` gives a person a [temporary password](../architecture/contexts/credential.md#temporary-passwords), for a person who cannot recover their password by email:
+
+```json
+{ "password": "correct horse battery staple" }
+```
+
+answers `204`. The password is checked as any new password is, by the tenant's [password policy](../architecture/contexts/tenant.md#password-policy), the list of breached passwords and the person's history, and stored marked temporary. Every session of the person ends, and a message tells them, at their primary address, that their password was changed. At their next sign-in with it, after their second factor if they have one, they [choose a new password](../architecture/contexts/authentication.md#choosing-a-new-password-at-a-sign-in) before any session starts. There is no way to give a password that is not temporary. The password is never in an answer, an event or a log; no read shows it, so this operation takes no `If-Match`.
+
+| Situation | Status | Code |
+|---|---|---|
+| The password breaks the policy | `422` | `credential.password_too_short`, `credential.password_too_long`, `credential.password_is_own_name`, `credential.password_reused` |
+| The password is in the list of breached passwords | `422` | `credential.password_breached` |
+| The list could not be read and the tenant refuses then | `503` | `credential.breach_check_unavailable` |
+| The user is a service account or an agent | `422` | `authentication.workload_password_refused` |
+| The user is marked Deleted | `409` | `identity.invalid_transition` |
+| No such user | `404` | `identity.user_not_found` |
+| The server is too busy to hash it | `503`, with `Retry-After` when known | `credential.hashing_overloaded` |
+
+The audit log records `credential.password_set`, with `must_change`, and `authentication.temporary_password_given`, with the administrator as the actor.
 
 ### Sessions
 
@@ -1098,6 +1201,17 @@ The tenant's [email sign-in policy](../architecture/contexts/tenant.md#email-sig
 
 `GET /email-sign-in` answers the policy in force, both `false` when none was set. `PUT /email-sign-in` takes the same document, both fields required, and answers it as it is now; a change applies to requests that arrive after it, and is recorded as `tenant.settings_changed`. Another body is `422` with `request.body_invalid`.
 
+### The tenant's policies for people
+
+Four of the tenant's settings that apply to its people are documents of their own, each read with its tag and replaced whole: `PUT` takes the same document, every member required, answers it as it is now, and is recorded as `tenant.settings_changed` with the administrator as the actor. A document that breaks a rule of [the tenant's settings](../architecture/contexts/tenant.md#settings) is `422` with `tenant.settings_invalid`, its message naming the rule; another body is `422` with `request.body_invalid`.
+
+| Document | What it holds | Default | Applies to |
+|---|---|---|---|
+| `/password-policy` | `{ "min_length": 12, "max_length": 128, "history_depth": 5 }`: the fewest and most characters of a password, 8 to 128 and the minimum to 1024, and how many previous passwords cannot be used again, 0 to 24. Breached passwords are under [their own document](#breached-passwords) | 12, 128, 5 | Passwords given after it |
+| `/session-policy` | `{ "idle_timeout_seconds": 1800, "absolute_timeout_seconds": 43200 }`: seconds of inactivity after which a session ends, from 60 to the absolute timeout, and seconds after which it ends whatever happens, up to 30 days | 30 minutes, 12 hours | Sessions that start after it |
+| `/second-factor-policy` | `{ "second_factor": "required" }` or `"not_required"`: whether every sign-in must prove a second factor | `not_required` | Every sign-in, those in progress included |
+| `/registration-policy` | `{ "registration": "open" }` or `"closed"`: whether anyone may register | `closed` | Requests that arrive after it |
+
 ### Breached passwords
 
 The tenant's [password policy](../architecture/contexts/tenant.md#password-policy) on [passwords found in breach lists](../architecture/contexts/credential.md#passwords-found-in-breach-lists): whether a new password found in the list is refused, and, when the list cannot be read, whether a new password is refused or allowed.
@@ -1586,4 +1700,3 @@ The deletion is recorded as `tenant.deletion_scheduled` in the tenant's audit lo
 | Everything else in the [outline of the Admin API](api-spec.md#admin-api) | The phase of each area |
 | OAuth access tokens with scopes, in place of the access token of this version | Phase 2 |
 | Limits on requests to this interface | With the limits of the endpoints that remain |
-| Reactivating a user, changing a user, removing a user | Phase 2 |

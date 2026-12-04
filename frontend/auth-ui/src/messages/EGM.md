@@ -36,13 +36,16 @@ words (comment on `index.ts:describe`).
   - `chooseMessages(preferred: readonly string[]): Messages` - the first
     preferred language tag that matches a catalog's `locale` exactly (case
     ignored), or failing that by its primary subtag; `en` otherwise.
-  - `FieldProblem` - `{ field: "password" | "displayName"; message }`.
+  - `FieldProblem` - `{ field: "password" | "displayName" |
+    "currentPassword" | "email"; message }`.
   - `fieldProblem(failure, text): FieldProblem | null` - maps
     `credential.password_too_short`, `credential.password_too_long`,
     `credential.password_is_own_name`, `credential.password_reused`,
     `credential.password_breached` to the
-    password field and `identity.display_name_invalid` to the display name
-    field; `null` for any other code.
+    password field, `identity.display_name_invalid` to the display name
+    field, `credential.current_password_wrong` to the current password
+    field, and `identity.email_invalid` and `identity.identifier_duplicate`
+    to the email field; `null` for any other code.
   - `describe(failure, text): string` - `unreachable` when the server could
     not be reached; `authentication.too_many_attempts` gives `tooManyAttempts`
     plus a wait (`tryAgainLater` without a `Retry-After`, seconds below 60,

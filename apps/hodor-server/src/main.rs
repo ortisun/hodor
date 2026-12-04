@@ -416,6 +416,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     // at startup.
     let authority = authority(&config, &database)?;
     let (mut interaction, invitations) = interaction(&config, &database)?;
+    let accounts = interaction.accounts.clone();
     let mut authorization = authorization(&config, &database, interaction.authentication.clone())?;
     // One set of clients' keys at their addresses for the server, shared by
     // the authorization and the token endpoints.
@@ -529,12 +530,19 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
                 &database,
                 &engines,
                 invitations.clone(),
+                accounts.clone(),
             )?),
         )
         .nest(
             "/console/api",
             console_routes(ConsoleState {
-                administration: administration(&config, &database, &engines, invitations.clone())?,
+                administration: administration(
+                    &config,
+                    &database,
+                    &engines,
+                    invitations.clone(),
+                    accounts.clone(),
+                )?,
                 digest: Arc::new(Sha256Digest),
                 clock: Arc::new(SystemClock),
             }),
@@ -2004,6 +2012,7 @@ fn administration(
     database: &Database,
     engines: &EngineRegistry,
     invitations: InvitationService,
+    accounts: AccountService,
 ) -> Result<AdminState, DomainError> {
     let units = || Arc::new(database.clone());
     let clock = Arc::new(SystemClock);
@@ -2093,9 +2102,12 @@ fn administration(
             Arc::new(PgRoleAssignmentStore),
             clock.clone(),
         ),
+        // Suspending and removing a person end their sessions and grants.
         identity: IdentityService::new(units(), Arc::new(PgUserRepository), clock.clone())
             .with_groups(Arc::new(PgGroupRepository))
-            .with_organizations(Arc::new(PgOrganizationRepository)),
+            .with_organizations(Arc::new(PgOrganizationRepository))
+            .with_person_access(Arc::new(access_revoker(database))),
+        accounts,
         workloads: WorkloadService::new(
             units(),
             IdentityService::new(units(), Arc::new(PgUserRepository), clock.clone())

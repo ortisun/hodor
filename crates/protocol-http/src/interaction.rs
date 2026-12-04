@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use time::format_description::well_known::Rfc3339;
 
+mod account;
 pub(crate) mod factors;
 mod profile;
 
@@ -98,6 +99,10 @@ pub fn interaction_routes(state: InteractionState) -> Router {
         .route("/sign-in/steps/enrollment/kinds", get(enrollment_kinds))
         .route("/sign-in/steps/enrollment/options", post(begin_enrollment))
         .route("/sign-in/steps/enrollment", post(finish_enrollment))
+        .route(
+            "/sign-in/steps/new_password",
+            post(account::submit_new_password),
+        )
         .route("/sign-in/providers", get(offered_providers))
         .route("/sign-in/providers/{alias}", post(choose_provider))
         .route(
@@ -143,6 +148,9 @@ pub fn interaction_routes(state: InteractionState) -> Router {
         .route("/registration/complete", post(complete_registration))
         .route("/recovery", post(request_recovery))
         .route("/recovery/complete", post(reset_password))
+        .route("/password", axum::routing::put(account::change_password))
+        .route("/email", post(account::request_email_change))
+        .route("/email/confirm", post(account::confirm_email_change))
         .layer(middleware::from_fn(refuse_other_origins))
         // Another site posts to the assertion consumer: it is outside the
         // origin check, and can only keep the answer to a response for a

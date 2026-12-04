@@ -676,6 +676,97 @@ impl User {
         self.change_claims(claims, now)
     }
 
+    /// Makes `email` the person's primary email address, already verified,
+    /// in place of the previous primary address, which is removed: for an
+    /// address the person proved through its mailbox. Every other login
+    /// identifier stays.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` with `identity.workload_identifier_refused` for a
+    /// service account or an agent, `Conflict` with
+    /// `identity.identifier_duplicate` if the person has this address
+    /// already, and `Conflict` if the person is deleted.
+    pub fn replace_email(
+        &mut self,
+        email: NormalizedIdentifier,
+        now: Timestamp,
+    ) -> Result<Vec<UserEvent>, DomainError> {
+        if email.kind() != IdentifierKind::Email {
+            return Err(DomainError::invalid(
+                "identity.email_invalid",
+                "the value is not an email address",
+            ));
+        }
+        let previous = self
+            .primary_identifier(IdentifierKind::Email)
+            .map(|identifier| identifier.id);
+        let mut events = vec![self.add_identifier(email, now)?];
+        let added = self
+            .state
+            .identifiers
+            .last()
+            .map(|identifier| identifier.id)
+            .ok_or_else(identifier_not_found)?;
+        events.extend(self.verify_identifier(added, now)?);
+        if let Some(previous) = previous {
+            events.extend(self.choose_primary(added, now)?);
+            let removed = self.remove_identifier(previous, now)?;
+            // The new address is primary already: removing the previous
+            // one changes no other primary identifier.
+            events.extend(removed);
+        }
+        Ok(events)
+    }
+
+    /// Replaces the person's primary username with `username`, or removes
+    /// it when `username` is `None`; adds one when the person has none.
+    /// Returns no event when the username is what the person has.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` with `identity.workload_identifier_refused` for a
+    /// service account or an agent, `Conflict` with
+    /// `identity.last_identifier` if removing it would leave a usable
+    /// person with no login identifier, and `Conflict` if the person is
+    /// deleted.
+    pub fn replace_username(
+        &mut self,
+        username: Option<NormalizedIdentifier>,
+        now: Timestamp,
+    ) -> Result<Vec<UserEvent>, DomainError> {
+        self.require_not_deleted()?;
+        if let Some(value) = &username
+            && value.kind() != IdentifierKind::Username
+        {
+            return Err(DomainError::invalid(
+                "identity.username_invalid",
+                "the value is not a username",
+            ));
+        }
+        let current = self
+            .primary_identifier(IdentifierKind::Username)
+            .map(|identifier| (identifier.id, identifier.value.clone()));
+        match (current, username) {
+            (None, None) => Ok(Vec::new()),
+            (Some((_, held)), Some(wanted)) if held.same_as(&wanted) => Ok(Vec::new()),
+            (None, Some(wanted)) => Ok(vec![self.add_identifier(wanted, now)?]),
+            (Some((id, _)), None) => self.remove_identifier(id, now),
+            (Some((id, _)), Some(wanted)) => {
+                let mut events = vec![self.add_identifier(wanted, now)?];
+                let added = self
+                    .state
+                    .identifiers
+                    .last()
+                    .map(|identifier| identifier.id)
+                    .ok_or_else(identifier_not_found)?;
+                events.extend(self.choose_primary(added, now)?);
+                events.extend(self.remove_identifier(id, now)?);
+                Ok(events)
+            }
+        }
+    }
+
     /// The login identifier that matches `value`, if the user has it.
     #[must_use]
     pub fn identifier_matching(&self, value: &NormalizedIdentifier) -> Option<&LoginIdentifier> {
@@ -774,6 +865,154 @@ mod tests {
 
     fn types(events: &[UserEvent]) -> Vec<&'static str> {
         events.iter().map(DomainEvent::event_type).collect()
+    }
+
+    #[test]
+    fn replacing_an_email_adds_it_verified_and_primary_and_removes_the_previous() {
+        let (mut user, _) = User::create(
+            UserKind::Human,
+            vec![email("ana@example.com"), username("ana")],
+            Profile::default(),
+            true,
+            NOW,
+        )
+        .expect("create");
+
+        let events = user
+            .replace_email(email("Ana.Souza@Example.com"), NOW)
+            .expect("replaced");
+
+        assert_eq!(
+            types(&events),
+            [
+                "identity.identifier_added",
+                "identity.identifier_verified",
+                "identity.primary_identifier_changed",
+                "identity.identifier_removed",
+            ]
+        );
+        let primary = user
+            .primary_identifier(IdentifierKind::Email)
+            .expect("an email");
+        assert_eq!(primary.value.normalized(), "ana.souza@example.com");
+        assert!(primary.is_verified());
+        assert!(
+            user.identifier_matching(&email("ana@example.com"))
+                .is_none()
+        );
+        assert!(user.identifier_matching(&username("ana")).is_some());
+        assert_eq!(user.identifiers().len(), 2);
+    }
+
+    #[test]
+    fn replacing_an_email_of_a_person_with_none_adds_it() {
+        let (mut user, _) = User::create(
+            UserKind::Human,
+            vec![username("ana")],
+            Profile::default(),
+            true,
+            NOW,
+        )
+        .expect("create");
+
+        let events = user
+            .replace_email(email("ana@example.com"), NOW)
+            .expect("added");
+
+        assert_eq!(
+            types(&events),
+            ["identity.identifier_added", "identity.identifier_verified"]
+        );
+        assert!(
+            user.primary_identifier(IdentifierKind::Email)
+                .expect("an email")
+                .is_verified()
+        );
+    }
+
+    #[test]
+    fn replacing_an_email_with_the_persons_own_or_for_a_workload_is_refused() {
+        let mut user = person(true);
+        let error = user
+            .replace_email(email("ANA@example.com"), NOW)
+            .expect_err("the same address");
+        assert_eq!(error.code(), "identity.identifier_duplicate");
+
+        let (mut workload, _) = User::create(
+            UserKind::ServiceAccount,
+            Vec::new(),
+            Profile::default(),
+            true,
+            NOW,
+        )
+        .expect("create");
+        let error = workload
+            .replace_email(email("robot@example.com"), NOW)
+            .expect_err("a workload");
+        assert_eq!(error.code(), "identity.workload_identifier_refused");
+
+        let mut deleted = person(true);
+        deleted.deactivate(NOW).expect("deactivated");
+        deleted.mark_deleted(NOW).expect("deleted");
+        let error = deleted
+            .replace_email(email("new@example.com"), NOW)
+            .expect_err("deleted");
+        assert_eq!(error.code(), "identity.invalid_transition");
+    }
+
+    #[test]
+    fn replacing_a_username_adds_replaces_and_removes_it() {
+        let mut user = person(true);
+
+        let added = user
+            .replace_username(Some(username("ana")), NOW)
+            .expect("added");
+        assert_eq!(types(&added), ["identity.identifier_added"]);
+
+        let same = user
+            .replace_username(Some(username("ANA")), NOW)
+            .expect("unchanged");
+        assert!(same.is_empty());
+
+        let replaced = user
+            .replace_username(Some(username("ana.souza")), NOW)
+            .expect("replaced");
+        assert_eq!(
+            types(&replaced),
+            [
+                "identity.identifier_added",
+                "identity.primary_identifier_changed",
+                "identity.identifier_removed",
+            ]
+        );
+        assert_eq!(
+            user.primary_identifier(IdentifierKind::Username)
+                .expect("a username")
+                .value
+                .normalized(),
+            "ana.souza"
+        );
+        assert!(user.identifier_matching(&username("ana")).is_none());
+
+        let removed = user.replace_username(None, NOW).expect("removed");
+        assert_eq!(types(&removed), ["identity.identifier_removed"]);
+        assert!(user.primary_identifier(IdentifierKind::Username).is_none());
+    }
+
+    #[test]
+    fn the_last_identifier_is_not_removed_as_a_username() {
+        let (mut user, _) = User::create(
+            UserKind::Human,
+            vec![username("ana")],
+            Profile::default(),
+            true,
+            NOW,
+        )
+        .expect("create");
+
+        let error = user.replace_username(None, NOW).expect_err("last");
+
+        assert_eq!(error.code(), "identity.last_identifier");
     }
 
     #[test]

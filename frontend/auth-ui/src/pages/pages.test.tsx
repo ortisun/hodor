@@ -10,6 +10,7 @@ import { AcceptInvitationPage } from "./AcceptInvitationPage";
 import { AccountPage } from "./AccountPage";
 import { AskPage } from "./AskPage";
 import { ComingBackPage } from "./ComingBackPage";
+import { ConfirmEmailPage } from "./ConfirmEmailPage";
 import { ConsentPage } from "./ConsentPage";
 import { FinishPage } from "./FinishPage";
 import { ProfilePage } from "./ProfilePage";
@@ -1065,7 +1066,7 @@ describe("the profile page", () => {
 
   it("sends a person who is not signed in to sign in", async () => {
     const { props, go } = page({ "GET /session": [nobody] });
-    render(<ProfilePage {...props} />);
+    render(<ProfilePage {...props} reauthenticate={vi.fn()} />);
     await waitFor(() => expect(go).toHaveBeenCalledWith("sign-in"));
   });
 
@@ -1083,7 +1084,7 @@ describe("the profile page", () => {
         ana({ family_name: "Lima", address: { locality: "São Paulo" }, phone_number: "+5511912345678" }),
       ],
     });
-    render(<ProfilePage {...props} />);
+    render(<ProfilePage {...props} reauthenticate={vi.fn()} />);
     const given = await screen.findByLabelText(en.claimLabel("given_name"));
     expect((given as HTMLInputElement).value).toBe("Ana");
     expect(screen.getByText(en.phoneVerified)).toBeTruthy();
@@ -1127,7 +1128,7 @@ describe("the profile page", () => {
         }),
       ],
     });
-    render(<ProfilePage {...props} />);
+    render(<ProfilePage {...props} reauthenticate={vi.fn()} />);
     await user.type(await screen.findByLabelText(en.claimLabel("birthdate")), "12/04/1990");
     await user.click(screen.getByRole("button", { name: en.profileSave }));
 
@@ -1139,7 +1140,7 @@ describe("the profile page", () => {
 
   it("speaks Brazilian Portuguese", async () => {
     const { props } = page({ "GET /session": [session], "GET /profile": [ana()] });
-    render(<ProfilePage {...props} text={ptBR} />);
+    render(<ProfilePage {...props} text={ptBR} reauthenticate={vi.fn()} />);
     expect(await screen.findByLabelText(ptBR.claimLabel("family_name"))).toBeTruthy();
     expect(screen.getByRole("button", { name: ptBR.profileSave })).toBeTruthy();
   });
@@ -2166,5 +2167,182 @@ describe("the page a link to sign in opens", () => {
     const { props } = page({ "GET /sign-in": [unreachable] });
     render(<SignInLinkPage {...props} token={token} />);
     expect((await alertShown()).textContent).toBe(en.unreachable);
+  });
+});
+
+describe("choosing a new password at a sign-in", () => {
+  it("asks for a new password after a temporary one, says what is wrong with it, and goes on", async () => {
+    const { props, sent, go, user } = page({
+      "GET /session": [nobody],
+      "GET /sign-in": [noSignIn],
+      "POST /sign-in": [pending("identifier")],
+      "POST /sign-in/steps/identifier": [pending("password")],
+      "POST /sign-in/steps/password": [pending("new_password")],
+      "POST /sign-in/steps/new_password": [
+        problem(422, "credential.password_reused"),
+        json(200, { status: "completed" }),
+      ],
+    });
+    render(<SignInPage {...props} notice={null} />);
+    await user.type(await screen.findByLabelText(en.identifierLabel), "ana@example.com{Enter}");
+    await user.type(await screen.findByLabelText(en.passwordLabel), "given by the administrator{Enter}");
+
+    expect(await screen.findByText(en.newPasswordStepLead)).toBeTruthy();
+    const chosen = screen.getByLabelText(en.newPasswordLabel);
+    expect(chosen.getAttribute("autocomplete")).toBe("new-password");
+    await user.type(chosen, "given by the administrator{Enter}");
+    await waitFor(() => expect(chosen.getAttribute("aria-invalid")).toBe("true"));
+    expect(describing(chosen)).toContain(en.passwordReused);
+    expect(go).not.toHaveBeenCalled();
+
+    await user.clear(chosen);
+    await user.type(chosen, "a phrase of my own choosing{Enter}");
+
+    await waitFor(() => expect(go).toHaveBeenCalledWith("account"));
+    expect(sent.at(-1)).toMatchObject({
+      path: "/sign-in/steps/new_password",
+      body: { password: "a phrase of my own choosing" },
+    });
+  });
+});
+
+describe("the profile page's address", () => {
+  const session = () =>
+    json(200, {
+      user_id: "u",
+      session_id: "s",
+      signed_in_at: "2026-11-20T14:03:11Z",
+      expires_at: "2026-11-20T15:03:11Z",
+      csrf_token: "of-the-session",
+    });
+  const ana = () =>
+    json(200, { display_name: "Ana Lima", email: "ana@example.com", claims: { phone_number_verified: false } });
+
+  it("shows the address and asks for a link to a new one, saying the same whatever it is", async () => {
+    const { props, sent, user } = page({
+      "GET /session": [session],
+      "GET /profile": [ana()],
+      "POST /email": [json(202, { status: "accepted" })],
+    });
+    render(<ProfilePage {...props} reauthenticate={vi.fn()} />);
+    expect(await screen.findByText(en.emailNow("ana@example.com"))).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: en.changeEmail }));
+    await user.type(screen.getByLabelText(en.newEmailLabel), "ana.souza@example.com");
+    await user.click(screen.getByRole("button", { name: en.sendEmailLink }));
+
+    expect(await screen.findByText(en.emailChangeSent)).toBeTruthy();
+    expect(sent.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/email",
+      csrfToken: "of-the-session",
+      body: { email: "ana.souza@example.com", locale: "en" },
+    });
+    expect(screen.getByText(en.emailNow("ana@example.com"))).toBeTruthy();
+  });
+
+  it("sends the person to sign in again when the change needs a recent sign-in", async () => {
+    const reauthenticate = vi.fn();
+    const { props, user } = page({
+      "GET /session": [session],
+      "GET /profile": [ana()],
+      "POST /email": [problem(403, "authentication.recent_sign_in_required")],
+    });
+    render(<ProfilePage {...props} reauthenticate={reauthenticate} />);
+    await user.click(await screen.findByRole("button", { name: en.changeEmail }));
+    await user.type(screen.getByLabelText(en.newEmailLabel), "ana.souza@example.com{Enter}");
+
+    expect(await screen.findByText(en.emailSignInAgainLead)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: en.signInAgain }));
+    expect(reauthenticate).toHaveBeenCalled();
+  });
+
+  it("says next to the field that an address is not one", async () => {
+    const { props, user } = page({
+      "GET /session": [session],
+      "GET /profile": [ana()],
+      "POST /email": [problem(422, "identity.email_invalid")],
+    });
+    render(<ProfilePage {...props} reauthenticate={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: en.changeEmail }));
+    const field = screen.getByLabelText(en.newEmailLabel);
+    await user.type(field, "not-an-address{Enter}");
+
+    await waitFor(() => expect(field.getAttribute("aria-invalid")).toBe("true"));
+    expect(describing(field)).toContain(en.emailInvalid);
+    expect(screen.queryByText(en.emailChangeSent)).toBeNull();
+  });
+});
+
+describe("the page that confirms a new address", () => {
+  it("sends the token at once and says the address is now the account's", async () => {
+    const { props, sent } = page({ "POST /email/confirm": [json(200, { email: "ana.souza@example.com" })] });
+    render(<ConfirmEmailPage {...props} token="0123456789abcdef" />);
+
+    expect(await screen.findByText(en.emailConfirmed("ana.souza@example.com"))).toBeTruthy();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.body).toEqual({ token: "0123456789abcdef" });
+  });
+
+  it("says the link does not work, in the same words whatever the reason", async () => {
+    const { props } = page({ "POST /email/confirm": [problem(404, "authentication.verification_token_invalid")] });
+    render(<ConfirmEmailPage {...props} token="0123456789abcdef" />);
+    expect(await screen.findByText(en.linkInvalid)).toBeTruthy();
+  });
+
+  it("sends nothing without a token", async () => {
+    const { props, sent } = page({});
+    render(<ConfirmEmailPage {...props} token={null} />);
+    expect(await screen.findByText(en.linkInvalid)).toBeTruthy();
+    expect(sent).toHaveLength(0);
+  });
+});
+
+describe("the security page's password", () => {
+  const signedIn = () =>
+    json(200, {
+      user_id: "u",
+      session_id: "s",
+      signed_in_at: "2026-11-20T14:03:11Z",
+      expires_at: "2999-01-01T00:00:00Z",
+      csrf_token: "session-token",
+    });
+  const factors = () =>
+    json(200, {
+      authenticator_application: { in_use: false },
+      keys: [],
+      recovery_codes: { remaining: 0 },
+      second_factor_required: false,
+      recent_sign_in_until: null,
+    });
+
+  it("changes the password with the current one, even without a recent sign-in", async () => {
+    const { props, sent, user } = page({
+      "GET /session": [signedIn],
+      "GET /factors": [factors()],
+      "PUT /password": [problem(401, "credential.current_password_wrong"), empty(204)],
+    });
+    render(<SecurityPage {...props} reauthenticate={vi.fn()} />);
+    const current = await screen.findByLabelText(en.currentPasswordLabel);
+    expect(current.getAttribute("autocomplete")).toBe("current-password");
+    await user.type(current, "not mine");
+    await user.type(screen.getByLabelText(en.newPasswordLabel), "a phrase of my own choosing");
+    await user.click(screen.getByRole("button", { name: en.changePassword }));
+
+    await waitFor(() => expect(current.getAttribute("aria-invalid")).toBe("true"));
+    expect(describing(current)).toContain(en.currentPasswordWrong);
+
+    await user.clear(current);
+    await user.type(current, "correct horse");
+    await user.click(screen.getByRole("button", { name: en.changePassword }));
+
+    expect(await screen.findByText(en.passwordChangedHere)).toBeTruthy();
+    expect(sent.at(-1)).toMatchObject({
+      method: "PUT",
+      path: "/password",
+      csrfToken: "session-token",
+      body: { current_password: "correct horse", new_password: "a phrase of my own choosing" },
+    });
+    expect((screen.getByLabelText(en.currentPasswordLabel) as HTMLInputElement).value).toBe("");
   });
 });

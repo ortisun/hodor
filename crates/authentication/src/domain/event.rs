@@ -50,6 +50,33 @@ pub enum AuthenticationEvent {
         /// Whose password it is.
         user_id: UserId,
     },
+    /// A person chose a new password in place of a temporary one, during
+    /// a sign-in.
+    TemporaryPasswordReplaced {
+        /// Whose password it is.
+        user_id: UserId,
+    },
+    /// An administrator gave a person a temporary password.
+    TemporaryPasswordGiven {
+        /// Whose password it is.
+        user_id: UserId,
+    },
+    /// A person changed their own password on the account page.
+    PasswordChanged {
+        /// Whose password it is.
+        user_id: UserId,
+    },
+    /// A link to make a new address a person's was sent. Never recorded
+    /// when the address is another person's.
+    EmailChangeRequested {
+        /// Whose address would change.
+        user_id: UserId,
+    },
+    /// A person followed the link, and their address was replaced.
+    EmailChanged {
+        /// Whose address changed.
+        user_id: UserId,
+    },
     /// A code or a link to sign in was sent to a person.
     EmailSignInSent {
         /// Who may sign in with it.
@@ -75,6 +102,11 @@ impl DomainEvent for AuthenticationEvent {
             Self::RegistrationCompleted { .. } => "authentication.registration_completed",
             Self::RecoveryRequested { .. } => "authentication.recovery_requested",
             Self::PasswordReset { .. } => "authentication.password_reset",
+            Self::TemporaryPasswordReplaced { .. } => "authentication.temporary_password_replaced",
+            Self::TemporaryPasswordGiven { .. } => "authentication.temporary_password_given",
+            Self::PasswordChanged { .. } => "authentication.password_changed",
+            Self::EmailChangeRequested { .. } => "authentication.email_change_requested",
+            Self::EmailChanged { .. } => "authentication.email_changed",
             Self::EmailSignInSent { .. } => "authentication.email_sign_in_sent",
             Self::SecondFactorEnrolled { .. } => "authentication.second_factor_enrolled",
         }

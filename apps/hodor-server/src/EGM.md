@@ -131,6 +131,11 @@ Routers, as assembled in `run`:
   ends a deprovisioned person's sessions (`SessionService::revoke_all_for_user_in`)
   and grants (`AuthorizationCodeService::revoke_grants_of_in`) in the
   provisioning context's unit of work. `access_revoker` builds it.
+- The same `ServerAccessRevoker` implements `hodor_identity::api::PersonAccess`
+  for the `IdentityService` of `administration`: a suspended or removed person
+  loses their sessions and grants, as a deprovisioned one does. The
+  `AccountService` of `interaction` is handed to `administration` for the
+  address and password operations of the administration interface.
 - The same `ServerAccessRevoker` implements `hodor_identity::api::WorkloadAccess`
   for the `WorkloadService` of `administration`: a disabled or deleted service
   account or agent loses its sessions and grants, if any, and every access

@@ -1167,7 +1167,7 @@ A refusal of any kind is one answer to the client, `invalid_grant`; the reason i
 
 ### Revoking every grant of a person
 
-When a person is deprovisioned, every active grant of theirs, for every client, is revoked with the reason `deprovisioned`, in the caller's unit of work. Whatever was issued from them goes with them: a refresh of their families is refused, and their access tokens are no longer in force.
+When a person is deprovisioned, every active grant of theirs, for every client, is revoked with the reason `deprovisioned`, in the caller's unit of work; when an administrator suspends or removes them, with `user_suspended` or `user_removed` ([removing and suspending a person](identity.md#removing-and-suspending-a-person)). Whatever was issued from them goes with them: a refresh of their families is refused, and their access tokens are no longer in force.
 
 ### Events
 
@@ -1547,6 +1547,7 @@ What the window allows: someone who stole the token one generation old and prese
 | The absolute lifetime or the idle time passed | The family's next refresh is refused |
 | The client revoked a refresh token of the family at the [revocation endpoint](#revocation) | The family and its grant are revoked |
 | The person was [deprovisioned through SCIM](provisioning.md#deprovisioning) | Every active grant of the person is revoked at once, so their families and the access tokens issued from them stop being in force |
+| The person was suspended or removed by an administrator ([removing and suspending a person](identity.md#removing-and-suspending-a-person)) | The same |
 
 ### Client credentials
 

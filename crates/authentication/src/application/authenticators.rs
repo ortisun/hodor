@@ -204,12 +204,16 @@ impl Authenticator for PasswordAuthenticator {
             .verify_password(tenant, Some(user_id), password)
             .await?;
 
-        if matches!(check, PasswordCheck::Verified { .. })
+        if let PasswordCheck::Verified { must_change } = check
             && may_sign_in
             && transaction.candidate().is_some()
         {
             self.guard.succeeded(tenant, identifier_key).await?;
-            Ok(StepOutcome::Proven)
+            if must_change {
+                Ok(StepOutcome::ProvenWithTemporaryPassword)
+            } else {
+                Ok(StepOutcome::Proven)
+            }
         } else {
             Ok(StepOutcome::Rejected)
         }

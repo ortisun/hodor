@@ -461,6 +461,29 @@ pub async fn run_transaction_contract(ports: TransactionPorts<'_>) {
         None
     );
 
+    // Waiting for a new password is stored, and so is its end.
+    let mut waiting = AuthTransaction::start(
+        &flow,
+        transaction.snapshot().client.clone(),
+        [8; 32],
+        MOMENT,
+    );
+    waiting.record_new_password_required();
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    ports
+        .transactions
+        .insert(uow.as_mut(), &waiting)
+        .await
+        .expect("insert");
+    uow.commit().await.expect("commit");
+    let reloaded = stored(&ports, &tenant, waiting.id()).await.expect("exists");
+    assert!(reloaded.snapshot().new_password_required);
+    let mut chosen = reloaded.clone();
+    chosen.record_new_password_chosen();
+    update(&ports, &tenant, &chosen).await.expect("update");
+    let reloaded = stored(&ports, &tenant, waiting.id()).await.expect("exists");
+    assert!(!reloaded.snapshot().new_password_required);
+
     // Progress is stored, and raises the version.
     let mut advanced = transaction.clone();
     advanced.record_identified(Some(hodor_kernel::UserId::generate()), [5; 32]);
@@ -661,6 +684,28 @@ impl VerificationTokenStore for InMemoryVerificationTokens {
         Ok(())
     }
 
+    async fn replace_earlier_of_user(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        purpose: TokenPurpose,
+        user: UserId,
+        now: Timestamp,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        for ((owner, _), token) in self.rows().iter_mut() {
+            let state = token.snapshot();
+            if *owner == tenant
+                && state.purpose == purpose
+                && state.user_id == Some(user)
+                && state.used_at.is_none()
+                && state.replaced_at.is_none()
+            {
+                token.mark_replaced(now);
+            }
+        }
+        Ok(())
+    }
+
     async fn find(
         &self,
         uow: &mut dyn UnitOfWork,
@@ -805,7 +850,7 @@ async fn use_token(
 ///
 /// Panics when the implementation breaks the contract.
 pub async fn run_verification_token_contract(ports: VerificationTokenPorts<'_>) {
-    use TokenPurpose::{PasswordRecovery, Registration};
+    use TokenPurpose::{EmailChange, PasswordRecovery, Registration};
     let tenant = TenantContext::assume(TenantId::generate());
     let elsewhere = TenantContext::assume(TenantId::generate());
     let soon = MOMENT + Duration::minutes(5);
@@ -927,6 +972,50 @@ pub async fn run_verification_token_contract(ports: VerificationTokenPorts<'_>) 
     store_token(&ports, &tenant, &second).await;
     assert!(
         use_token(&ports, &tenant, &second_secret, Registration, soon)
+            .await
+            .is_some()
+    );
+
+    // Replacing the tokens of a user touches only that user's unused
+    // tokens of the purpose, whatever their address, in the same tenant.
+    let person = UserId::generate();
+    let someone_else = UserId::generate();
+    let (to_one, to_one_secret) = issue(EmailChange, "eva@example.com", Some(person));
+    let (to_another, to_another_secret) = issue(EmailChange, "eva@example.org", Some(person));
+    let (of_another, of_another_secret) = issue(EmailChange, "eva@example.com", Some(someone_else));
+    let (recovering, recovering_secret) = issue(PasswordRecovery, "eva@example.net", Some(person));
+    let (abroad, abroad_secret) = issue(EmailChange, "eva@example.com", Some(person));
+    for token in [&to_one, &to_another, &of_another, &recovering] {
+        store_token(&ports, &tenant, token).await;
+    }
+    store_token(&ports, &elsewhere, &abroad).await;
+
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    ports
+        .tokens
+        .replace_earlier_of_user(uow.as_mut(), EmailChange, person, soon)
+        .await
+        .expect("replace");
+    uow.commit().await.expect("commit");
+
+    for secret in [&to_one_secret, &to_another_secret] {
+        assert_eq!(
+            use_token(&ports, &tenant, secret, EmailChange, soon).await,
+            None
+        );
+    }
+    assert!(
+        use_token(&ports, &tenant, &of_another_secret, EmailChange, soon)
+            .await
+            .is_some()
+    );
+    assert!(
+        use_token(&ports, &tenant, &recovering_secret, PasswordRecovery, soon)
+            .await
+            .is_some()
+    );
+    assert!(
+        use_token(&ports, &elsewhere, &abroad_secret, EmailChange, soon)
             .await
             .is_some()
     );

@@ -15,6 +15,7 @@ export const PAGES = [
   "accept-invitation",
   "sign-in-link",
   "signed-out",
+  "confirm-email",
 ] as const;
 
 export type PageName = (typeof PAGES)[number];
@@ -82,9 +83,11 @@ export function noticeOf(search: string): NoticeName | null {
  * session has. Either way the person signs in even when they are signed
  * in already.
  */
-export function continuationOf(search: string): "authorization" | "security" | "account" | null {
+export function continuationOf(search: string): "authorization" | "security" | "profile" | "account" | null {
   const named = new URLSearchParams(search).get("continue");
-  return named === "authorization" || named === "security" || named === "account" ? named : null;
+  return named === "authorization" || named === "security" || named === "profile" || named === "account"
+    ? named
+    : null;
 }
 
 /**
@@ -104,9 +107,12 @@ export function continuesAuthorization(search: string): boolean {
   return continuationOf(search) === "authorization";
 }
 
-/** The sign-in page that signs the person in again and comes back to the security page. */
-export function signInAgainPath(tenant: string): string {
-  return `/t/${tenant}/account/sign-in?continue=security`;
+/**
+ * The sign-in page that signs the person in again and comes back to the
+ * page that asked: the security page or the profile page.
+ */
+export function signInAgainPath(tenant: string, back: "security" | "profile" = "security"): string {
+  return `/t/${tenant}/account/sign-in?continue=${back}`;
 }
 
 /**

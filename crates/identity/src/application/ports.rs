@@ -576,6 +576,29 @@ pub trait WorkloadRepository: Send + Sync {
     ) -> Result<(), DomainError>;
 }
 
+/// Ends whatever a person holds when an administrator suspends or removes
+/// them: their sessions, and their grants with what was issued from them.
+/// The composition root implements it with the session and OAuth contexts,
+/// which this context does not depend on.
+#[async_trait::async_trait]
+pub trait PersonAccess: Send + Sync {
+    /// Ends what `person` holds, with `reason`, in the caller's unit of
+    /// work, so that it ends together with the change of status or not at
+    /// all.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails. After an error the unit of work
+    /// must be abandoned.
+    async fn revoke_access(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        person: UserId,
+        reason: &'static str,
+        caller: Caller,
+    ) -> Result<(), DomainError>;
+}
+
 /// Ends whatever a service account or an agent holds when it is disabled
 /// or deleted: its access tokens, and anything else issued for it. The
 /// composition root implements it with the OAuth and session contexts,

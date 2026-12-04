@@ -150,7 +150,7 @@ export const en = {
   signedOutTitle: "Signing you out",
   signedOutTelling: "Telling the applications you used that your session here has ended. This takes a few seconds at most.",
   signedOutFrameTitle: "Telling an application that you signed out",
-  securityLink: "Second factors and recovery codes",
+  securityLink: "Password, second factors and recovery codes",
   profileLink: "Your name, addresses and telephone number",
   profileTitle: "Your details",
   profileLead:
@@ -221,7 +221,7 @@ export const en = {
   phoneNotVerified: "Nobody has vouched for this number yet.",
   profileSave: "Save",
   profileSaved: "Your details are saved.",
-  securityTitle: "Second factors",
+  securityTitle: "Password and second factors",
   backToAccount: "Back to your account",
   signInAgainLead: "To change these, sign in again first. Changes are allowed for five minutes after you sign in.",
   signInAgain: "Sign in again",
@@ -309,6 +309,27 @@ export const en = {
   unreachable: "The server could not be reached. Check your connection and try again.",
   somethingWentWrong: "Something went wrong. Try again.",
   requestIdentifier: (identifier: string) => `If you report this, quote ${identifier}.`,
+
+  newPasswordStepLead: "Your password was given to you by an administrator. Choose your own to go on.",
+  chooseNewPassword: "Save the password and continue",
+  passwordHeading: "Password",
+  passwordLead: "Changing your password signs you out everywhere else.",
+  currentPasswordLabel: "Current password",
+  currentPasswordWrong: "This is not your current password.",
+  passwordChangedHere: "Your password was changed, and you were signed out everywhere else.",
+  emailHeading: "Email address",
+  emailNow: (email: string) => `Your address is ${email}.`,
+  emailNone: "Your account has no email address.",
+  changeEmail: "Change the address",
+  newEmailLabel: "New email address",
+  sendEmailLink: "Send a link to the new address",
+  emailChangeSent:
+    "If this address can be used, a link is on its way to it. Your address stays as it is until you follow the link.",
+  emailInvalid: "This is not an email address.",
+  emailSame: "This is the address your account has already.",
+  emailSignInAgainLead: "To change your address, sign in again first. Changes are allowed for five minutes after you sign in.",
+  confirmEmailTitle: "Your new address",
+  emailConfirmed: (email: string) => `${email} is now your account's address.`,
 };
 
 export type Messages = typeof en;

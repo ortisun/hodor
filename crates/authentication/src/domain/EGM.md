@@ -126,7 +126,9 @@ reach other crates only through `hodor_authentication::api` in `../lib.rs`.
 - `StepOutcome` (`Clone`, no equality: it may hold recovery codes):
   `Identified { candidate, identifier_key }`, `Proven`,
   `Authenticated { user }`, `Enrolled(Enrolled)` (a step only; the engine
-  records the authenticator's method and hands the value back), `Rejected`.
+  records the authenticator's method and hands the value back),
+  `ProvenWithTemporaryPassword` (the password step only: proven, and the
+  sign-in then waits for a new password before it completes), `Rejected`.
 
 ### Transactions (`transaction.rs`)
 
@@ -137,7 +139,10 @@ reach other crates only through `hodor_authentication::api` in `../lib.rs`.
   `all_steps_satisfied`, `require_in_progress`, `complete(flow, now) -> UserId`,
   `cancel()`, `begun_enrollment()`; `record_enrollment(begun)` keeps what the
   enrollment step began, `record_rejection` leaves it, `record_satisfied`
-  empties it.
+  empties it. `awaits_new_password(flow)` is true when every step is
+  satisfied and the password proven was temporary
+  (`new_password_required`, stored); `record_new_password_required` and
+  `record_new_password_chosen` set and clear it.
 - `TransactionSnapshot` (`transaction.rs:TransactionSnapshot`): the stored
   state, including `current_step`, `candidate`, `identifier_key`,
   `satisfied_methods`, `challenge`, `enrollment`, `rejections`, `status`,
@@ -162,8 +167,10 @@ reach other crates only through `hodor_authentication::api` in `../lib.rs`.
 
 ### Verification tokens (`verification.rs`)
 
-- `TokenPurpose`: `Registration` (stored `registration`, lifetime 24 hours)
-  and `PasswordRecovery` (stored `password_recovery`, lifetime 1 hour);
+- `TokenPurpose`: `Registration` (stored `registration`, lifetime 24 hours),
+  `PasswordRecovery` (stored `password_recovery`, lifetime 1 hour) and
+  `EmailChange` (stored `email_change`, lifetime 24 hours; the token carries
+  the user and the new address);
   `as_str`, `from_stored`, `lifetime`.
 - `VerificationSecret` (`LENGTH` 64, `expose()`), `VerificationTokenHash`
   (`of_presented`, `from_stored`, `as_bytes`), `VerificationTokenId`,
