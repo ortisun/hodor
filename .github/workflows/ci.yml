@@ -113,7 +113,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: frontend/auth-ui/package-lock.json
+          cache-dependency-path: |
+            frontend/auth-ui/package-lock.json
+            frontend/admin-console/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm audit --audit-level=high
       - run: npm run theme-check
@@ -166,6 +168,14 @@ jobs:
           --certificate "$(cat deploy/dev-saml-provider/certificate.pem)" --trust-email
       - run: npx playwright install --with-deps chromium
       - run: npm run browser-tests
+      # The admin console's browser tests, against the console the image
+      # serves: each makes a tenant of its own with hodor-cli.
+      - name: Install the admin console's browser tests
+        working-directory: frontend/admin-console
+        run: npm ci --no-audit --no-fund
+      - name: Run the admin console's browser tests
+        working-directory: frontend/admin-console
+        run: npm run browser-tests
       # The demonstration of the milestone, as the quick-start tells an
       # operator to run it.
       - name: Run the demonstration
@@ -222,6 +232,9 @@ jobs:
       - name: Run the demonstration of Milestone 22
         working-directory: .
         run: python3 deploy/demo/the_console_protects_itself.py
+      - name: Run the demonstration of Milestone 23
+        working-directory: .
+        run: python3 deploy/demo/the_consoles_completed.py
       # Last: its second worker removes the ended sessions and delivered
       # messages of every tenant of the stack.
       - name: Run the demonstration of Milestone 6
@@ -248,7 +261,9 @@ jobs:
         if: failure()
         with:
           name: browser-tests-report
-          path: frontend/auth-ui/playwright-report
+          path: |
+            frontend/auth-ui/playwright-report
+            frontend/admin-console/playwright-report
           retention-days: 7
 
   # The demonstration of Milestone 10, as the quick-start tells an operator to
