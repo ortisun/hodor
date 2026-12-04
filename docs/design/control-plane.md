@@ -106,6 +106,8 @@ Checks the server runs (more arrive with each phase):
 
 The checks and the score live in the server, not in the console, so that the same posture is available to the API, to alerting and to the Terraform provider.
 
+The posture is built ([Decision 0116](../decisions/0116-the-security-posture-completed.md)): the score, its trend, acceptances, the live signals, the recent changes, and every check of the table whose phase is built, as fourteen checks of [the administration interface](../api/admin-api.md#the-security-posture). Three rows read differently in Hodor. Hodor never links an account by an email address, so the check of automatic linking has nothing to find; the posture reports instead an identity provider set to take every address it gives as vouched for. Every client secret expires, so a secret with no expiry cannot exist. The delivery of the audit log to a security event management system, and its check, come with Issue-172. The posture adds two checks of its own: a client marked for access tokens through the browser, and a registration policy that lets confidential clients go without PKCE.
+
 ### Users
 
 A table with status, identifiers (with verification state), multi-factor authentication methods enrolled, last sign-in and risk. The detail panel shows profile, identifiers, credentials (never their values), sessions, linked identities, groups, roles and the user's recent audit trail. Actions follow the ladder: suspend (level 1), reset password (level 1), revoke all sessions (level 2), delete (level 2).

@@ -420,6 +420,8 @@ describe("a new secret", () => {
     });
     await user.click(await screen.findByRole("button", { name: en.rotateSecret }));
     const dialog = await screen.findByRole("dialog");
+    // A dialog that asks for the name says so under its title.
+    expect(within(dialog).getByText(`${en.level(2)} · ${en.levelFriction[2]}`, { exact: false })).toBeTruthy();
     const lifetime = within(dialog).getByLabelText(en.newSecretLifetimeLabel);
     expect((lifetime as HTMLInputElement).value).toBe("365");
     await user.clear(lifetime);

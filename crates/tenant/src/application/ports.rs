@@ -1,5 +1,6 @@
 //! What the tenant context needs from storage.
 
+use crate::domain::posture::{PostureAcceptance, PostureAcceptanceId, PostureCheck, PostureDay};
 use crate::domain::purge::{AuditChainEnd, TenantPurge};
 use crate::domain::slug::Slug;
 use crate::domain::support::{SupportGrant, SupportGrantId};
@@ -232,4 +233,106 @@ pub trait SupportGrantStore: Send + Sync {
         uow: &mut dyn UnitOfWork,
         limit: usize,
     ) -> Result<Vec<SupportGrant>, DomainError>;
+}
+
+/// Stores the acceptances of a tenant's findings and the score of each of
+/// its days. Every method works inside the tenant the unit of work is
+/// bound to.
+#[async_trait::async_trait]
+pub trait PostureStore: Send + Sync {
+    /// Stores a new acceptance.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails, and `Conflict` with
+    /// `tenant.posture_acceptance_exists` when the finding already has one.
+    async fn insert_acceptance(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        acceptance: &PostureAcceptance,
+    ) -> Result<(), DomainError>;
+
+    /// Loads an acceptance of the tenant, if it has one with the
+    /// identifier.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn acceptance(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: PostureAcceptanceId,
+    ) -> Result<Option<PostureAcceptance>, DomainError>;
+
+    /// The acceptance of the finding of `check` about `object_id`, if it
+    /// has one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn acceptance_of(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        check: PostureCheck,
+        object_id: &str,
+    ) -> Result<Option<PostureAcceptance>, DomainError>;
+
+    /// Every acceptance of the tenant, the newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn acceptances(
+        &self,
+        uow: &mut dyn UnitOfWork,
+    ) -> Result<Vec<PostureAcceptance>, DomainError>;
+
+    /// Removes an acceptance; says whether the tenant had it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn remove_acceptance(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: PostureAcceptanceId,
+    ) -> Result<bool, DomainError>;
+
+    /// Removes the acceptances that ended at or before `before`; says how
+    /// many.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn remove_acceptances_ended(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        before: Timestamp,
+    ) -> Result<u64, DomainError>;
+
+    /// Keeps the score of a day, replacing the row of that day, and
+    /// removes the rows of the days before `oldest`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn keep_day(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        day: &PostureDay,
+        oldest: time::Date,
+    ) -> Result<(), DomainError>;
+
+    /// The rows of the days from `from`, included, to `until`, excluded,
+    /// the oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn days(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        from: time::Date,
+        until: time::Date,
+    ) -> Result<Vec<PostureDay>, DomainError>;
 }

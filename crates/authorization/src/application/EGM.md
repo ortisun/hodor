@@ -71,12 +71,16 @@ Implemented only by `StaticSubjectAttributes` in `../testing.rs` so far.
 `settings(tenant)` (the defaults when none were set),
 `replace_settings(tenant, settings, caller)` (announces
 `authorization.decision_log_changed` only when something changed),
-`page(tenant, filter, page)`, and `record(tenant, &[Decided])`, which drops
+`page(tenant, filter, page)`, `count_denials(tenant, from, until)` (the
+denials by UTC hour, for the security posture's live signals), and
+`record(tenant, &[Decided])`, which drops
 decisions about `hodor:admin`, keeps what the tenant's mode keeps (drawing
 from `random` for `sampled`), reduces each input by the masks and appends
 them in one unit of work. Port `DecisionLogStore` (`ports.rs`): `settings`,
 `put_settings`, `append` (a decision already recorded is kept once),
-`page` (newest first; `request.query_invalid` for a foreign cursor).
+`page` (newest first; `request.query_invalid` for a foreign cursor),
+`count_denials(uow, from, until)` (the records whose effect is `deny` in
+`[from, until)`, by hour, oldest first).
 
 ### Engines (`engine.rs`, `native.rs`)
 

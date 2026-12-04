@@ -31,7 +31,9 @@ component. `App.tsx` decides what a person sees from who they are
   the warning two minutes before the idle limit with "Stay signed in", and
   the current screen). It hears every new answer of `/me` through
   `client.watchMe`.
-- `App.tsx:SECTIONS` - the navigation: Directory (users, groups,
+- `App.tsx:SECTIONS` - the navigation: Overview (the security posture,
+  alone and first, so that `/` sends whoever holds `audit:read` to it),
+  Directory (users, groups,
   organizations, service accounts, agents), Access (identity providers,
   applications, OAuth settings, client registration), Authorization (roles
   and permissions, policies, decisions), Security (trust domains) and Audit
@@ -44,8 +46,9 @@ component. `App.tsx` decides what a person sees from who they are
   `ScreenProps` with the tenant's slug.
 - `address.ts` - `ADDRESSES`, a table of each screen's name and the parts of
   its address under `/t/{tenant}/console`, `{id}` for an identifier and
-  `{number}` for a whole number: `home` (``), `users`, `user`
-  (`users/{id}`), `audit`, `providers` (`identity-providers`), `provider`,
+  `{number}` for a whole number: `home` (``), `posture`, `users`, `user`
+  (`users/{id}`), `audit`, `auditRecord` (`audit/{number}`, the sequence of
+  a record), `providers` (`identity-providers`), `provider`,
   `applications`, `application`, `client` (`clients/{id}`), `oauthSettings`
   (`oauth-settings`), `clientRegistration` (`client-registration`),
   `authorization`, `resourceServer` (`resource-servers/{id}`), `policies`,
@@ -91,13 +94,15 @@ component. `App.tsx` decides what a person sees from who they are
   `webhooks:write`; `addTrustDomain`, `replaceTrustDomain` (1),
   `removeTrustDomain` (2), all `keys:write`; `removeFactor` (2,
   `credentials:write`), which names the three removals of a person's
-  factors.
+  factors; `withdrawAcceptance` (1, `DELETE
+  /posture/acceptances/{acceptance_id}`), `acceptFinding` (2, `POST
+  /posture/acceptances`), both `posture:write`.
 - `operations.ts:READS` - the reads the console makes, `GET /path` as the
   document writes them. `operations.ts:READ_OF` - for each change of a
   resource with a read of its own, that read, as the server's
   `ADMIN_CONDITIONAL_CHANGES` writes it. `operations.ts:NOT_IN_THE_CONSOLE` -
-  every other operation of the document with its reason: Issue-175, Issue-171
-  for the posture, the answers of an authentication device service, or a
+  every other operation of the document with its reason: Issue-175, the
+  answers of an authentication device service, or a
   platform administrator's operations on another tenant.
   `operations.ts:operationOf(method, path)` - the operation of the catalog a
   request is, the most specific template first, with the values of its
@@ -170,6 +175,9 @@ component. `App.tsx` decides what a person sees from who they are
   | `policyStatus()` | `GET /policy-status` |
   | `listDecisions(filter, cursor)` | `GET /decisions?limit=50[&cursor=]` with `from`, `to`, `effect`, `namespace`, `subject_kind` and `subject_id` when given |
   | `getDecisionLog()`, `changeDecisionLog(settings)` | `GET` and `PUT /decision-log`; `allow_sample_percent` is sent only with `sampled` |
+  | `getAuditRecord(sequence)` | `GET /audit-records?limit=1&cursor={sequence - 1}` (no cursor for 0): the record whose sequence follows the cursor, or `null` when the answer holds another or none |
+  | `getPosture()`, `listFindings()`, `listSignals()`, `listChanges()` | `GET /posture`, `GET /posture/findings`, `GET /posture/signals`, `GET /posture/changes` (audit records) |
+  | `acceptFinding(check, objectId, reason, days)`, `withdrawAcceptance(id)` | `POST /posture/acceptances` with `{ check, object_id, reason, days }`, the reason trimmed; `DELETE /posture/acceptances/{id}` |
   | `listGroups(cursor)` | `GET /groups?limit=50[&cursor=]` |
   | `getGroup(id)`, `createGroup(settings)`, `changeGroup(id, settings)`, `deleteGroup(id)` | `GET /groups/{id}`, `POST /groups`, `PATCH /groups/{id}`, `DELETE /groups/{id}`; an empty description is not sent |
   | `listGroupMembers(id, cursor)` | `GET /groups/{id}/members?limit=50[&cursor=]` |
@@ -237,7 +245,11 @@ component. `App.tsx` decides what a person sees from who they are
   `TrustBundleSummary` (the sequence number, the refresh hint
   and how many elements of each `use` the bundle holds; the keys themselves
   are not kept), `BundleRefresh`, `TrustDomainSettings` (one of the three
-  sources, with what it needs). `ApplicationClient` has `principal`, the
+  sources, with what it needs), and for the security posture
+  `Actor` (written as the actor of an audit record), `Severity`, `Posture`,
+  `PostureCheck`, `Finding` (with its `FindingObject`, `setBy`, `since` and
+  `accepted`, each `null` when the server has none), `Acceptance`, `Signal`
+  and `Signals`. `ApplicationClient` has `principal`, the
   workload it acts as, `spiffeId`, `linkerdIdentity` and
   `certificateBoundAccessTokens`; `ClientSettings` has the same four, the
   first three `null` when not sent. Both have `frontchannelLogoutUri`
@@ -277,7 +289,7 @@ component. `App.tsx` decides what a person sees from who they are
   [parts](./parts/EGM.md) (confirmation dialog, the form of a set of
   settings, why a change was refused, identifier, loading state, a secret
   shown once, the step-up dialog), [screens](./screens/EGM.md) (the
-  registry of screens; users, one user, groups, one group, organizations,
+  registry of screens; the security posture, users, one user, groups, one group, organizations,
   one organization, service accounts and agents, identity providers, one
   provider, applications, one application, one client with its sections and
   claim mappers, the tenant's OAuth settings, client registration, roles and

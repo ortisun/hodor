@@ -21,6 +21,7 @@ import { OrganizationScreen } from "./OrganizationScreen";
 import { OrganizationsScreen } from "./OrganizationsScreen";
 import { PoliciesScreen } from "./PoliciesScreen";
 import { PolicyVersionScreen } from "./PolicyVersionScreen";
+import { PostureScreen } from "./PostureScreen";
 import { ProviderScreen } from "./ProviderScreen";
 import { ProvidersScreen } from "./ProvidersScreen";
 import { ResourceServerScreen } from "./ResourceServerScreen";
@@ -46,6 +47,7 @@ interface Registered<Name extends Screen["name"]> {
 
 export const SCREENS: { [Name in Screen["name"]]: Registered<Name> } = {
   home: { needs: null, under: "home", show: () => null },
+  posture: { needs: "audit:read", under: "posture", show: (_, props) => <PostureScreen {...props} /> },
   users: { needs: "users:read", under: "users", show: (_, props) => <UsersScreen {...props} /> },
   user: {
     needs: "users:read",
@@ -53,6 +55,11 @@ export const SCREENS: { [Name in Screen["name"]]: Registered<Name> } = {
     show: (screen, props) => <UserScreen key={screen.id} id={screen.id} {...props} />,
   },
   audit: { needs: "audit:read", under: "audit", show: (_, props) => <AuditScreen {...props} /> },
+  auditRecord: {
+    needs: "audit:read",
+    under: "audit",
+    show: (screen, props) => <AuditScreen key={screen.number} opened={screen.number} {...props} />,
+  },
   providers: {
     needs: "identity-providers:read",
     under: "providers",

@@ -432,4 +432,18 @@ pub trait DecisionLogStore: Send + Sync {
         filter: &DecisionFilter,
         page: &PageRequest,
     ) -> Result<Page<DecisionRecord>, DomainError>;
+
+    /// Counts the records whose effect is `deny` decided at or after
+    /// `from` and before `until`, by the hour, in UTC, they were decided
+    /// in: the start of each hour that has any, and how many, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn count_denials(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        from: Timestamp,
+        until: Timestamp,
+    ) -> Result<Vec<(Timestamp, u64)>, DomainError>;
 }

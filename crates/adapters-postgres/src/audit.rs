@@ -4,7 +4,8 @@
 
 use crate::uow::{connection, database_error};
 use hodor_audit::api::{
-    ActionFilter, AuditLog, AuditQuery, AuditRecord, AuditService, ChainAnchor, ChainHead, KeptHash,
+    ActionFilter, AuditLog, AuditQuery, AuditRecord, AuditService, ChainAnchor, ChainHead,
+    KeptHash, SELF_SERVICE_CONTEXTS, Signal, SignalCount, self_service_actions,
 };
 use hodor_kernel::{
     Actor, CorrelationId, DomainError, EventId, TenantContext, TenantId, Timestamp, UnitOfWork,
@@ -34,6 +35,9 @@ const SEARCH_OLDEST_FIRST: &str = "SELECT sequence, event_id, action, occurred_a
        AND ($8::timestamptz IS NULL OR occurred_at >= $8)
        AND ($9::timestamptz IS NULL OR occurred_at < $9)
        AND ($10::bigint IS NULL OR sequence > $10)
+       AND ($12::boolean IS NOT TRUE OR (actor->>'kind' = 'user'
+            AND split_part(action, '.', 1) <> ALL($13::text[])
+            AND action <> ALL($14::text[])))
      ORDER BY sequence
      LIMIT $11";
 
@@ -51,6 +55,9 @@ const SEARCH_NEWEST_FIRST: &str = "SELECT sequence, event_id, action, occurred_a
        AND ($8::timestamptz IS NULL OR occurred_at >= $8)
        AND ($9::timestamptz IS NULL OR occurred_at < $9)
        AND ($10::bigint IS NULL OR sequence < $10)
+       AND ($12::boolean IS NOT TRUE OR (actor->>'kind' = 'user'
+            AND split_part(action, '.', 1) <> ALL($13::text[])
+            AND action <> ALL($14::text[])))
      ORDER BY sequence DESC
      LIMIT $11";
 
@@ -277,10 +284,65 @@ impl AuditLog for PgAuditLog {
             .bind(query.until)
             .bind(query.after.map(stored).transpose()?)
             .bind(i64::from(query.limit))
+            .bind(query.administrative)
+            .bind(&SELF_SERVICE_CONTEXTS[..])
+            .bind(self_service_actions())
             .fetch_all(connection(uow)?)
             .await
             .map_err(|e| database_error(&e))?;
         rows.into_iter().map(to_record).collect()
+    }
+
+    async fn count_signals(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        from: Timestamp,
+        until: Timestamp,
+    ) -> Result<Vec<SignalCount>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let actions: Vec<&str> = Signal::ALL.into_iter().map(Signal::action).collect();
+        // Hours are counted from 1970 in UTC, whatever the time zone of the
+        // connection.
+        let rows: Vec<(String, Option<String>, i64, i64)> = sqlx::query_as(
+            "SELECT action, details->>'reason', floor(extract(epoch FROM occurred_at) / 3600)::bigint,
+                    count(*)
+             FROM audit.record
+             WHERE tenant_id = $1 AND occurred_at >= $2 AND occurred_at < $3
+               AND action = ANY($4::text[])
+             GROUP BY 1, 2, 3",
+        )
+        .bind(tenant.as_uuid())
+        .bind(from)
+        .bind(until)
+        .bind(&actions)
+        .fetch_all(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        let mut counts: Vec<SignalCount> = Vec::new();
+        for (action, reason, hour, count) in rows {
+            let Some(signal) = Signal::of_action(&action, reason.as_deref()) else {
+                continue;
+            };
+            let hour = Timestamp::from_unix_timestamp(hour * 3600).map_err(|_| {
+                DomainError::internal(
+                    "audit.stored_data_invalid",
+                    "the audit log could not be read",
+                )
+            })?;
+            let count = u64::try_from(count).unwrap_or_default();
+            match counts
+                .iter_mut()
+                .find(|kept| kept.signal == signal && kept.hour == hour)
+            {
+                Some(kept) => kept.count += count,
+                None => counts.push(SignalCount {
+                    signal,
+                    hour,
+                    count,
+                }),
+            }
+        }
+        Ok(counts)
     }
 
     async fn anchor(&self, uow: &mut dyn UnitOfWork) -> Result<Option<ChainAnchor>, DomainError> {

@@ -48,6 +48,7 @@ mod organization;
 mod outbox;
 mod policy_bundles;
 mod policy_lifecycle;
+mod posture;
 mod provisioning;
 mod request_limit;
 mod resealing;
@@ -119,6 +120,7 @@ pub use policy_bundles::{
 pub use policy_lifecycle::{
     PgPolicyVersionStore, PgPublicationStore, PgSimulationStore, PolicyCheckJob, PolicyCheckPass,
 };
+pub use posture::PgPostureStore;
 pub use provisioning::{
     PgDeprovisioningPolicy, PgProvisionedGroupRepository, PgProvisionedUserRepository,
 };

@@ -26,8 +26,8 @@ use hodor_adapters_postgres::{
     PgGroupRepository, PgIdempotencyStore, PgInitialAccessTokenStore, PgInstanceStatusStore,
     PgInstanceStore, PgIntermediateStore, PgInvitationRepository, PgKeyStore, PgLinkStore,
     PgMessageQueue, PgNativeRoleStore, PgOrganizationRepository, PgPairwiseSecretStore,
-    PgPasswordStore, PgPendingAuthorizationStore, PgPolicyVersionStore, PgProviderStore,
-    PgProvisionedGroupRepository, PgProvisionedUserRepository, PgPublicationStore,
+    PgPasswordStore, PgPendingAuthorizationStore, PgPolicyVersionStore, PgPostureStore,
+    PgProviderStore, PgProvisionedGroupRepository, PgProvisionedUserRepository, PgPublicationStore,
     PgRecoveryCodeStore, PgRefreshTokenStore, PgRequestLimiter, PgResourceLocks,
     PgResourceServerStore, PgRoleAssignmentStore, PgSealingStateStore, PgSessionClients,
     PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore, PgSupportGrantStore,
@@ -90,14 +90,15 @@ use hodor_protocol_http::{
     authority_bundle_routes, authorization_api_routes, authorization_routes,
     backchannel_request_routes, consent_routes, console_routes, discovery_routes,
     interaction_routes, invitation_routes, key_set_routes, logout_routes, ops_router,
-    parse_gateways, parse_ranges, policy_agent_routes, public_router_limited, registration_routes,
-    scim_routes, serve, token_routes, userinfo_routes, with_cross_origin,
+    parse_gateways, parse_ranges, policy_agent_routes, public_router_limited, record_posture,
+    registration_routes, scim_routes, serve, token_routes, userinfo_routes, with_cross_origin,
 };
 use hodor_provisioning::api::{ProvisioningPorts, ProvisioningService};
 use hodor_session::api::{AdministratorSessionService, SessionService};
 use hodor_tenant::api::{
-    InterfaceGuardPorts, InterfaceGuards, PurgePorts, RequestLimitCeilings, RequestLimits,
-    SupportGrantService, TenantDirectory as _, TenantPurgeService, TenantService, TenantStatus,
+    InterfaceGuardPorts, InterfaceGuards, PostureService, PurgePorts, RequestLimitCeilings,
+    RequestLimits, SupportGrantService, TenantDirectory as _, TenantPurgeService, TenantService,
+    TenantStatus,
 };
 use hodor_webhooks::api::WebhookService;
 use standing::{ServerMemberships, ServerStanding};
@@ -503,6 +504,13 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     // A program running in a browser calls the token endpoint, revocation
     // and UserInfo from an origin the tenant's clients list (Decision 0106).
     oauth2 = with_cross_origin(oauth2, allowed_origins(&database));
+    tokio::spawn(record_postures(administration(
+        &config,
+        &database,
+        &engines,
+        invitations.clone(),
+        accounts.clone(),
+    )?));
     let mut tenant_routes = axum::Router::new()
         .nest(
             "/interaction",
@@ -948,6 +956,48 @@ fn support_grants(database: &Database) -> SupportGrantService {
         Arc::new(PgTenantDirectory::new(database.clone())),
         Arc::new(SystemClock),
     )
+}
+
+/// The acceptances of the security posture's findings and the score of
+/// each day, kept by the tenant.
+fn posture(database: &Database) -> PostureService {
+    PostureService::new(
+        Arc::new(database.clone()),
+        Arc::new(PgPostureStore),
+        Arc::new(PgTenantDirectory::new(database.clone())),
+        Arc::new(SystemClock),
+    )
+}
+
+/// How often the server computes the posture of the active tenants that
+/// have no score for the day yet (Decision 0116, "The trend").
+const POSTURE_PASS: Duration = Duration::from_secs(3600);
+
+/// Once an hour, computes and keeps the posture of every active tenant
+/// that has no score for the day, so that a day nobody looked at still has
+/// its score. A failure is logged and the next pass tries again.
+async fn record_postures(state: AdminState) {
+    let mut passes = tokio::time::interval(POSTURE_PASS);
+    passes.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        passes.tick().await;
+        let tenants = match state.posture.tenants_without_a_day().await {
+            Ok(tenants) => tenants,
+            Err(error) => {
+                tracing::warn!(%error, "the tenants without a posture today could not be listed");
+                continue;
+            }
+        };
+        for tenant in tenants {
+            if let Err(error) = record_posture(&state, &tenant).await {
+                tracing::warn!(
+                    tenant = %tenant.tenant_id(),
+                    %error,
+                    "the posture of a tenant could not be kept"
+                );
+            }
+        }
+    }
 }
 
 fn tenant_purge(database: &Database) -> TenantPurgeService {
@@ -2185,6 +2235,7 @@ fn administration(
         tenant_purge: tenant_purge(database),
         break_glass: break_glass(database),
         support_grants: support_grants(database),
+        posture: posture(database),
         sessions: SessionService::new(
             units(),
             Arc::new(PgSessionStore),

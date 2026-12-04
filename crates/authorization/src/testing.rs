@@ -1973,6 +1973,30 @@ impl crate::api::DecisionLogStore for InMemoryDecisionLog {
         Ok(())
     }
 
+    async fn count_denials(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        from: Timestamp,
+        until: Timestamp,
+    ) -> Result<Vec<(Timestamp, u64)>, DomainError> {
+        self.check()?;
+        let tenant = uow.tenant().tenant_id();
+        let mut counts: std::collections::BTreeMap<Timestamp, u64> =
+            std::collections::BTreeMap::new();
+        for record in self.records_of(tenant) {
+            if record.effect == crate::api::Effect::Deny
+                && record.decided_at >= from
+                && record.decided_at < until
+            {
+                let seconds = record.decided_at.unix_timestamp();
+                let hour = Timestamp::from_unix_timestamp(seconds - seconds.rem_euclid(3600))
+                    .unwrap_or(Timestamp::UNIX_EPOCH);
+                *counts.entry(hour).or_default() += 1;
+            }
+        }
+        Ok(counts.into_iter().collect())
+    }
+
     async fn page(
         &self,
         uow: &mut dyn UnitOfWork,
@@ -2151,8 +2175,39 @@ pub async fn run_decision_log_contract(ports: DecisionLogPorts<'_>) {
         .page(uow.as_mut(), &window, &PageRequest::default())
         .await
         .expect("window");
-    assert_eq!(found.items, [second]);
-    drop(uow);
+    assert_eq!(found.items, std::slice::from_ref(&second));
+
+    // Denials by hour: the two of the first hour, and one two hours later.
+    let mut later = sample_decision_record(7_201, Effect::Deny, "bea");
+    later.namespace = "https://other.example.com".to_owned();
+    let indeterminate = sample_decision_record(7_202, Effect::Indeterminate, "bea");
+    ports
+        .store
+        .append(uow.as_mut(), &[later.clone(), indeterminate])
+        .await
+        .expect("append later");
+    let day = now;
+    let counted = ports
+        .store
+        .count_denials(uow.as_mut(), day, day + time::Duration::hours(3))
+        .await
+        .expect("denials");
+    assert_eq!(
+        counted,
+        [(day, 2), (day + time::Duration::hours(2), 1)],
+        "denials only, by hour"
+    );
+    let after_the_first = ports
+        .store
+        .count_denials(
+            uow.as_mut(),
+            second.decided_at + time::Duration::seconds(1),
+            later.decided_at,
+        )
+        .await
+        .expect("denials");
+    assert_eq!(after_the_first, [(day, 1)], "from included, until excluded");
+    uow.commit().await.expect("commit");
 
     // Another tenant sees neither the records nor the settings.
     let mut uow = ports.units_of_work.begin(&other).await.expect("begin");
@@ -2170,4 +2225,12 @@ pub async fn run_decision_log_contract(ports: DecisionLogPorts<'_>) {
         .await
         .expect("other page");
     assert!(found.items.is_empty());
+    assert!(
+        ports
+            .store
+            .count_denials(uow.as_mut(), now, now + time::Duration::days(1))
+            .await
+            .expect("other denials")
+            .is_empty()
+    );
 }

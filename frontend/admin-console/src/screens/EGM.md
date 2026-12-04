@@ -2,7 +2,7 @@
 
 ## Overview
 
-The screens of the administration console: users and one user, groups and
+The screens of the administration console: the security posture, users and one user, groups and
 one group, organizations and one organization, service accounts and agents
 and one of each with its API keys, identity providers and one provider,
 applications, one application with its clients and resource server, one
@@ -30,7 +30,8 @@ change sends the tag of what the person saw (Decision 0118).
   `underOf(screen)` and `show(screen, props)` read it; `../App.tsx` uses
   them. New screens: `oauthSettings` and `clientRegistration` need
   `applications:read`, `resourceServer` `roles:read`, `policies` and
-  `policyVersion` `policies:read`, `decisions` `decisions:read`.
+  `policyVersion` `policies:read`, `decisions` `decisions:read`; `posture`
+  and `auditRecord` (selected under `audit`) need `audit:read`.
 
 - `shared.tsx:ScreenProps` - what every screen receives: `client`,
   `tenant` (the slug, typed to confirm a level-2 form of the tenant's
@@ -367,7 +368,31 @@ change sends the tag of what the person saw (Decision 0118).
   client, address, since and until, oldest or newest first; "load more"
   passes the same filter and `nextCursor`; each record shows its client and
   address, and opens a read-only dialog with its details, previous hash and
-  hash.
+  hash. With `opened`
+  (the `auditRecord` screen, `/audit/{number}`), it also reads that record
+  with `client.getAuditRecord(sequence)` and opens its dialog, or says the
+  log no longer has it (`recordNotFound`); closing the dialog then goes to
+  `audit`.
+- `PostureScreen.tsx:PostureScreen` - the security posture, the landing
+  screen for `audit:read`: `client.getPosture()` (the score as a ring with
+  its text, its trend over 30 days as a line beside the first and last
+  scores in words, the counts by severity and accepted, when it was
+  computed), `client.listFindings()` (in the server's order, each with its
+  severity as a shape and a word, its check and what to do from
+  `postureChecks` and `postureFixes`, the server's summary, its object linked
+  to the user, client or provider screen when the person may open it, since
+  when and who set it; an accepted one dimmed with `.console-finding--accepted`,
+  its reason, when its acceptance ends and who accepted it),
+  `client.listSignals()` (one tile per signal with its total, a line of its
+  25 hours as an image with a text alternative, and the rate of failed
+  sign-ins), `client.listChanges()` (action, actor and time, each linking to
+  `auditRecord`). Each part loads and fails on its own; "Read again" reads
+  all four, and nothing is polled. "Accept the risk" (`acceptFinding`, level
+  2) is `Confirm` with the reason, 1 to 500 characters once trimmed, and the
+  days, 1 to 90, 7 unless changed, then `client.acceptFinding`; the step-up
+  the server asks for is the frame's, through the client. "Withdraw"
+  (`withdrawAcceptance`, level 1) is `Confirm`, then
+  `client.withdrawAcceptance`. Both read the posture and findings again.
 
 ## Invariants
 
@@ -381,6 +406,12 @@ change sends the tag of what the person saw (Decision 0118).
   through `../parts/FormFailure.tsx`, offers to show the latest.
 - An initial access token is shown only by `ShownOnce`, right after it is
   made; a policy version is never published from the console.
+- `PostureScreen.tsx:PostureScreen` computes nothing of the posture: the
+  score, the counts, the order of the findings and the signals are the
+  server's; the console only draws them, and the rate of failed sign-ins
+  from the two totals. Accepting needs no typed name: the form, with its
+  reason and days, is the confirmation the ladder row of the specification
+  asks for.
 - `UserScreen.tsx:UserScreen` lists sessions only when `me.permissions`
   includes `sessions:read`, and offers "Suspend user" only for an `active` user
   who is not `me.user.id`. Suspending needs a non-empty reason and, being level

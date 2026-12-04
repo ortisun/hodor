@@ -376,6 +376,20 @@ export const ACTIONS = {
       "PUT /decision-log",
     ],
   },
+  /** The finding stops counting in the score until the acceptance ends, and counts again after. */
+  acceptFinding: {
+    level: 2,
+    permission: "posture:write",
+    operations: [
+      "POST /posture/acceptances",
+    ],
+  },
+  /** The finding counts in the score again at once. */
+  withdrawAcceptance: {
+    level: 1,
+    permission: "posture:write",
+    operations: ["DELETE /posture/acceptances/{acceptance_id}"],
+  },
 } as const satisfies Record<string, Action>;
 
 export type ActionName = keyof typeof ACTIONS;

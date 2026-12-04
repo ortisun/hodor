@@ -87,6 +87,7 @@ mod webhooks;
 mod workloads;
 
 pub use certificate_authority::CERTIFICATE_AUTHORITY_AUDIENCE;
+pub use posture::record_posture;
 
 /// The OpenAPI document of the interface, as served at `/openapi.json`.
 pub const ADMIN_OPENAPI: &str = include_str!("../openapi/admin-v1.json");
@@ -164,7 +165,17 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     ("GET", "/audit-chain", Permission::AuditRead),
     ("GET", "/retention", Permission::AuditRead),
     ("PUT", "/retention", Permission::AuditWrite),
+    ("GET", "/posture", Permission::AuditRead),
     ("GET", "/posture/findings", Permission::AuditRead),
+    ("GET", "/posture/signals", Permission::AuditRead),
+    ("GET", "/posture/changes", Permission::AuditRead),
+    ("GET", "/posture/acceptances", Permission::AuditRead),
+    ("POST", "/posture/acceptances", Permission::PostureWrite),
+    (
+        "DELETE",
+        "/posture/acceptances/{acceptance_id}",
+        Permission::PostureWrite,
+    ),
     (
         "GET",
         "/identity-providers",
@@ -1517,6 +1528,12 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
         "an entry of a list",
     ),
     ("POST", "/tenants/{slug}/support-grants", "a creation"),
+    ("POST", "/posture/acceptances", "a creation"),
+    (
+        "DELETE",
+        "/posture/acceptances/{acceptance_id}",
+        "an entry of a list",
+    ),
 ];
 
 /// The operations that need a sign-in of the last five minutes through
@@ -1594,6 +1611,7 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
     ("PUT", "/assurance-levels"),
     ("PUT", "/administrator-sessions"),
     ("PUT", "/retention"),
+    ("POST", "/posture/acceptances"),
     ("GET", "/audit-records/export"),
     ("DELETE", "/tenants/{slug}"),
 ];
@@ -1693,6 +1711,9 @@ pub struct AdminState {
     /// The support grants asked of the tenant, those the system tenant
     /// asks of others, and the reads through them.
     pub support_grants: hodor_tenant::api::SupportGrantService,
+    /// The acceptances of the findings of the security posture and the
+    /// score of each day.
+    pub posture: hodor_tenant::api::PostureService,
 }
 
 /// What the console interface needs on top of the administration

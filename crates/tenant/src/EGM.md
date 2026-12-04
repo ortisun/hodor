@@ -23,6 +23,12 @@ surface through `pub mod api`.
     `RequestedBy`, `EndedBy`, `Refusal`, their bounds, and
     `support_grant_not_in_force`, `support_grant_scope_invalid` and
     `support_grant_not_found`.
+  - The security posture (Decision 0116): `PostureService`, the port
+    `PostureStore`, `PostureCheck`, `PostureSeverity`, `PostureSummary`,
+    `CheckCount`, `PostureDay`, `AcceptFinding`, `PostureAcceptance`,
+    `PostureAcceptanceId`, `PostureAcceptanceSnapshot`, `PostureEvent`,
+    `posture_score`, `posture_acceptance_not_found`, `TREND_DAYS` and the
+    bounds of an acceptance.
   - Domain: `Tenant`, `TenantSnapshot`, `TenantStatus`, `Slug`,
     `TenantSettings`, `PasswordPolicy`, `SessionPolicy`, `LockoutPolicy`,
     `RegistrationPolicy`, `AuthenticationPolicy`, `SecondFactorPolicy`.
@@ -42,6 +48,11 @@ surface through `pub mod api`.
     `run_support_grant_contract(ports)`: the contract both stores run, other
     tenants included; `in_memory_support_grants(units_of_work, grants,
     tenants, clock)` builds the service on them.
+  - `InMemoryPosture`, `PosturePorts`, `posture_acceptance(check,
+    object_id, at, days)`, `posture_day(at, score)` and
+    `run_posture_contract(ports)`: the contract both stores run, other
+    tenants included; `in_memory_posture(units_of_work, store, tenants,
+    clock)` builds the service on them.
 - Subdirectories:
   - [application](./application/EGM.md): `TenantRepository` and
     `TenantDirectory` ports and `TenantService` use cases.

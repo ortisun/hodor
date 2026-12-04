@@ -5,6 +5,9 @@
 //! faithful stand-in in the use case tests.
 
 use crate::api::{
+    AcceptFinding, PostureAcceptance, PostureAcceptanceId, PostureCheck, PostureDay, PostureStore,
+};
+use crate::api::{
     AuditChainEnd, Bound, ClaimId, Counter, DirectoryEntry, Fingerprint, IdempotencyKey,
     IdempotencyStore, LimitedEndpoint, LockHolderId, NewClaim, ReportSigner, RequestLimiter,
     ResourceLocks, Slug, StoredClaim, StoredKey, Tenant, TenantDirectory, TenantPurge,
@@ -1568,4 +1571,484 @@ pub fn in_memory_support_grants(
     clock: Arc<dyn hodor_kernel::Clock>,
 ) -> crate::api::SupportGrantService {
     crate::api::SupportGrantService::new(units_of_work, Arc::new(grants), Arc::new(tenants), clock)
+}
+
+/// The acceptances and the days of tenants' postures, kept in memory.
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryPosture {
+    acceptances: Arc<Mutex<BTreeMap<(TenantId, PostureAcceptanceId), PostureAcceptance>>>,
+    days: Arc<Mutex<BTreeMap<(TenantId, time::Date), PostureDay>>>,
+}
+
+impl InMemoryPosture {
+    fn acceptance_rows(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<(TenantId, PostureAcceptanceId), PostureAcceptance>>
+    {
+        self.acceptances.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn day_rows(&self) -> std::sync::MutexGuard<'_, BTreeMap<(TenantId, time::Date), PostureDay>> {
+        self.days.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+#[async_trait::async_trait]
+impl PostureStore for InMemoryPosture {
+    async fn insert_acceptance(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        acceptance: &PostureAcceptance,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut rows = self.acceptance_rows();
+        if rows.iter().any(|((owner, _), stored)| {
+            *owner == tenant && stored.names(acceptance.check(), acceptance.object_id())
+        }) {
+            return Err(DomainError::conflict(
+                "tenant.posture_acceptance_exists",
+                "the finding already has an acceptance",
+            ));
+        }
+        rows.insert((tenant, acceptance.id()), acceptance.clone());
+        Ok(())
+    }
+
+    async fn acceptance(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: PostureAcceptanceId,
+    ) -> Result<Option<PostureAcceptance>, DomainError> {
+        Ok(self
+            .acceptance_rows()
+            .get(&(uow.tenant().tenant_id(), id))
+            .cloned())
+    }
+
+    async fn acceptance_of(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        check: PostureCheck,
+        object_id: &str,
+    ) -> Result<Option<PostureAcceptance>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(self
+            .acceptance_rows()
+            .iter()
+            .find(|((owner, _), stored)| *owner == tenant && stored.names(check, object_id))
+            .map(|(_, stored)| stored.clone()))
+    }
+
+    async fn acceptances(
+        &self,
+        uow: &mut dyn UnitOfWork,
+    ) -> Result<Vec<PostureAcceptance>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut listed: Vec<PostureAcceptance> = self
+            .acceptance_rows()
+            .iter()
+            .filter(|((owner, _), _)| *owner == tenant)
+            .map(|(_, stored)| stored.clone())
+            .collect();
+        listed.sort_by_key(|acceptance| {
+            std::cmp::Reverse((acceptance.snapshot().accepted_at, acceptance.id()))
+        });
+        Ok(listed)
+    }
+
+    async fn remove_acceptance(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: PostureAcceptanceId,
+    ) -> Result<bool, DomainError> {
+        Ok(self
+            .acceptance_rows()
+            .remove(&(uow.tenant().tenant_id(), id))
+            .is_some())
+    }
+
+    async fn remove_acceptances_ended(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        before: Timestamp,
+    ) -> Result<u64, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut rows = self.acceptance_rows();
+        let before_count = rows.len();
+        rows.retain(|(owner, _), stored| *owner != tenant || stored.snapshot().expires_at > before);
+        Ok((before_count - rows.len()) as u64)
+    }
+
+    async fn keep_day(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        day: &PostureDay,
+        oldest: time::Date,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut rows = self.day_rows();
+        rows.insert((tenant, day.day), day.clone());
+        rows.retain(|(owner, date), _| *owner != tenant || *date >= oldest);
+        Ok(())
+    }
+
+    async fn days(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        from: time::Date,
+        until: time::Date,
+    ) -> Result<Vec<PostureDay>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(self
+            .day_rows()
+            .iter()
+            .filter(|((owner, date), _)| *owner == tenant && *date >= from && *date < until)
+            .map(|(_, day)| day.clone())
+            .collect())
+    }
+}
+
+/// The ports under test for the posture.
+#[derive(Clone)]
+pub struct PosturePorts<'a> {
+    /// Starts units of work.
+    pub units_of_work: &'a dyn UnitOfWorkFactory,
+    /// The store under test.
+    pub store: &'a dyn PostureStore,
+}
+
+impl std::fmt::Debug for PosturePorts<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PosturePorts").finish_non_exhaustive()
+    }
+}
+
+/// An acceptance of the finding of `check` about `object_id`, given at
+/// `at` for `days`.
+#[must_use]
+pub fn posture_acceptance(
+    check: PostureCheck,
+    object_id: &str,
+    at: Timestamp,
+    days: u32,
+) -> PostureAcceptance {
+    PostureAcceptance::accept(
+        AcceptFinding {
+            check: check.name().to_owned(),
+            object_id: object_id.to_owned(),
+            reason: "Retired in January; é".to_owned(),
+            days,
+        },
+        Actor::User(UserId::generate()),
+        at,
+    )
+    .expect("a valid acceptance")
+    .0
+}
+
+/// A day's row of a posture with two failing checks, computed at `at`.
+#[must_use]
+pub fn posture_day(at: Timestamp, score: u8) -> PostureDay {
+    PostureDay {
+        day: at.date(),
+        score,
+        high: 2,
+        medium: 1,
+        low: 0,
+        accepted: 3,
+        failing: vec![
+            PostureCheck::AdministratorWithoutPhishingResistantFactor,
+            PostureCheck::ClientWeakenedSetting,
+        ],
+        computed_at: at,
+    }
+}
+
+/// Runs the contract of the stores of the posture. Each case uses tenants
+/// of its own, so runs can share one database.
+///
+/// # Panics
+///
+/// Panics when the implementation breaks the contract.
+pub async fn run_posture_contract(ports: PosturePorts<'_>) {
+    an_acceptance_is_stored_found_and_removed(&ports).await;
+    a_finding_has_one_acceptance_at_most(&ports).await;
+    acceptances_that_ended_are_removed_from_a_moment(&ports).await;
+    a_day_is_kept_replaced_and_the_oldest_removed(&ports).await;
+    acceptances_and_days_stay_in_their_tenant(&ports).await;
+}
+
+async fn an_acceptance_is_stored_found_and_removed(ports: &PosturePorts<'_>) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let first = posture_acceptance(PostureCheck::BindingFailsOpen, "https://api", MOMENT, 7);
+    let second = posture_acceptance(
+        PostureCheck::ClientSecretExpiring,
+        "0193f1d0-5b6a-7c2d-9e1f-3b5a6c7d8e9f",
+        MOMENT + time::Duration::hours(1),
+        90,
+    );
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    for acceptance in [&first, &second] {
+        ports
+            .store
+            .insert_acceptance(uow.as_mut(), acceptance)
+            .await
+            .expect("insert");
+    }
+    uow.commit().await.expect("commit");
+
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        ports
+            .store
+            .acceptance(uow.as_mut(), first.id())
+            .await
+            .expect("get"),
+        Some(first.clone())
+    );
+    assert_eq!(
+        ports
+            .store
+            .acceptance_of(uow.as_mut(), PostureCheck::BindingFailsOpen, "https://api")
+            .await
+            .expect("of"),
+        Some(first.clone())
+    );
+    assert_eq!(
+        ports
+            .store
+            .acceptance_of(
+                uow.as_mut(),
+                PostureCheck::ClientSecretExpiring,
+                "https://api"
+            )
+            .await
+            .expect("of"),
+        None
+    );
+    assert_eq!(
+        ports.store.acceptances(uow.as_mut()).await.expect("list"),
+        vec![second.clone(), first.clone()]
+    );
+    assert!(
+        ports
+            .store
+            .remove_acceptance(uow.as_mut(), first.id())
+            .await
+            .expect("remove")
+    );
+    assert!(
+        !ports
+            .store
+            .remove_acceptance(uow.as_mut(), first.id())
+            .await
+            .expect("remove again")
+    );
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        ports.store.acceptances(uow.as_mut()).await.expect("list"),
+        vec![second]
+    );
+}
+
+async fn a_finding_has_one_acceptance_at_most(ports: &PosturePorts<'_>) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let first = posture_acceptance(PostureCheck::BindingFailsOpen, "https://api", MOMENT, 7);
+    let again = posture_acceptance(PostureCheck::BindingFailsOpen, "https://api", MOMENT, 30);
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    ports
+        .store
+        .insert_acceptance(uow.as_mut(), &first)
+        .await
+        .expect("insert");
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    let error = ports
+        .store
+        .insert_acceptance(uow.as_mut(), &again)
+        .await
+        .expect_err("a second acceptance of one finding");
+    assert_eq!(error.code(), "tenant.posture_acceptance_exists");
+}
+
+async fn acceptances_that_ended_are_removed_from_a_moment(ports: &PosturePorts<'_>) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let short = posture_acceptance(PostureCheck::BindingFailsOpen, "a", MOMENT, 1);
+    let long = posture_acceptance(PostureCheck::BindingFailsOpen, "b", MOMENT, 2);
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    for acceptance in [&short, &long] {
+        ports
+            .store
+            .insert_acceptance(uow.as_mut(), acceptance)
+            .await
+            .expect("insert");
+    }
+    let removed = ports
+        .store
+        .remove_acceptances_ended(uow.as_mut(), MOMENT + time::Duration::days(1))
+        .await
+        .expect("remove");
+    assert_eq!(removed, 1);
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        ports.store.acceptances(uow.as_mut()).await.expect("list"),
+        vec![long]
+    );
+}
+
+async fn a_day_is_kept_replaced_and_the_oldest_removed(ports: &PosturePorts<'_>) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let first = posture_day(MOMENT + time::Duration::hours(1), 60);
+    let later_that_day = posture_day(MOMENT + time::Duration::hours(5), 70);
+    let next_day = posture_day(MOMENT + time::Duration::days(1), 80);
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    for day in [&first, &later_that_day, &next_day] {
+        ports
+            .store
+            .keep_day(uow.as_mut(), day, first.day)
+            .await
+            .expect("keep");
+    }
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    let from = first.day;
+    let until = next_day.day + time::Duration::days(1);
+    assert_eq!(
+        ports
+            .store
+            .days(uow.as_mut(), from, until)
+            .await
+            .expect("days"),
+        vec![later_that_day.clone(), next_day.clone()]
+    );
+    assert_eq!(
+        ports
+            .store
+            .days(uow.as_mut(), from, next_day.day)
+            .await
+            .expect("days"),
+        vec![later_that_day]
+    );
+    let much_later = posture_day(MOMENT + time::Duration::days(40), 90);
+    ports
+        .store
+        .keep_day(
+            uow.as_mut(),
+            &much_later,
+            next_day.day + time::Duration::days(1),
+        )
+        .await
+        .expect("keep");
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        ports
+            .store
+            .days(uow.as_mut(), from, much_later.day + time::Duration::days(1))
+            .await
+            .expect("days"),
+        vec![much_later]
+    );
+}
+
+async fn acceptances_and_days_stay_in_their_tenant(ports: &PosturePorts<'_>) {
+    let acme = TenantContext::assume(TenantId::generate());
+    let globex = TenantContext::assume(TenantId::generate());
+    let acceptance = posture_acceptance(PostureCheck::BindingFailsOpen, "https://api", MOMENT, 7);
+    let day = posture_day(MOMENT, 40);
+    let mut uow = ports.units_of_work.begin(&acme).await.expect("begin");
+    ports
+        .store
+        .insert_acceptance(uow.as_mut(), &acceptance)
+        .await
+        .expect("insert");
+    ports
+        .store
+        .keep_day(uow.as_mut(), &day, day.day)
+        .await
+        .expect("keep");
+    uow.commit().await.expect("commit");
+
+    let mut uow = ports.units_of_work.begin(&globex).await.expect("begin");
+    assert_eq!(
+        ports
+            .store
+            .acceptance(uow.as_mut(), acceptance.id())
+            .await
+            .expect("get"),
+        None
+    );
+    assert_eq!(
+        ports
+            .store
+            .acceptance_of(uow.as_mut(), PostureCheck::BindingFailsOpen, "https://api")
+            .await
+            .expect("of"),
+        None
+    );
+    assert!(
+        ports
+            .store
+            .acceptances(uow.as_mut())
+            .await
+            .expect("list")
+            .is_empty()
+    );
+    assert!(
+        !ports
+            .store
+            .remove_acceptance(uow.as_mut(), acceptance.id())
+            .await
+            .expect("remove")
+    );
+    assert_eq!(
+        ports
+            .store
+            .remove_acceptances_ended(uow.as_mut(), MOMENT + time::Duration::days(365))
+            .await
+            .expect("remove ended"),
+        0
+    );
+    assert!(
+        ports
+            .store
+            .days(uow.as_mut(), day.day, day.day + time::Duration::days(1))
+            .await
+            .expect("days")
+            .is_empty()
+    );
+    let other = posture_acceptance(PostureCheck::BindingFailsOpen, "https://api", MOMENT, 7);
+    ports
+        .store
+        .insert_acceptance(uow.as_mut(), &other)
+        .await
+        .expect("the same finding in another tenant");
+    uow.commit().await.expect("commit");
+
+    let mut uow = ports.units_of_work.begin(&acme).await.expect("begin");
+    assert_eq!(
+        ports.store.acceptances(uow.as_mut()).await.expect("list"),
+        vec![acceptance]
+    );
+    assert_eq!(
+        ports
+            .store
+            .days(uow.as_mut(), day.day, day.day + time::Duration::days(1))
+            .await
+            .expect("days"),
+        vec![day]
+    );
+}
+
+/// The posture's service over the in-memory ports.
+#[must_use]
+pub fn in_memory_posture(
+    units_of_work: Arc<dyn UnitOfWorkFactory>,
+    store: InMemoryPosture,
+    tenants: InMemoryTenants,
+    clock: Arc<dyn hodor_kernel::Clock>,
+) -> crate::api::PostureService {
+    crate::api::PostureService::new(units_of_work, Arc::new(store), Arc::new(tenants), clock)
 }

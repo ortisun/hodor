@@ -6,12 +6,14 @@ import { ptBRAuthorization, ptBRAuthorizationInvalid } from "./pt-BR-authorizati
 import { ptBRClients, ptBRClientsInvalid } from "./pt-BR-clients";
 import { ptBROAuth, ptBROAuthInvalid } from "./pt-BR-oauth";
 import { ptBRPolicies, ptBRPoliciesInvalid } from "./pt-BR-policies";
+import { ptBRPosture, ptBRPostureInvalid } from "./pt-BR-posture";
 
 export const ptBR: Messages = {
   ...ptBRClients,
   ...ptBROAuth,
   ...ptBRAuthorization,
   ...ptBRPolicies,
+  ...ptBRPosture,
   locale: "pt-BR",
 
   product: "Hodor",
@@ -125,6 +127,8 @@ export const ptBR: Messages = {
   goToSecurity: "Adicionar uma chave de segurança ou uma passkey",
   backToConsole: "Voltar ao console",
 
+  overview: "Visão geral",
+  posture: "Postura de segurança",
   directory: "Diretório",
   users: "Usuários",
   audit: "Auditoria",
@@ -1113,5 +1117,6 @@ export const ptBR: Messages = {
     ...ptBROAuthInvalid,
     ...ptBRAuthorizationInvalid,
     ...ptBRPoliciesInvalid,
+    ...ptBRPostureInvalid,
   },
 };

@@ -99,7 +99,13 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `GET /audit-records` | `audit:read` | Search the audit log |
 | `GET /audit-records/export` | `audit:read` | Export a run of the audit log as NDJSON |
 | `GET /audit-chain` | `audit:read` | Read the chain head and the latest anchor of the audit log |
-| `GET /posture/findings` | `audit:read` | Read the findings of the tenant's security posture |
+| `GET /posture` | `audit:read` | Read the tenant's security posture: its score, its checks and its trend |
+| `GET /posture/findings` | `audit:read` | Read the findings of the tenant's security posture, with their acceptances |
+| `GET /posture/signals` | `audit:read` | Count the posture's live signals of the last 24 hours |
+| `GET /posture/changes` | `audit:read` | Read the latest administrative changes |
+| `GET /posture/acceptances` | `audit:read` | List the acceptances of findings as known risks |
+| `POST /posture/acceptances` | `posture:write` | Accept a finding as a known risk, with a reason, for 1 to 90 days |
+| `DELETE /posture/acceptances/{acceptance_id}` | `posture:write` | Withdraw an acceptance |
 | `GET /identity-providers` | `identity-providers:read` | List the tenant's identity providers, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `POST /identity-providers` | `identity-providers:write` | Add an identity provider |
 | `GET /identity-providers/{provider_id}` | `identity-providers:read` | Read one identity provider |
@@ -653,7 +659,46 @@ What an administrator does through this interface is itself recorded: the actor 
 
 ### The security posture
 
-`GET /posture/findings` answers `{ "items": [ … ] }`: the findings of the tenant's [security posture](../design/control-plane.md#security-posture), computed by the server when it is asked, with no pages ([Decision 0083](../decisions/0083-the-mark-for-access-tokens-through-the-browser.md)). Each finding is:
+The tenant's [security posture](../design/control-plane.md#security-posture) is computed by the server when it is asked: fourteen checks, each finding one kind of case, a score from 0 to 100, and its trend over 30 days ([Decision 0116](../decisions/0116-the-security-posture-completed.md)). Reading it needs `audit:read`; accepting a finding as a known risk needs `posture:write`.
+
+| Route | Answers |
+|---|---|
+| `GET /posture` | The score, the counts of findings, each check and the trend |
+| `GET /posture/findings` | Every finding, with its acceptance when it has one |
+| `GET /posture/signals` | The live signals of the last 24 hours, hour by hour |
+| `GET /posture/changes` | The latest administrative changes of the audit log |
+| `GET /posture/acceptances` | The acceptances in force and those that ended in the last 90 days |
+| `POST /posture/acceptances` | Accept a finding as a known risk |
+| `DELETE /posture/acceptances/{acceptance_id}` | Withdraw an acceptance |
+
+#### The score
+
+`GET /posture` answers:
+
+```json
+{
+  "score": 70,
+  "computed_at": "2026-12-04T10:15:02Z",
+  "findings": { "high": 1, "medium": 2, "low": 0, "accepted": 1 },
+  "checks": [
+    { "check": "administrator_without_phishing_resistant_factor", "severity": "high", "findings": 1, "accepted": 0 },
+    { "check": "break_glass_account_used", "severity": "high", "findings": 0, "accepted": 0 }
+  ],
+  "trend": [
+    { "day": "2026-11-05", "score": 60 },
+    { "day": "2026-12-04", "score": 70 }
+  ]
+}
+```
+
+- `score` is 100 less the points of each failing check, a check that has at least one finding not accepted: 20 for `high`, 10 for `medium` and 5 for `low`, never below 0. A check counts once, whatever the number of its findings.
+- `findings` counts the findings not accepted by severity, and the accepted ones apart.
+- `checks` lists every check the server runs, in the order of the table below, with its number of findings not accepted and of accepted ones.
+- `trend` is the score of each of the 30 days before today that has one, oldest first, then today's, the one answered. A day's score is its last computation: every `GET /posture` keeps today's, and the server computes the posture of every active tenant that has none for the day once an hour. Days are UTC dates.
+
+#### The findings
+
+`GET /posture/findings` answers `{ "items": [ … ] }`, every finding, with no pages. Each finding is:
 
 ```json
 {
@@ -668,19 +713,113 @@ What an administrator does through this interface is itself recorded: the actor 
   },
   "detail": { "scopes": ["invoices:read"] },
   "set_by": { "kind": "user", "id": "0193f0aa-…" },
-  "since": "2026-11-27T10:12:00Z"
+  "since": "2026-11-27T10:12:00Z",
+  "accepted": null
 }
 ```
 
-There are three checks so far:
+`object` names what the finding is about: its `type`, one of `user`, `client`, `key`, `identity_provider`, `resource_server` and `tenant`, its `id`, and a `name` to show, or `null`; a client also has its `application_id`. `set_by` is who set what the finding reports, written as the actor of an audit record is, or `null` when nothing keeps it. `since` is when the finding started to hold, or `null` when nothing keeps it. `accepted` is `null`, or the [acceptance](#accepting-a-finding) in force:
+
+```json
+{
+  "id": "0193f3aa-…",
+  "reason": "The billing page is retired in January; its client goes with it",
+  "accepted_by": { "kind": "user", "id": "0193f0aa-…" },
+  "accepted_at": "2026-12-04T10:20:00Z",
+  "expires_at": "2026-12-11T10:20:00Z"
+}
+```
+
+The findings come by severity, `high` first, then in the order of the checks, then the oldest first. The checks:
 
 | Check | Severity | One finding for each | `object`, `detail`, `set_by` and `since` |
 |---|---|---|---|
-| `client_marked_for_browser_access_tokens` | `medium` | Client [marked for access tokens through the browser](../architecture/contexts/oauth.md#the-mark-for-access-tokens-through-the-browser), disabled or not | The client with its application; the scopes of its mark; who set the mark, written as the actor of an audit record is: an administrator, or Hodor itself for the command-line tool; and since when |
 | `administrator_without_phishing_resistant_factor` | `high` | Person who holds a role in the tenant, may sign in, and has no security key or passkey ([Decision 0115](../decisions/0115-administrators-sessions.md)), whether or not the tenant requires one of its [administrators](#administrators-sessions) | `{ "type": "user", "id": "…", "name": "ana@example.com" }`, named by their primary address or username; `{ "roles": ["tenant_administrator"] }`; `null`; and since when they hold a role |
-| `break_glass_account_used` | `high` | [Break-glass account](#break-glass-accounts) used since it was marked ([Decision 0117](../decisions/0117-break-glass-accounts-and-support-grants.md)) | `{ "type": "user", "id": "…", "name": "ana@example.com" }`; `{ "uses": 2, "last_used_at": "…" }`; who marked it; and its first use since |
+| `break_glass_account_used` | `high` | [Break-glass account](#break-glass-accounts) used since it was marked ([Decision 0117](../decisions/0117-break-glass-accounts-and-support-grants.md)) | The person; `{ "uses": 2, "last_used_at": "…" }`; who marked it; and its first use since |
+| `fewer_than_two_break_glass_accounts` | `high` | The tenant, when it marks fewer than two break-glass accounts | `{ "type": "tenant", "id": "…", "name": "acme" }`; `{ "accounts": 1 }`; `null`; `null` |
+| `binding_fails_open` | `high` | Resource server whose [binding](#bindings) lets at least one action be allowed when its engine fails | `{ "type": "resource_server", "id": "…", "name": "https://api.example.com" }`; `{ "actions": ["read"] }`; `null`; and when the binding was last changed |
+| `client_marked_for_browser_access_tokens` | `medium` | Client [marked for access tokens through the browser](../architecture/contexts/oauth.md#the-mark-for-access-tokens-through-the-browser), disabled or not | The client with its application; the scopes of its mark; who set the mark, an administrator, or Hodor itself for the command-line tool; and since when |
+| `administrator_role_unused` | `medium` | Person who may sign in, has held a role for more than 30 days and has not used it in the last 30: no administrator session started in the console and no administrative change in the audit log. Never a break-glass account | The person; `{ "roles": […], "last_used_at": "…" }`, `last_used_at` `null` when no use is in the audit log; `null`; and 30 days after the later of the role and the last use |
+| `signing_key_past_rotation` | `medium` | Active version of the tenant's signing key set still active more than a day after its rotation date, the date it became active plus the installation's rotation period | `{ "type": "key", "id": "…", "name": "ES256" }`; `{ "key_set": "sig", "activated_at": "…", "rotation_due_at": "…" }`; `null`; and the day after its rotation date |
+| `retired_signing_key_still_published` | `medium` | Replaced version of the signing key set still published more than a day after its overlap ended | The version; `{ "key_set": "sig", "retire_after": "…" }`; `null`; and the day after its overlap ended |
+| `client_weakened_setting` | `medium` | Client with at least one weakened setting: a confidential client of the authorization code grant that does not require PKCE (`require_pkce_off`), or a client of the refresh token grant whose refresh tokens live more than 90 days (`refresh_token_lifetime`) | The client with its application; `{ "settings": ["require_pkce_off"] }`; `null`; `null` |
+| `registration_without_pkce` | `medium` | The tenant, when [client registration](#client-registration) is on and its policy has `confidential_clients_without_pkce` ([Decision 0089](../decisions/0089-confidential-clients-registered-without-pkce.md)) | The tenant; `{}`; `null`; `null` |
+| `identity_provider_trusts_email` | `medium` | [Identity provider](#identity-providers) set to take every address it gives as vouched for, `trusts_email`, enabled or not | `{ "type": "identity_provider", "id": "…", "name": "corporate" }`, named by its alias; `{ "creates_users": true }`; `null`; `null` |
+| `password_policy_below_baseline` | `medium` | The tenant, when its [password policy](#the-tenants-policies-for-people) lets a password be shorter than 12 characters (`min_length`) or accepts passwords found in breach lists (`reject_breached`) | The tenant; `{ "settings": ["min_length"] }`; `null`; `null` |
+| `client_secret_expiring` | `low` | Client whose last secret in force expires within 14 days | The client with its application; `{ "secret_id": "…", "expires_at": "…" }`; `null`; and 14 days before it expires |
+| `session_lifetime_above_baseline` | `low` | The tenant, when its [session policy](#the-tenants-policies-for-people) lets a session stay idle more than 30 minutes (`idle_timeout`) or live more than 12 hours (`absolute_timeout`) | The tenant; `{ "settings": ["absolute_timeout"] }`; `null`; `null` |
 
-Nothing is stored: a finding is there while what it names holds, and not in the next answer once the mark is removed, the person adds a security key or a passkey, loses their roles or is suspended, or the break-glass account is marked again or loses its mark. The findings come in the order of the checks, then oldest first. The score, `GET /posture`, accepting a finding as a known risk and the other checks of the design, a tenant with fewer than two break-glass accounts among them, come with the console's posture screen, Requirement-Console-07 and Issue-171.
+An administrative change is a record of the audit log whose actor is a person or a workload and which is not one of those a sign-in, a token or a person's own account writes: the records of the authentication and session contexts, the issuing, rotation and revocation of codes and tokens, consents given or refused, the changes a person makes to their own password and factors, the use of a break-glass account or a support grant, and the limits reached by requests ([the list](../architecture/contexts/audit.md#administrative-changes)).
+
+Nothing of a finding is stored: a finding is there while what it names holds, and not in the next answer once it stops holding. The baseline the tenant's settings are compared with is a new tenant's defaults ([the tenant context](../architecture/contexts/tenant.md#settings)). The design's check of an identity provider that links accounts by email has nothing to find, since Hodor never does ([federation](../architecture/contexts/federation.md)); the check of a failing delivery to a security event management system comes with Issue-172.
+
+#### Accepting a finding
+
+An **acceptance** says that the tenant knows of a finding and accepts its risk, for a reason and until a date. An accepted finding stays in `GET /posture/findings` with its acceptance, and does not count in the score; when the acceptance ends, it counts again.
+
+`POST /posture/acceptances` takes:
+
+```json
+{
+  "check": "client_marked_for_browser_access_tokens",
+  "object_id": "0193f1d0-…",
+  "reason": "The billing page is retired in January; its client goes with it",
+  "days": 7
+}
+```
+
+and answers `201` with the acceptance:
+
+```json
+{
+  "id": "0193f3aa-…",
+  "check": "client_marked_for_browser_access_tokens",
+  "object_id": "0193f1d0-…",
+  "reason": "The billing page is retired in January; its client goes with it",
+  "accepted_by": { "kind": "user", "id": "0193f0aa-…" },
+  "accepted_at": "2026-12-04T10:20:00Z",
+  "expires_at": "2026-12-11T10:20:00Z",
+  "in_force": true
+}
+```
+
+- The finding must be in the posture now: a check and an object identifier that name no finding are `404` with `tenant.posture_finding_not_found`.
+- `reason` is 1 to 500 characters once trimmed, and `days` 1 to 90, otherwise `422` with `tenant.posture_acceptance_invalid`.
+- A finding has one acceptance at most: accepting it again replaces the one it had, with a new identifier.
+- A tenant keeps at most 500 acceptances; past that, `422` with `tenant.posture_acceptances_too_many`. An acceptance that ended is kept, shown with `in_force` `false`, until the finding is accepted again, the acceptance withdrawn, or 90 days have passed since it ended.
+- Giving one is recorded as `tenant.posture_finding_accepted`, with the check, the object, the reason and when it ends.
+
+`GET /posture/acceptances` answers `{ "items": [ … ] }`, those in force and those that ended in the last 90 days, the newest first, with no pages. `DELETE /posture/acceptances/{acceptance_id}` withdraws one and answers `204`; the finding counts again at once. An unknown identifier is `404` with `tenant.posture_acceptance_not_found`. Withdrawing is recorded as `tenant.posture_acceptance_withdrawn`.
+
+Through the console interface, accepting a finding needs a [recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in): an acceptance hides a risk from the score.
+
+#### Live signals and recent changes
+
+`GET /posture/signals` answers the counts of the last 24 whole hours and the current one, hour by hour, oldest first:
+
+```json
+{
+  "from": "2026-12-03T10:00:00Z",
+  "until": "2026-12-04T10:15:02Z",
+  "signals": [
+    { "signal": "sign_ins_succeeded", "total": 412, "hours": [12, 9, 4, …] },
+    { "signal": "sign_ins_failed", "total": 23, "hours": [1, 0, 0, …] }
+  ]
+}
+```
+
+| Signal | Counts |
+|---|---|
+| `sign_ins_succeeded` | Sign-ins completed, `authentication.succeeded` |
+| `sign_ins_failed` | Sign-ins refused, `authentication.failed` |
+| `lockouts` | Identifiers or addresses locked out, `authentication.locked_out` |
+| `step_ups` | Sessions raised by a step-up, `session.raised` |
+| `refresh_token_reuse` | Refresh token families revoked because a token was used twice, `oauth.refresh_token_family_revoked` with the reason `refresh_token_reused` |
+| `authorization_denials` | Decisions that denied, in [the record of decisions](#the-record-of-decisions), which keeps every denial unless its mode is `off` |
+
+`hours` holds 25 counts: the hour that started 24 hours before the current one, through the current one so far. `total` is their sum.
+
+`GET /posture/changes` answers `{ "items": [ … ] }`: the latest 20 administrative changes of the audit log, the newest first, each written as [`GET /audit-records`](#the-audit-log) writes a record, so that it can be opened there.
 
 ### Identity providers
 

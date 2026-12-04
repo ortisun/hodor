@@ -434,6 +434,42 @@ Its state is computed from its status and the time: a request past its 24 hours,
 
 An ended, denied or expired grant is never good again. Admitting a read records `tenant.support_grant_used` in the tenant's unit of work and commits it before the read is answered.
 
+## The security posture
+
+The [security posture](../../api/admin-api.md#the-security-posture) is computed by the administration interface from what every context holds, each time it is asked ([Decision 0116](../../decisions/0116-the-security-posture-completed.md)). This context keeps what the posture cannot compute: the rules of its checks and its score, the acceptances of its findings, and the score of each day.
+
+### Checks and the score
+
+The fourteen checks are a fixed list of the context, `PostureCheck`, each with its name and its severity, in the order the posture lists them. The score is a rule of the context: given the checks that fail, 100 less 20 for each of severity high, 10 for each of medium and 5 for each of low, never below 0. A check fails when it has at least one finding that is not accepted.
+
+### Acceptances
+
+An **acceptance** names a finding by its check and its object's identifier, and accepts its risk for a time.
+
+| Field | Meaning |
+|---|---|
+| Identifier | Names the acceptance in the interface and the audit log; a new one each time a finding is accepted |
+| Check | One of the checks |
+| Object | The identifier of the finding's object, 1 to 200 characters, as the finding writes it |
+| Reason | 1 to 500 characters once trimmed |
+| Accepted by, accepted at | Who accepted it, and when |
+| Expires at | 1 to 90 days after it was accepted |
+
+| Rule | Code when refused |
+|---|---|
+| A reason of 1 to 500 characters, a known check, an object of 1 to 200 characters, and 1 to 90 days | `tenant.posture_acceptance_invalid` |
+| One acceptance per finding: accepting it again replaces it | — |
+| At most 500 a tenant, those that ended included. Giving one first removes those that ended 90 days or more before | `tenant.posture_acceptances_too_many` |
+| Withdrawing removes it | `tenant.posture_acceptance_not_found` for one the tenant does not have |
+
+An acceptance is in force until its time has passed; nothing runs when it ends. The interface checks that the finding is in the posture before it asks this context to accept it.
+
+### The score of each day
+
+Every computation of the posture keeps the day's score, as the row of its UTC day, replacing the row already there: the score, the findings not accepted by severity, the accepted ones, and the checks that failed. Writing it removes the tenant's rows older than 30 days. The trend is the rows of the 30 days before today.
+
+`hodor-server` computes, once an hour, the posture of every active tenant that has no row for the day, so that the trend has a row for each day. Several servers may do so at once; the last to write keeps the row.
+
 ## Events
 
 | Event type | When |
@@ -452,6 +488,8 @@ An ended, denied or expired grant is never good again. Admitting a read records 
 | `tenant.support_grant_denied` | The tenant denied it; carries the grant |
 | `tenant.support_grant_ended` | It was ended; carries the grant and by whom, `tenant` or `platform` |
 | `tenant.support_grant_used` | A read through it was admitted; carries the grant, the operation as the interface writes it and the path read. Its actor is the platform administrator |
+| `tenant.posture_finding_accepted` | A finding of the [security posture](#the-security-posture) was accepted as a known risk; carries the acceptance, the check, the object, the reason and when it ends |
+| `tenant.posture_acceptance_withdrawn` | An acceptance was withdrawn; carries the acceptance, the check and the object |
 | `tenant.request_limit_reached` | A bound of a [limited endpoint](#limits-on-requests) refused a request for the first time in its window. Carries the endpoint, the bound, its count a minute, when the window started, and, for a bound per client, the client's identifier as the request named it; never the address. Recorded once a window at most for each counter, by the request that takes the count one past the bound, with the actor anonymous |
 
 ## Operations
@@ -467,6 +505,8 @@ An ended, denied or expired grant is never good again. Admitting a read records 
 | Ask for a support grant, list and read the grants asked of a tenant, withdraw one (`SupportGrantService`) | From the system tenant only, for a tenant found by its slug: [support grants](#support-grants) |
 | List, read, approve, deny and end the tenant's support grants | In the tenant's own unit of work; listing gives the 100 asked most recently, newest first |
 | Admit a read through a support grant | Checks that the grant is in force, asked by the person reading, and holds the permission, and records the read; also finds the system tenant in the directory, where the interface checks the person's token |
+| Accept a finding, withdraw an acceptance, list the acceptances (`PostureService`) | In the tenant's unit of work: [acceptances](#acceptances); listing gives those in force and those that ended in the last 90 days, newest first |
+| Keep the day's score, read the trend, find the tenants without a score today | [The score of each day](#the-score-of-each-day); finding the tenants reads every active tenant of the directory |
 | Change settings | Validates and replaces the settings |
 | Find by slug | Returns the identifier and status for a slug; used to resolve requests |
 | List tenants | Returns slug, identifier and status of every tenant; used by the command-line tool |
@@ -484,6 +524,7 @@ An ended, denied or expired grant is never good again. Admitting a read records 
 | `ResourceLocks` | Take a lock of a resource for a holder until a moment, and give it back | One tenant: takes a unit of work |
 | `TenantPurgeStore` | Find the tenants due for a purge, list the tenant tables in purge order, read the end of a tenant's audit chain and its keys held elsewhere, remove a tenant's rows from one table, and store the purge's record | The record and the removal: the system tenant's unit of work. Finding and reading: across tenants, through the platform connection |
 | `SupportGrantStore` | Store, read and list a tenant's support grants, with optimistic locking on a grant's version | One tenant: takes a unit of work |
+| `PostureStore` | Store, find, remove and list a tenant's acceptances; keep the day's score and read the days since a date | One tenant: takes a unit of work |
 | `ReportSigner` | Sign a report with the system tenant's ES256 key, made on demand, and give the public key of a version to check one. Filled by the keys context | The system tenant |
 
 ## Storage
@@ -593,6 +634,34 @@ The [support grants](#support-grants) asked of the tenant, one row each, kept by
 | `version` | `integer` | |
 
 A tenant table under row-level security; its newest grants are found by an index on `tenant_id` and `requested_at`.
+
+### `tenant.posture_acceptance`
+
+The [acceptances](#acceptances) of the tenant's findings, one row each (migration 0165).
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `id` | `uuid` | Primary key |
+| `check_name` | `text` | One of the checks |
+| `object_id` | `text` | 1 to 200 characters. Unique with `tenant_id` and `check_name`: one acceptance per finding |
+| `reason` | `text` | 1 to 500 characters |
+| `accepted_by` | `jsonb` | An actor, as an audit record writes it |
+| `accepted_at`, `expires_at` | `timestamptz` | `expires_at` after `accepted_at` by at most 90 days |
+
+### `tenant.posture_score`
+
+The score of each day (migration 0166).
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id` | `uuid` | Primary key with `day` |
+| `day` | `date` | The UTC day |
+| `score` | `smallint` | 0 to 100 |
+| `high`, `medium`, `low`, `accepted` | `integer` | The findings not accepted by severity, and the accepted ones |
+| `failing` | `text[]` | The checks that failed |
+| `computed_at` | `timestamptz` | The computation the row keeps |
+
+Both are tenant tables under row-level security.
 
 ### `platform.tenant_directory`
 

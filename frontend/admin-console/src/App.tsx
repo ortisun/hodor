@@ -27,6 +27,7 @@ import {
   DoorOpen,
   FileCode,
   FileText,
+  Gauge,
   KeyRound,
   Link2,
   LogOut,
@@ -77,6 +78,11 @@ interface Entry {
  * is selected under its list, as `screens/registry.tsx` says.
  */
 const SECTIONS: { title: (text: Messages) => string; entries: Entry[] }[] = [
+  {
+    // First, so that the console starts on the posture for whoever may read it.
+    title: (text) => text.overview,
+    entries: [{ screen: { name: "posture" }, label: (text) => text.posture, icon: Gauge, needs: "audit:read" }],
+  },
   {
     title: (text) => text.directory,
     entries: [

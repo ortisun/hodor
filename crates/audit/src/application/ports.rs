@@ -2,6 +2,7 @@
 
 use crate::domain::query::AuditQuery;
 use crate::domain::record::{AuditRecord, ChainAnchor, ChainHead};
+use crate::domain::signal::SignalCount;
 use hodor_kernel::{DomainError, Timestamp, UnitOfWork};
 
 /// Stores a tenant's audit records. Every method works inside the tenant
@@ -61,6 +62,20 @@ pub trait AuditLog: Send + Sync {
         uow: &mut dyn UnitOfWork,
         query: &AuditQuery,
     ) -> Result<Vec<AuditRecord>, DomainError>;
+
+    /// Counts the tenant's records of each signal that occurred at or
+    /// after `from` and before `until`, by the hour they started in. An
+    /// hour without records of a signal is left out.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn count_signals(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        from: Timestamp,
+        until: Timestamp,
+    ) -> Result<Vec<SignalCount>, DomainError>;
 
     /// Returns the anchor of the last cut of the tenant's chain, if it was
     /// ever cut.

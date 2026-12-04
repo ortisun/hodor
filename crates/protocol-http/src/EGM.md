@@ -48,6 +48,7 @@ the set of re-exports in `lib.rs`.
 | `ADMIN_OPENAPI` | `admin.rs` | `include_str!("../openapi/admin-v1.json")`, served at `/openapi.json`. |
 | `ADMIN_OPERATIONS` | `admin.rs` | Table of `(method, path as written in the OpenAPI document, Permission)`. Every shared handler looks its permission up here; the documentation says a test holds the table and the OpenAPI document together. |
 | `ADMIN_RECENT_AUTHENTICATION` | `admin.rs` | Table of `(method, path as written in the OpenAPI document)`: the operations of level 2 and above, which the console interface refuses with `401 console.step_up_required` and `max_age` 300 after the permission check unless `signed_in_recently`. The administration interface does not read it. Tests hold it to the console's catalog of actions: every operation of an action of level 2 and above is in it, and none of an action below level 2 (Decision 0118); another holds the console's `READ_OF` (`frontend/admin-console/src/operations.ts`) to `ADMIN_CONDITIONAL_CHANGES`. |
+| `record_posture(state, tenant) -> PostureDay` | `admin/posture.rs` | Computes a tenant's security posture as `GET /posture` does and keeps it as the score of the day; the server's hourly pass calls it for each active tenant without a score for the day (Decision 0116). |
 | `authority_bundle_routes(authority: AuthorityService)` | `authority_bundle.rs` | `GET /certificate-authority/bundle`, mounted under a tenant only when the installation turns the authority on: the bundle of the tenant's active authority as kept, `content-type: application/json` and `Cache-Control: public, max-age=300`; `404` `keys.authority_not_found` without one. |
 | `key_set_routes(keys: KeyService)` | `key_set.rs` | `GET /oauth2/jwks`, mounted under a tenant: first `KeyService::ensure_active` for each `IdTokenAlgorithm` (ES256, RS256, PS256, EdDSA), so that the set names the key of the next token, and for each encryption algorithm (`KeyAlgorithm::ENCRYPTION`: RSA-OAEP-256, ECDH-ES), so that a client finds a key to encrypt to before it sends anything; an Ed25519 key is written `kty` `OKP`, `crv` `Ed25519`, `x`; a signing key is written with `use` `sig` and an encryption key with `use` `enc`; then the published key set (the pending, active and retiring signing versions and the active encryption versions) as a JSON Web Key Set, with `Cache-Control: public, max-age=300` (`RotationPolicy::PUBLISHED_FOR`) and `Access-Control-Allow-Origin: *`. |
 | `policy_agent_routes(bundles: BundleService)` | `policy_agent.rs` | Mounted at the root, for Open Policy Agent instances, each by its bearer credential: `GET /opa/bundles/{name}` (`application/gzip`, `ETag`, `304` for a matching `If-None-Match`, `Cache-Control: no-store`; `404 authorization.bundle_not_found` for anything the instance may not pull), `POST /opa/status` and `POST /opa/logs` (`204`; a body with `Content-Encoding: gzip` is expanded). A missing, unknown or disabled credential is `401` with `WWW-Authenticate: Bearer`. |
@@ -90,13 +91,28 @@ parameters of each list to its shape.
 `authorization: AuthorizationService` (`hodor_authorization`),
 `identity: IdentityService` (`hodor_identity`), `sessions: SessionService`,
 `audit: AuditService` (`hodor_audit`),
-`applications: ApplicationService` (`hodor_oauth`; besides the routes of
-`admin/applications.rs`, `GET /posture/findings` of `admin/posture.rs`, the
-findings of the security posture computed from
-`ApplicationService::marked_clients`, one per client marked for access
-tokens through the browser, then the administrators without a security key
-or a passkey, then `break_glass_account_used`, high, one per break-glass
-account used since it was marked, `audit:read`),
+`applications: ApplicationService` (`hodor_oauth`; the routes of
+`admin/applications.rs`),
+`posture: PostureService` (`hodor_tenant`; `admin/posture.rs`, Decision
+0116: `GET /posture`, `/posture/findings`, `/posture/signals`,
+`/posture/changes` and `/posture/acceptances` with `audit:read`, `POST
+/posture/acceptances` and `DELETE /posture/acceptances/{acceptance_id}`
+with `posture:write`, the `POST` needing a recent sign-in through the
+console. The fourteen checks are computed when asked from the services of
+this state: the people who hold a role and their factors, the break-glass
+accounts, the bindings and resource servers, every client of every
+application, the signing key set and `key_rotation`, the identity
+providers, the registration settings and the tenant's settings, compared
+with `TenantSettings::default()`; a person's last use of a role is the
+newest of their `session.administrator_session_started` and their
+administrative changes, two searches of the audit log. The findings come by
+severity, the order of the checks, then `since`; each carries its
+acceptance in force. `GET /posture` keeps the summary as today's score and
+answers the trend; `record_posture(state, tenant)`, exported, does the same
+for the server's hourly pass. The signals count the audit log and the
+record of decisions from the hour 24 hours before the current one through
+the end of the current one; the changes are the 20 newest records the
+`administrative` search keeps),
 `break_glass: BreakGlassService` (`hodor_identity`; `admin/break_glass.rs`:
 `GET`, `PUT` and `DELETE /users/{user_id}/break-glass`, the `PUT` taking
 only `reason`, and `GET /break-glass-accounts`; marking and unmarking need a

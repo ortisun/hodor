@@ -11,7 +11,7 @@ use crate::domain::event::AuthorizationEvent;
 use crate::domain::request::{Attributes, AuthorizationRequest};
 use hodor_kernel::{
     Caller, Clock, DomainError, EventEnvelope, EventMetadata, Page, PageRequest, RandomSource,
-    TenantContext, UnitOfWorkFactory,
+    TenantContext, Timestamp, UnitOfWorkFactory,
 };
 use std::sync::Arc;
 
@@ -124,6 +124,22 @@ impl DecisionLog {
     ) -> Result<Page<DecisionRecord>, DomainError> {
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.store.page(uow.as_mut(), filter, page).await
+    }
+
+    /// The tenant's denials between `from` and `until`, counted by hour,
+    /// for the live signals of the security posture.
+    ///
+    /// # Errors
+    ///
+    /// Storage errors.
+    pub async fn count_denials(
+        &self,
+        tenant: &TenantContext,
+        from: Timestamp,
+        until: Timestamp,
+    ) -> Result<Vec<(Timestamp, u64)>, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.store.count_denials(uow.as_mut(), from, until).await
     }
 
     /// Records the decisions the tenant's settings keep, with their input

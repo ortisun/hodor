@@ -722,7 +722,6 @@ A tenant table under row-level security. That the workload is a service account 
 |---|---|
 | Editing a person's custom attributes in the admin console, and the schema | Issue-175 |
 | Marking break-glass accounts in the admin console | Issue-175 |
-| The posture's check of a tenant with fewer than two break-glass accounts | Issue-171 |
 | The alert on the use of a break-glass account | Issue-172 |
 | The export of a person's data, which holds their custom attributes | Issue-177 |
 | Bringing a provider's custom attributes up to date on later sign-ins | Milestone 24 |

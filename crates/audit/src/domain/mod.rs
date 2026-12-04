@@ -3,3 +3,4 @@
 pub(crate) mod export;
 pub(crate) mod query;
 pub(crate) mod record;
+pub(crate) mod signal;

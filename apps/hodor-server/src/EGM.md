@@ -254,7 +254,12 @@ where the tenant turned them on; the `AuthenticationService` is wired
 recorded before it completes), `break_glass` (`BreakGlassService` over
 `PgBreakGlassAccountStore`) and `support_grants` (`SupportGrantService` over
 `PgSupportGrantStore` and `PgTenantDirectory`), both given to
-`administration`, `authorization` (given the interaction's
+`administration`, `posture` (`PostureService` over `PgPostureStore` and
+`PgTenantDirectory`, given to `administration`; a third
+`AdminState` is handed to `record_postures`, spawned at start, which every
+`POSTURE_PASS` = one hour computes and keeps the posture of each active
+tenant without a score for the day, through
+`hodor_protocol_http::record_posture`, logging a failure and going on), `authorization` (given the interaction's
 `AuthenticationService`, for step-ups, and `tenant_service`, for the
 assurance levels, which `administration` and the discovery document read
 too),

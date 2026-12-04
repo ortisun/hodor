@@ -12,9 +12,11 @@
  */
 const ADDRESSES = {
   home: "",
+  posture: "posture",
   users: "users",
   user: "users/{id}",
   audit: "audit",
+  auditRecord: "audit/{number}",
   providers: "identity-providers",
   provider: "identity-providers/{id}",
   applications: "applications",

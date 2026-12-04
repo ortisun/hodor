@@ -1,3 +1,4 @@
+import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
@@ -8,7 +9,7 @@ import { Table } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
-import { type FormEvent, useCallback, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { type AuditFilter, type AuditRecord, type Failure, NO_AUDIT_FILTER, type Page as Paged } from "../client";
 import { moment, type Messages } from "../messages";
 import { Identifier } from "../parts/Identifier";
@@ -103,12 +104,51 @@ function Filters({ apply, text }: { apply: (filter: AuditFilter) => void; text: 
   );
 }
 
-export function AuditScreen({ client, text }: ScreenProps) {
+/**
+ * The audit log, a page at a time. With `opened`, the sequence of a record
+ * its address names, that record is read and shown whole when the screen
+ * opens; closing it goes back to the audit log.
+ */
+export function AuditScreen({ client, text, go, opened }: ScreenProps & { opened?: number }) {
   const [filter, setFilter] = useState<AuditFilter>(NO_AUDIT_FILTER);
   const first = useCallback(() => client.listAuditRecords(filter), [client, filter]);
   const [loading, again, replace] = useLoaded<Paged<AuditRecord>>(first);
   const [more, setMore] = useState<{ busy: boolean; failure: Failure | null }>({ busy: false, failure: null });
   const [viewing, setViewing] = useState<AuditRecord | null>(null);
+  const [missing, setMissing] = useState<Failure | "gone" | null>(null);
+
+  useEffect(() => {
+    if (opened === undefined) {
+      return undefined;
+    }
+    let current = true;
+    client.getAuditRecord(opened).then(
+      (found) => {
+        if (current) {
+          if (found === null) {
+            setMissing("gone");
+          } else {
+            setViewing(found);
+          }
+        }
+      },
+      (thrown: unknown) => {
+        if (current) {
+          setMissing(asFailure(thrown));
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, opened]);
+
+  function close() {
+    setViewing(null);
+    if (opened !== undefined) {
+      go({ name: "audit" });
+    }
+  }
 
   async function loadMore(shown: Paged<AuditRecord>) {
     if (more.busy || shown.nextCursor === null) {
@@ -127,6 +167,10 @@ export function AuditScreen({ client, text }: ScreenProps) {
   return (
     <Page title={text.auditRecords} lead={text.auditLead}>
       <Filters apply={setFilter} text={text} />
+      {missing === "gone" && opened !== undefined ? (
+        <Banner status="info" title={text.recordNotFound(opened)} role="status" />
+      ) : null}
+      {missing !== null && missing !== "gone" ? <Failed failure={missing} text={text} /> : null}
       {loading.state === "loading" ? <Waiting text={text} /> : null}
       {loading.state === "failed" ? <Failed failure={loading.failure} again={again} text={text} /> : null}
       {loading.state === "loaded" ? (
@@ -176,8 +220,8 @@ export function AuditScreen({ client, text }: ScreenProps) {
       ) : null}
 
       {viewing !== null ? (
-        <Dialog isOpen onOpenChange={() => setViewing(null)} width={640}>
-          <DialogHeader title={text.recordTitle(viewing.sequence)} onOpenChange={() => setViewing(null)} />
+        <Dialog isOpen onOpenChange={close} width={640}>
+          <DialogHeader title={text.recordTitle(viewing.sequence)} onOpenChange={close} />
           <VStack gap={4} padding={4}>
             <MetadataList>
               <MetadataListItem label={text.columnAction}>
