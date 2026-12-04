@@ -50,11 +50,23 @@ https://mtls.hodor.localhost:8454 {
 		}
 	}
 
-	reverse_proxy hodor:8080 {
-		# RFC 9440: the certificate the client presented, and nothing a
-		# client sent under that name. Without one, the value `::` reads
-		# as no certificate.
-		header_up Client-Cert ":{http.request.tls.client.certificate_der_base64}:"
-		header_up -Client-Cert-Chain
+	# The resource server of the plans of client credentials whose tokens
+	# are bound to the certificate, given the certificate as Hodor is
+	# (Decision 0114); every other path is Hodor's.
+	handle /fapi-resource/* {
+		reverse_proxy fapi-resource:8091 {
+			header_up Client-Cert ":{http.request.tls.client.certificate_der_base64}:"
+			header_up -Client-Cert-Chain
+		}
+	}
+
+	handle {
+		reverse_proxy hodor:8080 {
+			# RFC 9440: the certificate the client presented, and nothing a
+			# client sent under that name. Without one, the value `::` reads
+			# as no certificate.
+			header_up Client-Cert ":{http.request.tls.client.certificate_der_base64}:"
+			header_up -Client-Cert-Chain
+		}
 	}
 }

@@ -43,10 +43,22 @@
 # 			mode request
 # 		}
 # 	}
-# 	reverse_proxy server:8080 {
-# 		# RFC 9440: the certificate the client presented, and nothing a
-# 		# client sent under that name.
-# 		header_up Client-Cert ":{http.request.tls.client.certificate_der_base64}:"
-# 		header_up -Client-Cert-Chain
+# 	# The resource server of the two profiles of client credentials whose
+# 	# tokens are bound to the certificate, the service `fapi-resource` of
+# 	# compose.yaml, given the certificate as Hodor is (Decision 0114).
+# 	handle /fapi-resource/* {
+# 		reverse_proxy fapi-resource:8091 {
+# 			header_up Client-Cert ":{http.request.tls.client.certificate_der_base64}:"
+# 			header_up -Client-Cert-Chain
+# 		}
+# 	}
+#
+# 	handle {
+# 		reverse_proxy server:8080 {
+# 			# RFC 9440: the certificate the client presented, and nothing a
+# 			# client sent under that name.
+# 			header_up Client-Cert ":{http.request.tls.client.certificate_der_base64}:"
+# 			header_up -Client-Cert-Chain
+# 		}
 # 	}
 # }

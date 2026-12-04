@@ -58,6 +58,8 @@ jobs:
         run: node --test deploy/conformance/test/runs.test.mjs
       - name: Test the helper for backchannel authentication
         run: node --test deploy/conformance/test/ciba-approver.test.mjs
+      - name: Test the resource server of client credentials
+        run: node --test deploy/conformance/test/fapi-resource.test.mjs
       - name: Choose the plans
         id: choose
         run: |

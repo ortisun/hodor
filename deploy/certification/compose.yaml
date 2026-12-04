@@ -43,6 +43,27 @@ services:
       - "127.0.0.1:${CERTIFICATION_MAIL_PORT:-8025}:8025"
     restart: unless-stopped
 
+  # The protected resource of the two FAPI 2.0 profiles of client
+  # credentials whose tokens are bound to the certificate: a resource server
+  # of the harness, not of Hodor (Decision 0114), reached at the second
+  # name's `/fapi-resource/accounts`. Started with COMPOSE_PROFILES=...,fapi,
+  # once its introspecting client exists and `.env` names it.
+  fapi-resource:
+    image: node:24-alpine
+    profiles: [fapi]
+    command: ["node", "/resource/fapi-resource.mjs"]
+    volumes:
+      - ../../conformance/fapi-resource.mjs:/resource/fapi-resource.mjs:ro
+    environment:
+      HODOR_INTROSPECTION_URL: ${FAPI_RESOURCE_INTROSPECTION_URL:-}
+      FAPI_RESOURCE_CLIENT_ID: ${FAPI_RESOURCE_CLIENT_ID:-}
+      FAPI_RESOURCE_CLIENT_SECRET: ${FAPI_RESOURCE_CLIENT_SECRET:-}
+      FAPI_RESOURCE_PORT: "8091"
+    depends_on:
+      server:
+        condition: service_healthy
+    restart: unless-stopped
+
   worker:
     environment:
       HODOR_SMTP_URL: smtp://mail:1025
