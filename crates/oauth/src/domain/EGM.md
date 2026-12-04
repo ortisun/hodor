@@ -598,13 +598,16 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   called is the guarded client's to say), `logout_token_header` (`typ`
   `logout+jwt`), `logout_token_claims(LogoutTokenSubject, now, jti)` (`iss`,
   `sub` and `sid` as the subject gives them, `aud`, `iat`, `exp` two minutes later, `jti`, `events`, `sid`;
-  never `nonce`), `LogoutDelivery` (`make`, `is_due`, `is_leased`, `lease`,
+  never `nonce`), `LogoutDelivery` (`make(event_id, client_id, session_id,
+  user_id, now)`, made by one event, so a client gets one delivery per
+  event; `is_due`, `is_leased`, `lease`,
   `is_as_leased`, `record_success`, `record_failure`, `set_aside`, the last
   two returning `OauthEvent::BackchannelLogoutSetAside`),
-  `LogoutDeliverySnapshot`, `LogoutDeliveryId`, `LogoutDeliveryStatus`,
+  `LogoutDeliverySnapshot` (with `event_id`), `LogoutDeliveryId`, `LogoutDeliveryStatus`,
   `LogoutRetryPolicy` (1 to 20 attempts, waits doubling up to an hour,
   `oauth.logout_retry_policy_invalid`), and `BACKCHANNEL_LOGOUT_EVENT`,
   `LOGOUT_TOKEN_TYPE`, `LOGOUT_TOKEN_LIFETIME`, `SESSION_REVOKED`,
+  `APPLICATION_SIGNED_OUT` (`oauth.application_signed_out`),
   `MAX_BACKCHANNEL_LOGOUT_URI_LENGTH`, `MAX_LOGOUT_ERROR_LENGTH`. Its cases
   are in `backchannel/tests.rs`.
 - `frontchannel.rs`: front-channel logout (Decision 0081).
@@ -664,7 +667,8 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `prompt=consent` and `offline_access` always ask; otherwise unless a
   consent covers the request), `ConsentAnswer`, `ConsentWait` (whom a
   pending request waits for, in which session, and the answer),
-  `ConsentActor`, `ConsentAction`, `ConsentHistoryEntry`,
+  `ConsentActor`, `ConsentAction` (`as_str`, and `from_stored`, which answers
+  `oauth.stored_data_invalid` for an unknown value), `ConsentHistoryEntry`,
   `consented_scopes(request, standing, allowed, now)` (a first-party
   client's allowed scopes, or the request's and those of a consent that
   stands, for the `claims` parameter), and
@@ -672,7 +676,9 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   `LONGEST_CONSENT_LIFETIME` (1 and 730 days). `TokenPolicy::consent` is
   the client's lifetime, checked against those bounds. Its cases are in
   `consent/tests.rs`.
-- `event.rs`: `OauthEvent`, thirty-seven variants, each named `oauth.*`;
+- `event.rs`: `OauthEvent`, forty-one variants, each named `oauth.*`;
+  `ApplicationSignedOut` (`oauth.application_signed_out`) carries the client,
+  the person and the session a person signed the application out of;
   `ClientRegistered` carries the client, its application, the way and the
   initial access token, never the secret or the address.
 - `claim_mapper.rs`: claim mappers (Decision 0041). `ClaimMapperSettings`

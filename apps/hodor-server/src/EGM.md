@@ -246,7 +246,9 @@ assurance being needed (`StrongerAssuranceNeeded`), a `totp` step when
 secrets can be kept, conditional on the sign-in not being multi-factor yet,
 an `enrollment` step last, conditional on the assurance not being reached
 (`AssuranceNotReached`), whose `EnrollmentAuthenticator` uses the same
-`FactorService` as the factor routes, built earlier for it, and the
+`FactorService` as the factor routes, built earlier for it by
+`factor_service`, `with_notices` over a `Notifier` on `PgMessageQueue`, so
+that a second factor a person adds is told to them by email, and the
 alternatives `passkey`, `email_code` and `email_link`, the last two
 `EmailAuthenticator`s over `PgEmailSignInStore` and the message queue, offered
 where the tenant turned them on; the `AuthenticationService` is wired
@@ -277,7 +279,9 @@ secret box and `AwsLcHmacSha256`, given to the token endpoint, to
 `PgFrontChannelLogoutStore`, with `Sha256Digest`, `OsRandom` and
 `SystemClock`), `consents` (the
 `ConsentService` over `PgConsentStore`, which the authorization endpoint,
-the consent routes and the administration interface use),
+the consent routes and the administration interface use, and which
+`interaction` also gives its `InteractionState` as `consents`, for the
+applications signed in with each session and for signing one out),
 `administration`,
 `development_hosts`, `directory_hosts`, `wait_for`, `stop_signal`, `main`
 and `run`.

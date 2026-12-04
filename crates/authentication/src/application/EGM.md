@@ -66,6 +66,14 @@ the tenant the unit of work is bound to.
     engine.
   - `start(tenant, client) -> StartedSignIn`: starts a sign-in and returns its
     identifier, the browser secret and the first step.
+  - `start_proven(tenant, client, user_id, proven: Vec<String>) -> ProvenSignIn`:
+    starts a sign-in for a person who just proved the methods `proven`
+    outside a sign-in, such as the password set at the end of a registration
+    or a recovery. The steps those methods satisfy are passed over
+    (`FlowEngine::satisfied_by`, `AuthTransaction::start_proven`). Every
+    later step is asked as at any sign-in, and its attempts are counted
+    with those of the person's own primary identifier. It completes at once
+    when nothing more is asked.
   - `describe(tenant, id, secret) -> SignIn`: says which step a sign-in is
     waiting for.
   - `submit(tenant, id, secret, input: StepInput) -> SignIn`: runs the current
@@ -95,6 +103,10 @@ the tenant the unit of work is bound to.
   first factor.
 - `StartedSignIn` (`service.rs:StartedSignIn`): `transaction_id`, `secret`
   (`Secret<String>`), `step`.
+- `ProvenSignIn` (`service.rs:ProvenSignIn`): `Completed { session, token }`
+  when a session started, `Started(StartedSignIn)` when a step remains, such
+  as the second factor, and `Unreachable` when the person may not sign in or
+  what they proved does not reach what the tenant requires.
 
 ### Registration and recovery (`account.rs`)
 
@@ -111,6 +123,9 @@ the tenant the unit of work is bound to.
     user who may sign in.
   - `reset_password -> UserId`: sets the password, ends every session of the
     user and tells the owner of the address.
+  - `has_password(tenant, user) -> bool`: whether the signed-in person has a
+    password, which the account pages ask before the person unlinks their
+    last identity of a provider.
   - `own_profile(tenant, user) -> User`: the signed-in person, for the
     account page to show their display name and standard claims; `NotFound`
     when the tenant has no such user.
@@ -202,6 +217,9 @@ Both implement the `Authenticator` trait from [`../domain/EGM.md`](../domain/EGM
 - `FactorService` (`factors.rs`): `new(identity, tenants, webauthn,
   recovery_codes)` and `with_totp(totp)`; without it no authenticator
   application is offered (`NotFound` `credential.totp_unavailable`).
+  `with_notices(notifier, units_of_work, clock)` tells the person by email,
+  with the template `second_factor_added`, each time a second factor is put
+  in use for them. Without it nobody is told.
   - `factors(tenant, user_id) -> Factors { authenticator_application:
     Option<bool>, keys, recovery_codes_remaining, second_factor_required }`;
     `Factors::second_factors()` counts the application in use and the keys.
@@ -356,6 +374,18 @@ Both implement the `Authenticator` trait from [`../domain/EGM.md`](../domain/EGM
   registration, the display name) before using up the token, so a refused
   password leaves the link usable (`account.rs:AccountService::complete_registration`,
   `account.rs:AccountService::reset_password`).
+- `start_proven` answers `Unreachable` for a person who does not exist or
+  may not sign in, and starts nothing. Later steps are asked whether or not
+  the person has the means for them, so one who cannot give them fails as
+  any sign-in does. The transaction is stored before the answer, and a
+  completed sign-in records the method `password`
+  (`service.rs:AuthenticationService::start_proven`).
+- `FactorService` sends `second_factor_added` after
+  `confirm_authenticator_application`, `confirm_begun_authenticator_application`
+  and `finish_webauthn_registration` succeed. It goes to the person's
+  primary email address, in their language, with the variable `tenant_name`,
+  and expires after 24 hours. A person without an email address is told
+  nothing (`factors.rs:FactorService::tell_second_factor_added`).
 - Links have the form `<public_url>/t/<tenant slug>/account/<page>#token=<secret>`,
   with pages `complete-registration` and `reset-password`; the token travels
   in the URL fragment (`account.rs:AccountService::link`,
@@ -392,6 +422,9 @@ Both implement the `Authenticator` trait from [`../domain/EGM.md`](../domain/EGM
   `hodor_notification::api::Notifier::enqueue`, and records
   `RegistrationCompleted`, `RecoveryRequested` and `PasswordReset` events
   (`account.rs:AccountService`).
+- `FactorService`, set up `with_notices`, enqueues `second_factor_added`
+  with `Notifier::enqueue` in a unit of work of its own
+  (`factors.rs:FactorService::tell_second_factor_added`).
 
 ## Verification
 

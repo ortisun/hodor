@@ -36,9 +36,11 @@ Each type below is re-exported in `hodor_federation::api` unless marked crate-pr
   - `PROVIDERS`, the shape of the list of providers the administration interface reads: filters `kind` and `status`, orders `alias`, `display_name`, `created_at` and `updated_at`, a search of the alias or the display name; the words of `PROVIDER_KINDS` and `PROVIDER_STATUSES`; `provider_value`, `provider_matches` and `provider_named` for a store in memory.
 - `link.rs`
   - `Subject` is a provider's identifier for a person. `parse(value)` checks it and `expose()` returns it. Its `Debug` output is `Subject([REDACTED])`.
-  - `ExternalIdentity` has the public fields `provider_id`, `subject`, `user_id`, `linked_at` and `last_used_at`.
+  - `LinkId` is the identifier of a link, declared with `hodor_kernel::define_id!`. The account pages name a link by it, so the subject never leaves the server.
+  - `LinkingSession` is the identifier of the session a link is begun and finished in, the session's own identifier, declared with `hodor_kernel::define_id!` so that the context does not depend on the session context.
+  - `ExternalIdentity` has the public fields `id: LinkId`, `provider_id`, `subject`, `user_id`, `linked_at` and `last_used_at`. The `id` is given when the link is made.
 - `pending_authorization.rs`
-  - `PendingAuthorization` has the public fields `transaction_id`, `provider_id`, `state_hash: [u8; 32]`, `nonce`, `code_verifier: SealedSecret`, `redirect_uri`, `expires_at`, `saml_answer: Option<SamlAnswer>` and `saml_receipt_hash: Option<[u8; 32]>`.
+  - `PendingAuthorization` has the public fields `transaction_id`, `link_user_id: Option<UserId>`, `provider_id`, `state_hash: [u8; 32]`, `nonce`, `code_verifier: SealedSecret`, `redirect_uri`, `expires_at`, `saml_answer: Option<SamlAnswer>` and `saml_receipt_hash: Option<[u8; 32]>`.
   - `SamlAnswer` is what a SAML response said once it was checked on arrival: `Verified { subject, email, name, claims }`, where `claims` is a `BTreeMap<String, String>` of the standard claims the provider's claim attributes gave, by the claim's name, as given; or `Refused { reason }`. `refusal_named(name)` reads a stored reason back as its fixed name.
 - `event.rs`
   - `FederationEvent` is serialized untagged and implements `hodor_kernel::DomainEvent`. Each variant has its own event type:
@@ -50,8 +52,9 @@ Each type below is re-exported in `hodor_federation::api` unless marked crate-pr
 | `ProviderSecretChanged` | `provider_id`, `alias` | `federation.provider_secret_changed` |
 | `ProviderDisabled` | `provider_id`, `alias` | `federation.provider_disabled` |
 | `ProviderEnabled` | `provider_id`, `alias` | `federation.provider_enabled` |
-| `IdentityLinked` | `provider_id`, `user_id` | `federation.identity_linked` |
-| `IdentityUnlinked` | `provider_id`, `user_id` | `federation.identity_unlinked` |
+| `IdentityLinked` | `provider_id`, `user_id`, `through: &'static str` (`sign_in` or `account_page`) | `federation.identity_linked` |
+| `IdentityUnlinked` | `provider_id`, `user_id`, `through: Option<&'static str>` (`account_page`; skipped when `None`, as the operator's use case leaves it) | `federation.identity_unlinked` |
+| `LinkRefused` | `provider_id: Option<ProviderId>`, `user_id`, `reason: &'static str`, `detail: Option<String>` (skipped when `None`) | `federation.link_refused` |
 | `SignInRefused` | `provider_id: Option<ProviderId>`, `reason: &'static str`, `detail: Option<String>` (skipped when `None`) | `federation.sign_in_refused` |
 
 ## Invariants
@@ -81,7 +84,7 @@ Each type below is re-exported in `hodor_federation::api` unless marked crate-pr
 - `IdentityProvider::change` checks the new settings against the provider's stored kind. The kind and alias of a provider cannot be changed: no method sets them.
 - `ProviderSnapshot::version` is incremented on every stored change, for optimistic locking (field doc comment). The store does the incrementing (`ProviderStore::update` in [application](../application/EGM.md)), not this module.
 - `ProviderKind::from_stored` and `ProviderStatus::from_stored` return the internal error `federation.stored_data_invalid` for a name they do not know.
-- `PendingAuthorization` belongs to one sign-in and is used once (doc comment). `saml_answer` is kept at most once, and only for SAML providers; the response itself is never kept (field doc comment). The claims of a verified answer are kept unchecked: they are checked, leniently, when the person is created.
+- `PendingAuthorization` belongs to one sign-in, or to one session for a link begun from the account page, and is used once (doc comment). For a link, `transaction_id` holds the session's identifier and `link_user_id` names the person it is for; a sign-in's has `None`. `saml_answer` is kept at most once, and only for SAML providers; the response itself is never kept (field doc comment). The claims of a verified answer are kept unchecked: they are checked, leniently, when the person is created.
 
 ## Side Effects
 

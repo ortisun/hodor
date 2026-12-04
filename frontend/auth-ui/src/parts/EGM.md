@@ -12,7 +12,24 @@ width, accessible roles). None of them talk to the server.
 - `Frame.tsx:Frame({ tenant, title, text, children })` - a `main.auth-page`
   holding a `section.auth-card` labelled by its heading, an Astryx `Card` with
   the line `{text.organization}: {tenant}` and an `h1` (`Heading level={1}`,
-  `tabIndex={-1}`, class `auth-title`).
+  `tabIndex={-1}`, class `auth-title`), then the children, then
+  `PreferenceFields` at the end.
+- `Preferences.tsx:PreferencesValue` - `{ language, appearance,
+  chooseLanguage(locale), chooseAppearance(appearance) }`: the locale of the
+  language shown, the `Appearance` of `../preferences.ts`, and the ways to
+  choose them.
+- `Preferences.tsx:PreferencesContext` - a React context of
+  `PreferencesValue | null`, `null` by default. The root component `Pages`
+  (`../main.tsx`) gives it.
+- `Preferences.tsx:PreferenceFields({ text })` - a `div.auth-preferences`
+  with two of the browser's own `select` fields, each in a
+  `.auth-native-field` and named by its `label`: `language`
+  (`text.languageLabel`), one option per catalog of `LANGUAGES`, each named
+  in itself (`languageName`, with its own `lang`); and `appearance`
+  (`text.appearanceLabel`) with `device`, `light` and `dark`
+  (`appearanceDevice`, `appearanceLight`, `appearanceDark`). A choice calls
+  `chooseLanguage` or `chooseAppearance` and is shown at once. Without the
+  context it renders nothing, so a test of one page needs none.
 - `Form.tsx:Form({ onSubmit, children })` - `<form method="post" noValidate>`
   with its children in a `VStack`.
 - `Field.tsx:Field({ label, hint, error, name, type, autoComplete, autoFocus,
@@ -62,6 +79,9 @@ width, accessible roles). None of them talk to the server.
   spell checking; `PasswordField` is always verbatim.
 - Inside text, a `PageLink` is underlined: it is told apart by more than its
   color (comment on `PageLink`).
+- `PreferenceFields` sends nothing to the server; the design system has no
+  select control, so the fields are the browser's own (comment on
+  `PreferenceFields`).
 - No part sets an inline `style` attribute; `frontend/auth-ui/eslint.config.js`
   makes `style` and `dangerouslySetInnerHTML` lint errors.
 
