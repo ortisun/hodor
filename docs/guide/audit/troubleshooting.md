@@ -14,6 +14,12 @@ The problems of searching, exporting, verifying and keeping the audit log. Look 
 
 **Solution.** Nothing to do. Search by `filter[actor]` or `filter[target]` instead.
 
+### `verify --file` says `audit.export_unreadable: the export cannot be read: …`
+
+**Cause.** What follows the colon says why: the file was not found, permission to read it was denied, or line N is not JSON, lacks a field or has a field of the wrong kind. The full list is in [the audit log's exports](../../architecture/contexts/audit.md#exporting).
+
+**Solution.** For a file not found or a permission denied with `hodor-cli` in a container, check the path inside the container and that the image's user can read the file and every folder above it: a folder made by `mktemp -d` is its owner's alone. For a line that does not read, export again: an export is never edited by hand, and an edited one is not evidence.
+
 ### `verify` says a record "was changed", or "its previous hash is not the hash of the record before it"
 
 **Cause.** Someone changed or replaced a record in the database, or the export file was edited.

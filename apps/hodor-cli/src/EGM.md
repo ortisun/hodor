@@ -222,6 +222,10 @@ the application commands), `run_tenant`, `run_provider`,
 - `audit verify` exits with an error when the chain or the export is broken
   and names the record where it breaks (`verify_audit`, `verify_audit_file`,
   `main`).
+- `audit verify --file` refuses a file it cannot read with
+  `audit.export_unreadable` and says why: the file was not found, permission
+  was denied, it is not UTF-8 text, or the reason `verify_export` gives
+  (`verify_audit_file`, `unreadable_file`).
 - `probe` succeeds only when the first 12 bytes of the answer are exactly
   `HTTP/1.1 200`, with a 3 second connect, read and write timeout (`probe`).
 - Every error is returned from `main`, so the process exits non-zero.

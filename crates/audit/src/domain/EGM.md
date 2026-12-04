@@ -86,8 +86,13 @@ here.
   limit outside 1 to 200; and with `request.cursor_invalid` a cursor that is
   not a sequence of the query's order (`-` before it when newest first).
 - `verify_export` refuses with `audit.export_unreadable` a file whose first
-  or last line is missing or does not read; `KeptHash::read_all` refuses with
-  `audit.kept_hashes_unreadable`.
+  or last line is missing or does not read, and its message says why after
+  `the export cannot be read: `: the file is empty, or line N is not JSON,
+  is not a JSON object, does not name the format, lacks a field, has a field
+  of the wrong kind, or follows the last line (`export.rs:unreadable`). The
+  reason names lines and fields, never a value; `export_unreadable(why)`
+  builds the same error for the caller that reads the file.
+  `KeptHash::read_all` refuses with `audit.kept_hashes_unreadable`.
 
 ## Side Effects
 
