@@ -5,7 +5,7 @@
 The use cases of the audit context and the one storage port they need
 (`mod.rs`: "Use cases of the audit context and the port they need").
 `AuditService` appends one record per event to the tenant's hash chain,
-searches and pages records, exports a run of the chain, cuts its start to the
+searches and pages records, reads the records about a person, exports a run of the chain, cuts its start to the
 tenant's retention, and verifies the chain from its anchor and against
 hashes kept outside; `AuditHandler` connects the
 service to the outbox dispatcher. Both modules are `pub(crate)`; the public
@@ -52,6 +52,12 @@ the unit of work is bound to.
   - `search(tenant, query) -> Page<AuditRecord>`: reads one more than the
     limit to know whether there is a next page; the cursor is
     `query.cursor_after` of the last record.
+  - `records_about(tenant, person) -> RecordsAbout`: the records the person
+    caused (`actor` is the person) and those that name them as a target
+    (`target`), each searched newest first in one unit of work, merged by
+    sequence without duplicates, and cut to the newest
+    `MOST_RECORDS_ABOUT_A_PERSON`; `more` says whether older ones were left
+    out.
   - `count_signals(tenant, from, until) -> Vec<SignalCount>`: the live
     signals of the security posture (Decision 0116).
   - `chain(tenant) -> (ChainHead, Option<ChainAnchor>)`.

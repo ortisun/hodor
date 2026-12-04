@@ -19,6 +19,9 @@ pub mod testing;
 pub mod api {
     pub use crate::application::ports::AuditLog;
     pub use crate::application::service::{AuditExport, AuditHandler, AuditService, CHAIN_CUT};
+    pub use crate::domain::about::{
+        MOST_RECORDS_ABOUT_A_PERSON, RecordAboutPerson, RecordsAbout, about_person,
+    };
     pub use crate::domain::export::{
         EXPORT_FORMAT, EXPORT_LIMIT, ExportStart, ExportVerification, KeptHash, end_line,
         export_unreadable, hash_from_hex, hex, kept_hashes_unreadable, record_line, start_line,

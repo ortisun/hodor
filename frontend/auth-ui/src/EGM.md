@@ -44,15 +44,16 @@ its header); the pages see plain values.
   given) to `SignedOutPage`;
   `main.tsx` sets `signInAgain`, `afterSignIn` and
   `reauthenticate` from `continuationOf(location.search)` and
-  `signInAgainPath`: the profile and the linked identities pages come back
-  to themselves, any other page to the security page. A completed sign-in
-  goes back to `security`, `profile` or `identities` when the continuation
+  `signInAgainPath`: the profile, the linked identities and the data pages
+  come back to themselves, any other page to the security page. A completed
+  sign-in goes back to `security`, `profile`, `identities` or `data` when the continuation
   names one, otherwise to `account`. It renders `sign-in` as `SignInPage`,
   `register` / `recover` as `AskPage`, `complete-registration` /
   `reset-password` as `FinishPage`, `account` as `AccountPage`, `sign-out`
   as `SignOutPage`, `signed-out` as `SignedOutPage`, `sessions` as
   `SessionsPage` and `identities` as `IdentitiesPage` (each given `notice`;
-  `IdentitiesPage` also `reauthenticate`), `security` as
+  `IdentitiesPage` also `reauthenticate`), `data` as `DataPage` (given
+  `reauthenticate`), `security` as
   `SecurityPage`, `profile` as
   `ProfilePage`, `attributes` as `AttributesPage`, `sign-in-link` as
   `SignInLinkPage` and `confirm-email` as `ConfirmEmailPage` (`main.tsx`
@@ -63,16 +64,16 @@ its header); the pages see plain values.
   - `PAGES` / `PageName` - `sign-in`, `register`, `complete-registration`,
     `recover`, `reset-password`, `consent`, `account`, `sign-out`,
     `security`, `profile`, `attributes`, `accept-invitation`, `sign-in-link`,
-    `signed-out`, `confirm-email`, `sessions`, `identities`.
-  - `SignInAgainFor` - `"security" | "profile" | "identities"`, a page that
+    `signed-out`, `confirm-email`, `sessions`, `identities`, `data`.
+  - `SignInAgainFor` - `"security" | "profile" | "identities" | "data"`, a page that
     asks the person to sign in again for a change and is come back to.
   - `continuationOf(search)` - `"authorization"`, `"security"`,
-    `"profile"`, `"identities"`, `"account"` (a step-up started by
+    `"profile"`, `"identities"`, `"data"`, `"account"` (a step-up started by
     approving a backchannel request on the account page) or `null`, from
     `?continue=`; `signInAgainPath(tenant, back = "security")` is
     `/t/{tenant}/account/sign-in?continue={back}`, `back` being a
     `SignInAgainFor`; `main.tsx` gives the profile page `profile` and the
-    linked identities page `identities`.
+    linked identities page `identities` and the data page `data`.
   - `NOTICES` / `NoticeName` - `registered`, `password-changed`, `signed-out`,
     `provider-refused`, `provider-cancelled`, `application-signed-out`,
     `identity-linked`, `identity-already-linked`, `link-refused`.
@@ -201,6 +202,9 @@ its header); the pages see plain values.
     | `beginLink(alias)` | `POST /links/{alias}` (answers `redirect`, the address at the provider, refused unless it starts with `http://` or `https://`) |
     | `finishLink(alias, state, proof)` | `POST /links/{alias}/callback` with the `ProviderProof` and `state` |
     | `unlink(id)` | `DELETE /links/{id}` |
+    | `downloadData()` | `GET /data` with the `X-CSRF-Token` header, as a change carries it; answers the body's text as it came, refused unless it is a JSON object whose `export` starts with `hodor.personal_data.` |
+    | `deletionGrace()` | `GET /deletion` (answers `grace_days`, refused unless an integer from 0 to 30) |
+    | `requestDeletion(confirmation)` | `POST /deletion` `{ confirmation }` (answers `due_at`, refused unless a moment); forgets the token, since every session ended |
     | `changePassword(currentPassword, newPassword)` | `PUT /password` `{ current_password, new_password }` |
     | `askToChangeEmail(email, locale)` | `POST /email` |
     | `confirmEmail(token)` | `POST /email/confirm` (answers the account's address now) |
@@ -258,7 +262,7 @@ its header); the pages see plain values.
   - [messages](./messages/EGM.md) - the English and Portuguese catalogs,
     `chooseMessages`, `describe`, `fieldProblem`.
   - [pages](./pages/EGM.md) - `SignInPage`, `AskPage`, `FinishPage`,
-    `AccountPage`, `SessionsPage`, `IdentitiesPage`, `ProfilePage`,
+    `AccountPage`, `SessionsPage`, `IdentitiesPage`, `DataPage`, `ProfilePage`,
     `SignOutPage`, `SignedOutPage`, `ComingBackPage`, `PageProps`.
   - [parts](./parts/EGM.md) - `Frame`, `Form`, `Field`, `PasswordField`,
     `Submit`, `Action`, `Notice`, `Words`, `PageLink`, `Ways`,

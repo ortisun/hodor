@@ -21,9 +21,12 @@ pub mod api {
     pub use crate::application::ports::BreakGlassAccountStore;
     pub use crate::application::ports::{GroupPolicy, GroupRepository, UserRepository};
     pub use crate::application::ports::{InvitationRepository, OrganizationRepository};
-    pub use crate::application::ports::{PersonAccess, WorkloadAccess, WorkloadRepository};
+    pub use crate::application::ports::{
+        PersonAccess, PersonalDataEraser, WorkloadAccess, WorkloadRepository,
+    };
     pub use crate::application::service::{
-        CreateUser, IdentityService, PersonChanges, USER_REMOVED, USER_SUSPENDED,
+        CreateUser, DELETION_REQUESTED, IdentityService, PersonChanges, USER_REMOVED,
+        USER_SUSPENDED,
     };
     pub use crate::application::workloads::{
         ChangeWorkload, CreateWorkload, WORKLOAD_DELETED, WORKLOAD_DISABLED, WorkloadService,

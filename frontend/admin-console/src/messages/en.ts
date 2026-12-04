@@ -255,6 +255,11 @@ export const en = {
   userSuspended: (who: string) => `${who} suspended.`,
   notActive: "This user is not active, so there is nothing to suspend.",
 
+  downloadUserData: "Download the person's data",
+  userDataDownloaded: (file: string) => `The person's data is saved as ${file}.`,
+  deletionAskedFor: (when: string) =>
+    `The person asked for their account's deletion, due ${when}. Signing in before then cancels it.`,
+
   endSessionTitle: "End this session",
   endSessionLead: (device: string) => `${device} must sign in again. Other sessions of the user are not touched.`,
   sessionEnded: "Session ended.",

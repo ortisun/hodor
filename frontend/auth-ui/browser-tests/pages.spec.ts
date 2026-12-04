@@ -214,6 +214,8 @@ test("a person signs in and out with the keyboard alone", async ({ page }) => {
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: en.securityLink })).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: en.dataLink })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: en.signOut })).toBeFocused();
   // Then the language and the appearance, which end every page.
   await page.keyboard.press("Tab");

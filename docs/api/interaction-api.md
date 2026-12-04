@@ -418,6 +418,9 @@ On a host that serves several tenants by path, cookies are separated by `Path`, 
 | `POST /interaction/links/{alias}` | Begin linking an identity of a provider |
 | `POST /interaction/links/{alias}/callback` | Finish linking, with what the provider sent back |
 | `DELETE /interaction/links/{link_id}` | Unlink one of the person's identities |
+| `GET /interaction/data` | Download everything Hodor keeps about the person |
+| `GET /interaction/deletion` | How long the tenant waits before deleting an account its person asked to delete |
+| `POST /interaction/deletion` | Ask for the account's deletion |
 
 Every one of them needs a valid session cookie. Without one the answer is `401` with `session.not_authenticated`, whatever the reason: no cookie, an unknown token, an expired or a revoked session.
 
@@ -748,9 +751,84 @@ The audit log records `authentication.email_change_requested` when a link is sen
 
 The detail of each refusal of an attribute begins with its name, so that the page marks the field. The audit log records `identity.attributes_changed`, with the person's identifier only.
 
+### The person's data
+
+What Hodor keeps about the person, and their account's deletion ([a person's data](../architecture/contexts/identity.md#a-persons-data), [Decision 0122](../decisions/0122-a-persons-data-exported-and-erased.md)).
+
+`GET /interaction/data` answers the person's [export](../architecture/contexts/identity.md#the-export): `200`, `Content-Type: application/json`, `Content-Disposition: attachment; filename="hodor-<tenant>-data.json"` and `Cache-Control: no-store`. It needs a [recent sign-in](#a-recent-sign-in) and the CSRF token, as a change does, since it hands over everything at once; without a recent sign-in it is refused with `403` and `authentication.recent_sign_in_required`. Each answer records `identity.personal_data_exported`.
+
+```json
+{
+  "export": "hodor.personal_data.v1",
+  "tenant": "acme",
+  "exported_at": "2026-12-04T12:00:00Z",
+  "person": {
+    "id": "0193f1c2-…", "kind": "human", "status": "active",
+    "created_at": "2026-01-10T09:00:00Z", "updated_at": "2026-11-30T17:20:00Z",
+    "display_name": "Ana Silva", "locale": "pt-BR",
+    "identifiers": [
+      { "kind": "email", "value": "ana@example.com", "verified": true, "primary": true, "added_at": "2026-01-10T09:00:00Z" }
+    ],
+    "claims": { "given_name": "Ana", "family_name": "Silva" },
+    "attributes": { "department": "Sales" },
+    "deletion_due_at": null
+  },
+  "groups": [{ "id": "0193f1d0-…", "name": "Sales" }],
+  "organizations": [{ "id": "0193f1e0-…", "name": "Acme", "units": [{ "id": "0193f1e1-…", "name": "Engineering" }] }],
+  "factors": {
+    "authenticator_application": true,
+    "keys": [{ "id": "0193f1f0-…", "name": "My key", "passkey": false, "created_at": "2026-02-01T10:00:00Z", "last_used_at": "2026-11-30T17:19:00Z" }],
+    "recovery_codes_remaining": 9
+  },
+  "sessions": [
+    { "id": "0193f200-…", "started_at": "2026-12-04T11:58:00Z", "last_activity_at": "2026-12-04T12:00:00Z",
+      "expires_at": "2026-12-04T23:58:00Z", "ended_at": null, "end_reason": null,
+      "address": "203.0.113.7", "description": "Mozilla/5.0 …", "methods": ["password", "totp"], "assurance": "multi_factor",
+      "applications": [{ "client_id": "0193f210-…", "application": "Billing" }] }
+  ],
+  "consents": [{ "client_id": "0193f210-…", "application": "Billing", "scopes": ["openid", "profile"], "given_at": "2026-03-01T08:00:00Z", "expires_at": "2027-03-01T08:00:00Z" }],
+  "consent_history": [{ "client_id": "0193f210-…", "application": "Billing", "action": "given", "scopes": ["openid", "profile"], "by": "person", "at": "2026-03-01T08:00:00Z" }],
+  "linked_identities": [{ "id": "0193f220-…", "provider": "google", "display_name": "Google", "linked_at": "2026-05-02T12:00:00Z", "last_used_at": "2026-11-02T12:00:00Z" }],
+  "audit_records": {
+    "records": [
+      { "sequence": 4210, "action": "authentication.succeeded", "occurred_at": "2026-12-04T11:58:00.120000Z",
+        "actor": "person", "client": null, "address": "203.0.113.7",
+        "details": { "user_id": "0193f1c2-…", "session_id": "0193f200-…", "methods": ["password", "totp"] } },
+      { "sequence": 3002, "action": "identity.user_suspended", "occurred_at": "2026-10-01T09:00:00.000000Z",
+        "actor": "another_user", "client": null, "address": null,
+        "details": { "user_id": "0193f1c2-…", "reason": "a check of the account" } }
+    ],
+    "more": false
+  }
+}
+```
+
+The members are those [the export](../architecture/contexts/identity.md#the-export) lists; `claims` holds the [standard claims](#the-persons-profile) the person has, as the profile writes them; `factors.authenticator_application` is `null` where the installation offers none; a record of `audit_records` whose details name another user has `"details": null` and `"names_another_user": true`.
+
+`GET /interaction/deletion` answers how long the tenant waits, and needs a session only:
+
+```json
+{ "grace_days": 14 }
+```
+
+`POST /interaction/deletion` with `{ "confirmation": "delete" }` asks for [the account's deletion](../architecture/contexts/identity.md#deletion-asked-by-the-person). It needs a recent sign-in and the CSRF token. The answer is `202`, with when the deletion is due, and the session cookie forgotten: every session of the person has ended, this one included.
+
+```json
+{ "due_at": "2026-12-18T12:00:00Z" }
+```
+
+| Situation | Status | Code |
+|---|---|---|
+| No sign-in of the last five minutes | `403` | `authentication.recent_sign_in_required` |
+| The confirmation is not `delete` | `422` | `identity.deletion_not_confirmed` |
+| A deletion is due already, or the person is not Active | `409` | `identity.invalid_transition` |
+| A body of another shape | `422` | `request.invalid_body` |
+
+The person keeps the account by completing any sign-in before `due_at`. The audit log records `identity.deletion_requested`, then `identity.deletion_cancelled` or, when the moment passes, `identity.user_deactivated` and `identity.user_deleted` with `system` as the actor.
+
 ### Protection for these requests
 
-The `DELETE`, `PATCH`, `POST` and `PUT` requests above change something, so each must carry the CSRF token from `GET /interaction/session` in the `X-CSRF-Token` header. The token is derived from the session token, and only a page from this origin can read it. A request without it, or with a wrong one, is refused with `403` and `request.csrf_token_invalid`, and changes nothing. The origin check applies as everywhere.
+The `DELETE`, `PATCH`, `POST` and `PUT` requests above change something, and `GET /interaction/data` hands over everything at once, so each must carry the CSRF token from `GET /interaction/session` in the `X-CSRF-Token` header. The token is derived from the session token, and only a page from this origin can read it. A request without it, or with a wrong one, is refused with `403` and `request.csrf_token_invalid`, and changes nothing. The origin check applies as everywhere.
 
 The session cookie is `SameSite=Lax`, which already keeps a browser from attaching it to a `DELETE` another site starts. The token is a second, independent measure. The bodies are JSON, which a plain cross-site form cannot send.
 

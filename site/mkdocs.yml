@@ -160,6 +160,7 @@ nav:
           - guide/people/give-a-temporary-password.md
           - guide/people/set-the-policies-for-people.md
           - guide/people/give-people-custom-attributes.md
+          - guide/people/answer-a-request-about-a-persons-data.md
           - guide/people/manage-your-own-account.md
           - guide/people/security.md
           - guide/people/troubleshooting.md
@@ -361,6 +362,7 @@ nav:
       - decisions/0117-break-glass-accounts-and-support-grants.md
       - decisions/0118-the-console-catalog-of-operations.md
       - decisions/0119-the-account-pages-completed.md
+      - decisions/0122-a-persons-data-exported-and-erased.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

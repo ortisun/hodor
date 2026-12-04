@@ -46,7 +46,10 @@ import {
 
 /** The page a completed sign-in goes back to, when nothing else is said. */
 function afterSignInOf(continuation: ReturnType<typeof continuationOf>): PageName {
-  return continuation === "security" || continuation === "profile" || continuation === "identities"
+  return continuation === "security" ||
+    continuation === "profile" ||
+    continuation === "identities" ||
+    continuation === "data"
     ? continuation
     : "account";
 }
@@ -143,7 +146,9 @@ function Pages({ place, notice, token, providerAnswer, search }: PagesProps) {
             window.location.assign(
               signInAgainPath(
                 place.tenant,
-                place.page === "profile" || place.page === "identities" ? place.page : "security",
+                place.page === "profile" || place.page === "identities" || place.page === "data"
+                  ? place.page
+                  : "security",
               ),
             )
           }

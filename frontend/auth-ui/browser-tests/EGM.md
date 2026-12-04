@@ -267,6 +267,23 @@ watched page and the steps a person repeats.
       sign-in page (`pt-BR`, `dark`) change `lang` and `data-theme` on
       `html` at once, and are found again on the register page. Back to the
       device's appearance, `data-theme` is no longer `dark`.
+  - `data.spec.ts` (Issue-177, Decision 0122) - a person's data:
+    - In a tenant of its own (`newTenant()`), a person registered with
+      `registerSignedIn` opens the data page from the account page, which
+      says the grace of 14 days and passes the accessibility check. The
+      download is saved as `hodor-<slug>-data.json` and holds the format
+      `hodor.personal_data.v1`, the tenant and the person's one address.
+      The button that deletes stays disabled until `delete` is typed;
+      asking sends the message "Your account at Initech will be deleted",
+      the second after the registration's, and signs the browser out. Signing in again keeps the account, which
+      is shown by asking again and being answered, with a third message.
+    - In a tenant whose grace is 0 (`tenant retention
+      --account-deletion-grace 0`), the person asks, typing ` Delete `.
+      Since a sign-in would cancel the deletion, the test reads the
+      tenant's audit log with `hodor-cli audit export` every five seconds,
+      for up to 150, until `identity.user_deleted` is there with the actor
+      `system`: the worker's cleanup passes come a minute apart. Then
+      signing in is refused with `en.rejected`.
   - `webauthn.spec.ts` (a virtual authenticator of Chromium, added through
     the DevTools protocol) - a person registers, signs in with a password,
     registers a key through the interaction interface from a page of
@@ -286,7 +303,7 @@ watched page and the steps a person repeats.
   `HODOR_TENANT` with open registration that offers the three development
   providers (commands in `stack.ts:HELP`). Otherwise `checkTheStack` stops
   the run before any test. `totp.spec.ts`, `consent.spec.ts`,
-  `form-post.spec.ts`, `session-management.spec.ts`, `step-up.spec.ts`, `email-sign-in.spec.ts`, `enrollment.spec.ts` and `account-pages.spec.ts` also
+  `form-post.spec.ts`, `session-management.spec.ts`, `step-up.spec.ts`, `email-sign-in.spec.ts`, `enrollment.spec.ts`, `account-pages.spec.ts` and `data.spec.ts` also
   need `docker compose` on the machine that runs the
   tests, to run `hodor-cli` in the stack.
 - A test reads the messages to an address by their number, `mailTo(address,

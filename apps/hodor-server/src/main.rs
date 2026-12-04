@@ -26,14 +26,14 @@ use hodor_adapters_postgres::{
     PgGroupRepository, PgIdempotencyStore, PgInitialAccessTokenStore, PgInstanceStatusStore,
     PgInstanceStore, PgIntermediateStore, PgInvitationRepository, PgKeyStore, PgLinkStore,
     PgMessageQueue, PgNativeRoleStore, PgOrganizationRepository, PgPairwiseSecretStore,
-    PgPasswordStore, PgPendingAuthorizationStore, PgPolicyVersionStore, PgPostureStore,
-    PgProviderStore, PgProvisionedGroupRepository, PgProvisionedUserRepository, PgPublicationStore,
-    PgRecoveryCodeStore, PgRefreshTokenStore, PgRequestLimiter, PgResourceLocks,
-    PgResourceServerStore, PgRoleAssignmentStore, PgSealingStateStore, PgSessionClients,
-    PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore, PgSupportGrantStore,
-    PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore, PgTransactionStore,
-    PgTrustDomainStore, PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore,
-    PgWebAuthnStore, PgWorkloadRepository,
+    PgPasswordStore, PgPendingAuthorizationStore, PgPersonalDataEraser, PgPolicyVersionStore,
+    PgPostureStore, PgProviderStore, PgProvisionedGroupRepository, PgProvisionedUserRepository,
+    PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore, PgRequestLimiter,
+    PgResourceLocks, PgResourceServerStore, PgRoleAssignmentStore, PgSealingStateStore,
+    PgSessionClients, PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore,
+    PgSupportGrantStore, PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore,
+    PgTransactionStore, PgTrustDomainStore, PgUploadedDecisionStore, PgUserRepository,
+    PgVerificationTokenStore, PgWebAuthnStore, PgWorkloadRepository,
 };
 use hodor_audit::api::AuditService;
 use hodor_authentication::api::{
@@ -84,8 +84,8 @@ use hodor_observability::{LogFormat, Telemetry};
 use hodor_protocol_http::{
     AdminState, ApiKeyAccess, AuthorizationApiState, AuthorizationState, BackchannelRequestsState,
     ConsentState, ConsoleState, DiscoveryState, ForwardedHeader, FrontChannel, Health,
-    IdentityHeader, InteractionState, InvitationState, Limits, LogoutState, Pages, ReadinessCheck,
-    RegistrationState, RequestLimiting, ResolvedTenant, ScimState, TenantResolver,
+    IdentityHeader, InteractionState, InvitationState, Limits, LogoutState, Pages, PersonalData,
+    ReadinessCheck, RegistrationState, RequestLimiting, ResolvedTenant, ScimState, TenantResolver,
     TenantStatus as HttpTenantStatus, TokenState, TrustedProxies, UserInfoState, admin_routes,
     authority_bundle_routes, authorization_api_routes, authorization_routes,
     backchannel_request_routes, consent_routes, console_routes, discovery_routes,
@@ -920,9 +920,74 @@ fn interaction(
             front_channel: None,
             attributes: Some(attributes),
             consents: Some(consents(database)),
+            personal_data: personal_data(config, database)?,
         },
         invitations,
     ))
+}
+
+/// What the export of a person's data reads, each part from its own
+/// context: `docs/architecture/contexts/identity.md`, "The export".
+fn personal_data(config: &Config, database: &Database) -> Result<PersonalData, DomainError> {
+    let units = || Arc::new(database.clone());
+    let clock = Arc::new(SystemClock);
+    let identity = IdentityService::new(units(), Arc::new(PgUserRepository), clock.clone())
+        .with_groups(Arc::new(PgGroupRepository))
+        .with_organizations(Arc::new(PgOrganizationRepository));
+    let tenants = tenant_service(database);
+    let webauthn = WebAuthnService::new(
+        units(),
+        Arc::new(PgWebAuthnStore),
+        RelyingParty::from_public_address(&config.public_url)?,
+        Arc::new(Sha256Digest),
+        Arc::new(AwsLcVerifier),
+        Arc::new(OsRandom),
+        clock.clone(),
+    );
+    let federation = match &config.secret_keys {
+        Some(setting) => Some(FederationService::new(
+            units(),
+            Arc::new(PgProviderStore),
+            Arc::new(PgLinkStore),
+            secret_box(setting, database)?,
+            clock.clone(),
+        )),
+        None => None,
+    };
+    Ok(PersonalData {
+        groups: GroupService::new(
+            units(),
+            Arc::new(PgGroupRepository),
+            Arc::new(PgUserRepository),
+            Arc::new(PgGroupPolicy),
+            clock.clone(),
+        ),
+        organizations: OrganizationService::new(
+            units(),
+            Arc::new(PgOrganizationRepository),
+            Arc::new(PgInvitationRepository),
+            Arc::new(PgUserRepository),
+            clock.clone(),
+        ),
+        factors: factor_service(config, database, &identity, &tenants, webauthn)?,
+        sessions: SessionService::new(
+            units(),
+            Arc::new(PgSessionStore),
+            Arc::new(Sha256Digest),
+            Arc::new(OsRandom),
+            clock.clone(),
+        ),
+        consents: Some(consents(database)),
+        federation,
+        audit: AuditService::new(
+            units(),
+            Arc::new(PgAuditLog),
+            Arc::new(Sha256Digest),
+            clock.clone(),
+        ),
+        identity,
+        clock,
+    })
 }
 
 /// The tenant use cases, for the settings other routes read.
@@ -1523,9 +1588,11 @@ fn scim(
         access: resource_access(config, database, keys, applications),
         provisioning: ProvisioningService::new(ProvisioningPorts {
             units_of_work: units(),
+            // A deletion by SCIM erases the person from every context.
             identity: IdentityService::new(units(), Arc::new(PgUserRepository), clock.clone())
                 .with_groups(Arc::new(PgGroupRepository))
-                .with_organizations(Arc::new(PgOrganizationRepository)),
+                .with_organizations(Arc::new(PgOrganizationRepository))
+                .with_eraser(Arc::new(PgPersonalDataEraser)),
             groups: GroupService::new(
                 units(),
                 Arc::new(PgGroupRepository),
@@ -2214,11 +2281,13 @@ fn administration(
             Arc::new(PgRoleAssignmentStore),
             clock.clone(),
         ),
-        // Suspending and removing a person end their sessions and grants.
+        // Suspending and removing a person end their sessions and grants;
+        // removing erases them from every context.
         identity: IdentityService::new(units(), Arc::new(PgUserRepository), clock.clone())
             .with_groups(Arc::new(PgGroupRepository))
             .with_organizations(Arc::new(PgOrganizationRepository))
-            .with_person_access(Arc::new(access_revoker(database))),
+            .with_person_access(Arc::new(access_revoker(database)))
+            .with_eraser(Arc::new(PgPersonalDataEraser)),
         accounts,
         attributes: custom_attributes(
             database,
@@ -2230,7 +2299,8 @@ fn administration(
             units(),
             IdentityService::new(units(), Arc::new(PgUserRepository), clock.clone())
                 .with_groups(Arc::new(PgGroupRepository))
-                .with_organizations(Arc::new(PgOrganizationRepository)),
+                .with_organizations(Arc::new(PgOrganizationRepository))
+                .with_eraser(Arc::new(PgPersonalDataEraser)),
             Arc::new(PgWorkloadRepository),
             Arc::new(access_revoker(database)),
             clock.clone(),
@@ -2243,6 +2313,7 @@ fn administration(
         break_glass: break_glass(database),
         support_grants: support_grants(database),
         posture: posture(database),
+        personal_data: personal_data(config, database)?,
         sessions: SessionService::new(
             units(),
             Arc::new(PgSessionStore),

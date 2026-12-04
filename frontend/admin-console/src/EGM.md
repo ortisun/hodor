@@ -123,6 +123,7 @@ component. `App.tsx` decides what a person sees from who they are
   | `getUser(id)` | `GET /users/{id}` |
   | `createUser(email, displayName)` | `POST /users` |
   | `suspendUser(id, reason)` | `POST /users/{id}:suspend` |
+  | `exportUser(id)` | `GET /users/{id}/export` (answers the document as indented JSON text, refused unless its `export` starts with `hodor.personal_data.`) |
   | `listSessions(userId)` | `GET /users/{id}/sessions` |
   | `endSession(sessionId)` | `DELETE /sessions/{id}` |
   | `listProviders()` | `GET /identity-providers` |
@@ -205,7 +206,8 @@ component. `App.tsx` decides what a person sees from who they are
 
 - `client.ts` types - `Failure` (`code`, `status`, `requestId`, `signedOut`,
   `needsStepUp` for `401` with `console.step_up_required` or
-  `console.reauthentication_required`, `stale` for `412`), `Permission`, `Identifier`, `User`,
+  `console.reauthentication_required`, `stale` for `412`), `Permission`
+  (with `users:export`), `Identifier`, `User` (with `deletionDueAt`),
   `Me` (with `consoleSession`), `ConsoleSession` (`active` with `startedAt`,
   `until` and `idleSeconds`; `reauthenticationRequired` with
   `phishingResistant`; `enrollmentRequired`), `StepUpAnswer`,

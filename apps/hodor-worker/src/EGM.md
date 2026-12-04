@@ -11,10 +11,11 @@ the logout loop, which signs and sends logout tokens many at once, the
 backchannel notification loop, which tells ping clients and pushes tokens
 to push clients many at once, the
 trust bundle loop, which fetches the bundles of trust domains from their
-endpoints again, five
+endpoints again, six
 cleanup loops, one removing pending authorizations that expired, one
 removing the records of access tokens that expired, one maintaining the
 record of decisions, one cutting each tenant's audit chain to its retention,
+one carrying out the deletions persons asked for once they are due,
 and one removing every other kind of row that stopped being useful once its
 retention passed, the anchor loop (`audit_anchor.rs`), which writes the
 latest hash of each tenant's audit chain outside the database, the rotation loop,
@@ -42,7 +43,7 @@ Configuration (`Config`, clap, command name `hodor-worker`):
 | `--mail-poll-interval-ms` | `HODOR_MAIL_POLL_INTERVAL_MS` | 1000 |
 | `--cleanup-interval-ms` | `HODOR_CLEANUP_INTERVAL_MS` | 60000 |
 | `--cleanup-batch-size` | `HODOR_CLEANUP_BATCH_SIZE` (rows per tenant per pass) | 500 |
-| `--cleanup-retention-days` | `HODOR_CLEANUP_RETENTION_DAYS` (`kind=days` pairs, read by `cleanup_retentions`; `pending_authorizations`, `access_tokens` and `audit_records` refused) | empty: every kind keeps its default |
+| `--cleanup-retention-days` | `HODOR_CLEANUP_RETENTION_DAYS` (`kind=days` pairs, read by `cleanup_retentions`; `pending_authorizations`, `access_tokens`, `audit_records` and `account_deletions` refused) | empty: every kind keeps its default |
 | `--audit-anchor-url` | `HODOR_AUDIT_ANCHOR_URL` (`file:///path`, `https://…`, or `http://` to `localhost`, `127.0.0.1` or `[::1]`; read by `audit_anchor::Destination::read`) | empty: nothing is written, said once |
 | `--audit-anchor-interval-seconds` | `HODOR_AUDIT_ANCHOR_INTERVAL_SECONDS` (60 to 86400, `audit_anchor::interval`) | 3600 |
 | `--secret-keys` | `HODOR_SECRET_KEYS` | unset: keys do not rotate |
@@ -81,7 +82,8 @@ Symbols:
   `PendingAuthorizationCleanup::new(platform, database)`,
   `AccessTokenCleanup::new(platform, database)`,
   `DecisionLogMaintenance::new(platform, database)`,
-  `AuditRetention::new(platform, audit)`, an `audit_anchor::AnchorWriter`
+  `AuditRetention::new(platform, audit)`,
+  `AccountDeletions::new(platform, database)`, an `audit_anchor::AnchorWriter`
   over `AuditChainHeads::new(platform)` when `HODOR_AUDIT_ANCHOR_URL` is set,
   one
   `ExpiredRowCleanup::new(kind, retention_days, platform, database)` for
@@ -140,9 +142,18 @@ Symbols:
   batch_size)` on each in turn: `CleanupJob` is
   `PendingAuthorizations(PendingAuthorizationCleanup)`,
   `AccessTokens(AccessTokenCleanup)`, `DecisionLog(DecisionLogMaintenance)`,
-  `AuditRecords(AuditRetention)` or `Expired(ExpiredRowCleanup)`, and `name`
-  is its `job` attribute, `audit_records` for `AuditRecords` and the kind's
-  name for `Expired`.
+  `AuditRecords(AuditRetention)`, `AccountDeletions(AccountDeletions)` or
+  `Expired(ExpiredRowCleanup)`, and `name` is its `job` attribute,
+  `audit_records` for `AuditRecords`, `account_deletions` for
+  `AccountDeletions` and the kind's name for `Expired`.
+- `AccountDeletions` finds, through `DueAccountDeletions` on the platform
+  pool, up to a batch of persons per tenant whose deletion is due, and calls
+  `IdentityService::carry_out_deletion` for each; a deletion cancelled since
+  it was found is left alone. Its `IdentityService` is wired with groups,
+  organizations, `PgPersonalDataEraser` and `WorkerPersonAccess`, which ends
+  the person's sessions (`SessionService::revoke_all_for_user_in`) and grants
+  (`AuthorizationCodeService::revoke_grants_of_in`) as the server's revoker
+  does.
 - `audit_anchor::anchor_loop` calls `AnchorWriter::pass(now)` now and after
   every interval: it reads every chain head, writes those that moved since
   its last successful write as `KeptHash::line()` lines, appended to the file
@@ -212,6 +223,9 @@ Symbols:
 - Cuts the start of each tenant's audit chain that is older than the
   tenant's retention through `audit.cut_chain`, recording `audit.chain_cut`
   (`cleanup_loop`, job `audit_records`).
+- Removes each person whose deletion is due, with Hodor itself as the
+  actor: ends their sessions and grants, marks them Deleted and erases them
+  from every context (`cleanup_loop`, job `account_deletions`).
 - Appends to the file, or posts to the service, named by
   `HODOR_AUDIT_ANCHOR_URL` (`audit_anchor::anchor_loop`).
 - Sends mail through `SmtpSender` when `HODOR_SMTP_URL` is set
@@ -235,8 +249,8 @@ Symbols:
   `activated`, `retired`), `hodor.outbox.events`, `hodor.outbox.passes`,
   `hodor.notification.messages`, `hodor.notification.passes`,
   `hodor.cleanup.removed` and `hodor.cleanup.passes` (attribute `job` =
-  `pending_authorizations`, `access_tokens`, `decision_log` or the name of
-  an `ExpiredKind`), `hodor.policy.check.passes`
+  `pending_authorizations`, `access_tokens`, `decision_log`,
+  `account_deletions` or the name of an `ExpiredKind`), `hodor.policy.check.passes`
   (attribute `outcome`) and `hodor.policy.check.done` (attribute `kind`:
   `version`, `simulation`).
 - Fetches the bundles of trust domains from their bundle endpoints, through

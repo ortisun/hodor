@@ -1653,6 +1653,107 @@
         }
       }
     },
+    "/users/{user_id}/export": {
+      "get": {
+        "operationId": "exportUser",
+        "summary": "Export everything Hodor keeps about a person, on their request",
+        "description": "The document `hodor.personal_data.v1`, the same the person downloads from the account pages: their profile, claims, custom attributes and identifiers, groups and organizations, factors without any secret, sessions, consents and their history, linked identities, and the latest 10,000 audit records about them, none of which names another user. Recorded as `identity.personal_data_exported`. Never cached. Through the console it needs a sign-in of the last five minutes.",
+        "x-hodor-permission": "users:export",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The export, as an attachment named `hodor-<tenant>-<user_id>.json`.",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "export",
+                    "tenant",
+                    "exported_at",
+                    "person",
+                    "groups",
+                    "organizations",
+                    "factors",
+                    "sessions",
+                    "consents",
+                    "consent_history",
+                    "linked_identities",
+                    "audit_records"
+                  ],
+                  "properties": {
+                    "export": {
+                      "type": "string",
+                      "const": "hodor.personal_data.v1"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The tenant has no such user (`identity.user_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/users/{user_id}/consents": {
       "get": {
         "operationId": "listUserConsents",
@@ -20102,6 +20203,14 @@
               "null"
             ]
           },
+          "deletion_due_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a deletion the person asked for on their account pages is carried out, unless they sign in before then; `null` when none is due."
+          },
           "display_name": {
             "type": [
               "string",
@@ -26955,6 +27064,12 @@
             "minimum": 0,
             "maximum": 3650,
             "description": "Days an ended session is kept; `null` follows the installation's retention of `sessions`, the default."
+          },
+          "account_deletion_grace_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30,
+            "description": "Days between a person asking for their account's deletion and the deletion, 14 by default. Optional in a `PUT`, kept as it is when left out."
           }
         }
       },

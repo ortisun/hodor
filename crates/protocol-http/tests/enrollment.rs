@@ -4,6 +4,8 @@
 //! after the password, and the sign-in completes with it. The contexts run
 //! on their in-memory ports; the keys are real ones, in software.
 
+#[path = "support/personal_data.rs"]
+mod personal_data_support;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -295,6 +297,13 @@ async fn world() -> World {
         .await
         .expect("password");
 
+    let personal_data = personal_data_support::personal_data(
+        &units_of_work,
+        &clock,
+        &identity,
+        &factors,
+        &sessions,
+    );
     let state = InteractionState {
         authentication,
         accounts,
@@ -306,6 +315,7 @@ async fn world() -> World {
         front_channel: None,
         attributes: None,
         consents: None,
+        personal_data,
     };
     let router = public_router(
         Arc::new(Tenants { acme, globex }),

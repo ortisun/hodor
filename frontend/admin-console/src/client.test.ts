@@ -314,6 +314,23 @@ describe("the client of the console interface", () => {
     expect(await client.getUser(ANA).catch((thrown: unknown) => thrown)).toBeInstanceOf(Failure);
   });
 
+  it("reads a deletion the person asked for, and exports only a document of the export's format", async () => {
+    const exported = { export: "hodor.personal_data.v1", user: { id: ANA } };
+    const { client, sent } = scripted({
+      [`GET /console/api/users/${ANA}`]: [
+        json(200, userBody(ANA, "ana@example.com", { deletion_due_at: "2026-12-18T12:00:00Z" })),
+        json(200, userBody(ANA, "ana@example.com")),
+      ],
+      [`GET /console/api/users/${ANA}/export`]: [json(200, exported), json(200, [1, 2]), json(200, { export: "other" })],
+    });
+    expect((await client.getUser(ANA)).deletionDueAt).toBe("2026-12-18T12:00:00Z");
+    expect((await client.getUser(ANA)).deletionDueAt).toBeNull();
+    expect(JSON.parse(await client.exportUser(ANA))).toEqual(exported);
+    expect(sent.at(-1)).toMatchObject({ method: "GET", path: `/console/api/users/${ANA}/export` });
+    expect(await client.exportUser(ANA).catch((thrown: unknown) => thrown)).toBeInstanceOf(Failure);
+    expect(await client.exportUser(ANA).catch((thrown: unknown) => thrown)).toBeInstanceOf(Failure);
+  });
+
   it("adds a provider with its secret, and changes only what was changed", async () => {
     const { client, sent } = scripted({
       "GET /console/api/me": [json(200, meBody())],

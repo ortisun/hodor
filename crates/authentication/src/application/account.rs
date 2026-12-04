@@ -756,6 +756,84 @@ impl AccountService {
         Ok(email)
     }
 
+    /// How many days the tenant waits before carrying out a deletion a
+    /// person asks for now.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the tenant cannot be read.
+    pub async fn deletion_grace(&self, tenant: &TenantContext) -> Result<u32, DomainError> {
+        Ok(self
+            .tenants
+            .get(tenant)
+            .await?
+            .snapshot()
+            .settings
+            .retention
+            .account_deletion_grace_days)
+    }
+
+    /// Asks, for the signed-in person, for their account's deletion after
+    /// the tenant's grace period, once they typed `delete`: every session
+    /// and grant ends, and the person is told by email when it is due.
+    /// Answers that moment. The caller has checked that the sign-in is
+    /// recent. See `docs/architecture/contexts/identity.md`, "Deletion
+    /// asked by the person".
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` with `identity.deletion_not_confirmed` unless
+    /// `confirmation` is the word `delete`, and `Conflict` with
+    /// `identity.invalid_transition` unless the person is active with no
+    /// deletion due already.
+    pub async fn request_deletion(
+        &self,
+        tenant: &TenantContext,
+        user_id: UserId,
+        confirmation: &str,
+        caller: Caller,
+    ) -> Result<Timestamp, DomainError> {
+        if !confirmation.trim().eq_ignore_ascii_case("delete") {
+            return Err(DomainError::invalid(
+                "identity.deletion_not_confirmed",
+                "type the word delete to ask for the account's deletion",
+            ));
+        }
+        let found = self.tenants.get(tenant).await?;
+        let settings = found.snapshot();
+        let grace = Duration::days(i64::from(
+            settings.settings.retention.account_deletion_grace_days,
+        ));
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        let person = self
+            .identity
+            .request_deletion_in(uow.as_mut(), user_id, grace, caller)
+            .await?;
+        let due_at = person.deletion_due_at().ok_or_else(|| {
+            DomainError::internal(
+                "identity.deletion_unknown",
+                "a deletion asked for has no moment",
+            )
+        })?;
+        if let Some(address) = person.primary_identifier(IdentifierKind::Email) {
+            let variables = [
+                ("tenant_name", settings.display_name.clone()),
+                ("due_at", written(due_at)),
+            ];
+            self.enqueue(
+                uow.as_mut(),
+                address.value.display(),
+                Template::AccountDeletionRequested,
+                locale_of(&[person.snapshot().profile.locale.as_deref()]),
+                &variables,
+                due_at.max(self.clock.now() + NOTICE_LIFETIME),
+            )
+            .await?;
+        }
+        uow.commit().await?;
+        Ok(due_at)
+    }
+
     /// Changes the signed-in person's own password: the current one must
     /// be right, and is counted as a password at sign-in is. Every other
     /// session of the person ends, and the person is told.

@@ -32,6 +32,7 @@ describe("placeOf", () => {
     expect(placeOf("/t/acme/account/confirm-email")).toEqual({ tenant: "acme", page: "confirm-email" });
     expect(placeOf("/t/acme/account/sessions")).toEqual({ tenant: "acme", page: "sessions" });
     expect(placeOf("/t/acme/account/identities")).toEqual({ tenant: "acme", page: "identities" });
+    expect(placeOf("/t/acme/account/data")).toEqual({ tenant: "acme", page: "data" });
   });
 
   it("goes back to the sessions page after signing one application out, and nowhere it is not told", () => {
@@ -157,11 +158,13 @@ describe("signing in again", () => {
     expect(continuationOf("?continue=account")).toBe("account");
     expect(continuationOf("?continue=profile")).toBe("profile");
     expect(continuationOf("?continue=identities")).toBe("identities");
+    expect(continuationOf("?continue=data")).toBe("data");
     expect(continuationOf("?continue=sessions")).toBeNull();
     expect(continuationOf("?continue=https://elsewhere.example")).toBeNull();
     expect(continuationOf("")).toBeNull();
     expect(signInAgainPath("acme")).toBe("/t/acme/account/sign-in?continue=security");
     expect(signInAgainPath("acme", "profile")).toBe("/t/acme/account/sign-in?continue=profile");
     expect(signInAgainPath("acme", "identities")).toBe("/t/acme/account/sign-in?continue=identities");
+    expect(signInAgainPath("acme", "data")).toBe("/t/acme/account/sign-in?continue=data");
   });
 });

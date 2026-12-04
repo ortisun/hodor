@@ -47,6 +47,7 @@ export class Failure {
 export type Permission =
   | "users:read"
   | "users:write"
+  | "users:export"
   | "sessions:read"
   | "sessions:revoke"
   | "audit:read"
@@ -284,6 +285,8 @@ export interface User {
   claims: [string, string][];
   /** Whether someone vouched for the telephone number. */
   phoneNumberVerified: boolean;
+  /** When the deletion the person asked for is due; `null` when they asked for none. */
+  deletionDueAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -1251,6 +1254,7 @@ function user(body: Fields): User {
       primary: identifier["primary"] === true,
     })),
     ...claimsOf(body["claims"]),
+    deletionDueAt: text(body["deletion_due_at"]),
     createdAt: required(body["created_at"]),
     updatedAt: required(body["updated_at"]),
   };
@@ -2055,6 +2059,22 @@ export class Client {
     return user(
       await this.#send("POST", "/users", { email: email.trim(), ...(name === "" ? {} : { display_name: name }) }),
     );
+  }
+
+  /**
+   * Everything kept about a person, as the text of a JSON file of the
+   * export's format, for an administrator who answers the person's
+   * request. It needs a sign-in of the last five minutes, which the
+   * step-up handler asks for.
+   */
+  async exportUser(id: string): Promise<string> {
+    const body = await this.#send("GET", `/users/${encodeURIComponent(id)}/export`);
+    const format = text(body["export"]);
+    // Only a document of the export's own format is saved.
+    if (format === null || !format.startsWith("hodor.personal_data.")) {
+      throw new Failure(null, 502);
+    }
+    return JSON.stringify(body, null, 2);
   }
 
   async suspendUser(id: string, reason: string): Promise<User> {

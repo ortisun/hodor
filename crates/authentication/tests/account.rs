@@ -38,6 +38,7 @@ struct World {
     credentials: CredentialService,
     sessions: SessionService,
     guard: AttemptGuard,
+    tenants: TenantService,
     messages: InMemoryMessages,
     clock: Arc<FixedClock>,
     units_of_work: InMemoryUnitOfWorkFactory,
@@ -120,6 +121,7 @@ async fn world() -> World {
         credentials,
         sessions,
         guard,
+        tenants,
         messages,
         clock,
         units_of_work,
@@ -1158,4 +1160,98 @@ async fn a_temporary_password_is_given_to_nobody_of_another_tenant() {
 
     assert_eq!(error.kind(), ErrorKind::NotFound);
     assert!(world.verifies(ana, PASSWORD).await);
+}
+
+// A person asks for their account's deletion: Issue-177, Decision 0122.
+
+#[tokio::test]
+async fn asking_for_ones_deletion_marks_it_due_after_the_grace_and_tells_the_person() {
+    let world = world().await;
+    let ana = world.register("ana@example.com").await;
+    let before = world.messages().len();
+
+    let due = world
+        .accounts
+        .request_deletion(&world.open, ana, " Delete ", Caller::system())
+        .await
+        .expect("asked");
+
+    assert_eq!(due, Timestamp::UNIX_EPOCH + Duration::days(14));
+    let person = world.identity.get(&world.open, ana).await.expect("ana");
+    assert_eq!(person.deletion_due_at(), Some(due));
+    let messages = world.messages();
+    assert_eq!(messages.len(), before + 1);
+    let told = messages.last().expect("a message").snapshot();
+    assert_eq!(told.template, Template::AccountDeletionRequested);
+    assert_eq!(told.recipient, "ana@example.com");
+    assert_eq!(told.locale.as_str(), "pt-BR", "the person's language");
+    assert_eq!(told.variables["due_at"], "1970-01-15 00:00 UTC");
+    assert_eq!(told.variables["tenant_name"], "Acme");
+    assert!(
+        world
+            .units_of_work
+            .committed_event_types()
+            .contains(&"identity.deletion_requested".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_deletion_is_asked_only_with_the_word_and_only_once() {
+    let world = world().await;
+    let ana = world.register("ana@example.com").await;
+    let before = world.messages().len();
+
+    for typed in ["", "yes", "delete me", "deletar"] {
+        let refused = world
+            .accounts
+            .request_deletion(&world.open, ana, typed, Caller::system())
+            .await
+            .expect_err("not confirmed");
+        assert_eq!(refused.code(), "identity.deletion_not_confirmed", "{typed}");
+    }
+    assert_eq!(world.messages().len(), before, "nobody is told");
+    let person = world.identity.get(&world.open, ana).await.expect("ana");
+    assert_eq!(person.deletion_due_at(), None);
+
+    world
+        .accounts
+        .request_deletion(&world.open, ana, "DELETE", Caller::system())
+        .await
+        .expect("asked");
+    let again = world
+        .accounts
+        .request_deletion(&world.open, ana, "delete", Caller::system())
+        .await
+        .expect_err("asked already");
+    assert_eq!(again.code(), "identity.invalid_transition");
+}
+
+#[tokio::test]
+async fn the_grace_is_the_tenants_in_force_when_asked() {
+    let world = world().await;
+    let ana = world.register("ana@example.com").await;
+    let tenants = &world.tenants;
+    let found = tenants.get(&world.open).await.expect("tenant");
+    let mut settings = found.snapshot().settings.clone();
+    settings.retention.account_deletion_grace_days = 0;
+    tenants
+        .change_settings(&world.open, settings, Caller::system())
+        .await
+        .expect("changed");
+
+    let due = world
+        .accounts
+        .request_deletion(&world.open, ana, "delete", Caller::system())
+        .await
+        .expect("asked");
+
+    assert_eq!(due, Timestamp::UNIX_EPOCH);
+    assert_eq!(
+        world
+            .accounts
+            .deletion_grace(&world.open)
+            .await
+            .expect("grace"),
+        0
+    );
 }

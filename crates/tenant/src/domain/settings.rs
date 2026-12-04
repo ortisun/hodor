@@ -625,9 +625,10 @@ impl Default for BackchannelAuthenticationPolicy {
     }
 }
 
-/// How long a tenant keeps its audit records and its ended sessions:
+/// How long a tenant keeps its audit records, its ended sessions and an
+/// account whose person asked for its deletion:
 /// `docs/architecture/contexts/tenant.md`, "Retention policy".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetentionPolicy {
     /// Days an audit record is kept after it was recorded; `None`, the
     /// default, keeps it forever.
@@ -635,9 +636,30 @@ pub struct RetentionPolicy {
     /// Days an ended session is kept after it ended or expired; `None`,
     /// the default, follows the installation's retention of `sessions`.
     pub sessions_days: Option<u32>,
+    /// Days between a person asking for their account's deletion and the
+    /// deletion. Settings stored before it existed read as 14.
+    #[serde(default = "RetentionPolicy::default_account_deletion_grace_days")]
+    pub account_deletion_grace_days: u32,
+}
+
+impl Default for RetentionPolicy {
+    fn default() -> Self {
+        Self {
+            audit_records_days: None,
+            sessions_days: None,
+            account_deletion_grace_days: Self::default_account_deletion_grace_days(),
+        }
+    }
 }
 
 impl RetentionPolicy {
+    /// The most days an account waits for its deletion.
+    pub const LONGEST_ACCOUNT_DELETION_GRACE_DAYS: u32 = 30;
+
+    const fn default_account_deletion_grace_days() -> u32 {
+        14
+    }
+
     /// The fewest days an audit record is kept.
     pub const SHORTEST_AUDIT_RECORDS_DAYS: u32 = 30;
     /// The most days a tenant may keep anything for.
@@ -657,6 +679,11 @@ impl RetentionPolicy {
         {
             return Err(invalid(
                 "ended sessions are kept between 0 and 3650 days, or as the installation keeps them",
+            ));
+        }
+        if self.account_deletion_grace_days > Self::LONGEST_ACCOUNT_DELETION_GRACE_DAYS {
+            return Err(invalid(
+                "an account waits between 0 and 30 days for the deletion its person asked for",
             ));
         }
         Ok(())
@@ -1251,23 +1278,38 @@ mod tests {
         let read: TenantSettings = serde_json::from_value(stored).expect("still reads");
         assert_eq!(read.retention, RetentionPolicy::default());
         assert_eq!(read.retention.audit_records_days, None);
+        assert_eq!(read.retention.account_deletion_grace_days, 14);
 
-        for (audit, sessions, valid) in [
-            (Some(30), Some(0), true),
-            (Some(3650), Some(3650), true),
-            (None, None, true),
-            (Some(29), None, false),
-            (Some(3651), None, false),
-            (None, Some(3651), false),
+        let mut stored = serde_json::to_value(TenantSettings::default()).expect("serializes");
+        stored["retention"]
+            .as_object_mut()
+            .expect("an object")
+            .remove("account_deletion_grace_days");
+        let read: TenantSettings = serde_json::from_value(stored).expect("still reads");
+        assert_eq!(read.retention.account_deletion_grace_days, 14);
+
+        for (audit, sessions, grace, valid) in [
+            (Some(30), Some(0), 0, true),
+            (Some(3650), Some(3650), 30, true),
+            (None, None, 14, true),
+            (Some(29), None, 14, false),
+            (Some(3651), None, 14, false),
+            (None, Some(3651), 14, false),
+            (None, None, 31, false),
         ] {
             let settings = TenantSettings {
                 retention: RetentionPolicy {
                     audit_records_days: audit,
                     sessions_days: sessions,
+                    account_deletion_grace_days: grace,
                 },
                 ..TenantSettings::default()
             };
-            assert_eq!(settings.validate().is_ok(), valid, "{audit:?} {sessions:?}");
+            assert_eq!(
+                settings.validate().is_ok(),
+                valid,
+                "{audit:?} {sessions:?} {grace}"
+            );
         }
     }
 }

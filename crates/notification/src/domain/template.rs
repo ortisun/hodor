@@ -38,11 +38,14 @@ pub enum Template {
     /// A second factor was put in use for the account. Names nothing of
     /// the factor.
     SecondFactorAdded,
+    /// The person asked for their account's deletion: when it is carried
+    /// out, and that signing in before then keeps the account.
+    AccountDeletionRequested,
 }
 
 impl Template {
     /// Every template.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::EmailVerification,
         Self::AlreadyRegistered,
         Self::PasswordRecovery,
@@ -55,6 +58,7 @@ impl Template {
         Self::EmailInUse,
         Self::EmailChanged,
         Self::SecondFactorAdded,
+        Self::AccountDeletionRequested,
     ];
 
     /// The name the template is stored and reported under.
@@ -73,6 +77,7 @@ impl Template {
             Self::EmailInUse => "email_in_use",
             Self::EmailChanged => "email_changed",
             Self::SecondFactorAdded => "second_factor_added",
+            Self::AccountDeletionRequested => "account_deletion_requested",
         }
     }
 
@@ -113,6 +118,7 @@ impl Template {
             Self::BackchannelAuthenticationRequest => {
                 &["link", "tenant_name", "application_name", "expires_at"]
             }
+            Self::AccountDeletionRequested => &["tenant_name", "due_at"],
         }
     }
 
@@ -207,6 +213,26 @@ impl Template {
                  Se não foi você, alguém tem acesso à sua conta: entre, encerre suas outras sessões, \
                  troque sua senha e remova o fator na sua página de segurança, \
                  e avise as pessoas responsáveis por {tenant_name}.\n",
+            ),
+            (Self::AccountDeletionRequested, Language::English) => (
+                "Your account at {tenant_name} will be deleted",
+                "Hello,\n\n\
+                 You asked for your account at {tenant_name} to be deleted. \
+                 It will be deleted on {due_at}, with everything kept about you, \
+                 and you were signed out everywhere.\n\n\
+                 If you change your mind, sign in before then: signing in keeps your account.\n\n\
+                 If it was not you, someone holds your account: sign in now, \
+                 change your password and tell the people who run {tenant_name}.\n",
+            ),
+            (Self::AccountDeletionRequested, Language::Portuguese) => (
+                "Sua conta em {tenant_name} será excluída",
+                "Olá,\n\n\
+                 Você pediu a exclusão da sua conta em {tenant_name}. \
+                 Ela será excluída em {due_at}, com tudo o que guardamos sobre você, \
+                 e você saiu de todas as sessões.\n\n\
+                 Se mudar de ideia, entre antes disso: entrar mantém a sua conta.\n\n\
+                 Se não foi você, alguém tem acesso à sua conta: entre agora, \
+                 troque sua senha e avise as pessoas responsáveis por {tenant_name}.\n",
             ),
             (Self::EmailChangeVerification, Language::English) => (
                 "Confirm your new email address for {tenant_name}",

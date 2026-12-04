@@ -13,7 +13,7 @@ pub const SELF_SERVICE_CONTEXTS: [&str; 2] = ["authentication", "session"];
 /// The actions outside those contexts that a sign-in, a token or a
 /// person's own account writes. A new event a person writes about
 /// themself is added here with the event.
-pub const SELF_SERVICE_ACTIONS: [&str; 22] = [
+pub const SELF_SERVICE_ACTIONS: [&str; 25] = [
     "oauth.authorization_code_issued",
     "oauth.access_token_issued",
     "oauth.id_token_issued",
@@ -36,6 +36,9 @@ pub const SELF_SERVICE_ACTIONS: [&str; 22] = [
     "credential.recovery_codes_generated",
     "credential.breach_check_unavailable",
     "federation.identity_linked",
+    "identity.deletion_requested",
+    "identity.deletion_cancelled",
+    "identity.personal_data_exported",
 ];
 
 /// The uses and limits written while something else happens.
@@ -207,7 +210,7 @@ mod tests {
         ] {
             assert!(!is_self_service(action), "{action}");
         }
-        assert_eq!(self_service_actions().len(), 25);
+        assert_eq!(self_service_actions().len(), 28);
     }
 
     #[test]

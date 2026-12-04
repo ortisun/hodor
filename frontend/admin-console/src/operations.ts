@@ -18,6 +18,7 @@ export const READS = [
   "GET /users/{user_id}/groups",
   "GET /users/{user_id}/organizations",
   "GET /users/{user_id}/role-assignments",
+  "GET /users/{user_id}/export",
   "GET /audit-records",
   "GET /posture",
   "GET /posture/findings",

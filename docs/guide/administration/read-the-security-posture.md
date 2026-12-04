@@ -88,7 +88,7 @@ The finding counts again at once. `GET /posture/acceptances` lists the acceptanc
 
 ## Live signals and recent changes
 
-The posture screen also shows what happened in the last 24 hours, hour by hour: sign-ins that succeeded and failed, lockouts, step-ups, refresh tokens used twice, and authorization denials, from `GET /posture/signals`. Below them are the latest changes administrators and workloads made, from `GET /posture/changes`, each opening its record in the audit log.
+The posture screen also shows what happened in the last 24 hours, hour by hour: sign-ins that succeeded and failed, lockouts, step-ups, refresh tokens used twice, and authorization denials, from `GET /posture/signals`. Below them are the latest changes administrators and workloads made, from `GET /posture/changes`, each opening its record in the audit log. An administrator's export of a person's data is not among them: it changes nothing, and it is still recorded in the audit log as `identity.personal_data_exported`, with the administrator as the actor.
 
 ## Related
 

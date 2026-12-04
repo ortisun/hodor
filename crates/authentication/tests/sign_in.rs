@@ -423,6 +423,48 @@ async fn signing_in_starts_a_session_that_the_session_context_recognizes() {
 }
 
 #[tokio::test]
+async fn signing_in_cancels_a_deletion_the_person_asked_for() {
+    let world = world().await;
+    world
+        .identity
+        .request_deletion(
+            &world.tenant,
+            world.ana,
+            Duration::days(14),
+            Caller::system(),
+        )
+        .await
+        .expect("asked");
+    let before = world.units_of_work.committed_events().len();
+    let id = world.start().await;
+    world.identifier(id, "ana@example.com").await;
+
+    let done = world.password(id, PASSWORD).await.expect("password");
+
+    assert!(matches!(done, SignIn::Completed { .. }), "{done:?}");
+    assert_eq!(
+        world.events_since(before),
+        [
+            "session.started",
+            "identity.deletion_cancelled",
+            "authentication.succeeded"
+        ]
+    );
+    let cancelled = &world.units_of_work.committed_events()[before + 1];
+    assert_eq!(
+        cancelled.metadata.actor,
+        hodor_kernel::Actor::User(world.ana),
+        "the person cancels it"
+    );
+    let ana = world
+        .identity
+        .get(&world.tenant, world.ana)
+        .await
+        .expect("ana");
+    assert_eq!(ana.deletion_due_at(), None);
+}
+
+#[tokio::test]
 async fn a_wrong_password_is_rejected_announced_and_can_be_followed_by_the_right_one() {
     let world = world().await;
     let before = world.units_of_work.committed_events().len();
@@ -697,6 +739,7 @@ async fn a_service_account_or_an_agent_never_signs_in_whatever_its_steps_say() {
                 primary: true,
                 created_at: Timestamp::UNIX_EPOCH,
             }],
+            deletion_due_at: None,
             created_at: Timestamp::UNIX_EPOCH,
             updated_at: Timestamp::UNIX_EPOCH,
             version: 0,

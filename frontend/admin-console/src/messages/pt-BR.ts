@@ -247,6 +247,11 @@ export const ptBR: Messages = {
   userSuspended: (who) => `${who} suspenso.`,
   notActive: "Este usuário não está ativo, então não há o que suspender.",
 
+  downloadUserData: "Baixar os dados da pessoa",
+  userDataDownloaded: (file) => `Os dados da pessoa foram salvos como ${file}.`,
+  deletionAskedFor: (when) =>
+    `A pessoa pediu a exclusão da conta, prevista para ${when}. Entrar antes disso a cancela.`,
+
   endSessionTitle: "Encerrar esta sessão",
   endSessionLead: (device) => `${device} precisa entrar de novo. As outras sessões do usuário não são afetadas.`,
   sessionEnded: "Sessão encerrada.",

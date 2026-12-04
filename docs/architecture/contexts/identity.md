@@ -2,7 +2,7 @@
 
 The `identity` context owns users: who exists inside a tenant, how they are found, and whether they may act. It does not know how a user proves who they are; that belongs to the `credential` and `authentication` contexts.
 
-This page specifies users and their login identifiers, built in Milestone 1, groups and organizations, built in Milestone 7, service accounts and agents, built in Milestone 8 (Issue-93), a person's standard claims, built in Milestone 13 (Issue-123), and a tenant's custom attributes, built in Milestone 21 (Issue-165). Invitations and linked external identities belong to this context too and are specified here when their turn comes.
+This page specifies users and their login identifiers, built in Milestone 1, groups and organizations, built in Milestone 7, service accounts and agents, built in Milestone 8 (Issue-93), a person's standard claims, built in Milestone 13 (Issue-123), a tenant's custom attributes, built in Milestone 21 (Issue-165), and a person's data exported and erased, built in Milestone 23 (Issue-177). Invitations and linked external identities belong to this context too and are specified here when their turn comes.
 
 ## What a user is
 
@@ -16,6 +16,7 @@ This page specifies users and their login identifiers, built in Milestone 1, gro
 | Login identifiers | The names the user can be found by; see [login identifiers](#login-identifiers) |
 | Standard claims | Optional names, addresses, telephone number and postal address of a person, as OpenID Connect names them; see [standard claims](#standard-claims) |
 | Custom attributes | The values of the attributes the tenant defines for its people, such as a department; see [custom attributes](#custom-attributes) |
+| Deletion due | When a deletion the person asked for will be carried out, or none; see [deletion asked by the person](#deletion-asked-by-the-person) |
 
 A user belongs to exactly one tenant. The same person in two tenants is two users.
 
@@ -36,7 +37,7 @@ Rules:
 - Every transition not drawn above is rejected.
 - Suspending requires a reason.
 - A user is created Pending unless the creator states that the user is already confirmed, as an administrator does when creating an account by hand.
-- Marking a user Deleted removes their login identifiers and clears the display name, the locale, the standard claims and the custom attributes. This is the erasure step of a data subject's deletion request.
+- Marking a user Deleted removes their login identifiers and clears the display name, the locale, the standard claims, the custom attributes and a deletion that was due, and [erases what every other context keeps](#erasure) of the person, in the same unit of work. This is the erasure step of a data subject's deletion request.
 - Each successful change produces one event (see [events](#events)).
 - Marking a user Deleted also takes them out of every group.
 - **Suspending a person ends what they hold.** In the same unit of work, every session of the person ends and every grant is revoked, with the refresh token families and access tokens issued from them, through the port `PersonAccess` ([removing and suspending](#removing-and-suspending-a-person)). Reactivating brings nothing back.
@@ -56,6 +57,85 @@ An administrator manages a person's life through [the administration interface](
 - **Ending is asked of the other contexts.** The identity context depends on neither the session nor the OAuth context: it asks through `PersonAccess`, which the composition root implements with the object that ends a [deprovisioned](provisioning.md#deprovisioning) person's access and a workload's. Without it, as in a test that gives none, the transitions are made and nothing else ends.
 - **A removed person's tokens stop working.** Their sessions are ended; their refresh tokens are refused at once; their access tokens are no longer in force for introspection and UserInfo, and the administration interface refuses the token of a person who may not sign in. An access token a resource server checks by its signature alone is good until it expires, at most its lifetime, as for every revocation ([what ends a family](oauth.md#what-ends-a-family)).
 - Each transition records its event with the administrator as the actor, and the OAuth and session contexts record theirs.
+
+## A person's data
+
+A person may ask for everything Hodor keeps about them, and for their account to be deleted: the right of access and the right to erasure of the European Union's General Data Protection Regulation and of Brazil's General Personal Data Protection Law (Requirement-Identity-10, [Decision 0122](../../decisions/0122-a-persons-data-exported-and-erased.md)).
+
+| What | By the person | By an administrator |
+|---|---|---|
+| Export | On [the account page `/account/data`](../hosted-pages.md#a-persons-data), after a sign-in of the last five minutes: [`GET /interaction/data`](../../api/interaction-api.md#the-persons-data) | On the person's request: [`GET /users/{user_id}/export`](../../api/admin-api.md#exporting-a-persons-data), with `users:export` |
+| Deletion | Asked on the same page, after a sign-in of the last five minutes, and carried out after the tenant's grace period unless they sign in: [`POST /interaction/deletion`](../../api/interaction-api.md#the-persons-data) | At once, by [removing the person](#removing-and-suspending-a-person): `DELETE /users/{user_id}` |
+
+### The export
+
+An export is one JSON document, in the format `hodor.personal_data.v1`, made of each context's own reads in the tenant's unit of work. The person and an administrator get the same document.
+
+| Member | What it holds | Read from |
+|---|---|---|
+| `export`, `tenant`, `exported_at` | The format, the tenant's slug and when the document was made | |
+| `person` | The identifier, kind, status, when the person was created and last changed; the display name and locale; the [standard claims](#standard-claims); the [custom attributes](#custom-attributes), by name; the login identifiers, each with its kind, value, whether it is verified and primary, and when it was added; and `deletion_due_at` | This context |
+| `groups`, `organizations` | The groups the person is directly in, and the organizations they are a member of with their units, each by identifier and name | This context |
+| `factors` | Whether an authenticator application is in use, `null` when the installation offers none; each security key and passkey by its identifier, name, whether it is a passkey, when it was added and last used; how many recovery codes are left. Never a secret, a public key, a credential's identifier or a code | [The credential context](credential.md), through the authentication context |
+| `sessions` | Every session the tenant still keeps, active or ended: when it started, was last used and ends or ended, why it ended, the address and the browser's description it started with, the methods and the assurance it reached, and the applications signed in with it. Never its token | [The session context](session.md), and the OAuth context for the applications |
+| `consents`, `consent_history` | The agreements that stand, with the application, the scopes and their times; and the latest 100 entries of their history | [The OAuth context](oauth.md#consent) |
+| `linked_identities` | Each link to an identity provider, by its identifier, the provider's alias and name, when it was made and last used. Never the subject at the provider | [The federation context](federation.md#links) |
+| `audit_records` | The records about the person, newest first, at most 10,000, and `more`, true when there are older ones | [The audit context](audit.md#records-about-a-person) |
+
+**Nothing of another person.** The reads are of the person's own rows, by their identifier, in their tenant. The audit records, which can name others, are written by [the rule of the audit context](audit.md#records-about-a-person): another user who acted is written `another_user` without an identifier, their address left out, and a record whose details name another user keeps only its action, time and actor. To apply it, the export asks this context which of the identifiers the records name are users of the tenant.
+
+**Recorded.** Every export is recorded as `identity.personal_data_exported`, with the person's identifier and who exported it as the actor, after the document is made: it appears in the next export, never in its own.
+
+### Deletion asked by the person
+
+| Step | What happens |
+|---|---|
+| Asking | The person, signed in within the last five minutes, types `delete` and asks. In one unit of work their `deletion_due_at` is set to now plus the tenant's [grace period](tenant.md#retention-policy), `identity.deletion_requested` is recorded with the moment, and every session ends and every grant is revoked through `PersonAccess`, with the reason `deletion_requested`. The message `account_deletion_requested` tells them by email when it is due and that signing in keeps the account |
+| Waiting | The person is Active and may sign in. Nothing they held was kept: their applications ask them to sign in again |
+| Signing in | Any sign-in the person completes clears `deletion_due_at` and records `identity.deletion_cancelled`, in the unit of work that records `authentication.succeeded` ([completing a sign-in](authentication.md#completing-a-sign-in)). Nothing that ended comes back |
+| Carried out | Once the moment has passed, the worker's job `account_deletions` [removes the person](#removing-and-suspending-a-person), with Hodor itself as the actor, after reading again that the deletion is still due |
+
+| Rule | Code when broken |
+|---|---|
+| Only a person asks, for themself, from a session of the last five minutes | `authentication.recent_sign_in_required` |
+| The person is Active and has no deletion due already | `identity.invalid_transition` |
+| The confirmation is the word `delete`, in any case, with spaces around it ignored | `identity.deletion_not_confirmed` |
+
+A Suspended person cannot sign in, so cannot cancel; their deletion is carried out when it is due. A deletion that waits does not stop an administrator from removing the person sooner, nor from suspending or reactivating them.
+
+### Erasure
+
+Marking a person Deleted, by any of the ways a person is removed, asks the port `PersonalDataEraser` to erase what the other contexts keep of them, in the same unit of work, before this context erases its own part. The eraser removes the person's rows:
+
+| Context | What is removed |
+|---|---|
+| [Credential](credential.md) | The password with its history; the authenticator application; every security key and passkey, and registrations not finished; recovery codes; access tokens of the administration interface |
+| [Federation](federation.md) | Every link to an identity provider, with the subject; a link waiting for the provider's answer; a sign-in at a SAML identity provider whose kept answer names one of the person's linked subjects at that provider, or one of their addresses |
+| [Session](session.md) | Every session, active or ended, with its address and browser's description; the administrator session within it |
+| [Authentication](authentication.md) | Sign-ins in progress for the person; codes and links to sign in by email for the person or their addresses; the counts of failed attempts at their identifiers; links of registration, recovery and change of address for the person or their addresses |
+| [OAuth](oauth.md) | Consents; the history of consents, through the function `oauth.erase_consent_history`; backchannel authentication requests for the person |
+| [Notification](notification.md) | Messages to the person's addresses, waiting, sent, failed or expired |
+| This context | Invitations to the person's addresses, and the mark of a [break-glass account](../admin-console.md#break-glass-accounts); then the person's identifiers, profile, claims, attributes and memberships, as marking Deleted says |
+| [Provisioning](provisioning.md) | What SCIM set of the person: the external identifier, the enterprise attributes and the types of their addresses |
+| [Authorization](authorization.md#the-record-of-decisions) | The record of decisions whose subject is the person |
+
+**What is kept** names the person by identifier only, so that references stay valid and investigations can be made:
+
+| Kept | Why |
+|---|---|
+| The person's row here: identifier, kind, status Deleted, when it was created and changed | Every other record refers to it. It goes with [the purge](tenant.md#deletion-and-the-purge) of the tenant |
+| Grants, authorization codes and refresh token families, revoked; deliveries of logout tokens | They hold hashes and identifiers; [the cleanup](../../operations/deployment.md#cleanup) removes them |
+| Roles given to the identifier, and the ownership of workloads | They name the identifier only; a review shows that the owner or holder left |
+| Who did an administrator's work: who wrote a policy, accepted a finding of the posture, asked for a grant of support or for the tenant's deletion, or holds a lock for a few seconds | They name the identifier only, for a review |
+| The [audit log](audit.md#a-person-erased) | Its records are never changed. They name the person by identifier, and keep the addresses the person's requests came from until the tenant's retention removes them |
+
+**Kept for a short time**, because nothing links it to the person:
+
+| Kept | For how long |
+|---|---|
+| A sign-in at a SAML identity provider whose kept answer names a subject the person never linked at that provider and an address that is not theirs | Until its [pending authorization](federation.md#the-pending-authorization) expires, ten minutes after the sign-in began; the worker removes it within the next minute |
+
+A test reads, from the database, every column of every table that can name a person, by its identifier, an address or a key made from an identifier, and fails for a table that the eraser does not erase and that the list of what is kept does not name.
 
 ## Login identifiers
 
@@ -239,7 +319,7 @@ Values are given as JSON by the administration interface and the account page, w
 | [Claim mappers](oauth.md#sources) | The source `{"kind": "custom_attribute", "attribute": "<name>"}`: one value, by name, into a client's tokens |
 | [Conditions](authorization.md#conditions) of the native engine, and the input of Open Policy Agent | `subject.attributes.<name>`, beside what Hodor resolves of a subject |
 | The account page | Every attribute of the schema, with the person's value and whether they may edit it |
-| The export of a person's data | Every value, with the definitions' names ([Issue-177](../../product/epics.md#slice-the-account-pages-epics-18-and-2)) |
+| [The export of a person's data](#the-export) | Every value, by the definition's name |
 
 UserInfo and the ID token answer none of them by themselves: a tenant chooses, with a mapper, what reaches which client.
 
@@ -386,7 +466,7 @@ A workload uses three of a user's statuses:
 
 - **A workload is created Active.** Nothing about it needs confirming.
 - **Disabling** deactivates it, a suspended one included. **Enabling** restores a deactivated workload, or reactivates a suspended one after revoking its tokens, since suspending it as a user revoked nothing. Disabling a deactivated workload or enabling an active one changes nothing and records nothing.
-- **Deleting** deactivates it if it is not already, then marks it Deleted, in one unit of work: its name is erased, it leaves every group and organization, its owners are forgotten and its API keys are revoked, with the reason `workload_deleted`.
+- **Deleting** deactivates it if it is not already, then ends its access, then marks it Deleted, in one unit of work, in the order a person is removed: its access tokens and API keys are revoked first, with the reason `workload_deleted`, so that every revocation is recorded while the workload still exists; then its name is erased, it leaves every group and organization, it is [erased](#erasure) from the other contexts, and its owners are forgotten.
 - **Disabling and deleting end its access at once, in the same unit of work**: through the [`WorkloadAccess`](#port) port, every access token issued for it is revoked, with the reason `workload_disabled` or `workload_deleted`. Enabling it again does not bring a revoked token back; its clients ask for new ones. Even without the revocation, a token of a workload that is not active is not [in force](oauth.md#the-register-of-access-tokens), so a workload suspended as a user stops too.
 
 ### Owners
@@ -439,6 +519,9 @@ Events carry identifiers of users and of login identifiers, and the kind of a lo
 | `identity.user_deactivated` | Deactivated |
 | `identity.user_restored` | Deactivated to Active |
 | `identity.user_deleted` | Marked Deleted and erased |
+| `identity.deletion_requested` | The person asked for [their deletion](#deletion-asked-by-the-person); carries `due_at`, when it will be carried out |
+| `identity.deletion_cancelled` | A sign-in of the person cancelled the deletion that was due |
+| `identity.personal_data_exported` | The person's data was [exported](#the-export), by the person or an administrator, who is the actor |
 | `identity.identifier_added` | A login identifier is added |
 | `identity.identifier_verified` | A login identifier is verified for the first time |
 | `identity.identifier_removed` | A login identifier is removed |
@@ -489,6 +572,11 @@ A group's name and description are not personal data, but they can say a great d
 | Suspend, with what the person holds ended | Applies the transition and asks `PersonAccess` to end the person's sessions and grants, in one unit of work |
 | Reactivate a person | Reactivates a Suspended user, or restores a Deactivated one |
 | Remove a person | Deactivates and marks Deleted, takes the person out of every group and organization, and asks `PersonAccess` to end their sessions and grants, in one unit of work; a Deleted person is answered as they are |
+| Request deletion | Sets the person's deletion due after a grace period the caller reads from the tenant, records `identity.deletion_requested` and asks `PersonAccess` to end their sessions and grants, in one unit of work |
+| Cancel deletion, in the caller's unit of work | Clears a deletion that is due and records `identity.deletion_cancelled`; does nothing when none is due. For the authentication context, when a sign-in completes |
+| Carry out a deletion | Removes the person as an administrator's removal does, with Hodor as the actor, when their deletion is still due; does nothing otherwise. For the worker |
+| Users among | Which of some identifiers are users of the tenant, for [the export](#the-export) |
+| Record an export | Records `identity.personal_data_exported` |
 | Change a person | Replaces the display name, the locale and the username together; a username given replaces the person's, none removes it |
 | Replace an email address | Adds a verified address, makes it primary and removes the previous primary address, in one change: for the authentication context, when a link is followed |
 | Add, verify, remove a login identifier; choose the primary | Apply the change |
@@ -535,7 +623,8 @@ Every use case that changes a user loads it, applies the change, stores it and r
 | `InvitationRepository` | Store invitations, withdraw the pending one of an organization and address, find one by the hash of its token, use one up at most once, list an organization's pending invitations |
 | `OrganizationRepository` | Store, load, change and delete organizations with optimistic locking; store, change and delete units; take an organization's lock on its tree; add, change and remove memberships; list units, members and a user's organizations; find a page of a list's query |
 | `WorkloadRepository` | List the workloads of one kind that are not Deleted, a page at a time, or a page of a list's query; read, replace and forget a workload's owners |
-| `PersonAccess` | Ends whatever a person holds, their sessions and grants with what was issued from them, in the caller's unit of work, when they are suspended or removed. Implemented in the composition root by the same object as `WorkloadAccess` |
+| `PersonAccess` | Ends whatever a person holds, their sessions and grants with what was issued from them, in the caller's unit of work, when they are suspended, removed or ask for their deletion. Implemented in the composition root by the same object as `WorkloadAccess` |
+| `PersonalDataEraser` | Removes what the other contexts keep of a person, in the caller's unit of work, when the person is marked Deleted ([erasure](#erasure)). Implemented by one adapter over PostgreSQL |
 | `AttributeSchemaRepository` | Store, change and remove the tenant's definitions; read them, or those a change of values checks under a shared lock; take the tenant's lock on its schema; count and remove the values of one attribute held by the tenant's people |
 | `BreakGlassAccountStore` | Store, read, list and remove the marks of the tenant's break-glass accounts |
 | `WorkloadAccess` | Ends whatever a workload holds, its access tokens first, in the caller's unit of work, and revokes its API keys when it is deleted. Implemented in the composition root with the OAuth and session contexts, which this context does not depend on, by the same object that ends a deprovisioned person's access ([provisioning](provisioning.md#deprovisioning)) |
@@ -597,6 +686,7 @@ A refusal is the same as through the administration interface, with the same cod
 | `phone_number_verified` | `boolean` | False unless there is a number |
 | `address_formatted`, `address_street_address`, `address_locality`, `address_region`, `address_postal_code`, `address_country` | `text` | Optional, the parts of the address |
 | `attributes` | `jsonb` | The person's [custom attributes](#custom-attributes): an object of at most 50 members, `{}` when none. Added by migration 0158 |
+| `deletion_due_at` | `timestamptz` | When a [deletion the person asked for](#deletion-asked-by-the-person) will be carried out; `NULL` when none is due, and always for a user who is not a person or is Deleted. Added by migration 0175, with an index of the deletions due |
 | `created_at`, `updated_at` | `timestamptz` | |
 | `version` | `integer` | Incremented on every update; a stale update is rejected |
 
@@ -721,9 +811,10 @@ A tenant table under row-level security. That the workload is a service account 
 | Item | Planned in |
 |---|---|
 | Editing a person's custom attributes in the admin console, and the schema | Issue-175 |
+| An export of a person's data with `hodor-cli`: the administration interface and the console export it | Not scheduled |
+| A person's data in other formats than JSON, or sent to another provider | Not scheduled |
 | Marking break-glass accounts in the admin console | Issue-175 |
 | The alert on the use of a break-glass account | Issue-172 |
-| The export of a person's data, which holds their custom attributes | Issue-177 |
 | Bringing a provider's custom attributes up to date on later sign-ins | Milestone 24 |
 | Custom attributes of several values, of an object, or set through another extension of SCIM than the enterprise one | Not scheduled |
 | Editing a person's standard claims in the admin console, which shows them | With the console's user pages |

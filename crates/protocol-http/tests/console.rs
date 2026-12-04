@@ -5,6 +5,8 @@
 //! asking by their session. What is tested here is that difference: the
 //! handlers behind the routes are tested in `admin.rs`.
 
+#[path = "support/personal_data.rs"]
+mod personal_data_support;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
@@ -385,7 +387,7 @@ async fn world() -> World {
         tenants: tenants.clone(),
         // People's factors are tested in `admin.rs`; here they count for
         // the rule of a security key or a passkey.
-        factors: factor_service,
+        factors: factor_service.clone(),
         decisions: hodor_authorization::api::DecisionLog::new(
             Arc::new(units_of_work.clone()),
             Arc::new(hodor_authorization::testing::InMemoryDecisionLog::default()),
@@ -462,6 +464,13 @@ async fn world() -> World {
             hodor_tenant::testing::InMemoryPosture::default(),
             tenant_rows,
             clock.clone(),
+        ),
+        personal_data: personal_data_support::personal_data(
+            &units_of_work,
+            &clock,
+            &identity,
+            &factor_service,
+            &sessions,
         ),
         accounts: hodor_authentication::api::AccountService::new(
             units(),

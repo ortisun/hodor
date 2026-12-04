@@ -1,11 +1,11 @@
-# Manage your own account: sessions, applications, agreements and linked identities
+# Manage your own account: sessions, applications, agreements, linked identities and your data
 
-This page is for a person of a tenant. On the account pages you see where you are signed in and which applications use each of those sessions, sign one application out or end a session, read what you agreed to and withdraw it, link the identity you have at another provider, and choose the language and appearance of the pages.
+This page is for a person of a tenant. On the account pages you see where you are signed in and which applications use each of those sessions, sign one application out or end a session, read what you agreed to and withdraw it, link the identity you have at another provider, download everything the tenant keeps about you, ask for your account to be deleted, and choose the language and appearance of the pages.
 
 ## Before you begin
 
 - Be signed in to the tenant: open `/t/<tenant>/account`.
-- Linking or unlinking an identity needs a sign-in of the last five minutes. The page asks you to sign in again otherwise, and brings you back.
+- Linking or unlinking an identity, downloading your data and asking for your account's deletion need a sign-in of the last five minutes. The page asks you to sign in again otherwise, and brings you back.
 
 ## To see your sessions and their applications
 
@@ -50,6 +50,22 @@ From then on you can sign in to the tenant through that provider. An identity is
 
 You cannot unlink your last way in: when you have no password, no passkey and no other linked identity, the page says so. Set a password first, with **Forgot your password?** on the sign-in page, or link another identity.
 
+## To download your data
+
+1. On the account page, choose **Your data**. Sign in again first if the page asks.
+2. Choose **Download your data**. Your browser saves a file, `hodor-<tenant>-data.json`.
+
+The file holds everything the tenant's Hodor keeps about you, in JSON, a format programs read: your profile, names and addresses, the attributes the tenant keeps of you, the addresses and usernames you sign in with, the groups and organizations you belong to, your factors, without any secret, your sessions and the applications in each, what you agreed to, the identities you linked, and the records of the audit log about you, up to the latest 10,000. It holds nothing of anyone else: when an administrator acted on your account, the record says that another user did, not who. Keep the file safe: it says a great deal about you.
+
+## To delete your account
+
+1. On the account page, choose **Your data**. Sign in again first if the page asks.
+2. Under **Delete your account**, read how long the tenant waits, type `delete` and choose **Delete your account**.
+
+You are signed out of every session and every application at once, and a message tells your address when the deletion will be done. Until then nothing is deleted: **signing in again keeps your account**, and the applications ask you to sign in again as after any sign-out. Once the moment passes, your names, addresses, attributes, password, factors, sessions, agreements and linked identities are deleted for good, and nobody can sign in as you. What stays is your identifier, a code that names nobody, on the records of the audit log, which the tenant keeps as long as its rules say, with the addresses your requests came from. Applications you used keep what they hold of you themselves: ask each of them.
+
+An administrator of the tenant can also delete your account at once, or download your data for you, when you ask them.
+
 ## To choose the language and appearance
 
 At the bottom of every page, choose **Language** and **Appearance**. The pages change at once and remember your choice in this browser, for every tenant of this address. Until you choose, they follow your browser's language and your device's light or dark setting.
@@ -65,4 +81,5 @@ At the bottom of every page, choose **Language** and **Appearance**. The pages c
 - [Signing an application out of a session](../../architecture/contexts/oauth.md#signing-an-application-out-of-a-session)
 - [Linking from the account page](../../architecture/contexts/federation.md#linking-from-the-account-page)
 - [Decision 0119](../../decisions/0119-the-account-pages-completed.md)
+- [A person's data](../../architecture/contexts/identity.md#a-persons-data) and [Decision 0122](../../decisions/0122-a-persons-data-exported-and-erased.md)
 - [Troubleshooting](troubleshooting.md)

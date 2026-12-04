@@ -45,7 +45,7 @@ curl -s -X DELETE http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-
   -H "Authorization: Bearer <the token>"
 ```
 
-The answer is `204`. The person's address, username, name and claims are erased, they leave every group and organization, and their sessions and tokens end. Only their identifier is kept, so that the audit log still reads.
+The answer is `204`. The person's address, username, name, claims and attributes are erased, they leave every group and organization, and their sessions and tokens end. Everything else Hodor keeps of them is erased too: their password and factors, sessions, agreements, linked identities, and the messages and links sent to them ([erasure](../../architecture/contexts/identity.md#erasure)). Only their identifier is kept, so that the audit log still reads. This is how you delete a person who asked to be forgotten: see [answer a request about a person's data](answer-a-request-about-a-persons-data.md).
 
 > [!IMPORTANT]
 > Removing cannot be undone. Suspend a person who may come back.
@@ -60,6 +60,7 @@ A service account or an agent is not removed here: delete it with `DELETE /servi
 | Reactivate | `identity.user_reactivated`, or `identity.user_restored` for a deactivated person |
 | Change | `identity.profile_changed`, `identity.identifier_added` and `identity.identifier_removed` |
 | Remove | `identity.user_deactivated`, `identity.user_deleted`, the groups and organizations left, and what ended |
+| Export a person's data | `identity.personal_data_exported` |
 
 ## Related
 

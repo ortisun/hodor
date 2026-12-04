@@ -11,8 +11,8 @@ modules are private; other crates use the `api` module.
 ## Interface
 
 - `lib.rs: pub mod api` re-exports:
-  - Ports: `UserRepository`, `AttributeSchemaRepository`, `GroupRepository`, `GroupPolicy`, `OrganizationRepository`, `WorkloadRepository`, `WorkloadAccess`, `PersonAccess`.
-  - Use cases: `CreateUser`, `IdentityService` (with `with_groups` and `with_organizations`, which take a user marked Deleted out of every group and organization), `GroupService`, `OrganizationService`, `WorkloadService` with `CreateWorkload` and `ChangeWorkload`, and the revocation reasons `WORKLOAD_DISABLED` and `WORKLOAD_DELETED`.
+  - Ports: `UserRepository`, `AttributeSchemaRepository`, `GroupRepository`, `GroupPolicy`, `OrganizationRepository`, `WorkloadRepository`, `WorkloadAccess`, `PersonAccess`, `PersonalDataEraser`.
+  - Use cases: `CreateUser`, `IdentityService` (with `with_groups` and `with_organizations`, which take a user marked Deleted out of every group and organization, and `with_eraser`, which erases the person from every other context), the reasons `USER_SUSPENDED`, `USER_REMOVED` and `DELETION_REQUESTED`, `GroupService`, `OrganizationService`, `WorkloadService` with `CreateWorkload` and `ChangeWorkload`, and the revocation reasons `WORKLOAD_DISABLED` and `WORKLOAD_DELETED`.
   - Service accounts and agents: `Workload`, `WorkloadStatus`, `WorkloadEvent`, `MAX_WORKLOAD_OWNERS` and the pure rules `checked_owners` and `workload_profile`.
   - Organizations: `Organization`, `OrganizationName`, `OrganizationSnapshot`, `OrganizationEvent`, `Unit`, `UnitId`, `UnitKind`, `UnitChange`, `Membership`, `Tree`, `MAX_UNIT_LEVELS` and the pure rule `check_placement`.
   - Groups: `Group`, `GroupEvent`, `GroupMember`, `GroupName`, `GroupSnapshot`, `MAX_NAME_CHARACTERS`, `MAX_DESCRIPTION_CHARACTERS`, and the pure rules `check_nesting`, `depth`, `effective_groups`.
@@ -31,6 +31,7 @@ modules are private; other crates use the `api` module.
   - `InMemoryGroups`, `FixedGroupPolicy(depth)`, `GroupPorts<'a> { units_of_work, users, groups }` and `run_group_contract(ports)`: the same for groups.
   - `InMemoryOrganizations`, `OrganizationPorts<'a> { units_of_work, users, organizations }` and `run_organization_contract(ports)`: the same for organizations.
   - `InMemoryWorkloads::over(users)`, `WorkloadPorts<'a> { units_of_work, users, workloads }` and `run_workload_contract(ports)`: the same for the owners of service accounts and agents; the in-memory store lists from the `InMemoryUsers` it is given. `RecordingWorkloadAccess` remembers each `(tenant, workload, reason)` it was asked to end, for use case tests.
+  - `RecordingEraser` is a `PersonalDataEraser` that erases nothing and remembers each `ErasureCall`, `(tenant, person, identifiers)`, for use case tests.
   - `InMemoryBreakGlassAccounts::over(users)`, `BreakGlassPorts<'a> { units_of_work, users, accounts }` and `run_break_glass_contract(ports)`: the same for the marks of break-glass accounts, other tenants included; a mark of a user that is not in the tenant is refused as the database's foreign key refuses it.
 - Subdirectories:
   - [application](./application/EGM.md): `IdentityService`, `GroupService`, `OrganizationService` and `WorkloadService` use cases and their ports.
@@ -54,6 +55,8 @@ modules are private; other crates use the `api` module.
   - lists users in creation order with `after` and `limit` paging.
   - stores every standard claim, stores a replacement that keeps fewer, and keeps none once the user is marked Deleted.
   - stores a value of every type of custom attribute, reads and removes one attribute's values within the tenant only, and keeps none once the user is marked Deleted.
+  - stores a deletion due and clears it when it is cancelled;
+  - answers, through `existing`, only the given users that belong to the tenant.
 - Each case of the contract uses tenants of its own, so runs can share one database (`run_contract` doc comment).
 
 ## Side Effects

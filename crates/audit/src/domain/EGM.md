@@ -5,7 +5,8 @@
 The domain model of the audit context (`mod.rs`): the audit record, the head
 of a tenant's hash chain, the anchor where retention cut it, the verifier
 that walks a chain and reports the first break, the query of a search
-(`query.rs`), and the format of an export and of the hashes kept outside the
+(`query.rs`), the records about a person as the export of the person's
+data writes them (`about.rs`), and the format of an export and of the hashes kept outside the
 database (`export.rs`). The code is pure: hashing goes through the
 `hodor_kernel::Digest` it is given, and times arrive as parameters. The
 modules are `pub(crate)`; their public names reach other crates through
@@ -53,13 +54,23 @@ here.
   `anonymous`.
 - `signal.rs` (Decision 0116): `SELF_SERVICE_CONTEXTS` (`authentication`,
   `session`) and `SELF_SERVICE_ACTIONS`, the actions a sign-in, a token or a
-  person's own account writes, with the uses and limits recorded while
+  person's own account writes (`identity.deletion_requested`,
+  `identity.deletion_cancelled` and `identity.personal_data_exported` among
+  them), with the uses and limits recorded while
   something else happens; `is_self_service(action)`,
   `self_service_actions()` and `is_administrative(record)`: a person's
   record whose action is none of those. `Signal` (`SignInsSucceeded`,
   `SignInsFailed`, `Lockouts`, `StepUps`, `RefreshTokenReuse`; `ALL`,
   `name()`, `action()`, `reason()`, `of(record)`, `of_action(action,
   reason)`), `SignalCount { signal, hour, count }` and `hour_of(moment)`.
+- `about.rs` (`docs/architecture/contexts/audit.md`, "Records about a
+  person"): `MOST_RECORDS_ABOUT_A_PERSON` (10,000); `RecordsAbout { records,
+  more }`, newest first, with `candidates(person)`, every user identifier the
+  records may name besides the person (the actors and any text in the
+  details, at any depth, that reads as one); `RecordAboutPerson { sequence,
+  action, occurred_at, actor, client, address, details, names_another_user }`;
+  and `about_person(record, person, others)`, which writes one record, where
+  `others` are the users of the tenant among the candidates.
 - `export.rs`: `EXPORT_FORMAT` (`"hodor.audit.v1"`), `EXPORT_LIMIT` (100,000),
   `ExportStart`, `start_line`, `record_line`, `end_line`, `hex`,
   `hash_from_hex`, `verify_export(contents, kept, digest) -> ExportVerification`,
@@ -109,6 +120,11 @@ here.
   lines and fields, never a value. `export_unreadable(why)` and
   `kept_hashes_unreadable(why)` build the same errors for the caller that
   reads the files.
+- `about_person` never names another person: the actor is written as
+  `person`, `another_user`, `client:<id>`, `system` or `anonymous`; the
+  address is kept only when the person caused the record; and the details
+  are left out, with `names_another_user` set, when any text in them, at any
+  depth, is the identifier of another user of the tenant.
 
 ## Side Effects
 

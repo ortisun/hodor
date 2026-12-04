@@ -3,7 +3,7 @@
 use crate::domain::attribute::AttributeDefinition;
 use crate::domain::break_glass::BreakGlassAccount;
 use crate::domain::group::{Group, GroupMember};
-use crate::domain::identifier::NormalizedIdentifier;
+use crate::domain::identifier::{IdentifierKind, NormalizedIdentifier};
 use crate::domain::organization::{
     Invitation, InvitationId, Membership, Organization, Unit, UnitId,
 };
@@ -82,6 +82,25 @@ pub trait UserRepository: Send + Sync {
     /// `identity.identifier_taken` if a login identifier belongs to another
     /// user, and `NotFound` if the user does not exist in the tenant.
     async fn update(&self, uow: &mut dyn UnitOfWork, user: &User) -> Result<(), DomainError>;
+
+    /// Which of `ids` are users of the tenant, in any status.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn existing(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        ids: &[UserId],
+    ) -> Result<Vec<UserId>, DomainError> {
+        let mut found = Vec::new();
+        for &id in ids {
+            if self.get(uow, id).await?.is_some() {
+                found.push(id);
+            }
+        }
+        Ok(found)
+    }
 
     /// Every value of the custom attribute `name` the tenant's people
     /// hold.
@@ -690,6 +709,29 @@ pub trait PersonAccess: Send + Sync {
         person: UserId,
         reason: &'static str,
         caller: Caller,
+    ) -> Result<(), DomainError>;
+}
+
+/// Erases what the other contexts keep of a person when the person is
+/// marked Deleted. See `docs/architecture/contexts/identity.md`, "Erasure".
+/// The composition root implements it over the tables of every context,
+/// which this context does not depend on.
+#[async_trait::async_trait]
+pub trait PersonalDataEraser: Send + Sync {
+    /// Removes the rows of `person` from every other context, and those
+    /// found by `identifiers`, the person's login identifiers as each kind
+    /// normalizes them, in the caller's unit of work, before this context
+    /// erases its own part.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails. After an error the unit of work
+    /// must be abandoned.
+    async fn erase(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        person: UserId,
+        identifiers: &[(IdentifierKind, String)],
     ) -> Result<(), DomainError>;
 }
 

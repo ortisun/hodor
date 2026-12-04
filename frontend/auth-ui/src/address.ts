@@ -19,6 +19,7 @@ export const PAGES = [
   "confirm-email",
   "sessions",
   "identities",
+  "data",
 ] as const;
 
 export type PageName = (typeof PAGES)[number];
@@ -84,18 +85,18 @@ export function noticeOf(search: string): NoticeName | null {
 }
 
 /** A page that asks the person to sign in again for a change, and is come back to. */
-export type SignInAgainFor = "security" | "profile" | "identities";
+export type SignInAgainFor = "security" | "profile" | "identities" | "data";
 
 /**
  * What a sign-in started from this address continues: an application's
- * request, a change on the security, profile or linked identities page
- * that needs the person to sign in again, or an approval on the account
+ * request, a change on the security, profile, linked identities or data
+ * page that needs the person to sign in again, or an approval on the account
  * page that needs more than the session has. Either way the person signs
  * in even when they are signed in already.
  */
 export function continuationOf(search: string): "authorization" | SignInAgainFor | "account" | null {
   const named = new URLSearchParams(search).get("continue");
-  const known = ["authorization", "security", "profile", "identities", "account"] as const;
+  const known = ["authorization", "security", "profile", "identities", "data", "account"] as const;
   return known.find((each) => each === named) ?? null;
 }
 
@@ -128,7 +129,8 @@ export function continuesAuthorization(search: string): boolean {
 
 /**
  * The sign-in page that signs the person in again and comes back to the
- * page that asked: the security, the profile or the linked identities page.
+ * page that asked: the security, the profile, the linked identities or the
+ * data page.
  */
 export function signInAgainPath(tenant: string, back: SignInAgainFor = "security"): string {
   return `/t/${tenant}/account/sign-in?continue=${back}`;

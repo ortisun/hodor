@@ -118,6 +118,10 @@ export function describe(failure: Failure, text: Messages): string {
       return text.lastWayIn;
     case "federation.link_not_found":
       return text.linkGone;
+    case "identity.deletion_not_confirmed":
+      return text.deletionNotConfirmed;
+    case "identity.invalid_transition":
+      return text.deletionNotHere;
     default: {
       const quote = failure.requestId ? ` ${text.requestIdentifier(failure.requestId)}` : "";
       return text.somethingWentWrong + quote;

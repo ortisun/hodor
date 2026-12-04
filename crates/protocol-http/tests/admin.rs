@@ -492,6 +492,17 @@ async fn world_with_keys(with_keys: bool) -> World {
         clock.clone(),
     );
     let support_grants = hodor_tenant::testing::InMemorySupportGrants::default();
+    let personal_data = hodor_protocol_http::PersonalData {
+        identity: identity.clone(),
+        groups: groups_and_organizations.0.clone(),
+        organizations: groups_and_organizations.1.clone(),
+        factors: factor_service.clone(),
+        sessions: sessions.clone(),
+        consents: Some(oauth.1.clone()),
+        federation: Some(federation.clone()),
+        audit: audit.clone(),
+        clock: clock.clone(),
+    };
     let state = AdminState {
         accounts: accounts.clone(),
         tokens: tokens.clone(),
@@ -597,6 +608,7 @@ async fn world_with_keys(with_keys: bool) -> World {
             tenant_rows,
             clock.clone(),
         ),
+        personal_data,
     };
     let router = public_router(
         Arc::new(Tenants {
@@ -966,7 +978,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 230);
+    assert_eq!(served.len(), 231);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -1255,9 +1267,13 @@ async fn every_operation_is_refused_to_a_user_without_the_permission() {
             assert_eq!(operation.method, Method::GET, "{label}");
         } else {
             assert_eq!(reply.status, StatusCode::FORBIDDEN, "{label}");
-            // The one read an auditor may not make: the requests waiting
-            // for a person, which only who answers them reads.
-            if operation.permission != Permission::BackchannelAuthenticationAnswer {
+            // The reads an auditor may not make: the requests waiting for
+            // a person, which only who answers them reads, and the export
+            // of a person's data, on their request.
+            if !matches!(
+                operation.permission,
+                Permission::BackchannelAuthenticationAnswer | Permission::UsersExport
+            ) {
                 assert_ne!(operation.method, Method::GET, "{label}");
             }
         }
@@ -10960,7 +10976,11 @@ async fn the_retention_is_set_by_an_administrator_and_only_read_by_an_auditor() 
     assert_eq!(read.status, StatusCode::OK);
     assert_eq!(
         read.body,
-        serde_json::json!({ "audit_records_days": null, "sessions_days": null })
+        serde_json::json!({
+            "audit_records_days": null,
+            "sessions_days": null,
+            "account_deletion_grace_days": 14
+        })
     );
     assert!(read.headers.get(header::ETAG).is_some());
 
@@ -10974,8 +10994,26 @@ async fn the_retention_is_set_by_an_administrator_and_only_read_by_an_auditor() 
     assert_eq!(set.status, StatusCode::OK, "{}", set.body);
     assert_eq!(
         set.body,
-        serde_json::json!({ "audit_records_days": 365, "sessions_days": 30 })
+        serde_json::json!({
+            "audit_records_days": 365,
+            "sessions_days": 30,
+            "account_deletion_grace_days": 14
+        }),
+        "the grace left out is kept"
     );
+    let grace = world
+        .as_administrator(
+            Method::PUT,
+            "/retention",
+            Some(serde_json::json!({
+                "audit_records_days": 365,
+                "sessions_days": 30,
+                "account_deletion_grace_days": 0
+            })),
+        )
+        .await;
+    assert_eq!(grace.status, StatusCode::OK, "{}", grace.body);
+    assert_eq!(grace.body["account_deletion_grace_days"], 0);
     world.record_audit().await;
     let changed = world
         .as_administrator(
@@ -10984,9 +11022,17 @@ async fn the_retention_is_set_by_an_administrator_and_only_read_by_an_auditor() 
             None,
         )
         .await;
-    assert_eq!(changed.body["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(changed.body["items"].as_array().map(Vec::len), Some(2));
 
     for (body, code) in [
+        (
+            serde_json::json!({
+                "audit_records_days": null,
+                "sessions_days": null,
+                "account_deletion_grace_days": 31
+            }),
+            "tenant.settings_invalid",
+        ),
         (
             serde_json::json!({ "audit_records_days": 29, "sessions_days": null }),
             "tenant.settings_invalid",
@@ -13003,4 +13049,263 @@ async fn the_live_signals_count_the_last_24_hours_and_the_changes_are_administra
         )
         .await;
     assert_eq!(read.body["items"], serde_json::json!([]));
+}
+
+// A person's data, exported on their request: Issue-177, Decision 0122.
+
+impl World {
+    /// Records an event of `tenant` with an address, as a request would.
+    async fn audit_event_from(
+        &self,
+        tenant: &TenantContext,
+        action: &str,
+        actor: hodor_kernel::Actor,
+        address: &str,
+        details: serde_json::Value,
+    ) {
+        self.record_audit().await;
+        let event = hodor_kernel::EventEnvelope {
+            metadata: hodor_kernel::EventMetadata {
+                event_id: hodor_kernel::EventId::generate(),
+                tenant_id: tenant.tenant_id(),
+                occurred_at: hodor_kernel::Clock::now(self.clock.as_ref()),
+                actor,
+                correlation_id: hodor_kernel::CorrelationId::generate(),
+                address: Some(address.parse().expect("an address")),
+            },
+            event_type: action.to_owned(),
+            payload: details,
+        };
+        let mut uow = self.units_of_work.begin(tenant).await.expect("begin");
+        self.audit
+            .handle(uow.as_mut(), &event)
+            .await
+            .expect("recorded");
+        uow.commit().await.expect("commit");
+    }
+}
+
+#[tokio::test]
+async fn an_administrator_exports_a_persons_data_and_nothing_of_anyone_else() {
+    let world = world().await;
+    let acme = world.acme.clone();
+    let (ana, _) = world.person(&acme, "ana@example.com", &[]).await;
+    let (bia, _) = world.person(&acme, "bia@example.com", &[]).await;
+    world.give_application(ana).await;
+    world.give_key(ana).await;
+    world.start_session(ana).await;
+    world.start_session(bia).await;
+    let suspended = world
+        .as_administrator(
+            Method::POST,
+            &format!("/users/{ana}:suspend"),
+            Some(serde_json::json!({ "reason": "a check of the account" })),
+        )
+        .await;
+    assert_eq!(suspended.status, StatusCode::OK);
+    use hodor_kernel::Actor;
+    world
+        .audit_event_from(
+            &acme,
+            "identity.profile_changed",
+            Actor::User(ana),
+            "198.51.100.1",
+            serde_json::json!({ "user_id": ana.to_string() }),
+        )
+        .await;
+    world
+        .audit_event_from(
+            &acme,
+            "identity.profile_changed",
+            Actor::User(world.administrator),
+            "198.51.100.2",
+            serde_json::json!({ "user_id": ana.to_string() }),
+        )
+        .await;
+    world
+        .audit_event_from(
+            &acme,
+            "test.both_named",
+            Actor::System,
+            "198.51.100.3",
+            serde_json::json!({ "user_id": ana.to_string(), "other": [{ "who": bia.to_string() }] }),
+        )
+        .await;
+    world
+        .audit_event_from(
+            &acme,
+            "identity.profile_changed",
+            Actor::User(bia),
+            "198.51.100.4",
+            serde_json::json!({ "user_id": bia.to_string() }),
+        )
+        .await;
+    world.record_audit().await;
+
+    let export = world
+        .as_administrator(Method::GET, &format!("/users/{ana}/export"), None)
+        .await;
+
+    assert_eq!(export.status, StatusCode::OK, "{}", export.body);
+    assert_eq!(
+        export.headers[header::CONTENT_DISPOSITION],
+        format!("attachment; filename=\"hodor-acme-{ana}.json\"").as_str()
+    );
+    assert_eq!(export.headers[header::CACHE_CONTROL], "no-store");
+    let body = &export.body;
+    assert_eq!(body["export"], "hodor.personal_data.v1");
+    assert_eq!(body["tenant"], "acme");
+    assert_eq!(body["person"]["id"], ana.to_string());
+    assert_eq!(body["person"]["status"], "suspended");
+    assert_eq!(body["person"]["identifiers"][0]["value"], "ana@example.com");
+    assert_eq!(body["factors"]["authenticator_application"], true);
+    assert_eq!(body["factors"]["keys"].as_array().map(Vec::len), Some(1));
+    let sessions = body["sessions"].as_array().expect("sessions");
+    assert_eq!(sessions.len(), 1, "ana's only: {sessions:?}");
+    assert_eq!(sessions[0]["address"], "203.0.113.9");
+    assert_eq!(
+        sessions[0]["end_reason"], "user_suspended",
+        "the suspension ended it, and the export keeps it"
+    );
+
+    let records = body["audit_records"]["records"]
+        .as_array()
+        .expect("records");
+    let by_address = |address: &str| {
+        records
+            .iter()
+            .filter(|record| record["address"] == address)
+            .count()
+    };
+    assert_eq!(by_address("198.51.100.1"), 1, "her own request's address");
+    assert_eq!(by_address("198.51.100.2"), 0, "never an administrator's");
+    assert_eq!(by_address("198.51.100.3"), 0, "never Hodor's");
+    assert!(
+        records
+            .iter()
+            .any(|record| record["action"] == "identity.user_suspended"
+                && record["actor"] == "another_user"),
+        "{records:?}"
+    );
+    let both = records
+        .iter()
+        .find(|record| record["action"] == "test.both_named")
+        .expect("the record naming both");
+    assert_eq!(both["details"], serde_json::Value::Null);
+    assert_eq!(both["names_another_user"], true);
+    assert_eq!(body["audit_records"]["more"], false);
+
+    // Nothing of anyone else, and no secret, anywhere in the file.
+    let text = export.body.to_string();
+    for other in [
+        bia.to_string(),
+        world.administrator.to_string(),
+        "bia@example.com".to_owned(),
+        "198.51.100.4".to_owned(),
+        world.administrator_token.clone(),
+    ] {
+        assert!(!text.contains(&other), "the export holds {other}");
+    }
+    // `password` is a method of the session; nothing of the password is.
+    for secret in ["secret", "token_hash", "subject", "code_hash", "hash"] {
+        assert!(!text.contains(secret), "the export names {secret}");
+    }
+
+    // Recorded, with the administrator as the actor.
+    world.record_audit().await;
+    let recorded = world
+        .as_administrator(
+            Method::GET,
+            "/audit-records?filter[action]=identity.personal_data_exported",
+            None,
+        )
+        .await;
+    let items = recorded.body["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["actor"]["id"], world.administrator.to_string());
+}
+
+#[tokio::test]
+async fn only_an_administrator_of_the_persons_tenant_exports_their_data() {
+    let world = world().await;
+    let acme = world.acme.clone();
+    let globex = world.globex.clone();
+    let (ana, _) = world.person(&acme, "ana@example.com", &[]).await;
+    let (_, auditor) = world
+        .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    let (stranger, globex_administrator) = world
+        .person(
+            &globex,
+            "admin@globex.example",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let path = format!("/t/acme/api/v1/admin/users/{ana}/export");
+
+    let refused = world
+        .send(Method::GET, &path, Some(&format!("Bearer {auditor}")), None)
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+
+    let elsewhere = world
+        .send(
+            Method::GET,
+            &path,
+            Some(&format!("Bearer {globex_administrator}")),
+            None,
+        )
+        .await;
+    assert_eq!(elsewhere.status, StatusCode::UNAUTHORIZED);
+
+    // Acme's administrator names a person of Globex: there is none in
+    // Acme, and Globex's interface does not take Acme's token.
+    let missing = world
+        .as_administrator(Method::GET, &format!("/users/{stranger}/export"), None)
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing.code(), "identity.user_not_found");
+    let across = world
+        .send(
+            Method::GET,
+            &format!("/t/globex/api/v1/admin/users/{stranger}/export"),
+            Some(&format!("Bearer {}", world.administrator_token)),
+            None,
+        )
+        .await;
+    assert_eq!(across.status, StatusCode::UNAUTHORIZED);
+    world.record_audit().await;
+    let recorded = world
+        .as_administrator(
+            Method::GET,
+            "/audit-records?filter[action]=identity.personal_data_exported",
+            None,
+        )
+        .await;
+    assert_eq!(
+        recorded.body["items"].as_array().map(Vec::len),
+        Some(0),
+        "a refused export records nothing"
+    );
+}
+
+#[tokio::test]
+async fn the_read_of_a_user_says_when_a_deletion_they_asked_for_is_due() {
+    let world = world().await;
+    let acme = world.acme.clone();
+    let (ana, _) = world.person(&acme, "ana@example.com", &[]).await;
+    let read = world
+        .as_administrator(Method::GET, &format!("/users/{ana}"), None)
+        .await;
+    assert_eq!(read.body["deletion_due_at"], serde_json::Value::Null);
+
+    world
+        .identity
+        .request_deletion(&acme, ana, Duration::days(14), Caller::system())
+        .await
+        .expect("asked");
+    let read = world
+        .as_administrator(Method::GET, &format!("/users/{ana}"), None)
+        .await;
+    assert!(read.body["deletion_due_at"].is_string(), "{}", read.body);
 }

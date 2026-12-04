@@ -250,7 +250,7 @@ async fn a_chain_cut_by_retention_verifies_from_its_anchor() {
 
     assert_eq!(
         succeeded(&cli(&database, &["tenant", "retention", "--slug", "acme"])),
-        "acme retention audit-records forever sessions installation"
+        "acme retention audit-records forever sessions installation account-deletion-grace 14"
     );
     let refused = cli(
         &database,
@@ -276,11 +276,26 @@ async fn a_chain_cut_by_retention_verifies_from_its_anchor() {
                 "--audit-records",
                 "30",
                 "--sessions",
-                "3"
+                "3",
+                "--account-deletion-grace",
+                "0"
             ],
         )),
-        "acme retention audit-records 30 sessions 3"
+        "acme retention audit-records 30 sessions 3 account-deletion-grace 0"
     );
+    let refused = cli(
+        &database,
+        &[
+            "tenant",
+            "retention",
+            "--slug",
+            "acme",
+            "--account-deletion-grace",
+            "31",
+        ],
+    );
+    assert!(!refused.status.success());
+    assert!(text(&refused.stderr).contains("tenant.settings_invalid"));
     record_events(&database).await;
 
     let audit = AuditService::new(

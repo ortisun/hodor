@@ -55,3 +55,21 @@ The problems an administrator or a person meets while managing an account. Look 
 **Cause.** The resource server checks the token's signature alone, without introspection.
 
 **Solution.** The token stops at its expiry. Where that is too late, have the resource server introspect tokens, or shorten the client's access token lifetime.
+
+### A person asked for their deletion and is still there
+
+**Cause.** The tenant waits its account deletion grace, 14 days unless changed, before deleting; the person's read shows `deletion_due_at`. A sign-in of the person in the meantime cancels it, and `identity.deletion_cancelled` is in the audit log.
+
+**Solution.** Wait for the moment, or remove the person at once with `DELETE /users/{user_id}`. If the worker does not run, nothing is deleted: check that `hodor-worker` is up, and its metric `hodor.cleanup.passes` for the job `account_deletions`.
+
+### `403 admin.forbidden` when exporting a person's data
+
+**Cause.** The token's user holds no role with `users:export`. The tenant auditor does not hold it.
+
+**Solution.** Ask an administrator of the tenant, who holds `tenant_administrator`, to export it.
+
+### The export's `audit_records.more` is `true`
+
+**Cause.** There are more than 10,000 audit records about the person.
+
+**Solution.** [Search the audit log](../audit/search-the-audit-log.md) with `filter[target]` and then `filter[actor]=user:<id>`, older than the oldest record of the export, and leave out what names other people before you send it.

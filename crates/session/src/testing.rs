@@ -95,6 +95,26 @@ impl SessionStore for InMemorySessions {
         });
         Ok(found)
     }
+
+    async fn list_kept_for_user(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user_id: UserId,
+    ) -> Result<Vec<Session>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut found: Vec<Session> = self
+            .rows()
+            .iter()
+            .filter(|((owner, _), session)| {
+                *owner == tenant && session.snapshot().user_id == user_id
+            })
+            .map(|(_, session)| session.clone())
+            .collect();
+        found.sort_by(|a, b| {
+            (b.snapshot().started_at, b.id()).cmp(&(a.snapshot().started_at, a.id()))
+        });
+        Ok(found)
+    }
 }
 
 /// Administrator sessions kept in memory, beside the sessions they belong
@@ -436,6 +456,31 @@ async fn a_users_sessions_are_listed_newest_first_without_ended_ones(
     assert_eq!(list(ports, &tenant, user, later).await, [second.id()]);
     // In another tenant the user has none.
     assert!(list(ports, &self::tenant(), user, soon).await.is_empty());
+
+    // Every kept one, ended or not, newest first, of this user only.
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    let kept: Vec<_> = ports
+        .sessions
+        .list_kept_for_user(uow.as_mut(), user)
+        .await
+        .expect("kept")
+        .iter()
+        .map(Session::id)
+        .collect();
+    assert_eq!(kept, [revoked.id(), second.id(), first.id()]);
+    let mut uow = ports
+        .units_of_work
+        .begin(&self::tenant())
+        .await
+        .expect("begin");
+    assert!(
+        ports
+            .sessions
+            .list_kept_for_user(uow.as_mut(), user)
+            .await
+            .expect("kept")
+            .is_empty()
+    );
 }
 
 /// The ports under test for administrator sessions: the sessions they

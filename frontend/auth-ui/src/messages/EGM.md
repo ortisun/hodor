@@ -55,6 +55,14 @@ words (comment on `index.ts:describe`).
     `linkedIdentity(provider, linkedOn, lastUsed)`,
     `linkProvider(provider)`, `unlinkProvider(provider)`,
     `identityUnlinked(provider)`.
+  - Data page: `dataLink` (on the account page), `dataTitle`,
+    `downloadHeading`, `downloadLead`, `downloadData`, `deleteHeading`,
+    `deleteLead`, `deleteSignsOut`, `deleteConfirmLabel`, `deleteAccount`,
+    `deletionNotConfirmed`, `deletionNotHere`, `deletionMessageSent`,
+    `deletionKeep`, `signInToKeep`, `dataSignInAgainLead`, and the functions
+    `dataDownloaded(file)`, `deletionGrace(days)` (`0` is "within
+    minutes"), `deletionRequested(when)`. The word to type is `delete` in
+    every language.
 - `en.ts:Messages` - `typeof en`, the shape every language must have.
 - `pt-BR.ts:ptBR` - the Brazilian Portuguese catalog (`locale: "pt-BR"`),
   typed as `Messages`, with the same keys as `en`.
@@ -84,8 +92,10 @@ words (comment on `index.ts:describe`).
     and `oauth.application_not_signed_in` (`sessionGone`),
     `federation.identity_already_linked` (`noticeIdentityAlreadyLinked`),
     `federation.link_refused` (`noticeLinkRefused`),
-    `federation.last_way_in` (`lastWayIn`) and `federation.link_not_found`
-    (`linkGone`); anything else is
+    `federation.last_way_in` (`lastWayIn`), `federation.link_not_found`
+    (`linkGone`), `identity.deletion_not_confirmed`
+    (`deletionNotConfirmed`) and `identity.invalid_transition`
+    (`deletionNotHere`); anything else is
     `somethingWentWrong`, followed by `requestIdentifier(requestId)` when the
     failure carries one.
   - Re-exports `type Messages`.

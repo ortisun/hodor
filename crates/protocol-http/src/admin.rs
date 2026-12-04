@@ -129,6 +129,7 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         Permission::UsersWrite,
     ),
     ("GET", "/users/{user_id}/sessions", Permission::SessionsRead),
+    ("GET", "/users/{user_id}/export", Permission::UsersExport),
     ("GET", "/users/{user_id}/consents", Permission::UsersRead),
     (
         "DELETE",
@@ -1613,6 +1614,7 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
     ("PUT", "/retention"),
     ("POST", "/posture/acceptances"),
     ("GET", "/audit-records/export"),
+    ("GET", "/users/{user_id}/export"),
     ("DELETE", "/tenants/{slug}"),
 ];
 
@@ -1714,6 +1716,8 @@ pub struct AdminState {
     /// The acceptances of the findings of the security posture and the
     /// score of each day.
     pub posture: hodor_tenant::api::PostureService,
+    /// The export of a person's data, which every installation makes.
+    pub personal_data: crate::personal_data::PersonalData,
 }
 
 /// What the console interface needs on top of the administration
@@ -1785,6 +1789,7 @@ fn shared_routes() -> Router<Shared> {
         )
         .route("/users/{user}/claims", put(replace_user_claims))
         .route("/users/{user}/sessions", get(list_user_sessions))
+        .route("/users/{user}/export", get(people::export_user))
         .route("/users/{user}/consents", get(list_user_consents))
         .route(
             "/users/{user}/backchannel-authentication-requests",
@@ -2991,6 +2996,7 @@ struct UserBody {
     kind: &'static str,
     status: &'static str,
     status_reason: Option<String>,
+    deletion_due_at: Option<String>,
     display_name: Option<String>,
     locale: Option<String>,
     identifiers: Vec<IdentifierBody>,
@@ -3008,6 +3014,7 @@ impl From<&User> for UserBody {
             kind: state.kind.as_str(),
             status: state.status.as_str(),
             status_reason: state.status_reason.clone(),
+            deletion_due_at: state.deletion_due_at.map(written),
             display_name: state.profile.display_name.clone(),
             locale: state.profile.locale.clone(),
             identifiers: state

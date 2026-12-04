@@ -114,11 +114,14 @@ pub enum Permission {
     /// Accepting a finding of the security posture as a known risk, and
     /// withdrawing an acceptance.
     PostureWrite,
+    /// Exporting everything Hodor keeps about a person, on their request:
+    /// their sessions, factors and audit records with the rest.
+    UsersExport,
 }
 
 impl Permission {
     /// Every permission.
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::UsersRead,
         Self::UsersWrite,
         Self::SessionsRead,
@@ -162,6 +165,7 @@ impl Permission {
         Self::SupportGrantsRead,
         Self::SupportGrantsWrite,
         Self::PostureWrite,
+        Self::UsersExport,
     ];
 
     /// The permission written as `resource:action`.
@@ -211,6 +215,7 @@ impl Permission {
             Self::SupportGrantsRead => "support-grants:read",
             Self::SupportGrantsWrite => "support-grants:write",
             Self::PostureWrite => "posture:write",
+            Self::UsersExport => "users:export",
         }
     }
 

@@ -98,6 +98,15 @@ The vocabulary of limits on requests (Decision 0105).
   reach, whether the person is told by email, and the most the tenant's
   authentication device service may vouch for, none letting no service
   approve (Decision 0100). The three later members are `#[serde(default)]`.
+- `RetentionPolicy { audit_records_days: Option<u32>, sessions_days:
+  Option<u32>, account_deletion_grace_days: u32 }`, the tenant's
+  `retention`: audit records kept 30 to 3650 days or forever
+  (`SHORTEST_AUDIT_RECORDS_DAYS`, `LONGEST_DAYS`), ended sessions 0 to 3650
+  days or as the installation keeps them, and the days between a person
+  asking for their account's deletion and the deletion, 0 to 30
+  (`LONGEST_ACCOUNT_DELETION_GRACE_DAYS`), 14 by default; else
+  `tenant.settings_invalid`. Settings stored before the grace existed read
+  it as 14.
 - `ProvisioningPolicy { deprovisioning: Deprovisioning }`, where
   `Deprovisioning` is `Deactivate` (the default) or `Delete`, stored as
   `deactivate` and `delete`: what SCIM deprovisioning does.

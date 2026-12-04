@@ -18,10 +18,11 @@ A permission names something that can be done: a kind of resource and an action 
 |---|---|
 | `users:read` | Seeing users and their login identifiers |
 | `users:write` | Creating users and suspending them |
+| `users:export` | Exporting everything Hodor keeps about a person, on the person's request ([a person's data](identity.md#a-persons-data)). The tenant auditor does not hold it: an export is made for the person, by those who answer their requests |
 | `sessions:read` | Seeing a user's sessions |
 | `sessions:revoke` | Ending a session |
 | `audit:read` | Reading the audit log, exporting it, reading its chain head and anchor, and reading the tenant's [retention](tenant.md#retention-policy) and its [security posture](../../api/admin-api.md#the-security-posture) with its signals, changes and acceptances |
-| `audit:write` | Setting the tenant's [retention](tenant.md#retention-policy): how long its audit records and ended sessions are kept |
+| `audit:write` | Setting the tenant's [retention](tenant.md#retention-policy): how long its audit records and ended sessions are kept, and how long an account waits after its person asked for its deletion |
 | `identity-providers:read` | Seeing the tenant's identity providers, without their secrets |
 | `identity-providers:write` | Adding, changing, enabling and disabling identity providers, and replacing their secrets |
 | `keys:read` | Listing a tenant's key versions, and its trust domains with their bundles |
