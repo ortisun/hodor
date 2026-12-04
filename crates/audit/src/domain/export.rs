@@ -124,12 +124,37 @@ pub fn export_unreadable(why: &str) -> DomainError {
     .with_detail(why.to_owned())
 }
 
-fn malformed(line: usize, what: &str) -> DomainError {
-    export_unreadable(&format!("line {line} {what}"))
+/// The refusal of a file of hashes kept outside that does not read, saying
+/// why after `the file of hashes kept outside cannot be read: `. Like an
+/// export's, the reason names lines and fields, never a value.
+#[must_use]
+pub fn kept_hashes_unreadable(why: &str) -> DomainError {
+    DomainError::invalid(
+        "audit.kept_hashes_unreadable",
+        format!("the file of hashes kept outside cannot be read: {why}"),
+    )
+    .with_detail(why.to_owned())
+}
+
+/// Why a line does not read, such as `line 3 lacks the field hash`: the
+/// helpers below say it, and each file's reader gives it its own code.
+type Why = String;
+
+fn malformed(line: usize, what: &str) -> Why {
+    format!("line {line} {what}")
+}
+
+/// A line that is not blank, read as a JSON object.
+fn object_of(index: usize, line: &str) -> Result<(usize, Map<String, Value>), Why> {
+    match serde_json::from_str::<Value>(line) {
+        Ok(Value::Object(object)) => Ok((index + 1, object)),
+        Ok(_) => Err(malformed(index + 1, "is not a JSON object")),
+        Err(_) => Err(malformed(index + 1, "is not JSON")),
+    }
 }
 
 /// A field of the wrong kind; `shown` is its name as the message gives it.
-fn wrong(line: usize, shown: &str, what: &str) -> DomainError {
+fn wrong(line: usize, shown: &str, what: &str) -> Why {
     malformed(line, &format!("has a field {shown} that is not {what}"))
 }
 
@@ -139,17 +164,13 @@ fn required<'a>(
     field: &str,
     shown: &str,
     line: usize,
-) -> Result<&'a Value, DomainError> {
+) -> Result<&'a Value, Why> {
     object
         .get(field)
         .ok_or_else(|| malformed(line, &format!("lacks the field {shown}")))
 }
 
-fn text<'a>(
-    object: &'a Map<String, Value>,
-    field: &str,
-    line: usize,
-) -> Result<&'a str, DomainError> {
+fn text<'a>(object: &'a Map<String, Value>, field: &str, line: usize) -> Result<&'a str, Why> {
     text_shown(object, field, field, line)
 }
 
@@ -158,13 +179,13 @@ fn text_shown<'a>(
     field: &str,
     shown: &str,
     line: usize,
-) -> Result<&'a str, DomainError> {
+) -> Result<&'a str, Why> {
     required(object, field, shown, line)?
         .as_str()
         .ok_or_else(|| wrong(line, shown, "text"))
 }
 
-fn number(object: &Map<String, Value>, field: &str, line: usize) -> Result<u64, DomainError> {
+fn number(object: &Map<String, Value>, field: &str, line: usize) -> Result<u64, Why> {
     number_shown(object, field, field, line)
 }
 
@@ -173,17 +194,13 @@ fn number_shown(
     field: &str,
     shown: &str,
     line: usize,
-) -> Result<u64, DomainError> {
+) -> Result<u64, Why> {
     required(object, field, shown, line)?
         .as_u64()
         .ok_or_else(|| wrong(line, shown, "a whole number"))
 }
 
-fn hash_field(
-    object: &Map<String, Value>,
-    field: &str,
-    line: usize,
-) -> Result<[u8; 32], DomainError> {
+fn hash_field(object: &Map<String, Value>, field: &str, line: usize) -> Result<[u8; 32], Why> {
     hash_shown(object, field, field, line)
 }
 
@@ -192,16 +209,12 @@ fn hash_shown(
     field: &str,
     shown: &str,
     line: usize,
-) -> Result<[u8; 32], DomainError> {
+) -> Result<[u8; 32], Why> {
     hash_from_hex(text_shown(object, field, shown, line)?)
         .ok_or_else(|| wrong(line, shown, "32 bytes in hexadecimal"))
 }
 
-fn head_field(
-    object: &Map<String, Value>,
-    field: &str,
-    line: usize,
-) -> Result<ChainHead, DomainError> {
+fn head_field(object: &Map<String, Value>, field: &str, line: usize) -> Result<ChainHead, Why> {
     let head = required(object, field, field, line)?
         .as_object()
         .ok_or_else(|| wrong(line, field, "an object"))?;
@@ -211,16 +224,12 @@ fn head_field(
     })
 }
 
-fn time_field(
-    object: &Map<String, Value>,
-    field: &str,
-    line: usize,
-) -> Result<Timestamp, DomainError> {
+fn time_field(object: &Map<String, Value>, field: &str, line: usize) -> Result<Timestamp, Why> {
     Timestamp::parse(text(object, field, line)?, &Rfc3339)
         .map_err(|_| wrong(line, field, "an RFC 3339 time"))
 }
 
-fn record_from(object: &Map<String, Value>, line: usize) -> Result<AuditRecord, DomainError> {
+fn record_from(object: &Map<String, Value>, line: usize) -> Result<AuditRecord, Why> {
     let actor: Actor = serde_json::from_value(required(object, "actor", "actor", line)?.clone())
         .map_err(|_| wrong(line, "actor", "an actor"))?;
     let address = match object.get("address") {
@@ -277,18 +286,22 @@ pub fn verify_export(
     kept: &[KeptHash],
     digest: &dyn Digest,
 ) -> Result<ExportVerification, DomainError> {
+    read_export(contents, kept, digest).map_err(|why| export_unreadable(&why))
+}
+
+fn read_export(
+    contents: &str,
+    kept: &[KeptHash],
+    digest: &dyn Digest,
+) -> Result<ExportVerification, Why> {
     let mut lines = contents
         .lines()
         .enumerate()
         .filter(|(_, line)| !line.trim().is_empty())
-        .map(|(index, line)| match serde_json::from_str::<Value>(line) {
-            Ok(Value::Object(object)) => Ok((index + 1, object)),
-            Ok(_) => Err(malformed(index + 1, "is not a JSON object")),
-            Err(_) => Err(malformed(index + 1, "is not JSON")),
-        });
+        .map(|(index, line)| object_of(index, line));
     let (line, first) = lines
         .next()
-        .ok_or_else(|| export_unreadable("the file is empty"))??;
+        .ok_or_else(|| "the file is empty".to_owned())??;
     if first.get("export").and_then(Value::as_str) != Some(EXPORT_FORMAT) {
         return Err(malformed(
             line,
@@ -372,43 +385,32 @@ impl KeptHash {
     ///
     /// # Errors
     ///
-    /// Returns `Invalid` with `audit.kept_hashes_unreadable` naming the
-    /// first line that is not one.
+    /// Returns `Invalid` with `audit.kept_hashes_unreadable`, its message
+    /// saying why, at the first line that is not one. A file with no line
+    /// holds no hashes and is not refused.
     pub fn read_all(contents: &str) -> Result<Vec<Self>, DomainError> {
         contents
             .lines()
             .enumerate()
             .filter(|(_, line)| !line.trim().is_empty())
-            .map(|(index, line)| {
-                let unreadable = || {
-                    DomainError::invalid(
-                        "audit.kept_hashes_unreadable",
-                        "the file of hashes kept outside cannot be read",
-                    )
-                    .with_detail(format!("line {}", index + 1))
-                };
-                let object = serde_json::from_str::<Value>(line)
-                    .ok()
-                    .and_then(|value| value.as_object().cloned())
-                    .ok_or_else(unreadable)?;
-                Ok(Self {
-                    tenant_id: text(&object, "tenant_id", index + 1)
-                        .ok()
-                        .and_then(|id| id.parse().ok())
-                        .ok_or_else(unreadable)?,
-                    slug: text(&object, "tenant", index + 1)
-                        .map_err(|_| unreadable())?
-                        .to_owned(),
-                    head: ChainHead {
-                        sequence: number(&object, "sequence", index + 1)
-                            .map_err(|_| unreadable())?,
-                        hash: hash_field(&object, "hash", index + 1).map_err(|_| unreadable())?,
-                    },
-                    written_at: time_field(&object, "written_at", index + 1)
-                        .map_err(|_| unreadable())?,
-                })
-            })
-            .collect()
+            .map(|(index, line)| Self::read_line(index, line))
+            .collect::<Result<_, Why>>()
+            .map_err(|why| kept_hashes_unreadable(&why))
+    }
+
+    fn read_line(index: usize, line: &str) -> Result<Self, Why> {
+        let (line, object) = object_of(index, line)?;
+        Ok(Self {
+            tenant_id: text(&object, "tenant_id", line)?
+                .parse()
+                .map_err(|_| wrong(line, "tenant_id", "an identifier"))?,
+            slug: text(&object, "tenant", line)?.to_owned(),
+            head: ChainHead {
+                sequence: number(&object, "sequence", line)?,
+                hash: hash_field(&object, "hash", line)?,
+            },
+            written_at: time_field(&object, "written_at", line)?,
+        })
     }
 
     /// The kept hashes of one tenant, by sequence.
@@ -723,11 +725,75 @@ mod tests {
         assert!(!format!("{error:?}").contains(secret), "{error:?}");
     }
 
+    const KEPT_CANNOT: &str = "the file of hashes kept outside cannot be read: ";
+
+    /// The message of a refusal of a file of kept hashes, its code checked.
+    fn kept_refusal(contents: &str) -> String {
+        let error = KeptHash::read_all(contents).expect_err("unreadable");
+        assert_eq!(error.code(), "audit.kept_hashes_unreadable");
+        error.message().to_owned()
+    }
+
+    /// A file of two kept hashes, the second's line changed by `change`.
+    fn kept_with(change: impl FnOnce(&mut Map<String, Value>)) -> String {
+        let kept = KeptHash {
+            tenant_id: TenantId::generate(),
+            slug: "acme".to_owned(),
+            head: ChainHead {
+                sequence: 7,
+                hash: [7; 32],
+            },
+            written_at: Timestamp::UNIX_EPOCH,
+        };
+        let mut second: Map<String, Value> = serde_json::from_str(&kept.line()).expect("a line");
+        change(&mut second);
+        format!("{}\n{}\n", kept.line(), Value::Object(second))
+    }
+
     #[test]
-    fn a_file_of_kept_hashes_that_does_not_read_is_refused() {
+    fn a_file_of_kept_hashes_that_does_not_read_is_refused_saying_why() {
+        assert_eq!(KeptHash::read_all("\n \n").expect("no hashes"), vec![]);
+        for (contents, why) in [
+            ("not json\n".to_owned(), "line 1 is not JSON"),
+            ("\n[1]\n".to_owned(), "line 2 is not a JSON object"),
+            (
+                kept_with(|line| {
+                    line.remove("written_at");
+                }),
+                "line 2 lacks the field written_at",
+            ),
+            (
+                kept_with(|line| {
+                    line.insert("sequence".to_owned(), json!(-1));
+                }),
+                "line 2 has a field sequence that is not a whole number",
+            ),
+            (
+                kept_with(|line| {
+                    line.insert("tenant_id".to_owned(), json!("acme"));
+                }),
+                "line 2 has a field tenant_id that is not an identifier",
+            ),
+        ] {
+            assert_eq!(
+                kept_refusal(&contents),
+                format!("{KEPT_CANNOT}{why}"),
+                "{contents:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refusal_of_kept_hashes_holds_no_value_of_the_file() {
+        let secret = "a hash nobody else may read";
+        let contents = kept_with(|line| {
+            line.insert("hash".to_owned(), json!(secret));
+        });
+        let error = KeptHash::read_all(&contents).expect_err("unreadable");
         assert_eq!(
-            KeptHash::read_all("{}\n").expect_err("unreadable").code(),
-            "audit.kept_hashes_unreadable"
+            error.message(),
+            format!("{KEPT_CANNOT}line 2 has a field hash that is not 32 bytes in hexadecimal")
         );
+        assert!(!format!("{error:?}").contains(secret), "{error:?}");
     }
 }

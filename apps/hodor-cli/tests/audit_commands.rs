@@ -483,7 +483,25 @@ fn a_file_its_user_may_not_read_is_refused_saying_so() {
     // The superuser reads whatever the permissions say: there is nothing to
     // check when the tests run as it.
     let readable = std::fs::read(&file).is_ok();
-    let said = (!readable).then(|| refused(file.to_str().expect("a path")));
+    let path = file.to_str().expect("a path");
+    let said = (!readable).then(|| refused(path));
+    // The same folder given as the hashes kept outside, with an export that
+    // is there.
+    let export = scratch("open.ndjson");
+    std::fs::write(&export, "{}\n").expect("written");
+    let kept = (!readable).then(|| {
+        let output = offline(&[
+            "audit",
+            "verify",
+            "--file",
+            export.to_str().expect("a path"),
+            "--anchors",
+            path,
+        ]);
+        assert!(!output.status.success());
+        text(&output.stderr)
+    });
+    std::fs::remove_file(&export).expect("removed");
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).expect("opened");
     std::fs::remove_dir_all(&folder).expect("removed");
     if let Some(said) = said {
@@ -495,4 +513,71 @@ fn a_file_its_user_may_not_read_is_refused_saying_so() {
             "{said}"
         );
     }
+    if let Some(kept) = kept {
+        assert!(
+            kept.contains(
+                "audit.kept_hashes_unreadable: the file of hashes kept outside cannot be \
+                 read: permission to read the file was denied"
+            ),
+            "{kept}"
+        );
+    }
+}
+
+#[test]
+fn a_file_of_kept_hashes_that_cannot_be_read_is_refused_saying_why() {
+    let cannot = "audit.kept_hashes_unreadable: the file of hashes kept outside cannot be read: ";
+    // The hashes kept outside are read before the export, which only has to
+    // be there.
+    let export = scratch("export.ndjson");
+    std::fs::write(&export, "{}\n").expect("written");
+    let export_path = export.to_str().expect("a path");
+    let anchors = scratch("anchors.ndjson");
+    let anchors_path = anchors.to_str().expect("a path");
+    let refused_with = |anchors: &str| {
+        let output = offline(&[
+            "audit",
+            "verify",
+            "--file",
+            export_path,
+            "--anchors",
+            anchors,
+        ]);
+        assert!(!output.status.success(), "{}", text(&output.stdout));
+        text(&output.stderr)
+    };
+
+    let said = refused_with(anchors_path);
+    assert!(
+        said.contains(&format!("{cannot}the file was not found")),
+        "{said}"
+    );
+
+    let secret = "a hash nobody else may read";
+    std::fs::write(
+        &anchors,
+        format!(
+            "{{\"tenant_id\":\"0193f0a1-0000-7000-8000-000000000000\",\"tenant\":\"acme\",\
+             \"sequence\":1,\"hash\":\"{secret}\",\"written_at\":\"2026-12-04T00:00:00Z\"}}\n"
+        ),
+    )
+    .expect("written");
+    let said = refused_with(anchors_path);
+    assert!(
+        said.contains(&format!(
+            "{cannot}line 1 has a field hash that is not 32 bytes in hexadecimal"
+        )),
+        "{said}"
+    );
+    assert!(!said.contains(secret), "{said}");
+
+    std::fs::write(&anchors, "{\"tenant\":\"acme\"}\n").expect("written");
+    let said = refused_with(anchors_path);
+    assert!(
+        said.contains(&format!("{cannot}line 1 lacks the field tenant_id")),
+        "{said}"
+    );
+
+    std::fs::remove_file(&anchors).expect("removed");
+    std::fs::remove_file(&export).expect("removed");
 }

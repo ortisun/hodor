@@ -32,7 +32,9 @@ use hodor_adapters_postgres::{
     PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore,
     PgUploadedDecisionStore, PgUserRepository, reseal_tenant,
 };
-use hodor_audit::api::{AuditService, KeptHash, Verification, export_unreadable, verify_export};
+use hodor_audit::api::{
+    AuditService, KeptHash, Verification, export_unreadable, kept_hashes_unreadable, verify_export,
+};
 use hodor_authorization::api::{AuthorizationService, Namespace, Role};
 use hodor_authorization_opa::api::{BundleFile, BundleService, bundle_name, decision_path};
 use hodor_credential::api::{AccessTokenService, RecoveryCodeService, RecoveryCodes, TotpService};
@@ -2889,13 +2891,8 @@ async fn bootstrap_administrator(
 fn kept_hashes(anchors: Option<&std::path::Path>) -> Result<Option<Vec<KeptHash>>, DomainError> {
     anchors
         .map(|path| {
-            let contents = std::fs::read_to_string(path).map_err(|error| {
-                DomainError::invalid(
-                    "audit.kept_hashes_unreadable",
-                    "the file of the hashes kept outside cannot be read",
-                )
-                .with_detail(error.kind().to_string())
-            })?;
+            let contents = std::fs::read_to_string(path)
+                .map_err(|error| kept_hashes_unreadable(&unreadable_file(&error)))?;
             KeptHash::read_all(&contents)
         })
         .transpose()
@@ -2967,7 +2964,8 @@ async fn verify_audit(
     ))
 }
 
-/// Why a file could not be read, in the words of `audit.export_unreadable`.
+/// Why a file could not be read, in the words of `audit.export_unreadable`
+/// and `audit.kept_hashes_unreadable`.
 fn unreadable_file(error: &std::io::Error) -> String {
     match error.kind() {
         std::io::ErrorKind::NotFound => "the file was not found".to_owned(),
