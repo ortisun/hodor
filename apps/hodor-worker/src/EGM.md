@@ -11,11 +11,13 @@ the logout loop, which signs and sends logout tokens many at once, the
 backchannel notification loop, which tells ping clients and pushes tokens
 to push clients many at once, the
 trust bundle loop, which fetches the bundles of trust domains from their
-endpoints again, four
+endpoints again, five
 cleanup loops, one removing pending authorizations that expired, one
 removing the records of access tokens that expired, one maintaining the
-record of decisions, and one removing every other kind of row that stopped
-being useful once its retention passed, the rotation loop,
+record of decisions, one cutting each tenant's audit chain to its retention,
+and one removing every other kind of row that stopped being useful once its
+retention passed, the anchor loop (`audit_anchor.rs`), which writes the
+latest hash of each tenant's audit chain outside the database, the rotation loop,
 which rotates the tenants' signing keys, and the policy check loop, which
 checks, tests and simulates policy versions with `opa`. It
 holds two PostgreSQL pools: one as the application role, to handle each piece
@@ -40,7 +42,9 @@ Configuration (`Config`, clap, command name `hodor-worker`):
 | `--mail-poll-interval-ms` | `HODOR_MAIL_POLL_INTERVAL_MS` | 1000 |
 | `--cleanup-interval-ms` | `HODOR_CLEANUP_INTERVAL_MS` | 60000 |
 | `--cleanup-batch-size` | `HODOR_CLEANUP_BATCH_SIZE` (rows per tenant per pass) | 500 |
-| `--cleanup-retention-days` | `HODOR_CLEANUP_RETENTION_DAYS` (`kind=days` pairs, read by `cleanup_retentions`) | empty: every kind keeps its default |
+| `--cleanup-retention-days` | `HODOR_CLEANUP_RETENTION_DAYS` (`kind=days` pairs, read by `cleanup_retentions`; `pending_authorizations`, `access_tokens` and `audit_records` refused) | empty: every kind keeps its default |
+| `--audit-anchor-url` | `HODOR_AUDIT_ANCHOR_URL` (`file:///path`, `https://…`, or `http://` to `localhost`, `127.0.0.1` or `[::1]`; read by `audit_anchor::Destination::read`) | empty: nothing is written, said once |
+| `--audit-anchor-interval-seconds` | `HODOR_AUDIT_ANCHOR_INTERVAL_SECONDS` (60 to 86400, `audit_anchor::interval`) | 3600 |
 | `--secret-keys` | `HODOR_SECRET_KEYS` | unset: keys do not rotate |
 | `--key-rotation-days` | `HODOR_KEY_ROTATION_DAYS` | 90 |
 | `--key-publication-hours` | `HODOR_KEY_PUBLICATION_HOURS` | 24 |
@@ -76,7 +80,10 @@ Symbols:
   `AuditService` (with `PgAuditLog`, `Sha256Digest`), and
   `PendingAuthorizationCleanup::new(platform, database)`,
   `AccessTokenCleanup::new(platform, database)`,
-  `DecisionLogMaintenance::new(platform, database)`, one
+  `DecisionLogMaintenance::new(platform, database)`,
+  `AuditRetention::new(platform, audit)`, an `audit_anchor::AnchorWriter`
+  over `AuditChainHeads::new(platform)` when `HODOR_AUDIT_ANCHOR_URL` is set,
+  one
   `ExpiredRowCleanup::new(kind, retention_days, platform, database)` for
   each of `ExpiredKind::ALL`, and
   `OutboxDispatcher::new(platform, database, [AuditHandler, WebhookFanOut,
@@ -132,9 +139,16 @@ Symbols:
 - `cleanup_loop` takes a slice of jobs and calls `CleanupJob::run(now,
   batch_size)` on each in turn: `CleanupJob` is
   `PendingAuthorizations(PendingAuthorizationCleanup)`,
-  `AccessTokens(AccessTokenCleanup)`, `DecisionLog(DecisionLogMaintenance)`
-  or `Expired(ExpiredRowCleanup)`, and `name` is its `job` attribute, the
-  kind's name for `Expired`.
+  `AccessTokens(AccessTokenCleanup)`, `DecisionLog(DecisionLogMaintenance)`,
+  `AuditRecords(AuditRetention)` or `Expired(ExpiredRowCleanup)`, and `name`
+  is its `job` attribute, `audit_records` for `AuditRecords` and the kind's
+  name for `Expired`.
+- `audit_anchor::anchor_loop` calls `AnchorWriter::pass(now)` now and after
+  every interval: it reads every chain head, writes those that moved since
+  its last successful write as `KeptHash::line()` lines, appended to the file
+  and synced to disk or posted as `application/x-ndjson` through a
+  `ServiceHttpClient` limited to the address's origin, and counts
+  `hodor.audit.anchor.writes{outcome}` and `hodor.audit.anchor.heads`.
 - `rotation_loop` calls `KeyRotationJob::run(now)`.
 - `purge_loop` calls `TenantPurgeJob::run()` every
   `HODOR_TENANT_PURGE_INTERVAL_MS` (60 000 by default), at once again after
@@ -195,6 +209,11 @@ Symbols:
   and `connect_pool` with `HODOR_PLATFORM_DATABASE_URL` (`run`).
 - Writes audit records through `PgAuditLog` while dispatching outbox events
   (`dispatch_loop`).
+- Cuts the start of each tenant's audit chain that is older than the
+  tenant's retention through `audit.cut_chain`, recording `audit.chain_cut`
+  (`cleanup_loop`, job `audit_records`).
+- Appends to the file, or posts to the service, named by
+  `HODOR_AUDIT_ANCHOR_URL` (`audit_anchor::anchor_loop`).
 - Sends mail through `SmtpSender` when `HODOR_SMTP_URL` is set
   (`delivery_loop`).
 - Deletes expired rows of `federation.pending_authorization`, inside each

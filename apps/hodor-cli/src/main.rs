@@ -31,7 +31,7 @@ use hodor_adapters_postgres::{
     PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore,
     PgUploadedDecisionStore, PgUserRepository, reseal_tenant,
 };
-use hodor_audit::api::AuditService;
+use hodor_audit::api::{AuditService, KeptHash, Verification, verify_export};
 use hodor_authorization::api::{AuthorizationService, Namespace, Role};
 use hodor_authorization_opa::api::{BundleFile, BundleService, bundle_name, decision_path};
 use hodor_credential::api::{AccessTokenService, RecoveryCodeService, RecoveryCodes, TotpService};
@@ -52,8 +52,8 @@ use hodor_keys::api::{
 use hodor_tenant::api::{
     AssuranceLevel, AssuranceLevels, AssuranceRequirement, Bound, BreachedUnreachable, Caller,
     CreateTenant, Deprovisioning, DirectoryEntry, LimitedEndpoint, PurgePorts, RegistrationPolicy,
-    RequestLimit, RequestLimitPolicy, SecondFactorPolicy, TenantDirectory as _, TenantPurgeService,
-    TenantService,
+    RequestLimit, RequestLimitPolicy, RetentionPolicy, SecondFactorPolicy, TenantDirectory as _,
+    TenantPurgeService, TenantService,
 };
 use std::error::Error;
 use std::io::{Read as _, Write as _};
@@ -871,12 +871,33 @@ enum SecretsCommand {
 
 #[derive(Subcommand)]
 enum AuditCommand {
-    /// Check a tenant's whole chain of audit records and exit non-zero if
-    /// a record was changed, removed or inserted.
+    /// Check a tenant's chain of audit records from its anchor, or an
+    /// export without the database, and exit non-zero if a record was
+    /// changed, removed or inserted.
     Verify {
+        /// The tenant's slug, to check its chain in the database.
+        #[arg(long, required_unless_present = "file", conflicts_with = "file")]
+        tenant: Option<String>,
+        /// An export, to check without the database.
+        #[arg(long)]
+        file: Option<std::path::PathBuf>,
+        /// The file of the hashes kept outside the database, to compare
+        /// the chain or the export with.
+        #[arg(long)]
+        anchors: Option<std::path::PathBuf>,
+    },
+    /// Write a run of a tenant's chain, without gaps, as NDJSON to
+    /// standard output: at most 100,000 records.
+    Export {
         /// The tenant's slug.
         #[arg(long)]
         tenant: String,
+        /// The first sequence; the first record kept when left out.
+        #[arg(long)]
+        from: Option<u64>,
+        /// The last sequence; the last record when left out.
+        #[arg(long)]
+        to: Option<u64>,
     },
 }
 
@@ -1323,6 +1344,19 @@ enum TenantCommand {
         /// once per level; the levels given replace all the others.
         #[arg(long = "level")]
         levels: Vec<String>,
+    },
+    /// Set how long the tenant keeps its audit records and ended sessions;
+    /// without an option, print the policy in force.
+    Retention {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Days audit records are kept, 30 to 3650, or `forever`.
+        #[arg(long)]
+        audit_records: Option<String>,
+        /// Days ended sessions are kept, 0 to 3650, or `installation`.
+        #[arg(long)]
+        sessions: Option<String>,
     },
 }
 
@@ -1849,7 +1883,62 @@ async fn run_tenant(
                 .collect();
             Ok(lines.join("\n"))
         }
+        TenantCommand::Retention {
+            slug,
+            audit_records,
+            sessions,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            if audit_records.is_some() || sessions.is_some() {
+                let RetentionPolicy {
+                    audit_records_days,
+                    sessions_days,
+                } = settings.retention;
+                settings.retention = RetentionPolicy {
+                    audit_records_days: match audit_records {
+                        Some(given) => days_or(&given, "forever")?,
+                        None => audit_records_days,
+                    },
+                    sessions_days: match sessions {
+                        Some(given) => days_or(&given, "installation")?,
+                        None => sessions_days,
+                    },
+                };
+                settings = service
+                    .change_settings(&tenant, settings, caller())
+                    .await?
+                    .snapshot()
+                    .settings
+                    .clone();
+            }
+            let retention = settings.retention;
+            Ok(format!(
+                "{} retention audit-records {} sessions {}",
+                entry.slug,
+                retention
+                    .audit_records_days
+                    .map_or_else(|| "forever".to_owned(), |days| days.to_string()),
+                retention
+                    .sessions_days
+                    .map_or_else(|| "installation".to_owned(), |days| days.to_string()),
+            ))
+        }
     }
+}
+
+/// A number of days, or the word that means none.
+fn days_or(given: &str, none: &str) -> Result<Option<u32>, DomainError> {
+    if given == none {
+        return Ok(None);
+    }
+    given.parse().map(Some).map_err(|_| {
+        DomainError::invalid(
+            "tenant.settings_invalid",
+            format!("a retention is a whole number of days or `{none}`"),
+        )
+    })
 }
 
 /// Runs a command about authenticator applications against a person of a
@@ -2719,40 +2808,146 @@ async fn bootstrap_administrator(
     ))
 }
 
-/// Checks a tenant's chain of audit records. The outer error is a failure
-/// to check; the inner one is a chain that is broken.
+/// Reads the file of the hashes kept outside, when one is named.
+fn kept_hashes(anchors: Option<&std::path::Path>) -> Result<Option<Vec<KeptHash>>, DomainError> {
+    anchors
+        .map(|path| {
+            let contents = std::fs::read_to_string(path).map_err(|error| {
+                DomainError::invalid(
+                    "audit.kept_hashes_unreadable",
+                    "the file of the hashes kept outside cannot be read",
+                )
+                .with_detail(error.kind().to_string())
+            })?;
+            KeptHash::read_all(&contents)
+        })
+        .transpose()
+}
+
+/// What a verification says: the count, the run when asked, and how many
+/// hashes kept outside agreed when some were compared; or where the chain
+/// is broken.
+fn verdict(
+    verification: &Verification,
+    what: &str,
+    run: bool,
+    compared: bool,
+) -> Result<String, String> {
+    match verification.broken {
+        None => {
+            let mut said = format!("intact: {} records", verification.records());
+            if run && verification.records() > 0 {
+                said.push_str(&format!(
+                    ", {} to {}",
+                    verification.start + 1,
+                    verification.last
+                ));
+            }
+            if compared {
+                said.push_str(&format!(
+                    "; {} hashes kept outside agree",
+                    verification.kept_agreed
+                ));
+            }
+            Ok(said)
+        }
+        Some((sequence, problem)) => Err(format!(
+            "{what} is broken at record {sequence}: {}; {} records before it are in order",
+            problem.description(),
+            verification.records()
+        )),
+    }
+}
+
+/// Checks a tenant's chain of audit records, from its anchor, and against
+/// the hashes kept outside when they are given. The outer error is a
+/// failure to check; the inner one is a chain that is broken.
 async fn verify_audit(
     database: &Database,
     slug: &str,
+    anchors: Option<&std::path::Path>,
 ) -> Result<Result<String, String>, DomainError> {
-    let tenants = TenantService::new(
+    let tenants = tenant_service(database);
+    let entry = tenants.find_by_slug(slug).await?.ok_or_else(|| {
+        DomainError::not_found("tenant.not_found", "there is no tenant with this slug")
+    })?;
+    let kept = kept_hashes(anchors)?;
+    // The command-line tool is one of the places allowed to establish a
+    // tenant context: the operator names the tenant.
+    let verification = audit_service(database)
+        .verify_against(
+            &TenantContext::assume(entry.tenant_id),
+            kept.as_deref()
+                .map(|kept| KeptHash::of_tenant(kept, entry.tenant_id))
+                .unwrap_or_default(),
+        )
+        .await?;
+    Ok(verdict(
+        &verification,
+        &format!("the audit chain of {slug}"),
+        verification.start > 0,
+        kept.is_some(),
+    ))
+}
+
+/// Checks an export without the database.
+fn verify_audit_file(
+    file: &std::path::Path,
+    anchors: Option<&std::path::Path>,
+) -> Result<Result<String, String>, DomainError> {
+    let contents = std::fs::read_to_string(file).map_err(|error| {
+        DomainError::invalid("audit.export_unreadable", "the export cannot be read")
+            .with_detail(error.kind().to_string())
+    })?;
+    let kept = kept_hashes(anchors)?;
+    let checked = verify_export(
+        &contents,
+        kept.as_deref().unwrap_or_default(),
+        &Sha256Digest,
+    )?;
+    Ok(verdict(
+        &checked.verification,
+        &format!("the audit export of {}", checked.slug),
+        true,
+        kept.is_some(),
+    ))
+}
+
+/// Writes a run of a tenant's chain as NDJSON.
+async fn export_audit(
+    database: &Database,
+    slug: &str,
+    from: Option<u64>,
+    to: Option<u64>,
+) -> Result<String, DomainError> {
+    let entry = tenant_service(database)
+        .find_by_slug(slug)
+        .await?
+        .ok_or_else(|| {
+            DomainError::not_found("tenant.not_found", "there is no tenant with this slug")
+        })?;
+    let export = audit_service(database)
+        .export(&TenantContext::assume(entry.tenant_id), slug, from, to)
+        .await?;
+    Ok(export.to_ndjson())
+}
+
+fn tenant_service(database: &Database) -> TenantService {
+    TenantService::new(
         Arc::new(database.clone()),
         Arc::new(PgTenantRepository),
         Arc::new(PgTenantDirectory::new(database.clone())),
         Arc::new(SystemClock),
-    );
-    let entry = tenants.find_by_slug(slug).await?.ok_or_else(|| {
-        DomainError::not_found("tenant.not_found", "there is no tenant with this slug")
-    })?;
-    let audit = AuditService::new(
+    )
+}
+
+fn audit_service(database: &Database) -> AuditService {
+    AuditService::new(
         Arc::new(database.clone()),
         Arc::new(PgAuditLog),
         Arc::new(Sha256Digest),
         Arc::new(SystemClock),
-    );
-    // The command-line tool is one of the places allowed to establish a
-    // tenant context: the operator names the tenant.
-    let verification = audit
-        .verify(&TenantContext::assume(entry.tenant_id))
-        .await?;
-    Ok(match verification.broken {
-        None => Ok(format!("intact: {} records", verification.records)),
-        Some((sequence, problem)) => Err(format!(
-            "the audit chain of {slug} is broken at record {sequence}: {}; {} records before it are in order",
-            problem.description(),
-            verification.records
-        )),
-    })
+    )
 }
 
 /// Performs a minimal HTTP/1.1 GET and reports whether the status is 200.
@@ -2858,14 +3053,37 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         Command::Audit {
             database_url,
-            command: AuditCommand::Verify { tenant },
+            command:
+                AuditCommand::Verify {
+                    tenant,
+                    file,
+                    anchors,
+                },
         } => {
-            let url = database_url.ok_or("HODOR_DATABASE_URL or --database-url is required")?;
-            let database = Database::connect(&Secret::from(url), 2).await?;
-            let output = verify_audit(&database, &tenant)
-                .await
-                .map_err(|error| format!("{}: {}", error.code(), error.message()))??;
+            let failed = |error: DomainError| format!("{}: {}", error.code(), error.message());
+            let output = match (tenant, file) {
+                (_, Some(file)) => {
+                    verify_audit_file(&file, anchors.as_deref()).map_err(failed)??
+                }
+                (Some(tenant), None) => {
+                    let database = connect(database_url).await?;
+                    verify_audit(&database, &tenant, anchors.as_deref())
+                        .await
+                        .map_err(failed)??
+                }
+                (None, None) => return Err("--tenant or --file is required".into()),
+            };
             writeln!(std::io::stdout(), "{output}")?;
+        }
+        Command::Audit {
+            database_url,
+            command: AuditCommand::Export { tenant, from, to },
+        } => {
+            let database = connect(database_url).await?;
+            let output = export_audit(&database, &tenant, from, to)
+                .await
+                .map_err(|error| format!("{}: {}", error.code(), error.message()))?;
+            std::io::stdout().write_all(output.as_bytes())?;
         }
         Command::Provider {
             database_url,

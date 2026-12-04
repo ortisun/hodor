@@ -248,6 +248,57 @@ async fn a_retention_set_by_the_operator_keeps_rows_longer() {
     );
 }
 
+/// A tenant's row whose retention of ended sessions is `days`.
+async fn tenant_keeping_sessions(database: &TestDatabase, days: u32) -> TenantContext {
+    let tenant = TenantContext::assume(TenantId::generate());
+    sqlx::query(
+        "INSERT INTO tenant.tenant
+             (tenant_id, id, slug, display_name, status, settings, created_at, updated_at)
+         VALUES ($1, $1, $2, 'A tenant', 'active', $3, now(), now())",
+    )
+    .bind(tenant.tenant_id().as_uuid())
+    .bind(format!("t-{}", tenant.tenant_id().as_uuid().simple()))
+    .bind(serde_json::json!({ "retention": { "sessions_days": days } }))
+    .execute(database.owner())
+    .await
+    .expect("a tenant");
+    tenant
+}
+
+#[tokio::test]
+async fn a_tenant_that_keeps_its_sessions_for_its_own_time_replaces_the_installations() {
+    let database = TestDatabase::start().await;
+    let now = now();
+    let ended = now - Duration::days(10);
+    // Installation: 7 days. One tenant keeps 30, another none at all, and
+    // a third has no row to say anything and follows the installation.
+    let longer = tenant_keeping_sessions(&database, 30).await;
+    let shorter = tenant_keeping_sessions(&database, 0).await;
+    let silent = TenantContext::assume(TenantId::generate());
+    let just_ended = now - Duration::hours(1);
+    let kept_longer = session(&database, &longer, 1, ended, ended, now, Some(ended)).await;
+    session(
+        &database,
+        &shorter,
+        2,
+        just_ended,
+        just_ended,
+        now,
+        Some(just_ended),
+    )
+    .await;
+    session(&database, &silent, 3, ended, ended, now, Some(ended)).await;
+
+    let report = job(&database, ExpiredKind::Sessions)
+        .run(now, 10)
+        .await
+        .expect("a pass");
+    assert_eq!((report.tenants, report.removed), (2, 2));
+    assert_eq!(sessions_left(&database, &longer).await, [kept_longer]);
+    assert!(sessions_left(&database, &shorter).await.is_empty());
+    assert!(sessions_left(&database, &silent).await.is_empty());
+}
+
 #[tokio::test]
 async fn messages_are_removed_once_done_and_never_while_pending() {
     let database = TestDatabase::start().await;

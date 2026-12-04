@@ -1606,9 +1606,80 @@
     "/audit-records": {
       "get": {
         "operationId": "listAuditRecords",
-        "summary": "Read the audit log, oldest first",
+        "summary": "Search the audit log, oldest first unless asked otherwise",
         "x-hodor-permission": "audit:read",
         "parameters": [
+          {
+            "name": "filter[actor]",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "`user:<identifier>`, `client:<identifier>`, `system` or `anonymous`."
+          },
+          {
+            "name": "filter[action]",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "An event type, such as `identity.user_suspended`, or every event type of a context, such as `identity.*`."
+          },
+          {
+            "name": "filter[target]",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "An identifier the record's details name, in any field whose name ends in `_id`."
+          },
+          {
+            "name": "filter[client]",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A client's `client_id`."
+          },
+          {
+            "name": "filter[address]",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "An address, such as `203.0.113.7`, or a network, such as `203.0.113.0/24`."
+          },
+          {
+            "name": "filter[since]",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Records that occurred at or after this moment."
+          },
+          {
+            "name": "filter[until]",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Records that occurred before this moment."
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "sequence",
+                "-sequence"
+              ],
+              "default": "sequence"
+            },
+            "description": "`sequence`, oldest first, or `-sequence`, newest first."
+          },
           {
             "name": "limit",
             "in": "query",
@@ -1682,11 +1753,142 @@
             }
           },
           "422": {
-            "description": "A problem document",
+            "description": "A filter, an order or a value the audit log does not have (`request.query_invalid`), or a cursor that is not one of this order (`request.cursor_invalid`).",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "description": "Filters combine with \"and\". The audit log has no names, so it takes no `search`. The cursor is the sequence of the last record of the page, with `-` before it when newest first; send the same filters with each page."
+      }
+    },
+    "/audit-records/export": {
+      "get": {
+        "operationId": "exportAuditRecords",
+        "summary": "Export a run of the audit log as NDJSON",
+        "description": "A run of the chain without gaps: a first line naming the tenant and what the run follows, one line per record with its hash, and a last line with the count, the last sequence and hash, and `next` when the run asked for is longer than 100,000 records. It takes no filter. `hodor-cli audit verify --file` checks it without the database.",
+        "x-hodor-permission": "audit:read",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "The first sequence; the first record kept when left out."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "The last sequence; the last record when left out."
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The export, as an attachment.",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A parameter other than `from` and `to`, one that is not a whole number, or `from` after `to` (`request.query_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/audit-chain": {
+      "get": {
+        "operationId": "readAuditChain",
+        "summary": "Read the head of the audit chain and the anchor of its last cut",
+        "x-hodor-permission": "audit:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The head and the anchor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditChain"
                 }
               }
             }
@@ -7478,6 +7680,145 @@
           },
           "422": {
             "description": "A body that is not this document or names an unknown mode (`request.body_invalid`), or settings out of bounds (`authorization.decision_log_invalid`): a share outside 1 to 99, a share without `sampled` or `sampled` without one, more than 32 masks, a mask outside the paths the record accepts, or a retention outside 1 to 400 days.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
+      }
+    },
+    "/retention": {
+      "get": {
+        "operationId": "readRetention",
+        "summary": "Read how long the tenant keeps its audit records and ended sessions",
+        "x-hodor-permission": "audit:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy in force.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Retention"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ]
+      },
+      "put": {
+        "operationId": "replaceRetention",
+        "summary": "Replace how long the tenant keeps its audit records and ended sessions",
+        "x-hodor-permission": "audit:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Retention"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy now in force.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Retention"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "422": {
+            "description": "A retention outside its range (`tenant.settings_invalid`), or another body (`request.body_invalid`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17783,6 +18124,8 @@
           "recorded_at",
           "actor",
           "correlation_id",
+          "client",
+          "address",
           "details",
           "previous_hash",
           "hash"
@@ -17816,6 +18159,7 @@
                 "type": "string",
                 "enum": [
                   "user",
+                  "client",
                   "system",
                   "anonymous"
                 ]
@@ -17829,6 +18173,20 @@
           "correlation_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "client": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client the record is about or that acted: the event's `client_id`, or the actor's identifier when the actor is a client."
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address the request that caused the record came from. Covered by the hash."
           },
           "details": {
             "type": "object"
@@ -24235,6 +24593,96 @@
           "signed_report": {
             "type": "string",
             "description": "A JSON Web Signature in compact form over `report`, with the system tenant's ES256 key that its `kid` names; `typ` is `hodor-tenant-purge-report`."
+          }
+        }
+      },
+      "AuditChain": {
+        "type": "object",
+        "required": [
+          "head",
+          "anchor"
+        ],
+        "properties": {
+          "head": {
+            "type": "object",
+            "required": [
+              "sequence",
+              "hash"
+            ],
+            "properties": {
+              "sequence": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "hash": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          },
+          "anchor": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "sequence",
+                  "hash",
+                  "removed",
+                  "cut_at"
+                ],
+                "properties": {
+                  "sequence": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The last record removed by the cut."
+                  },
+                  "hash": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "removed": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "cut_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            ],
+            "description": "The anchor of the last cut of retention; `null` when the chain was never cut."
+          }
+        }
+      },
+      "Retention": {
+        "type": "object",
+        "required": [
+          "audit_records_days",
+          "sessions_days"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "audit_records_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 30,
+            "maximum": 3650,
+            "description": "Days an audit record is kept after it was recorded; `null` keeps it forever, the default."
+          },
+          "sessions_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 3650,
+            "description": "Days an ended session is kept; `null` follows the installation's retention of `sessions`, the default."
           }
         }
       },

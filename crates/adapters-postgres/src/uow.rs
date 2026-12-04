@@ -39,8 +39,9 @@ impl PgUnitOfWork {
         for event in std::mem::take(&mut self.events) {
             sqlx::query(
                 "INSERT INTO platform.outbox
-                     (tenant_id, id, event_type, payload, occurred_at, actor, correlation_id)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                     (tenant_id, id, event_type, payload, occurred_at, actor, correlation_id,
+                      address)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )
             .bind(self.tx.tenant_id().as_uuid())
             .bind(event.metadata.event_id.as_uuid())
@@ -49,6 +50,7 @@ impl PgUnitOfWork {
             .bind(event.metadata.occurred_at)
             .bind(Json(event.metadata.actor))
             .bind(event.metadata.correlation_id.as_uuid())
+            .bind(event.metadata.address.map(|address| address.to_string()))
             .execute(self.tx.connection())
             .await?;
         }

@@ -926,7 +926,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 200);
+    assert_eq!(served.len(), 204);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -10225,4 +10225,275 @@ async fn removing_and_giving_a_password_are_in_the_audit_log_under_the_administr
     }
     let everything = serde_json::Value::Array(records).to_string();
     assert!(!everything.contains("plum orbit tundra seventy"));
+}
+
+#[tokio::test]
+async fn the_audit_log_is_searched_with_the_grammar_of_lists() {
+    let world = world().await;
+    let created = world
+        .as_administrator(
+            Method::POST,
+            "/users",
+            Some(serde_json::json!({ "email": "ana@example.com" })),
+        )
+        .await;
+    let id = created.body["id"].as_str().expect("identifier").to_owned();
+    world
+        .as_administrator(
+            Method::POST,
+            &format!("/users/{id}:suspend"),
+            Some(serde_json::json!({ "reason": "left the company" })),
+        )
+        .await;
+    world.record_audit().await;
+
+    let actions = |reply: &Reply| -> Vec<String> {
+        reply.body["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|record| record["action"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+    let administrator = format!("user:{}", world.administrator);
+    let mine = world
+        .as_administrator(
+            Method::GET,
+            &format!(
+                "/audit-records?filter%5Bactor%5D={administrator}&filter%5Baction%5D=identity.*"
+            ),
+            None,
+        )
+        .await;
+    assert_eq!(mine.status, StatusCode::OK, "{}", mine.body);
+    assert_eq!(
+        actions(&mine),
+        [
+            "identity.user_created",
+            "identity.identifier_added",
+            "identity.user_suspended"
+        ]
+    );
+    assert!(mine.body["items"][0].get("client").is_some());
+    assert!(mine.body["items"][0].get("address").is_some());
+
+    let about_ana = world
+        .as_administrator(
+            Method::GET,
+            &format!("/audit-records?filter[target]={id}&sort=-sequence&limit=1"),
+            None,
+        )
+        .await;
+    assert_eq!(actions(&about_ana), ["identity.user_suspended"]);
+    let cursor = about_ana.body["next_cursor"]
+        .as_str()
+        .expect("more")
+        .to_owned();
+    assert!(cursor.starts_with('-'));
+    let before = world
+        .as_administrator(
+            Method::GET,
+            &format!("/audit-records?filter[target]={id}&sort=-sequence&limit=10&cursor={cursor}"),
+            None,
+        )
+        .await;
+    assert_eq!(
+        actions(&before),
+        ["identity.identifier_added", "identity.user_created"]
+    );
+
+    for (query, code) in [
+        ("filter[colour]=red", "request.query_invalid"),
+        ("search=ana", "request.query_invalid"),
+        ("filter[actor]=somebody", "request.query_invalid"),
+        ("filter[address]=not-an-address", "request.query_invalid"),
+        ("filter[since]=yesterday", "request.query_invalid"),
+        ("sort=action", "request.query_invalid"),
+        ("limit=201", "request.query_invalid"),
+        ("filter[action]=a&filter[action]=b", "request.query_invalid"),
+        ("cursor=-3", "request.cursor_invalid"),
+        ("sort=-sequence&cursor=3", "request.cursor_invalid"),
+    ] {
+        let refused = world
+            .as_administrator(Method::GET, &format!("/audit-records?{query}"), None)
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{query}");
+        assert_eq!(refused.code(), code, "{query}");
+    }
+}
+
+/// The text of an answer, for one that is not JSON.
+async fn raw(world: &World, path: &str) -> (StatusCode, HeaderMap, String) {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(format!("/t/acme/api/v1/admin{path}"))
+        .header(header::HOST, "auth.example")
+        .header(
+            header::AUTHORIZATION,
+            format!("Bearer {}", world.administrator_token),
+        )
+        .body(Body::empty())
+        .expect("request");
+    let response = world
+        .router
+        .clone()
+        .oneshot(request)
+        .await
+        .expect("response");
+    let (parts, body) = response.into_parts();
+    let bytes = body.collect().await.expect("body").to_bytes();
+    (
+        parts.status,
+        parts.headers,
+        String::from_utf8_lossy(&bytes).into_owned(),
+    )
+}
+
+#[tokio::test]
+async fn the_audit_log_is_exported_as_a_run_and_its_chain_is_read() {
+    let world = world().await;
+    world
+        .as_administrator(
+            Method::POST,
+            "/users",
+            Some(serde_json::json!({ "email": "ana@example.com" })),
+        )
+        .await;
+    world.record_audit().await;
+
+    let (status, headers, body) = raw(&world, "/audit-records/export").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("application/x-ndjson")
+    );
+    let disposition = headers
+        .get(header::CONTENT_DISPOSITION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    assert!(
+        disposition.starts_with("attachment; filename=\"audit-acme-1-"),
+        "{disposition}"
+    );
+    let lines: Vec<serde_json::Value> = body
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a JSON line"))
+        .collect();
+    assert_eq!(lines[0]["export"], "hodor.audit.v1");
+    assert_eq!(lines[0]["tenant"], "acme");
+    let last = lines.last().expect("a last line");
+    assert_eq!(last["end"], true);
+    assert_eq!(last["records"], lines.len() - 2);
+
+    let (status, _, part) = raw(&world, "/audit-records/export?from=2&to=2").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(part.lines().count(), 3);
+    for query in [
+        "from=3&to=2",
+        "from=one",
+        "filter[actor]=system",
+        "from=1&from=2",
+    ] {
+        let refused = world
+            .as_administrator(Method::GET, &format!("/audit-records/export?{query}"), None)
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{query}");
+        assert_eq!(refused.code(), "request.query_invalid", "{query}");
+    }
+
+    let chain = world
+        .as_administrator(Method::GET, "/audit-chain", None)
+        .await;
+    assert_eq!(chain.status, StatusCode::OK);
+    assert_eq!(chain.body["head"]["sequence"], last["last"]["sequence"]);
+    assert_eq!(chain.body["head"]["hash"], last["last"]["hash"]);
+    assert_eq!(chain.body["anchor"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn the_retention_is_set_by_an_administrator_and_only_read_by_an_auditor() {
+    let world = world().await;
+    let read = world
+        .as_administrator(Method::GET, "/retention", None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(
+        read.body,
+        serde_json::json!({ "audit_records_days": null, "sessions_days": null })
+    );
+    assert!(read.headers.get(header::ETAG).is_some());
+
+    let set = world
+        .as_administrator(
+            Method::PUT,
+            "/retention",
+            Some(serde_json::json!({ "audit_records_days": 365, "sessions_days": 30 })),
+        )
+        .await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+    assert_eq!(
+        set.body,
+        serde_json::json!({ "audit_records_days": 365, "sessions_days": 30 })
+    );
+    world.record_audit().await;
+    let changed = world
+        .as_administrator(
+            Method::GET,
+            "/audit-records?filter[action]=tenant.settings_changed",
+            None,
+        )
+        .await;
+    assert_eq!(changed.body["items"].as_array().map(Vec::len), Some(1));
+
+    for (body, code) in [
+        (
+            serde_json::json!({ "audit_records_days": 29, "sessions_days": null }),
+            "tenant.settings_invalid",
+        ),
+        (
+            serde_json::json!({ "audit_records_days": null, "sessions_days": 3651 }),
+            "tenant.settings_invalid",
+        ),
+        (
+            serde_json::json!({ "audit_records_days": 365 }),
+            "request.body_invalid",
+        ),
+        (
+            serde_json::json!({ "audit_records_days": 365, "sessions_days": 1, "more": 1 }),
+            "request.body_invalid",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::PUT, "/retention", Some(body.clone()))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(refused.code(), code, "{body}");
+    }
+
+    let acme = world.acme.clone();
+    let (_, auditor) = world
+        .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    let authorization = format!("Bearer {auditor}");
+    let read = world
+        .send(
+            Method::GET,
+            "/t/acme/api/v1/admin/retention",
+            Some(&authorization),
+            None,
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(read.body["audit_records_days"], 365);
+    let written = world
+        .send(
+            Method::PUT,
+            "/t/acme/api/v1/admin/retention",
+            Some(&authorization),
+            Some(serde_json::json!({ "audit_records_days": null, "sessions_days": null })),
+        )
+        .await;
+    assert_eq!(written.status, StatusCode::FORBIDDEN);
 }

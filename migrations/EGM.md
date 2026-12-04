@@ -119,6 +119,8 @@ Tables created, by file:
 | `0147_oauth_client_security_profile_fapi_ciba.sql` | `client_security_profile_known` takes `fapi_ciba`, [FAPI-CIBA](../docs/architecture/contexts/oauth.md#fapi-ciba), beside `fapi2_security`, `fapi2_message_signing` (migration 0141) and `fapi1_advanced`; the rules of each profile are the domain's |
 | `0154_authentication_email_change.sql` | `verification_token_purpose_known` takes `email_change`, whose token names its user as one of `password_recovery` does; index `verification_token_unused_of_user_idx` on `(tenant_id, purpose, user_id)` of unused tokens ([changing an email address](../docs/architecture/contexts/authentication.md#changing-an-email-address)) |
 | `0155_authentication_new_password.sql` | `authentication.transaction.new_password_required`, whether a sign-in waits for a new password in place of a temporary one ([choosing a new password at a sign-in](../docs/architecture/contexts/authentication.md#choosing-a-new-password-at-a-sign-in)) |
+| `0156_audit_search.sql` | `platform.outbox.address`; `audit.record.address`, and the generated columns `client_id` and `targets` (function `audit.targets_of(jsonb)`); indexes of the audit log by actor, action, client, address, times and targets |
+| `0157_audit_retention.sql` | `audit.chain_anchor`, where retention cut each chain, append-only (triggers `chain_anchor_is_append_only`, `chain_anchor_is_never_emptied`); function `audit.cut_chain(timestamptz, integer)`, `SECURITY DEFINER`, executable by `hodor_app`; `audit.refuse_change()` replaced to let through the removals named by `hodor.purged_tenant` (Issue-167) and `hodor.audit_cut` |
 
 No migration creates a type, an extension or seed rows; enumerations are text
 columns with `CHECK ... IN (...)` constraints.
@@ -146,7 +148,13 @@ columns with `CHECK ... IN (...)` constraints.
   `hodor_app` and `hodor_platform`, and the triggers `record_is_append_only`
   and `record_is_never_emptied` refuse changes from any role
   (`0012_audit.sql`). Each event is recorded once (constraint
-  `record_event_once`).
+  `record_event_once`). The trigger lets a `DELETE` through only for the
+  tenant named in `hodor.purged_tenant`, or for the records of the tenant
+  and up to the sequence named in `hodor.audit_cut` as `<tenant>:<sequence>`,
+  which only `audit.cut_chain` sets; that function refuses outside a tenant
+  and for a tenant whose `settings.retention.audit_records_days` is missing
+  or under 30, never removes a record younger than that retention, and
+  records an anchor (`0157_audit_retention.sql`).
 - Secrets are stored as digests or sealed values, checked by constraints such
   as `session_token_hash_is_sha256`, `access_token_hash_is_sha256`,
   `verification_token_hash_is_sha256` and

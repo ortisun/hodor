@@ -60,7 +60,7 @@ mod webhooks;
 
 pub use access_list::PgAccessListStore;
 pub use api_key::PgApiKeyStore;
-pub use audit::PgAuditLog;
+pub use audit::{AuditChainHeads, AuditRetention, PgAuditLog, RetentionReport};
 pub use authentication::{
     PgAttemptStore, PgEmailSignInStore, PgTransactionStore, PgVerificationTokenStore,
 };

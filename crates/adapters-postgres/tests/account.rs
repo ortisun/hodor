@@ -436,7 +436,7 @@ async fn everything_that_happened_is_in_the_audit_log_and_no_secret_is() {
     .fetch_all(database.owner())
     .await
     .expect("read");
-    assert_eq!(verification.records, actions.len() as u64);
+    assert_eq!(verification.records(), actions.len() as u64);
     for expected in [
         "tenant.created",
         "identity.user_created",

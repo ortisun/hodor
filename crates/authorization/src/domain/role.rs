@@ -13,8 +13,12 @@ pub enum Permission {
     SessionsRead,
     /// Ending a session.
     SessionsRevoke,
-    /// Reading the audit log.
+    /// Reading the audit log, exporting it, reading its chain and the
+    /// tenant's retention.
     AuditRead,
+    /// Setting how long the tenant keeps its audit records and ended
+    /// sessions.
+    AuditWrite,
     /// Seeing identity providers, without their secrets.
     IdentityProvidersRead,
     /// Adding and changing identity providers.
@@ -104,12 +108,13 @@ pub enum Permission {
 
 impl Permission {
     /// Every permission.
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 40] = [
         Self::UsersRead,
         Self::UsersWrite,
         Self::SessionsRead,
         Self::SessionsRevoke,
         Self::AuditRead,
+        Self::AuditWrite,
         Self::IdentityProvidersRead,
         Self::IdentityProvidersWrite,
         Self::KeysRead,
@@ -155,6 +160,7 @@ impl Permission {
             Self::SessionsRead => "sessions:read",
             Self::SessionsRevoke => "sessions:revoke",
             Self::AuditRead => "audit:read",
+            Self::AuditWrite => "audit:write",
             Self::IdentityProvidersRead => "identity-providers:read",
             Self::IdentityProvidersWrite => "identity-providers:write",
             Self::KeysRead => "keys:read",

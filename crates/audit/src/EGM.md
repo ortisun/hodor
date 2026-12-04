@@ -27,14 +27,17 @@ is, with the crate feature `testing`.
 - `InMemoryAuditLog` (implements `AuditLog`), with `tamper` and `remove` to
   alter stored records for verification tests.
 - `Ports { units_of_work, log }`, `sample_event(tenant, action, number)`,
-  `run_contract(ports)`.
+  `run_contract(ports)`, and `run_search_contract(ports)`, which checks every
+  filter, both orders, the cursor, the address of a record, and that a
+  search never reaches another tenant's records.
 
 ### Subdirectories
 
 - [application](./application/EGM.md): `AuditService`, `AuditHandler` and the
   `AuditLog` port.
-- [domain](./domain/EGM.md): `AuditRecord`, `ChainHead`, `ChainBreak`,
-  `Verification` and `Verifier`.
+- [domain](./domain/EGM.md): `AuditRecord`, `ChainHead`, `ChainAnchor`,
+  `ChainBreak`, `Verification`, `Verifier`, `AuditQuery` and the format of
+  an export and of the hashes kept outside.
 
 ## Invariants
 
@@ -48,8 +51,9 @@ is, with the crate feature `testing`.
 ## Side Effects
 
 - `lib.rs` has none.
-- `InMemoryAuditLog` keeps records in an `Arc<Mutex<BTreeMap<..>>>`; its
-  `lock_head` takes no lock (`testing.rs:InMemoryAuditLog`).
+- `InMemoryAuditLog` keeps records and anchors in `Arc<Mutex<BTreeMap<..>>>`;
+  its `lock_head` takes no lock, and its `cut` reads no retention: it removes
+  what it is asked to (`testing.rs:InMemoryAuditLog`).
 - Side effects of the use cases are listed in
   [application](./application/EGM.md).
 

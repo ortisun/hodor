@@ -229,6 +229,55 @@ macro_rules! expired_rows {
     };
 }
 
+/// The moment before which a session that ended may go: `now` (the
+/// parameter named) less the tenant's own retention when it set one, read
+/// from its row, and otherwise `$1`, the installation's.
+macro_rules! session_moment {
+    ($now:literal) => {
+        concat!(
+            "COALESCE(",
+            $now,
+            "::timestamptz - make_interval(days => (",
+            "SELECT (t.settings -> 'retention' ->> 'sessions_days')::integer ",
+            "FROM tenant.tenant AS t WHERE t.id = s.tenant_id)), $1::timestamptz)"
+        )
+    };
+}
+
+/// When a session stopped being useful, against a moment.
+macro_rules! session_ended_before {
+    ($now:literal) => {
+        concat!(
+            "(s.revoked_at <= ",
+            session_moment!($now),
+            " OR s.absolute_expires_at <= ",
+            session_moment!($now),
+            " OR s.last_activity_at + s.idle_timeout_seconds * interval '1 second' <= ",
+            session_moment!($now),
+            ")"
+        )
+    };
+}
+
+/// The queries of [`ExpiredKind::Sessions`], which take one more parameter
+/// than the others, the moment of the pass, from which a tenant's own
+/// retention is counted: `$3` in the find, which has no batch, and `$4` in
+/// the removal. The parameters are otherwise those of [`expired_rows!`].
+const SESSIONS: (&str, &str) = (
+    concat!(
+        "SELECT DISTINCT s.tenant_id FROM session.session AS s WHERE ",
+        session_ended_before!("$3"),
+        " LIMIT $2"
+    ),
+    concat!(
+        "WITH chosen AS (SELECT s.ctid AS place FROM session.session AS s ",
+        "WHERE s.tenant_id = $2 AND ",
+        session_ended_before!("$4"),
+        " LIMIT $3 FOR UPDATE OF s SKIP LOCKED) DELETE FROM session.session ",
+        "WHERE tenant_id = $2 AND ctid IN (SELECT place FROM chosen)"
+    ),
+);
+
 impl ExpiredKind {
     /// Every kind, in the order the worker starts their jobs.
     pub const ALL: [Self; 22] = [
@@ -316,11 +365,10 @@ impl ExpiredKind {
 
     const fn queries(self) -> (&'static str, &'static str) {
         match self {
-            Self::Sessions => expired_rows!(
-                "session.session",
-                "(revoked_at <= $1 OR absolute_expires_at <= $1 \
-                 OR last_activity_at + idle_timeout_seconds * interval '1 second' <= $1)"
-            ),
+            // `$1` is the moment of the installation's retention; a tenant
+            // that set its own retention of ended sessions has the moment
+            // of its own, `now` (`$4`) less its days, read from its row.
+            Self::Sessions => SESSIONS,
             Self::SignIns => expired_rows!("authentication.transaction", "expires_at <= $1"),
             // A used one expires ten minutes after it was made at the
             // latest, so its expiry says when it stopped being useful.
@@ -453,10 +501,13 @@ impl ExpiredRowCleanup {
     /// Returns an error if the database cannot be reached.
     pub async fn run(&self, now: Timestamp, batch: u32) -> Result<CleanupReport, DomainError> {
         let before = now - self.retention;
+        let sessions = self.kind == ExpiredKind::Sessions;
         let (find, remove) = self.kind.queries();
-        let tenants: Vec<(Uuid,)> = sqlx::query_as(find)
-            .bind(before)
-            .bind(TENANTS_PER_PASS)
+        let mut finding = sqlx::query_as(find).bind(before).bind(TENANTS_PER_PASS);
+        if sessions {
+            finding = finding.bind(now);
+        }
+        let tenants: Vec<(Uuid,)> = finding
             .fetch_all(&self.platform)
             .await
             .map_err(|error| crate::uow::database_error(&error))?;
@@ -471,10 +522,14 @@ impl ExpiredRowCleanup {
                 .begin(&tenant)
                 .await
                 .map_err(|error| crate::uow::database_error(&error))?;
-            let removed = sqlx::query(remove)
+            let mut removing = sqlx::query(remove)
                 .bind(before)
                 .bind(tenant_id)
-                .bind(i64::from(batch))
+                .bind(i64::from(batch));
+            if sessions {
+                removing = removing.bind(now);
+            }
+            let removed = removing
                 .execute(transaction.connection())
                 .await
                 .map_err(|error| crate::uow::database_error(&error))?
