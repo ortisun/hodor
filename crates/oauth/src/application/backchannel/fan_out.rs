@@ -1,16 +1,20 @@
 //! The outbox handler: one logout delivery for every client signed in to
-//! with a session that ended.
+//! with a session that ended, and for a client a person signed out of one
+//! of their sessions.
 
 use crate::application::backchannel::ports::{LogoutDeliveryStore, SessionClients};
 use crate::application::ports::{ApplicationStore, ClientStore};
-use crate::domain::backchannel::{LogoutDelivery, SESSION_REVOKED};
+use crate::domain::backchannel::{APPLICATION_SIGNED_OUT, LogoutDelivery, SESSION_REVOKED};
+use crate::domain::client::ClientId;
 use hodor_kernel::{Clock, DomainError, EventEnvelope, EventHandler, UnitOfWork, UserId};
 use hodor_session::api::SessionId;
 use std::sync::Arc;
 
 /// Makes the logout deliveries of a session that ended, inside the
 /// transaction in which the outbox dispatcher marks `session.revoked`
-/// dispatched: an ended session leads to its deliveries exactly once.
+/// dispatched: an ended session leads to its deliveries exactly once. An
+/// application signed out of a session, `oauth.application_signed_out`,
+/// leads to the one delivery of that client.
 /// Nothing leaves the database here; the worker's loop sends them.
 #[derive(Clone)]
 pub struct BackChannelLogoutFanOut {
@@ -36,8 +40,11 @@ fn unreadable(field: &'static str) -> DomainError {
     .with_detail(field)
 }
 
-/// The session and the person a `session.revoked` names.
-fn ended_session(event: &EventEnvelope) -> Result<(SessionId, UserId), DomainError> {
+/// The session and the person an event names, and the one client of an
+/// application signed out.
+fn ended_session(
+    event: &EventEnvelope,
+) -> Result<(SessionId, UserId, Option<ClientId>), DomainError> {
     let read = |field: &'static str| {
         event
             .payload
@@ -51,7 +58,16 @@ fn ended_session(event: &EventEnvelope) -> Result<(SessionId, UserId), DomainErr
     let user = read("user_id")?
         .parse()
         .map_err(|_| unreadable("user_id"))?;
-    Ok((session, user))
+    let client = if event.event_type == APPLICATION_SIGNED_OUT {
+        Some(
+            read("client_id")?
+                .parse()
+                .map_err(|_| unreadable("client_id"))?,
+        )
+    } else {
+        None
+    };
+    Ok((session, user, client))
 }
 
 impl BackChannelLogoutFanOut {
@@ -81,7 +97,7 @@ impl EventHandler for BackChannelLogoutFanOut {
     }
 
     fn handles(&self, event_type: &str) -> bool {
-        event_type == SESSION_REVOKED
+        event_type == SESSION_REVOKED || event_type == APPLICATION_SIGNED_OUT
     }
 
     async fn handle(
@@ -97,9 +113,16 @@ impl EventHandler for BackChannelLogoutFanOut {
                 "an event was handed over in another tenant",
             ));
         }
-        let (session, user) = ended_session(event)?;
+        let (session, user, signed_out) = ended_session(event)?;
         let now = self.clock.now();
-        for client_id in self.sessions.clients_of(uow, session).await? {
+        // The client signed out has no grant left in the session: it is
+        // told by the event, not found by its grants.
+        let clients = match signed_out {
+            Some(client) => vec![client],
+            None => self.sessions.clients_of(uow, session).await?,
+        };
+        let event_id = event.metadata.event_id;
+        for client_id in clients {
             let Some(client) = self.clients.get(uow, client_id).await? else {
                 continue;
             };
@@ -117,7 +140,10 @@ impl EventHandler for BackChannelLogoutFanOut {
             // Handled again after a failure, the event finds its deliveries
             // made and makes none twice.
             self.deliveries
-                .insert(uow, &LogoutDelivery::make(client_id, session, user, now))
+                .insert(
+                    uow,
+                    &LogoutDelivery::make(event_id, client_id, session, user, now),
+                )
                 .await?;
         }
         Ok(())

@@ -40,7 +40,10 @@ import time
 import urllib.parse
 
 from authorization import Administrator
-from demo import SERVER, Browser, Failed, check, cli, compose, link_from_message, request, shown, step, until
+from demo import (
+    SERVER, Browser, Failed, check, cli, compose, ended_signed_in, from_the_link, link_from_message, request, shown,
+    step, until
+)
 from external_identities import completed, post_form, query_of
 from strong_authentication import REDIRECT_URI, encode, sha256
 from what_was_left_out import PASSWORD, a_person, message_ids, signed_in
@@ -344,9 +347,8 @@ def a_breached_password(admin, carla):
                       {"token": token, "password": BREACHED})
     check(refused.status == 422 and refused.code == "credential.password_breached",
           f"{BREACHED}, which the stack's list holds, is refused: credential.password_breached")
-    done = request("POST", f"{SERVER}/t/{admin.tenant}/interaction/registration/complete",
-                   {"token": token, "password": PASSWORD})
-    check(done.status == 204, "the link still works, and a password of her own is taken")
+    browser, done = from_the_link(admin.tenant, "registration", token, PASSWORD)
+    check(ended_signed_in(browser, done), "the link still works, and a password of her own is taken, signed in")
     check(completed(Browser().sign_in(admin.tenant, carla, PASSWORD)), f"{carla} signs in with it")
 
 

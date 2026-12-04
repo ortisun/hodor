@@ -2,7 +2,8 @@
 
 use crate::application::ports::{LinkStore, ProviderStore};
 use crate::domain::event::FederationEvent;
-use crate::domain::link::{ExternalIdentity, Subject};
+use crate::domain::link::{ExternalIdentity, LinkId, Subject};
+
 use crate::domain::provider::{
     Alias, IdentityProvider, MAX_PROVIDERS, ProviderId, ProviderKind, ProviderSettings,
     ProviderStatus, directory_host,
@@ -16,6 +17,11 @@ use std::sync::Arc;
 /// The purpose client secrets are sealed for.
 /// The purpose a provider's client secret is sealed for.
 pub const CLIENT_SECRET: &str = "federation.client_secret";
+
+/// How a link made when a provider created the person is recorded.
+pub const LINKED_AT_SIGN_IN: &str = "sign_in";
+/// How a link the person made or removed on the account page is recorded.
+pub const THROUGH_ACCOUNT_PAGE: &str = "account_page";
 const MAX_SECRET_BYTES: usize = 4096;
 
 /// What is needed to add a provider.
@@ -440,8 +446,36 @@ impl FederationService {
         user_id: UserId,
         caller: Caller,
     ) -> Result<(), DomainError> {
+        self.link_through(
+            uow,
+            provider_id,
+            subject,
+            user_id,
+            LINKED_AT_SIGN_IN,
+            caller,
+        )
+        .await
+    }
+
+    /// As [`Self::link`], recording how the link was made: `through` is
+    /// [`LINKED_AT_SIGN_IN`] or [`THROUGH_ACCOUNT_PAGE`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `federation.identity_already_linked` if it already belongs
+    /// to anyone, and `NotFound` if the tenant has no such provider.
+    pub async fn link_through(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        provider_id: ProviderId,
+        subject: Subject,
+        user_id: UserId,
+        through: &'static str,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
         let now = self.clock.now();
         let link = ExternalIdentity {
+            id: LinkId::generate(),
             provider_id,
             subject,
             user_id,
@@ -460,6 +494,7 @@ impl FederationService {
             &FederationEvent::IdentityLinked {
                 provider_id,
                 user_id,
+                through,
             },
         )
     }
@@ -524,6 +559,61 @@ impl FederationService {
             &FederationEvent::IdentityUnlinked {
                 provider_id,
                 user_id,
+                through: None,
+            },
+        )?;
+        uow.commit().await
+    }
+
+    /// Removes one of the person's own links, by its identifier, as the
+    /// account page asks. `signs_in_otherwise` says whether the person has
+    /// a password or a passkey. See `docs/architecture/contexts/
+    /// federation.md`, "Linking from the account page".
+    ///
+    /// # Errors
+    ///
+    /// Returns `federation.link_not_found` for a link that is not theirs,
+    /// or none, alike, and `federation.last_way_in` when neither a
+    /// password, a passkey nor another link would be left.
+    pub async fn unlink_own(
+        &self,
+        tenant: &TenantContext,
+        user_id: UserId,
+        link_id: LinkId,
+        signs_in_otherwise: bool,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        let link = self
+            .links
+            .get(uow.as_mut(), link_id)
+            .await?
+            .filter(|link| link.user_id == user_id)
+            .ok_or_else(link_not_found)?;
+        let others = self
+            .links
+            .list_for_user(uow.as_mut(), user_id)
+            .await?
+            .into_iter()
+            .filter(|other| other.id != link_id)
+            .count();
+        if !signs_in_otherwise && others == 0 {
+            return Err(DomainError::conflict(
+                "federation.last_way_in",
+                "this is the last way you have to sign in; set a password or link another identity first",
+            ));
+        }
+        self.links
+            .remove(uow.as_mut(), link.provider_id, &link.subject)
+            .await?
+            .ok_or_else(link_not_found)?;
+        self.record(
+            uow.as_mut(),
+            caller,
+            &FederationEvent::IdentityUnlinked {
+                provider_id: link.provider_id,
+                user_id,
+                through: Some(THROUGH_ACCOUNT_PAGE),
             },
         )?;
         uow.commit().await

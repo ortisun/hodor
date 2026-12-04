@@ -48,10 +48,12 @@ test("a person registers, reads the message, signs in and signs out", async ({ p
   await password.fill(PASSWORD);
   await page.getByRole("button", { name: en.createAccount }).click();
 
-  // Sent to sign in, told the account is ready; the address no longer says so.
-  await expect(page.getByText(en.noticeRegistered)).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`${at("sign-in")}$`));
+  // Finishing signs the person in, with the password just chosen.
+  await expect(page.getByRole("heading", { name: en.accountTitle })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`${at("")}$`));
   await expectAccessible(page);
+  await page.getByRole("button", { name: en.signOut }).click();
+  await expect(page.getByText(en.noticeSignedOut)).toBeVisible();
 
   await signIn(page, address, PASSWORD);
   await expect(page.getByRole("heading", { name: en.accountTitle })).toBeVisible();
@@ -131,7 +133,10 @@ test("a person who forgot the password chooses a new one", async ({ page }) => {
   await expectAccessible(page);
   await page.getByLabel(en.newPasswordLabel, { exact: true }).fill(renewed);
   await page.getByRole("button", { name: en.changePassword }).click();
-  await expect(page.getByText(en.noticePasswordChanged)).toBeVisible();
+  // Finishing signs the person in, with the new password.
+  await expect(page.getByRole("heading", { name: en.accountTitle })).toBeVisible();
+  await page.getByRole("button", { name: en.signOut }).click();
+  await expect(page.getByText(en.noticeSignedOut)).toBeVisible();
 
   // The old password no longer opens the door; the new one does.
   await signIn(page, address, PASSWORD);
@@ -199,12 +204,24 @@ test("a person signs in and out with the keyboard alone", async ({ page }) => {
 
   await expect(page.getByRole("heading", { name: en.accountTitle })).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: en.sessionsLink })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: en.identitiesLink })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: en.profileLink })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: en.attributesLink })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: en.securityLink })).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: en.signOut })).toBeFocused();
+  // Then the language and the appearance, which end every page.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("combobox", { name: en.languageLabel })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("combobox", { name: en.appearanceLabel })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Shift+Tab");
   await expect(page.getByRole("button", { name: en.signOut })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByText(en.noticeSignedOut)).toBeVisible();

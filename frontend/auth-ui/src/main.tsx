@@ -9,18 +9,21 @@ import "@astryxdesign/core/astryx.css";
 import "./auth-ui.css";
 
 import { Theme } from "@astryxdesign/core/theme";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   continuationOf,
   continuesAuthorization,
-  continuesLogout,
   loginHintOf,
   type NoticeName,
   noticeOf,
   type PageName,
   pathOf,
+  type Place,
   placeOf,
   providerAnswerOf,
+  type ProviderAnswer,
+  signedOutContinuation,
   signInAgainPath,
   tokenOf,
   uiLocalesOf,
@@ -28,11 +31,128 @@ import {
 import { App } from "./App";
 import { defaultThemeSlug, themes } from "./astryx-themes";
 import { Client } from "./client";
-import { chooseMessages } from "./messages";
+import { chooseMessages, LANGUAGES } from "./messages";
+import { PreferencesContext, type PreferencesValue } from "./parts/Preferences";
+import {
+  type Appearance,
+  LANGUAGE_KEY,
+  MODE_KEY,
+  modeOf,
+  remember,
+  type Remembered,
+  rememberedAppearance,
+  rememberedLanguage,
+} from "./preferences";
 
 /** The page a completed sign-in goes back to, when nothing else is said. */
 function afterSignInOf(continuation: ReturnType<typeof continuationOf>): PageName {
-  return continuation === "security" || continuation === "profile" ? continuation : "account";
+  return continuation === "security" || continuation === "profile" || continuation === "identities"
+    ? continuation
+    : "account";
+}
+
+/** The browser's local storage, or nothing when it refuses to give it. */
+function storage(): Remembered | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+interface PagesProps {
+  place: Place;
+  notice: NoticeName | null;
+  token: string | null;
+  providerAnswer: ProviderAnswer;
+  /** The query string the page was opened with, read before anything is taken out of it. */
+  search: string;
+}
+
+/**
+ * The pages, in the language and the appearance chosen in this browser.
+ * A chosen language comes before an application's `ui_locales` and the
+ * browser's own languages; until one is chosen, the appearance follows
+ * the device.
+ */
+function Pages({ place, notice, token, providerAnswer, search }: PagesProps) {
+  const [chosenLanguage, setChosenLanguage] = useState(() =>
+    rememberedLanguage(
+      storage(),
+      LANGUAGES.map((language) => language.locale),
+    ),
+  );
+  const [appearance, setAppearance] = useState<Appearance>(() => rememberedAppearance(storage()));
+  const text = useMemo(
+    () =>
+      chooseMessages([
+        ...(chosenLanguage === null ? [] : [chosenLanguage]),
+        ...uiLocalesOf(search),
+        ...navigator.languages,
+      ]),
+    [chosenLanguage, search],
+  );
+  const client = useMemo(() => new Client(place.tenant), [place.tenant]);
+
+  useEffect(() => {
+    document.documentElement.lang = text.locale;
+  }, [text]);
+
+  const go = useCallback(
+    (page: PageName, told?: NoticeName) => {
+      window.location.assign(pathOf(place.tenant, page, told));
+    },
+    [place.tenant],
+  );
+  const leave = useCallback((url: string) => window.location.assign(url), []);
+
+  const preferences = useMemo<PreferencesValue>(
+    () => ({
+      language: text.locale,
+      appearance,
+      chooseLanguage: (locale) => {
+        setChosenLanguage(locale);
+        remember(storage(), LANGUAGE_KEY, locale);
+      },
+      chooseAppearance: (chosen) => {
+        setAppearance(chosen);
+        remember(storage(), MODE_KEY, chosen);
+      },
+    }),
+    [text, appearance],
+  );
+
+  const signedOutGoesTo = signedOutContinuation(search);
+  return (
+    <Theme theme={themes[defaultThemeSlug]} mode={modeOf(appearance)}>
+      <PreferencesContext.Provider value={preferences}>
+        <App
+          place={place}
+          client={client}
+          text={text}
+          notice={notice}
+          token={token}
+          go={go}
+          leave={leave}
+          providerAnswer={providerAnswer}
+          signInAgain={continuationOf(search) !== null}
+          forApplication={continuesAuthorization(search)}
+          loginHint={loginHintOf(search)}
+          afterSignIn={afterSignInOf(continuationOf(search))}
+          reauthenticate={() =>
+            window.location.assign(
+              signInAgainPath(
+                place.tenant,
+                place.page === "profile" || place.page === "identities" ? place.page : "security",
+              ),
+            )
+          }
+          continuesLogout={signedOutGoesTo === "logout"}
+          continuesSessions={signedOutGoesTo === "sessions"}
+        />
+      </PreferencesContext.Provider>
+    </Theme>
+  );
 }
 
 const root = document.getElementById("root");
@@ -41,10 +161,7 @@ const place = placeOf(window.location.pathname);
 // The server serves this application only at addresses `placeOf`
 // understands; anything else is left as an empty page.
 if (root !== null && place !== null) {
-  // The languages an application asked for come before the browser's own.
-  const text = chooseMessages([...uiLocalesOf(window.location.search), ...navigator.languages]);
-  document.documentElement.lang = text.locale;
-
+  const search = window.location.search;
   const notice = noticeOf(window.location.search);
   const providerAnswer = providerAnswerOf(window.location.search);
   // What a provider sent back is read once and taken out of the address,
@@ -61,30 +178,5 @@ if (root !== null && place !== null) {
     window.history.replaceState(null, "", window.location.pathname + window.location.hash);
   }
 
-  const go = (page: PageName, told?: NoticeName) => {
-    window.location.assign(pathOf(place.tenant, page, told));
-  };
-
-  createRoot(root).render(
-    <Theme theme={themes[defaultThemeSlug]} mode="light">
-      <App
-        place={place}
-        client={new Client(place.tenant)}
-        text={text}
-        notice={notice}
-        token={token}
-        go={go}
-        leave={(url) => window.location.assign(url)}
-        providerAnswer={providerAnswer}
-        signInAgain={continuationOf(window.location.search) !== null}
-        forApplication={continuesAuthorization(window.location.search)}
-        loginHint={loginHintOf(window.location.search)}
-        afterSignIn={afterSignInOf(continuationOf(window.location.search))}
-        reauthenticate={() =>
-          window.location.assign(signInAgainPath(place.tenant, place.page === "profile" ? "profile" : "security"))
-        }
-        continuesLogout={continuesLogout(window.location.search)}
-      />
-    </Theme>,
-  );
+  createRoot(root).render(<Pages place={place} notice={notice} token={token} providerAnswer={providerAnswer} search={search} />);
 }

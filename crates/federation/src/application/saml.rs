@@ -93,17 +93,21 @@ impl SamlClient {
 
     /// Prepares one request: the address at the identity provider, the
     /// relay state made for it, and the request's identifier in place of a
-    /// nonce. There is no code verifier.
+    /// nonce. There is no code verifier. The relay state starts with
+    /// `mark`, such as `link-` for a link begun from the account page.
     #[must_use]
     pub(crate) fn begin(
         &self,
         settings: &SamlSettings,
         service_provider: &ServiceProvider,
         now: Timestamp,
+        mark: &str,
     ) -> AuthorizationRequest {
         let mut state = [0_u8; 32];
         self.random.fill(&mut state);
-        let state: String = state.iter().map(|byte| format!("{byte:02x}")).collect();
+        let state: String = std::iter::once(mark.to_owned())
+            .chain(state.iter().map(|byte| format!("{byte:02x}")))
+            .collect();
         let mut id = [0_u8; 20];
         self.random.fill(&mut id);
         let id = hodor_saml::request_id(id);

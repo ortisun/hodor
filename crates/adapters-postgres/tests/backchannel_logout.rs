@@ -328,8 +328,9 @@ async fn the_database_keeps_the_rules_of_an_address_and_of_a_delivery() {
     let session = SessionId::generate().as_uuid();
     let insert = "INSERT INTO oauth.logout_delivery
          (tenant_id, id, client_id, session_id, user_id, status, attempts, next_attempt_at,
-          created_at, finished_at)
-         VALUES ($1, gen_random_uuid(), $2, $3, gen_random_uuid(), $4, 0, now(), now(), $5)";
+          created_at, finished_at, event_id)
+         VALUES ($1, gen_random_uuid(), $2, $3, gen_random_uuid(), $4, 0, now(), now(), $5,
+                 gen_random_uuid())";
     for (status, finished, constraint) in [
         ("pending", true, "logout_delivery_finished_when_not_pending"),
         (
@@ -363,9 +364,9 @@ async fn finished_deliveries_are_removed_a_retention_after_and_pending_ones_neve
     let now = SystemClock.now();
     let insert = "INSERT INTO oauth.logout_delivery
          (tenant_id, id, client_id, session_id, user_id, status, attempts, next_attempt_at,
-          created_at, finished_at)
+          created_at, finished_at, event_id)
          VALUES ($1, gen_random_uuid(), $2, gen_random_uuid(), gen_random_uuid(), $3, 1, $4, $4,
-                 $5)";
+                 $5, gen_random_uuid())";
     for (status, at, finished) in [
         ("delivered", now - Duration::days(40), true),
         ("set_aside", now - Duration::days(31), true),

@@ -42,6 +42,12 @@ pub const EXTERNAL_STEP: &str = "external";
 pub const CODE_VERIFIER: &str = "federation.code_verifier";
 /// A pending authorization lasts as long as a sign-in.
 const PENDING_LIFETIME: Duration = Duration::minutes(10);
+/// What the state of a link begun from the account page starts with, so
+/// that the provider's one callback page tells it from a sign-in's.
+pub const LINK_MARK: &str = "link-";
+
+mod link;
+pub use link::{LinkAnswer, ListedLink};
 
 /// A provider as the sign-in page shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -248,11 +254,30 @@ impl ExternalSignIn {
         transaction_id: TransactionId,
         alias: &str,
     ) -> Result<String, DomainError> {
+        self.begin_pending(tenant, tenant_slug, transaction_id, alias, None)
+            .await
+    }
+
+    /// Starts a pending authorization under `key`: a sign-in's, or, with
+    /// `link_user`, a link's, whose state starts with [`LINK_MARK`].
+    async fn begin_pending(
+        &self,
+        tenant: &TenantContext,
+        tenant_slug: &str,
+        key: TransactionId,
+        alias: &str,
+        link_user: Option<UserId>,
+    ) -> Result<String, DomainError> {
         let provider = self.enabled(tenant, alias).await?;
+        let mark = if link_user.is_some() { LINK_MARK } else { "" };
         let mut redirect_uri = self.callback_address(tenant_slug, provider.alias().as_str());
         let request = match provider.snapshot().kind {
-            ProviderKind::OpenIdConnect => self.openid.begin(&provider, &redirect_uri).await?,
-            ProviderKind::GitHub => self.github.begin(&provider, &redirect_uri),
+            ProviderKind::OpenIdConnect => {
+                self.openid
+                    .begin_marked(&provider, &redirect_uri, mark)
+                    .await?
+            }
+            ProviderKind::GitHub => self.github.begin_marked(&provider, &redirect_uri, mark),
             ProviderKind::Saml => {
                 let settings = saml::settings_of(&provider).ok_or_else(|| {
                     DomainError::internal(
@@ -269,7 +294,7 @@ impl ExternalSignIn {
                 );
                 let service_provider = saml::service_provider_at(&redirect_uri);
                 self.saml
-                    .begin(settings, &service_provider, self.clock.now())
+                    .begin(settings, &service_provider, self.clock.now(), mark)
             }
             // Nobody leaves for a directory.
             ProviderKind::Ldap => {
@@ -282,7 +307,8 @@ impl ExternalSignIn {
 
         let verifier = Secret::new(request.code_verifier.expose().clone().into_bytes());
         let pending = PendingAuthorization {
-            transaction_id,
+            transaction_id: key,
+            link_user_id: link_user,
             provider_id: provider.id(),
             state_hash: self.digest.sha256(request.state.as_bytes()),
             nonce: request.nonce,
@@ -457,6 +483,26 @@ impl ExternalSignIn {
         let Some(pending) = self.take_pending(tenant, transaction_id).await? else {
             return Ok(Err(Refusal::new(None, "no_pending_authorization")));
         };
+        // A link's is never finished as a sign-in.
+        if pending.link_user_id.is_some() {
+            return Ok(Err(Refusal::new(Some(pending.provider_id), "a_link")));
+        }
+        match self.verify(tenant, &pending, input).await? {
+            Ok((provider, identity)) => self.resolve(tenant, &provider, identity).await,
+            Err(refusal) => Ok(Err(refusal)),
+        }
+    }
+
+    /// Checks what the provider sent back against a pending authorization
+    /// taken already: unexpired, the state, the provider, and the
+    /// provider's own checks. Answers the provider and who the person is
+    /// there, or why not.
+    async fn verify(
+        &self,
+        tenant: &TenantContext,
+        pending: &PendingAuthorization,
+        input: &ExternalInput,
+    ) -> Result<Result<(IdentityProvider, VerifiedIdentity), Refusal>, DomainError> {
         let refuse = |reason| Ok(Err(Refusal::new(Some(pending.provider_id), reason)));
         if self.clock.now() >= pending.expires_at {
             return refuse("authorization_expired");
@@ -477,9 +523,10 @@ impl ExternalSignIn {
         };
 
         if provider.snapshot().kind == ProviderKind::Saml {
-            return self
-                .finish_with_saml(tenant, &provider, &pending, input)
-                .await;
+            return Ok(
+                Self::finish_with_saml(self.digest.as_ref(), &provider, pending, input)
+                    .map(|identity| (provider.clone(), identity)),
+            );
         }
         let Some(code) = input.field("code") else {
             return refuse("answer_incomplete");
@@ -530,20 +577,19 @@ impl ExternalSignIn {
             }
             Err(error) => return Err(error),
         };
-
-        self.resolve(tenant, &provider, identity).await
+        Ok(Ok((provider, identity)))
     }
 
     /// Finishes the pending authorization of a SAML sign-in with the
-    /// response kept for it, checked against this sign-in's request.
-    async fn finish_with_saml(
-        &self,
-        tenant: &TenantContext,
+    /// answer kept for it, checked against this sign-in's request when it
+    /// arrived, for the browser that carried it.
+    fn finish_with_saml(
+        digest: &dyn Digest,
         provider: &IdentityProvider,
         pending: &PendingAuthorization,
         input: &ExternalInput,
-    ) -> Result<Result<UserId, Refusal>, DomainError> {
-        let refuse = |reason| Ok(Err(Refusal::new(Some(provider.id()), reason)));
+    ) -> Result<VerifiedIdentity, Refusal> {
+        let refuse = |reason| Err(Refusal::new(Some(provider.id()), reason));
         let (Some(answer), Some(kept_receipt)) =
             (pending.saml_answer.as_ref(), pending.saml_receipt_hash)
         else {
@@ -555,7 +601,7 @@ impl ExternalSignIn {
         // somebody else.
         let carried = input
             .field("receipt")
-            .is_some_and(|receipt| self.digest.sha256(receipt.expose().as_bytes()) == kept_receipt);
+            .is_some_and(|receipt| digest.sha256(receipt.expose().as_bytes()) == kept_receipt);
         if !carried {
             return refuse("receipt_mismatch");
         }
@@ -576,7 +622,7 @@ impl ExternalSignIn {
                         kept.set(field, Some(value.clone()));
                     }
                 }
-                let identity = VerifiedIdentity {
+                Ok(VerifiedIdentity {
                     subject: subject.clone(),
                     email: email.clone(),
                     // SAML has no way of saying whether an address is
@@ -586,8 +632,7 @@ impl ExternalSignIn {
                     locale: None,
                     claims: kept,
                     custom,
-                };
-                self.resolve(tenant, provider, identity).await
+                })
             }
         }
     }

@@ -9,6 +9,8 @@ export const FRAMES_WAIT_MS = 5000;
 interface SignedOutPageProps extends PageProps {
   /** Goes on to the finish of an application's request to sign out, rather than to the sign-in page. */
   continuesLogout: boolean;
+  /** Goes back to the sessions page, after one application was signed out of this browser's session. */
+  continuesSessions?: boolean;
   /** How long to wait for the frames; five seconds unless a test says otherwise. */
   waitMs?: number;
 }
@@ -20,7 +22,16 @@ interface SignedOutPageProps extends PageProps {
  * addresses come from the server, which made them when the session ended;
  * the page never reads them from its own address.
  */
-export function SignedOutPage({ tenant, client, text, go, leave, continuesLogout, waitMs = FRAMES_WAIT_MS }: SignedOutPageProps) {
+export function SignedOutPage({
+  tenant,
+  client,
+  text,
+  go,
+  leave,
+  continuesLogout,
+  continuesSessions = false,
+  waitMs = FRAMES_WAIT_MS,
+}: SignedOutPageProps) {
   const [frames, setFrames] = useState<string[] | null>(null);
   const loaded = useRef(0);
   const gone = useRef(false);
@@ -32,10 +43,12 @@ export function SignedOutPage({ tenant, client, text, go, leave, continuesLogout
     gone.current = true;
     if (continuesLogout) {
       leave(`/t/${tenant}/oauth2/logout/finish`);
+    } else if (continuesSessions) {
+      go("sessions", "application-signed-out");
     } else {
       go("sign-in", "signed-out");
     }
-  }, [continuesLogout, go, leave, tenant]);
+  }, [continuesLogout, continuesSessions, go, leave, tenant]);
 
   useEffect(() => {
     let current = true;
@@ -80,7 +93,7 @@ export function SignedOutPage({ tenant, client, text, go, leave, continuesLogout
 
   return (
     <Frame tenant={tenant} title={text.signedOutTitle} text={text}>
-      <Words announced>{text.signedOutTelling}</Words>
+      <Words announced>{continuesSessions ? text.applicationSignedOutTelling : text.signedOutTelling}</Words>
       {frames?.map((frame, index) => (
         <iframe
           // The same address may come twice only if two clients share it.

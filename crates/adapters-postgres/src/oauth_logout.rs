@@ -4,7 +4,7 @@
 //! See `docs/architecture/contexts/oauth.md`, "Back-channel logout".
 
 use crate::uow::{connection, database_error};
-use hodor_kernel::{DomainError, TenantId, Timestamp, UnitOfWork, UserId};
+use hodor_kernel::{DomainError, EventId, TenantId, Timestamp, UnitOfWork, UserId};
 use hodor_oauth::api::{
     ClientId, DueLogoutDeliveries, LogoutDelivery, LogoutDeliveryId, LogoutDeliverySnapshot,
     LogoutDeliveryStatus, LogoutDeliveryStore, OPENID_SCOPE, SessionClients,
@@ -60,6 +60,7 @@ type DeliveryRow = (
     Uuid,
     Uuid,
     Uuid,
+    Uuid,
     String,
     i32,
     Timestamp,
@@ -74,7 +75,7 @@ type DeliveryRow = (
 macro_rules! select_deliveries {
     ($rest:literal) => {
         concat!(
-            "SELECT id, client_id, session_id, user_id, status, attempts, next_attempt_at,
+            "SELECT id, client_id, session_id, user_id, event_id, status, attempts, next_attempt_at,
                     leased_until, last_response_status, last_error, created_at, finished_at
              FROM oauth.logout_delivery ",
             $rest
@@ -88,6 +89,7 @@ fn delivery_from(row: DeliveryRow) -> Result<LogoutDelivery, DomainError> {
         client_id,
         session_id,
         user_id,
+        event_id,
         status,
         attempts,
         next_attempt_at,
@@ -102,6 +104,7 @@ fn delivery_from(row: DeliveryRow) -> Result<LogoutDelivery, DomainError> {
         client_id: ClientId::from_uuid(client_id),
         session_id: SessionId::from_uuid(session_id),
         user_id: UserId::from_uuid(user_id),
+        event_id: EventId::from_uuid(event_id),
         status: LogoutDeliveryStatus::from_name(&status)
             .ok_or_else(|| corrupted("unknown logout delivery status"))?,
         attempts: u32::try_from(attempts).map_err(|_| corrupted("negative attempts"))?,
@@ -158,17 +161,18 @@ impl LogoutDeliveryStore for PgLogoutDeliveryStore {
         let state = delivery.snapshot();
         let inserted = sqlx::query(
             "INSERT INTO oauth.logout_delivery
-                 (tenant_id, id, client_id, session_id, user_id, status, attempts,
+                 (tenant_id, id, client_id, session_id, user_id, event_id, status, attempts,
                   next_attempt_at, leased_until, last_response_status, last_error, created_at,
                   finished_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-             ON CONFLICT ON CONSTRAINT logout_delivery_once_per_client_and_session DO NOTHING",
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+             ON CONFLICT ON CONSTRAINT logout_delivery_once_per_event_and_client DO NOTHING",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
         .bind(state.client_id.as_uuid())
         .bind(state.session_id.as_uuid())
         .bind(state.user_id.as_uuid())
+        .bind(state.event_id.as_uuid())
         .bind(state.status.as_str())
         .bind(i32::try_from(state.attempts).unwrap_or(i32::MAX))
         .bind(state.next_attempt_at)

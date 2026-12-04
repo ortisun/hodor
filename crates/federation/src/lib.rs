@@ -26,14 +26,15 @@ pub mod api {
     };
     pub use crate::application::service::{
         CLIENT_SECRET as CLIENT_SECRET_PURPOSE, ChangeProvider, CreateProvider, FederationService,
+        LINKED_AT_SIGN_IN, THROUGH_ACCOUNT_PAGE,
     };
     pub use crate::application::sign_in::CODE_VERIFIER as CODE_VERIFIER_PURPOSE;
     pub use crate::application::sign_in::{
-        EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn, OfferedProvider,
-        callback_address,
+        EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn, LINK_MARK, LinkAnswer,
+        ListedLink, OfferedProvider, callback_address,
     };
     pub use crate::domain::event::FederationEvent;
-    pub use crate::domain::link::{ExternalIdentity, Subject};
+    pub use crate::domain::link::{ExternalIdentity, LinkId, LinkingSession, Subject};
     pub use crate::domain::lists::{
         PROVIDER_KINDS, PROVIDER_STATUSES, PROVIDERS, provider_matches, provider_named,
         provider_value,

@@ -1,6 +1,6 @@
 //! What the federation context needs from storage.
 
-use crate::domain::link::{ExternalIdentity, Subject};
+use crate::domain::link::{ExternalIdentity, LinkId, Subject};
 use crate::domain::pending_authorization::{PendingAuthorization, SamlAnswer};
 use crate::domain::provider::{Alias, IdentityProvider, ProviderId};
 use hodor_authentication::api::{LockoutRules, TransactionId};
@@ -122,6 +122,17 @@ pub trait LinkStore: Send + Sync {
         subject: &Subject,
         now: Timestamp,
     ) -> Result<bool, DomainError>;
+
+    /// The link with this identifier, if the tenant has it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn get(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: LinkId,
+    ) -> Result<Option<ExternalIdentity>, DomainError>;
 
     /// The external identities of a user, oldest link first.
     ///

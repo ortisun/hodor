@@ -363,6 +363,8 @@ async fn a_session_of_one_tenant_is_no_session_in_another() {
     // CSRF token, presented to Globex.
     let end_one = format!("/sessions/{session}");
     let end_theirs = format!("/sessions/{other_session}");
+    let sign_out_one = format!("/sessions/{session}/applications/{}", UserId::generate());
+    let unlink_one = format!("/links/{}", UserId::generate());
     let routes = [
         (Method::GET, "/session"),
         (Method::GET, "/sessions"),
@@ -370,6 +372,12 @@ async fn a_session_of_one_tenant_is_no_session_in_another() {
         (Method::DELETE, end_one.as_str()),
         // Even naming a session that does exist in Globex.
         (Method::DELETE, end_theirs.as_str()),
+        (Method::DELETE, sign_out_one.as_str()),
+        (Method::GET, "/consents/history"),
+        (Method::GET, "/links"),
+        (Method::POST, "/links/google"),
+        (Method::POST, "/links/google/callback"),
+        (Method::DELETE, unlink_one.as_str()),
         (Method::DELETE, "/session"),
     ];
     for (method, path) in &routes {
@@ -848,23 +856,26 @@ async fn a_link_sent_in_one_tenant_does_not_work_in_another() {
         .await;
     assert_eq!(body["status"], "rejected");
 
-    // Both links still work where they belong.
-    let (status, _) = world
+    // Both links still work where they belong, and sign the person in
+    // there.
+    let (status, body) = world
         .post(
             acme,
             "recovery/complete",
             serde_json::json!({ "token": recovery, "password": new_password }),
         )
         .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let (status, _) = world
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "completed", "{body}");
+    let (status, body) = world
         .post(
             acme,
             "registration/complete",
             serde_json::json!({ "token": registration, "password": PASSWORD }),
         )
         .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "completed", "{body}");
     // And changing the password in Acme changed nothing in Globex.
     let (_, body) = Browser::new(&world.server)
         .sign_in(globex.slug, EMAIL, PASSWORD)
@@ -1821,10 +1832,65 @@ async fn an_applications_codes_tokens_clients_and_consents_mean_nothing_in_anoth
     // The consent: neither the person nor the administrator of Globex can
     // withdraw it, and it still stands in Acme. The page reads the session
     // first, which gives it the session's CSRF token.
-    let (status, _) = stranger
+    let (status, stranger_session) = stranger
         .send(Method::GET, "/t/globex/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::OK);
+
+    // The application signed in with Acme's session: listed there only,
+    // with its history, and signed out of it from nowhere else.
+    let (_, acme_session) = browser
+        .send(Method::GET, "/t/acme/interaction/session", None)
+        .await;
+    let acme_session = acme_session["session_id"]
+        .as_str()
+        .expect("session")
+        .to_owned();
+    let (status, sessions) = browser
+        .send(Method::GET, "/t/acme/interaction/sessions", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        sessions.to_string().contains(&acme_client),
+        "listed with its session in Acme: {sessions}"
+    );
+    let (status, sessions) = stranger
+        .send(Method::GET, "/t/globex/interaction/sessions", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!sessions.to_string().contains(&acme_client), "{sessions}");
+    let (status, history) = stranger
+        .send(Method::GET, "/t/globex/interaction/consents/history", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(history["entries"], serde_json::json!([]));
+    let (status, history) = browser
+        .send(Method::GET, "/t/acme/interaction/consents/history", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(history["entries"][0]["action"], "given", "{history}");
+    for (session, code) in [
+        (acme_session.as_str(), "session.not_found"),
+        (
+            stranger_session["session_id"].as_str().expect("session"),
+            "oauth.application_not_signed_in",
+        ),
+    ] {
+        let (status, body) = stranger
+            .send(
+                Method::DELETE,
+                &format!("/t/globex/interaction/sessions/{session}/applications/{acme_client}"),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["code"], code);
+    }
+    let refreshed = refreshed["refresh_token"].as_str().expect("refresh");
+    assert!(
+        active(&world, acme, acme_pair, refreshed).await,
+        "nothing was signed out"
+    );
     let (status, body) = stranger
         .send(
             Method::DELETE,
@@ -11417,7 +11483,7 @@ async fn one_tenants_choice_for_an_unreachable_breach_list_holds_for_its_people_
             serde_json::json!({ "token": globex_link, "password": PASSWORD }),
         )
         .await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
 
     // Each tenant's audit log holds its own decision, and not the other's.
     world.record_events().await;

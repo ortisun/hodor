@@ -120,7 +120,7 @@ python3 deploy/demo/demo.py
 |---|---|
 | Two tenants | Two tenants are created with the command-line tool |
 | The same person in both | One email address registers in each tenant. Each gets its own message, its own link and its own password |
-| The link | A link finishes a registration once, and only in the tenant it was made for |
+| The link | A link finishes a registration once, and only in the tenant it was made for; it ends signed in with the password just chosen, and that browser signs out |
 | Signing in | The person signs in to the first tenant and gets a session, which the server describes and lists |
 | The pages | The sign-in page is served with its Content Security Policy |
 | Tenants apart: the session | The session cookie of the first tenant is refused by the second |
@@ -247,7 +247,7 @@ python3 deploy/demo/operations.py
 | A tenant behind a web server | A tenant that accepts registrations, reached through `edge` |
 | Each client has a limit of its own | One client, named by the `X-Forwarded-For` the script sends as a load balancer would, asks to register a new address again and again until it is answered `429`. Another client behind the same web server is still answered, and so is the script itself, straight to the server |
 | A forged address does not help | The limited client writes another address at the start of its header, and is still limited: Hodor reads the header from the end and stops at the first address that is not a trusted proxy |
-| Ended sessions are removed | A person registers, signs in and signs out. A second worker starts with a retention of 0 days for sessions and messages, and removes the ended session and the delivered messages of the tenant |
+| Ended sessions are removed | A person registers, which ends signed in, signs out of that browser, then signs in and out again. A second worker starts with a retention of 0 days for sessions and messages, and removes the two ended sessions and the delivered messages of the tenant |
 | The audit log is untouched | The audit chain of the tenant is intact after the cleanup, and the cleanup's metric arrived in VictoriaMetrics |
 
 The second worker keeps nothing for any tenant of the stack: it removes every ended session and every delivered message, of the other demonstrations too, and it is stopped at the end. The published image and chart are not part of this script; they are tried by hand at the tag of 0.3.0, as the [release steps](../development/conventions.md#releases) say.

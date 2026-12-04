@@ -9,6 +9,7 @@ The people of a tenant are its users who sign in: they register or are created b
 - [Give a temporary password](give-a-temporary-password.md)
 - [Set the tenant's policies for people](set-the-policies-for-people.md)
 - [Give people custom attributes](give-people-custom-attributes.md)
+- [Manage your own account: sessions, applications, agreements and linked identities](manage-your-own-account.md)
 - [Security of people's accounts](security.md)
 - [Troubleshooting](troubleshooting.md)
 
@@ -30,6 +31,9 @@ The pages on how signing in works, its concepts, a first sign-in, and the limits
 
 **Facts of your own about each person**
 :   A schema of attributes, such as a department or an employee number, that administrators, SCIM, identity providers and the person fill in, and that tokens and conditions read. [Give people custom attributes](give-people-custom-attributes.md)
+
+**An account each person looks after**
+:   A person sees their sessions with their devices and the applications in each, signs one application out or ends a session, reads and withdraws what they agreed to, links the identity they have at another provider, and chooses the pages' language and appearance. [Manage your own account](manage-your-own-account.md)
 
 **Everything in the audit log**
 :   Each change is recorded with who made it: the administrator, the person, or the system for `hodor-cli`. [The audit context](../../architecture/contexts/audit.md)

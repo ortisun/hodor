@@ -5,7 +5,9 @@
 
 use crate::uow::{connection, database_error};
 use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
-use hodor_oauth::api::{ClientId, Consent, ConsentActor, ConsentHistoryEntry, ConsentStore};
+use hodor_oauth::api::{
+    ClientId, Consent, ConsentAction, ConsentActor, ConsentHistoryEntry, ConsentStore,
+};
 use sqlx::Row as _;
 use sqlx::postgres::PgRow;
 use sqlx::types::Uuid;
@@ -146,5 +148,44 @@ impl ConsentStore for PgConsentStore {
         .await
         .map_err(|e| refused(&e, HISTORY_CLIENT_CONSTRAINT))?;
         Ok(())
+    }
+
+    async fn history_of(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user: UserId,
+        limit: usize,
+    ) -> Result<Vec<ConsentHistoryEntry>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        // Identifiers are made in time order: entries of the same moment
+        // are read in the order they were written.
+        sqlx::query(
+            "SELECT user_id, client_id, action, scopes, audiences, by_whom, at
+             FROM oauth.consent_history
+             WHERE tenant_id = $1 AND user_id = $2
+             ORDER BY at DESC, id DESC
+             LIMIT $3",
+        )
+        .bind(tenant.as_uuid())
+        .bind(user.as_uuid())
+        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .fetch_all(connection(uow)?)
+        .await
+        .map_err(get)?
+        .iter()
+        .map(|row| {
+            let action: String = row.try_get("action").map_err(get)?;
+            let by: String = row.try_get("by_whom").map_err(get)?;
+            Ok(ConsentHistoryEntry {
+                user_id: UserId::from_uuid(row.try_get("user_id").map_err(get)?),
+                client_id: ClientId::from_uuid(row.try_get("client_id").map_err(get)?),
+                action: ConsentAction::from_stored(&action)?,
+                scopes: row.try_get("scopes").map_err(get)?,
+                audiences: row.try_get("audiences").map_err(get)?,
+                by: ConsentActor::from_stored(&by)?,
+                at: row.try_get("at").map_err(get)?,
+            })
+        })
+        .collect()
     }
 }

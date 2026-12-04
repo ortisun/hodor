@@ -483,7 +483,7 @@ If the address acquired an account between asking and finishing, step 4 is refus
 
 If setting the password fails after the user was created, which happens only when the server is too busy to hash it, the account exists without a password. The person is told to try later, and gets in by recovering the password: the address is already verified.
 
-Finishing does not sign the person in. They sign in next, with the password they just chose.
+Finishing then [signs the person in](#signed-in-at-the-end), through what their sign-in still asks.
 
 ### Password recovery
 
@@ -504,8 +504,32 @@ Finishing does not sign the person in. They sign in next, with the password they
 6. Every session of the user is ended. Whoever had access with the old password loses it.
 7. The address the link was sent to is marked verified, since the person just proved they read it; the count of failed attempts for it is cleared, so that the person is not kept out by a lockout their own forgetting caused.
 8. `password_changed` is sent to the address, so that the owner hears of a change they did not make.
+9. The person is [signed in](#signed-in-at-the-end), through what their sign-in still asks: their second factor, when they have one.
 
-Finishing does not sign the person in.
+### Signed in at the end
+
+Finishing a registration or a recovery starts a sign-in for the person, with the password just set proven, as a [step-up](#step-up) starts one with the methods it carries (Issue-176, [Decision 0119](../../decisions/0119-the-account-pages-completed.md)):
+
+| Part of the transaction | At the start |
+|---|---|
+| Candidate | The person the token was for, loaded again: only one who may sign in |
+| Identifier key | The digest of the address the token was sent to, as the identifier step makes it |
+| Carried methods | `password`, proven now |
+| Current step | The first step of the tenant's flow whose method is not carried: the identifier and password steps are satisfied, and the second factor, or the [enrollment step](#enrolling-a-second-factor-during-a-sign-in) under a policy that requires one, is asked as at any sign-in |
+| Session raised | None: a new session starts |
+
+| Outcome | What happens |
+|---|---|
+| Every step is satisfied | The sign-in [completes](#completing-a-sign-in) at once, and the answer carries the session token |
+| A step remains | The sign-in is kept, as any sign-in in progress, and the answer carries its identifier and secret, for the browser's sign-in cookie, and the step |
+| The person cannot reach what the sign-in must reach, or may no longer sign in | No sign-in is started; the person signs in as before |
+
+| Rule | Why |
+|---|---|
+| The second factor is still asked | Recovery proves the mailbox and the password, nothing of a security key: anyone who reads the person's mailbox must not pass their second factor (Threat-Identity-07) |
+| Recovery ends every session first, then starts the new one | Whoever had access with the old password loses it; the person who recovered keeps theirs |
+| An alternative is never offered in it | The person is already identified, as in a step-up |
+| `authentication.succeeded` is recorded when it completes, as for any sign-in | The audit log shows each sign-in |
 
 ### Limits
 
@@ -633,6 +657,7 @@ Five minutes is enough to make one change after signing in, and short enough tha
 
 - **An authenticator application** is enrolled in two requests, [as the credential context describes](credential.md#enrolling): the secret is shown once, as a QR code and as text, with the tenant's name as the issuer and the person's primary login identifier as the account, and the person confirms with a code. An installation that cannot keep secrets (`HODOR_SECRET_KEYS`) offers no authenticator application.
 - **A security key or a passkey** is registered in two requests, [as the credential context describes](credential.md#registering-a-credential), with a name the person chooses.
+- **The person is told by email.** When an authenticator application is confirmed, or a security key or a passkey registered, here or at [the enrollment step](#enrolling-a-second-factor-during-a-sign-in), the message `second_factor_added` goes to the person's primary address, in their language, put in the queue right after the change, as `password_changed` is after a recovery. It names the tenant and nothing of the factor; whoever did not add it knows someone holds their account (Threat-Identity-06). A person without an address gets none, and an operator's `hodor-cli totp enroll` sends none.
 - **Recovery codes come with the first factor.** When adding a factor leaves the person with a second factor and no unused recovery code, a set is generated and returned with the answer, once. A person who already had codes keeps them.
 - **The same use cases run during a sign-in**, for a person whose tenant requires a second factor and who has none: [enrolling during a sign-in](#enrolling-a-second-factor-during-a-sign-in) needs no recent sign-in, since it comes right after the first factor of the sign-in it belongs to.
 
@@ -679,9 +704,9 @@ Every change, by the person or by an administrator, is recorded through the even
 | Remove recovery codes | For an administrator |
 | Cancel sign-in | Ends a transaction |
 | Request registration | Sends a registration link, or a note that the address already has an account |
-| Complete registration | Uses a registration token: creates the user and sets the password |
+| Complete registration | Uses a registration token: creates the user, sets the password and [signs the person in](#signed-in-at-the-end) |
 | Request recovery | Sends a recovery link if the address belongs to a user who may sign in |
-| Reset password | Uses a recovery token: sets the password and ends the user's sessions |
+| Reset password | Uses a recovery token: sets the password, ends the user's sessions and [signs the person in](#signed-in-at-the-end) |
 | Choose a new password | For a sign-in waiting for `new_password`: sets the password without the mark and completes the sign-in |
 | Request an email change | For the signed-in person, or for an administrator: sends a link to the new address, or a note that it has an account |
 | Confirm an email change | Uses an `email_change` token: replaces the person's address and tells the previous one |
@@ -776,7 +801,6 @@ All four are tenant tables under row-level security. The worker removes the rows
 | Editing flows and simulating them | Phase 4 |
 | Setting the tenant's second factor policy from the console. The administration interface and the command-line tool set it | With the console's screens, Issue-175 |
 | Enrolling a second factor during a sign-in for a person whose tenant does not require one, or in a step-up an application asked for. Today it is offered only under the policy, in a sign-in that proved its first factor | Not planned |
-| Telling a person by email that a second factor was put in use for their account | With the account console |
 | Serializing two enrollments of one person finishing at the same moment in two sign-ins. Today both factors may be put in use | Not planned |
 | Offering a choice between several second factors at one step. Today a person with both a security key and an authenticator application is asked for the key, which comes first, and cannot choose the code instead. A recovery code is a substitute, not a choice of factor | Phase 4, outside the plan of 0.2.0 |
 | Serializing two removals of a person's factors at the same moment, so that the policy holds even then | When a person's factors share one store |
@@ -785,7 +809,6 @@ All four are tenant tables under row-level security. The worker removes the rows
 | Further authenticators, risk signals, recognizing a user's own device | Phases 3 and 4 |
 | Signing in the browser that asked from a link opened on another device, such as a phone. Today a link signs in only the browser that asked for it, opened there | Not planned |
 | Marking an address verified when a code or a link sent to it is used, as password recovery does | Not planned |
-| Signing the person in at the end of registration or recovery. Today the person signs in with the password just chosen | With the account console, Phase 2 |
 | Adding a second email address to an account, beside the primary one. Today an address is changed, replacing the primary one | Not scheduled |
 | A temporary password that expires on its own, or one Hodor makes and shows once | Not scheduled |
 | Removing old transactions, counters and verification tokens | Later in Phase 1 |

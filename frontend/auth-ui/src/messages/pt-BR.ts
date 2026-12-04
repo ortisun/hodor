@@ -352,4 +352,70 @@ export const ptBR: Messages = {
     "Para trocar o endereço, entre de novo antes. As mudanças ficam liberadas por cinco minutos depois que você entra.",
   confirmEmailTitle: "Seu novo endereço",
   emailConfirmed: (email) => `${email} agora é o endereço da sua conta.`,
+
+  languageName: "Português (Brasil)",
+  languageLabel: "Idioma",
+  appearanceLabel: "Aparência",
+  appearanceDevice: "Igual a este dispositivo",
+  appearanceLight: "Clara",
+  appearanceDark: "Escura",
+
+  sessionsLink: "Suas sessões e os aplicativos delas",
+  identitiesLink: "Identidades com que você entra em outros lugares",
+  consentHistoryTitle: "Histórico das suas autorizações",
+  historyGiven: (application) => `Você autorizou ${application}`,
+  historyRefused: (application) => `Você recusou ${application}`,
+  historyWithdrawn: (application) => `Você retirou a autorização de ${application}`,
+  historyWithdrawnByAdministrator: (application) => `Um administrador retirou a autorização de ${application}`,
+  historyRemovedApplication: "um aplicativo removido desde então",
+  historyWhen: (when) => `Em ${when}`,
+  historyScopes: (scopes) => `Sobre: ${scopes}`,
+
+  sessionsTitle: "Suas sessões",
+  sessionsLead: "Onde você entrou, e os aplicativos em que entrou com cada sessão. Uma sessão que você não reconhece deve ser encerrada; depois, troque a sua senha.",
+  thisBrowser: "Este navegador",
+  deviceWords: (browser, system) => {
+    if (browser !== null && system !== null) {
+      return `${browser} no ${system}`;
+    }
+    if (browser !== null) {
+      return browser;
+    }
+    return system !== null ? `Um navegador no ${system}` : "Um dispositivo desconhecido";
+  },
+  sessionFrom: (address) => `De ${address}`,
+  sessionStarted: (when) => `Começou em ${when}`,
+  sessionLastUsed: (when) => `Usada pela última vez em ${when}`,
+  sessionApplications: "Aplicativos em que você entrou com ela",
+  sessionNoApplications: "Nenhum aplicativo está usando esta sessão.",
+  signOutOf: (application) => `Sair de ${application}`,
+  endSession: "Encerrar esta sessão",
+  endOtherSessions: "Encerrar todas as outras sessões",
+  otherSessionsEnded: (count) =>
+    count === 1 ? "Uma outra sessão foi encerrada." : `${count} outras sessões foram encerradas.`,
+  sessionEnded: "A sessão foi encerrada.",
+  applicationSignedOut: (application) =>
+    `Você saiu de ${application}. Enquanto a sua sessão durar, ele pode fazer você entrar de novo sem perguntar; para impedir isso também, encerre a sessão.`,
+  noticeApplicationSignedOut:
+    "Você saiu do aplicativo. Enquanto a sua sessão durar, ele pode fazer você entrar de novo sem perguntar; para impedir isso também, encerre a sessão.",
+  applicationSignedOutTelling: "Avisando o aplicativo de que você saiu dele. Isso leva no máximo alguns segundos.",
+  sessionGone: "Essa sessão, ou esse aplicativo nela, não estava mais lá. A lista está atualizada agora.",
+
+  identitiesTitle: "Identidades com que você entra em outros lugares",
+  identitiesLead:
+    "Vincule a identidade que você tem em outro provedor para entrar por ele. Você a comprova no provedor; um endereço de email igual ao seu nunca vincula nada.",
+  identitiesNone: "Nenhuma identidade de outro provedor está vinculada à sua conta.",
+  linkedIdentity: (provider, linkedOn, lastUsed) =>
+    `${provider}, vinculada em ${linkedOn}, usada pela última vez em ${lastUsed}`,
+  linkProvider: (provider) => `Vincular ${provider}`,
+  unlinkProvider: (provider) => `Desvincular ${provider}`,
+  identitiesNoProviders: "A sua organização não oferece nenhum provedor para vincular.",
+  identitiesSignInAgainLead:
+    "Para vincular ou desvincular uma identidade, entre de novo antes. As mudanças são permitidas por cinco minutos depois que você entra.",
+  noticeIdentityLinked: "A identidade foi vinculada. A partir de agora você pode entrar por ela.",
+  noticeIdentityAlreadyLinked: "Essa identidade já está vinculada a uma conta.",
+  noticeLinkRefused: "Não deu certo vincular. Tente de novo.",
+  identityUnlinked: (provider) => `A identidade de ${provider} foi desvinculada.`,
+  lastWayIn: "Esta é a última forma de entrar na sua conta. Defina uma senha ou vincule outra identidade antes.",
+  linkGone: "Esse vínculo não está mais lá. A lista está atualizada agora.",
 };

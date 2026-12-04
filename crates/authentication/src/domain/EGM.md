@@ -135,6 +135,11 @@ reach other crates only through `hodor_authentication::api` in `../lib.rs`.
 - `TransactionId` (defined with `hodor_kernel::define_id!`).
 - `AuthTransaction` (`transaction.rs:AuthTransaction`): `LIFETIME` (10
   minutes), `MAX_REJECTIONS` (5), `start(flow, client, binding, now)`,
+  `start_proven(flow, client, binding, now, user, identifier_key, proven,
+  satisfied_steps)` (a sign-in whose first `satisfied_steps` steps the
+  `proven` methods satisfied outside it, at the end of a registration or a
+  recovery: the person is identified and the candidate; it starts a new
+  session and raises none),
   `from_snapshot`, `snapshot`, `id`, `candidate`, `is_bound_to`, `state_at`,
   `all_steps_satisfied`, `require_in_progress`, `complete(flow, now) -> UserId`,
   `cancel()`, `begun_enrollment()`; `record_enrollment(begun)` keeps what the

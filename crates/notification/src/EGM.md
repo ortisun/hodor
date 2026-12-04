@@ -38,7 +38,9 @@ surface through `pub mod api`.
   - [application](./application/EGM.md): the three ports, `Notifier` and
     `DeliveryService`.
   - [domain](./domain/EGM.md): `Message` lifecycle and retries, `Template`
-    rendering and `NotificationEvent`.
+    rendering and `NotificationEvent`. Among the templates is
+    `second_factor_added`, which tells a person that a second factor was
+    put in use for their account and names nothing of the factor.
 
 ## Invariants
 

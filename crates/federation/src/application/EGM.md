@@ -2,7 +2,7 @@
 
 ## Overview
 
-The use cases of the federation context. `FederationService` (`service.rs`) manages a tenant's identity providers and the links from external identities to users. `ExternalSignIn` (`sign_in.rs`) signs a person in through a provider. It uses one client per kind of provider: OpenID Connect (`openid.rs`), GitHub (`github.rs`), SAML (`saml.rs`), and LDAP directories through the `DirectoryClient` port. The port traits in `ports.rs` are implemented by adapter crates. Every module is `pub(crate)` (`mod.rs`), and the public items are re-exported in `hodor_federation::api` (`crates/federation/src/lib.rs`). The domain types used here are described in [domain](../domain/EGM.md).
+The use cases of the federation context. `FederationService` (`service.rs`) manages a tenant's identity providers and the links from external identities to users. `ExternalSignIn` (`sign_in.rs`) signs a person in through a provider. Its `sign_in/link.rs` module lets a person who is signed in link an identity of a provider, or remove one, from the account page. It uses one client per kind of provider: OpenID Connect (`openid.rs`), GitHub (`github.rs`), SAML (`saml.rs`), and LDAP directories through the `DirectoryClient` port. The port traits in `ports.rs` are implemented by adapter crates. Every module is `pub(crate)` (`mod.rs`), and the public items are re-exported in `hodor_federation::api` (`crates/federation/src/lib.rs`). The domain types used here are described in [domain](../domain/EGM.md).
 
 ## Interface
 
@@ -13,7 +13,7 @@ All ports are `async_trait` traits that are `Send + Sync`. Each store method tak
 | Trait | Methods | Implemented by |
 | --- | --- | --- |
 | `ProviderStore` | `insert`, `update`, `get`, `find_by_alias`, `list` (ordered by alias), `find(query)` (the page a `ListQuery` asks for) | `PgProviderStore` in `crates/adapters-postgres/src/federation.rs`; `InMemoryFederation` in `crates/federation/src/testing.rs` |
-| `LinkStore` | `insert -> bool`, `find`, `mark_used -> bool`, `list_for_user` (oldest first), `remove -> Option<UserId>` | `PgLinkStore` in `crates/adapters-postgres/src/federation.rs`; `InMemoryFederation` |
+| `LinkStore` | `insert -> bool`, `find`, `mark_used -> bool`, `get(id) -> Option<ExternalIdentity>`, `list_for_user` (oldest first), `remove -> Option<UserId>` | `PgLinkStore` in `crates/adapters-postgres/src/federation.rs`; `InMemoryFederation` |
 | `PendingAuthorizationStore` | `put`, `take`, `keep_response -> bool`, `remove_expired(now, limit) -> u64` | `PgPendingAuthorizationStore` in `crates/adapters-postgres/src/federation.rs`; `InMemoryFederation` |
 | `DirectoryClient` | `verify(query, password) -> DirectoryAnswer` | `LdapDirectoryClient` in `crates/adapters-ldap/src/lib.rs` |
 | `LockoutPolicy` | `rules(tenant) -> LockoutRules` | `TenantLockout` in `apps/hodor-server/src/main.rs` |
@@ -28,6 +28,7 @@ The value types that go with them:
 
 - `CreateProvider` has the fields `alias`, `kind`, `settings` and `client_secret`.
 - `ChangeProvider` has the fields `id` and `settings`.
+- `LINKED_AT_SIGN_IN` = `"sign_in"` and `THROUGH_ACCOUNT_PAGE` = `"account_page"` say how a link was made or removed. Events carry them in `through`.
 - `FederationService` is set up with these functions:
   - `new(units_of_work, providers, links, secrets, clock)`.
   - `allowing_directory_hosts(hosts)`: the `host:port` values this installation may connect to as directories.
@@ -38,6 +39,7 @@ The value types that go with them:
   - `change_provider_secret`
   - `set_provider_status`
   - `unlink`
+  - `unlink_own(tenant, user_id, link_id, signs_in_otherwise, caller)`: removes one of the person's own links, by its identifier, as the account page asks. `signs_in_otherwise` says whether the person has a password or a passkey.
 - Read methods, each of which opens a unit of work and never commits:
   - `provider(id)`
   - `provider_by_alias(alias)`
@@ -46,7 +48,8 @@ The value types that go with them:
   - `links_of(user_id)`
 - Methods that run in the caller's unit of work and do not commit:
   - `find_user(uow, provider_id, subject)`
-  - `link(uow, provider_id, subject, user_id, caller)`
+  - `link(uow, provider_id, subject, user_id, caller)`: a link made when a provider created the person, recorded as `LINKED_AT_SIGN_IN`.
+  - `link_through(uow, provider_id, subject, user_id, through, caller)`: the same, recording `through`, which is `LINKED_AT_SIGN_IN` or `THROUGH_ACCOUNT_PAGE`. Each link gets a new `LinkId`.
   - `mark_used(uow, provider_id, subject)`
 - `client_secret(tenant, provider) -> Secret<String>` (asynchronous) opens the sealed client secret. Its doc comment says it is only for code that talks to the provider, and that the secret is never returned through an interface.
 
@@ -58,6 +61,7 @@ The value types that go with them:
   - `begin(tenant, tenant_slug, transaction_id, alias) -> String`: the address at the provider to send the person to.
   - `saml_metadata(tenant, tenant_slug, alias) -> String`: Hodor's metadata as XML, from `hodor_saml::metadata`.
   - `keep_saml_response(tenant, alias, relay_state, response) -> String`: stores a posted SAML response and returns a receipt for the browser.
+- `LINK_MARK` = `"link-"` is what the state of a link begun from the account page starts with. The provider has one callback page, and the mark tells a link from a sign-in there.
 - `ExternalIdentityAuthenticator::new(sign_in)` implements `hodor_authentication::api::Authenticator`:
   - `kind()` is `EXTERNAL_STEP` (`"external"`).
   - `traits()` sets `identifies: true`, `factor: Some(Factor::Knowledge)` and `method: Some("external")`.
@@ -65,18 +69,32 @@ The value types that go with them:
 - `OfferedProvider` has the fields `alias`, `display_name` and `kind`.
 - `callback_address(public_url, tenant_slug, alias)` returns `{public_url}/t/{tenant_slug}/account/providers/{alias}/callback`.
 
+### Linking from the account page (`sign_in/link.rs`)
+
+These are more public methods of `ExternalSignIn`:
+
+- `links_of(tenant, user) -> Vec<ListedLink>`: the person's links, oldest first, each with its provider named. A link of a provider disabled since is listed too.
+- `linkable(tenant) -> Vec<OfferedProvider>`: the providers a person may link. These are the tenant's enabled providers that a person leaves for: OpenID Connect, GitHub and SAML, by alias.
+- `begin_link(tenant, tenant_slug, session, user, alias) -> String`: begins linking an identity of the provider `alias` to `user`, the person of `session`. It answers the address at the provider.
+- `finish_link(tenant, session, user, alias, answer: LinkAnswer, caller)`: finishes the link with what the provider sent back, in the same session.
+- `unlink_own(tenant, user, link, signs_in_otherwise, caller)`: calls `FederationService::unlink_own`.
+- `LinkAnswer` has the fields `state`, `code: Option<Secret<String>>` (OpenID Connect and GitHub) and `receipt: Option<Secret<String>>` (SAML).
+- `ListedLink` has the fields `link: ExternalIdentity`, `alias` and `display_name`.
+
 ### Provider clients
 
 - `OpenIdClient` (`openid.rs`):
   - `new(http, verifier, digest, random, clock)` and `allowing_development_hosts(hosts)` set it up.
   - `begin(provider, redirect_uri) -> AuthorizationRequest`.
+  - `begin_marked(provider, redirect_uri, mark) -> AuthorizationRequest`: as `begin`, with a state that starts with `mark`.
   - `finish(provider, client_secret, redirect_uri, code, code_verifier, nonce) -> VerifiedIdentity`.
 - `GitHubClient` (`github.rs`):
   - `new(http, random)` sets it up.
   - `begin(provider, redirect_uri) -> AuthorizationRequest`.
+  - `begin_marked(provider, redirect_uri, mark) -> AuthorizationRequest`: as `begin`, with a state that starts with `mark`.
   - `finish(provider, client_secret, redirect_uri, code) -> VerifiedIdentity`.
 - `SamlClient` (`saml.rs`):
-  - `new(random)` sets it up. Its `receipt`, `begin` and `finish` methods are crate-private.
+  - `new(random)` sets it up. Its `receipt`, `begin` and `finish` methods are crate-private. `begin` takes a `mark` that the relay state starts with.
   - The public address helpers are `saml_assertion_consumer_address(public_url, tenant_slug, alias)`, which returns `{public_url}/t/{tenant_slug}/interaction/sign-in/providers/{alias}/saml`, and `saml_metadata_address(...)`, which returns that address followed by `/metadata`. The metadata address is also Hodor's entity identifier.
   - `saml_service_provider(...)` returns a `hodor_saml::ServiceProvider` built from those two addresses.
   - `MAX_SAML_POSTED_BYTES` equals `hodor_saml::MAX_POSTED_BYTES`.
@@ -95,17 +113,19 @@ The value types that go with them:
 - A tenant may have at most `MAX_PROVIDERS` = 20 providers. `create_provider` counts them with `ProviderStore::list` in the same unit of work, and fails with `Conflict` `federation.too_many_providers` when the limit is reached.
 - Missing records return `NotFound` errors:
   - A missing provider is `federation.provider_not_found`. `provider_by_alias` returns the same error for an alias that does not parse.
-  - A missing link in `mark_used` or `unlink` is `federation.link_not_found`.
-  - A subject that is already linked is `Conflict` `federation.identity_already_linked`, raised by `link`.
+  - A missing link in `mark_used` or `unlink` is `federation.link_not_found`. `unlink_own` answers the same for a link that belongs to someone else, so the two cannot be told apart.
+  - A subject that is already linked is `Conflict` `federation.identity_already_linked`, raised by `link` and `link_through`.
+- `unlink_own` fails with `Conflict` `federation.last_way_in` when the person would be left with no way to sign in: no password, no passkey and no other link.
 - `change_with` stores and commits only when the change produces an event. `change_provider` and `set_provider_status` therefore store nothing and announce nothing when nothing changed.
 - Each event is recorded in the same unit of work as the write it describes, through `record` and `UnitOfWork::record_event`. Events and the methods that record them:
   - `ProviderCreated`: `create_provider`.
   - `ProviderChanged`: `change_provider`.
   - `ProviderSecretChanged`: `change_provider_secret`.
   - `ProviderEnabled` and `ProviderDisabled`: `set_provider_status`.
-  - `IdentityLinked`: `link`.
-  - `IdentityUnlinked`: `unlink`.
+  - `IdentityLinked`: `link`, with `through` = `sign_in`, and `link_through`, with the `through` it is given.
+  - `IdentityUnlinked`: `unlink`, with no `through`, and `unlink_own`, with `through` = `account_page`.
   - `SignInRefused`: `ExternalSignIn::record_refusal`.
+  - `LinkRefused` (`federation.link_refused`): `ExternalSignIn::record_link_refusal`, in a unit of work of its own.
   - `mark_used` records no event.
 
 ### Port contracts (`ports.rs` doc comments)
@@ -118,8 +138,9 @@ Adapters must keep these rules:
 - `LinkStore`:
   - `insert` returns `false` and stores nothing when the subject is already linked.
   - `find` looks a link up by the provider and the subject only.
+  - `get` reads a link by its identifier, in the tenant of the unit of work only.
 - `PendingAuthorizationStore`:
-  - `put` replaces any previous pending authorization of the sign-in.
+  - `put` replaces any previous pending authorization of the sign-in, or of the session for a link. It keeps `link_user_id` as it is given.
   - `take` is atomic: when several callers take at the same moment, only one gets it.
   - `keep_response` keeps a response only for an unexpired pending authorization that has no response yet, so the first response wins.
   - `remove_expired` removes up to `limit` of the tenant's pending authorizations that had expired at `now`, and returns how many; nobody can finish one of them any more.
@@ -133,7 +154,7 @@ Adapters must keep these rules:
   - the SHA-256 hash of the state, not the state itself;
   - the code verifier, sealed for the purpose `federation.code_verifier`;
   - an expiry of `PENDING_LIFETIME` = 10 minutes.
-- `finish` takes the pending authorization before it checks anything, so a sign-in cannot be finished twice. It then checks, in order:
+- `finish` takes the pending authorization before it checks anything, so a sign-in cannot be finished twice. A pending authorization of a link is never finished as a sign-in: it is refused with `a_link`. Otherwise `finish` checks, in order:
   - the expiry;
   - that `provider` and `state` fields are present;
   - that the hash of the state matches;
@@ -158,12 +179,26 @@ Adapters must keep these rules:
   - The new user and the link are committed in one unit of work.
   - The new user is given the provider's standard claims in that same unit of work, through `IdentityService::create_with_claims_in`, after `StandardClaims::lenient(now)` has left out each claim that breaks its rule and kept the rest, since the person cannot correct them before they are in. A later sign-in changes no claim.
 - Refusals are recorded as `SignInRefused` and never shown to the person. The authenticator returns only `Rejected`. The reason names are:
-  - `no_pending_authorization`, `authorization_expired`, `answer_incomplete`, `state_mismatch`, `another_provider`, `provider_not_offered` and `another_kind`;
+  - `no_pending_authorization`, `a_link`, `authorization_expired`, `answer_incomplete`, `state_mismatch`, `another_provider`, `provider_not_offered` and `another_kind`;
   - `answer_refused`, with the provider client's error detail;
   - `no_response` and `receipt_mismatch`;
   - `identifier_not_usable` and `empty_password`, plus the directory's own reasons;
   - `no_subject`, `user_may_not_sign_in`, `not_linked`, `no_vouched_email`, `email_belongs_to_a_user`, `profile_not_usable` and `linked_meanwhile`;
   - for SAML, the `hodor_saml::Reason` names, `certificate_unusable` and `subject`.
+
+### Linking from the account page (`sign_in/link.rs`)
+
+- The pending authorization of a link is kept under the session's identifier, in the place of a sign-in's transaction. Its `link_user_id` names the person it is for. A sign-in's has `None`.
+- `begin_link` uses the same steps as `begin`, with a state that starts with `LINK_MARK`. Begun again in the same session, it replaces the pending authorization from before.
+- `begin_link` refuses a provider the tenant does not have enabled, and an `Ldap` provider, with `federation.provider_not_found`.
+- `finish_link` takes the pending authorization before it checks anything. It then checks, in order:
+  - that there was one (`no_pending_authorization`);
+  - that it is for the same person (`another_person`);
+  - that the state starts with `link-` (`state_mismatch`);
+  - the provider's answer, with the same checks as a sign-in, and the same reasons.
+- The identity is found by its provider and subject only. If it belongs to anyone, this person included, the reason is `already_linked`. Otherwise it is linked to the person with `link_through` and `THROUGH_ACCOUNT_PAGE`, and the unit of work commits.
+- The person is told little. `already_linked` answers `Conflict` `federation.identity_already_linked`. Every other refusal answers `Invalid` `federation.link_refused`, alike. The reason, and the detail of a failed check, go only into the `LinkRefused` event.
+- No user is created and no claim is changed by a link.
 
 ### Provider clients
 
@@ -209,7 +244,7 @@ Adapters must keep these rules:
 
 - Network: `OpenIdClient` and `GitHubClient` send HTTP requests only through the `hodor_kernel::HttpClient` port. `DirectoryClient::verify` reaches LDAP through its adapter. `SamlClient` makes no network calls.
 - Storage: writes go through `ProviderStore`, `LinkStore` and `PendingAuthorizationStore`, inside `hodor_kernel::UnitOfWork`s begun from `UnitOfWorkFactory`. The new user created on first sign-in, with their standard claims, is written through `hodor_identity::api::IdentityService::create_with_claims_in`, in the same unit of work as the link.
-- Events: `FederationEvent`s are recorded on the unit of work with `record_event`. They become durable when the unit of work commits.
+- Events: `FederationEvent`s are recorded on the unit of work with `record_event`. They become durable when the unit of work commits. A refused link is recorded in a unit of work of its own, so the refusal is kept even though nothing else is written.
 - Secrets: the `hodor_kernel::SecretBox` port seals and opens client secrets (purpose `federation.client_secret`) and code verifiers (purpose `federation.code_verifier`).
 - In-memory cache: `OpenIdClient` keeps each issuer's description and keys in an `Arc<Mutex<HashMap<String, Kept>>>`. Each server instance has its own cache.
 - Clock, randomness and hashing go through the `Clock`, `RandomSource` and `Digest` ports.

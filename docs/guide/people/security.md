@@ -10,6 +10,11 @@ What protects a person's account while it is managed, and what an administrator 
 | An address is never used before it is proved | A new address waits in the link sent to it; the person asks only soon after signing in; the previous address is told ([Threat-General-22](../../security/threat-model.md#general-stride)) |
 | A temporary password never becomes the person's password | No session starts on it; the person replaces it after their second factor; it is judged by the policy and the list of breached passwords ([Threat-General-23](../../security/threat-model.md#general-stride)) |
 | Two administrators do not overwrite each other | Every change of a person and of a policy takes `If-Match` ([the conventions](../../api/admin-conventions.md)) |
+| A person never reaches another's sessions, applications, agreements or links | Every route of the account pages reads the person of the session, in the tenant of the address; another's is answered as one that does not exist ([Threat-Identity-05](../../security/threat-model.md#people-and-their-attributes)) |
+| An identity is never linked on an email address | Linking needs a sign-in of the last five minutes and the provider's own proof, in the same session; the identity is found by its subject ([Threat-Federation-13](../../security/threat-model.md#social-login-and-federation)) |
+| Nobody unlinks their last way in | Unlinking is refused when no password, passkey or other link would be left ([Threat-Federation-14](../../security/threat-model.md#social-login-and-federation)) |
+| A second factor added by someone else is noticed | The person is told by email ([Threat-Identity-06](../../security/threat-model.md#people-and-their-attributes)) |
+| Recovery never passes a second factor | The sign-in it ends with asks the second factor as any sign-in does ([Threat-Identity-07](../../security/threat-model.md#people-and-their-attributes)) |
 | Every change is attributable | The audit log records each change with its actor and never an address or a password |
 
 ## What an administrator must do

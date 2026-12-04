@@ -29,11 +29,11 @@ the set of re-exports in `lib.rs`.
 | `TrustedProxies`, `AddressRange`, `ForwardedHeader`, `parse_ranges`, `public_router_behind` | `client_address.rs`, `server.rs` | The proxies whose forwarded header is read (`HODOR_TRUSTED_PROXIES`) and that header (`HODOR_FORWARDED_HEADER`: `XForwardedFor`, `Forwarded`, or `None`, which reads no address). `TrustedProxies::with_identity_header(Option<IdentityHeader>)` names the header of the caller's identity those proxies write, and `identity_header()` answers it. `parse_gateways` reads `HODOR_GATEWAY_IDENTITIES` into `WorkloadIdentity` values, SPIFFE identifiers or Linkerd identities, refusing one that does not read with `InvalidGateway`; `TrustedProxies::with_gateways(identities, Arc<dyn CertificateCheck>)` reads the forwarded header only from a caller that is one of them, the check reading a forwarded certificate's names, and `gateways()` answers them. `Resolved::ignored` says why a forwarded header that was there was not read: `Ignored::NoIdentity` or `Ignored::NotAGateway`. |
 | `RequestLimiting`, `public_router_limited` | `request_limits.rs`, `server.rs` | `RequestLimiting { limits: RequestLimits, digest }`; `public_router_limited` is `public_router_behind` with the layer of limits on requests on the tenant routes (Decision 0105). |
 | `IdentityHeader` | `forwarded_identity.rs` | `ClientCert` (`client-cert` with `client-cert-chain`, RFC 9440), `XForwardedClientCert` (Envoy) or `LinkerdClientId` (`l5d-client-id`), read with `FromStr` from `HODOR_CLIENT_IDENTITY_HEADER`; `as_str()`, `methods()`, the methods of client authentication it makes usable, and `forwards_certificates()`, whether tokens can be bound to what it forwards. The header is read only from a trusted proxy, and only its nearest element, the last: a structured byte sequence with every element of the chain; a pair list read by `Cert` and `Chain` (percent-encoded PEM, the certificate itself left out of the chain) or, without `Cert`, by `URI` and `DNS` and `Hash`, the certificate's SHA-256 in 64 hexadecimal digits (`CertificateThumbprint::from_hex`; one that does not read, or given twice, is left out); a lowercase DNS name. Certificates over 16 kibibytes, more than 10 in a chain and elements that do not read give no identity. |
-| `interaction_routes(state)`, `InteractionState` | `interaction.rs` | The interaction interface: browser sign-in, sessions, registration and password recovery. |
+| `interaction_routes(state)`, `InteractionState` | `interaction.rs` | The interaction interface: browser sign-in, sessions and the applications signed in with them, linked identities (`interaction/links.rs`), registration and password recovery. |
 | `authorization_routes(state)`, `AuthorizationState` | `authorize.rs` | The OAuth authorization endpoint: checks a request, its request object first when it has one (`AuthorizationCodeService::check` with the tenant's issuer), issues a code to a signed-in browser whose methods that count (`max_age`) reach the tenant level `acr_values` asks for, starts a step-up of the session when they do not (`AuthenticationService::start_step_up`, giving the browser the sign-in cookie; `unmet_authentication_requirements` when it cannot be reached), or keeps the request while the person signs in, sending them to `/account/sign-in?continue=authorization` with the request's `login_hint` and `ui_locales`, or for `prompt=create` to `/account/register?continue=authorization` with `ui_locales` (Issue-125). Once the request passes `check`, `prompt=create` is refused with `invalid_request` when the tenant's registration policy is closed, and `AuthorizationCodeService::check_hint` checks `id_token_hint`; both refusals are answered in the request's response mode. A session whose person `hint_names` does not name counts as none (`login_required` with `prompt=none`), and at the resume a person other than the hint's gets `login_required`. A session of another person than the `sub` the request asked for through `claims` is treated as none as well (`AuthorizationCodeService::names_another`), and after a sign-in that is still another person the answer is `access_denied`; the code is issued with `ConsentService::consented_scopes`, so that its grant gives the claims of the `claims` parameter a consented scope covers (`issue_code_consented`). The code carries the `acr` of the tenant's levels the counted methods reach. What is made is the request's response type's (`AuthorizationCodeService::answer`): a code, an access token signed by `TokenService::browser_access_token` for a marked client, answered with `token_type` `Bearer`, `expires_in` and `scope`, an ID token signed by `TokenService::browser_id_token` with the `at_hash` of that access token, any of them together, or nothing for `none`; before anything is made, `AuthorizationCodeService::still_answerable` refuses a kept request whose client lost its mark; the answer and every error at the redirect address go in the request's response mode (`answer_at`). Without `id_tokens` a type that returns an ID token is answered `server_error`. In a tenant that turns session management on (Decision 0088), every answer of `/authorize` and `/authorize/resume` keeps, sets or forgets the browser state as `AuthorizationCodeService::browser_state` says (`Answering`), and every answer at an `https://` or `http://` redirect address to a request of `openid` read in full, error or not, ends with `session_state` (`refuse`, `issue`); a refusal of the checks carries none. `AuthorizationState { authorization: AuthorizationCodeService, consents, sessions, authentication: AuthenticationService, tenants: TenantService, public_url, id_tokens: Option<TokenService> }`. |
 | `check_session`, `check_session_origin`, `BROWSER_STATE_COOKIE`, `CHECK_SESSION_CONTENT_SECURITY_POLICY` | `check_session.rs`, `check_session.js` | Session management through the browser, routed by `authorization_routes`. `GET /oauth2/check-session` is the page of the iframe: one script, `check_session.js`, named by its SHA-256 in a policy of `default-src 'none'`, `connect-src 'self'` and `frame-ancestors https:`, with no `X-Frame-Options` (`MayBeFramed`), `no-store` and `no-referrer`. `GET /oauth2/check-session/origin?client_id=…&origin=…` answers `{"registered": true\|false}` (`AuthorizationCodeService::is_client_origin`) with no header that lets another site read it, `400` `oauth.check_session_request_invalid` unless each is given once. Both answer `404` `route.not_found` while the tenant does not turn session management on. The cookie `__Secure-hodor_browser_state` (`Secure`, `SameSite=None`, `Path=/t/{slug}`, not `HttpOnly`) is written by `browser_state_cookie` and forgotten by `forget_browser_state`, which the interaction interface calls at every completed sign-in and sign-out and the end-session endpoint when it ends a session, only when the request carried the cookie. |
 | `with_cross_origin(routes, applications)`, `PREFLIGHT_MAX_AGE_SECONDS` | `cross_origin.rs` | Calls from a browser on another origin (Decision 0106): a layer over the routes mounted at `/oauth2` that acts only at `/token`, `/revoke` and `/userinfo`. A request without `Origin` passes untouched; otherwise `ApplicationService::is_allowed_origin` says whether an enabled client of an enabled application of the tenant lists it. A preflight (`OPTIONS` with `Access-Control-Request-Method`) is answered `204` before the handler, with `Access-Control-Allow-Origin`, `-Methods`, `-Headers: Authorization, Content-Type, DPoP` and `-Max-Age: 600` for a registered origin; an answer gets `Access-Control-Allow-Origin` and `Access-Control-Expose-Headers: WWW-Authenticate, DPoP-Nonce`; both always `Vary: Origin`; never `Access-Control-Allow-Credentials`. An `Origin` sent twice is no origin. |
-| `consent_routes(state)`, `ConsentState` | `consent.rs` | The consent routes of the interaction interface, merged with `interaction_routes` under `/interaction`, behind the origin check: `GET` and `POST /consent` (what the waiting request asks for, with `registered` and, for a client that registered itself, its own name and the addresses it named; the answer; `404 oauth.consent_request_not_found` for any request that is not this browser's, this person's and this session's, or was answered), `GET /consents` and `DELETE /consents/{client_id}` (`404 oauth.consent_not_found`). The two that change something need the session's CSRF token. `ConsentState { consents, sessions, digest, public_url }`; each consent listed carries `sign_in_uri`, the client's login initiation address with `iss`, the tenant's issuer, added to its query (`sign_in_uri`), when it has one. |
+| `consent_routes(state)`, `ConsentState` | `consent.rs` | The consent routes of the interaction interface, merged with `interaction_routes` under `/interaction`, behind the origin check: `GET` and `POST /consent` (what the waiting request asks for, with `registered` and, for a client that registered itself, its own name and the addresses it named; the answer; `404 oauth.consent_request_not_found` for any request that is not this browser's, this person's and this session's, or was answered), `GET /consents`, `GET /consents/history` (`history`: `{ "entries": [{ "client_id", "application", "action", "scopes", "by", "at" }] }`, the person's latest entries, newest first, through `ConsentService::history`) and `DELETE /consents/{client_id}` (`404 oauth.consent_not_found`). The two that change something need the session's CSRF token. `ConsentState { consents, sessions, digest, public_url }`; each consent listed carries `sign_in_uri`, the client's login initiation address with `iss`, the tenant's issuer, added to its query (`sign_in_uri`), when it has one. |
 | `token_routes(state)`, `TokenState` | `token.rs` | The OAuth token, revocation, introspection and pushed request endpoints (`/token`, `/revoke`, `/introspect`, `/par`): each reads the form and the `Basic` credentials, and answers what `TokenService` decides: tokens in the JSON of RFC 6749 (with `issued_token_type` for a token exchange, RFC 8693), an empty `200` for every revocation by a client that proved who it is (RFC 7009), the JSON of RFC 7662, and `201` with `request_uri` and `expires_in` (RFC 9126) for a pushed request, read with `PushedRequest::parse` and given the tenant's `pushed_policy` of its settings. Every answer carries `no-store`. The `ForwardedIdentity` extension of the request, when a trusted proxy forwarded one, is given to the token request (`TokenRequest::with_forwarded`), for the client a request names with its identifier alone and for binding tokens to its certificate, and to the client of a revocation or introspection (`PresentedClient::with_forwarded`). `TokenState { tokens: TokenService, tenants: TenantService, public_url }`. |
 | `userinfo_routes(state)`, `UserInfoState` | `openid.rs` | UserInfo at `GET` and `POST /oauth2/userinfo`, mounted under a tenant: reads `Authorization: Bearer`, or `access_token` from a `POST` whose body is `application/x-www-form-urlencoded` (RFC 6750, section 2.2; Issue-125), never the query; both ways at once, or `access_token` twice, is `400` with `WWW-Authenticate: Bearer error="invalid_request"`. It answers what `UserInfoService::answer` decides, given the request's `ForwardedIdentity` for a bound token, however the token came: JSON or, for a client with a UserInfo algorithm, the signed answer, or for a client that asks for encrypted answers the encrypted one (`UserInfoAnswer::Encrypted`), as `application/jwt`, with `Cache-Control: no-store`; a refusal is `401` with `WWW-Authenticate: Bearer` (with `error="invalid_token"` when a token was sent) or `403` with `error="insufficient_scope"`. `UserInfoState { userinfo, public_url }`. |
 | `logout_routes(state)`, `LogoutState` | `logout.rs` | The end-session endpoint at `GET` and `POST /oauth2/logout` and `GET /oauth2/logout/finish`, mounted under a tenant. A refused request is the page of `error_page` (status `400`), never a redirect. A `GET` whose hint names the browser's session revokes it (`relying_party_logout`) and forgets the cookie; otherwise, and always for a form, the checked return address is kept in `__Secure-hodor_logout` (`SameSite=Strict`, 600 seconds) and the browser goes to `/account/sign-out`. When a session so revoked had clients to tell through the browser (`sign_out_frames`), the browser goes to `/account/signed-out?continue=logout`, with the request's `ui_locales`, its return address kept in `__Secure-hodor_logout` as when it is asked; otherwise straight back. Either way it gets the cookie of the frames (`frames_cookie`), which forgets an earlier one when there are none. The finish sends a browser still signed in to `/account`, else to the return address checked again (`LogoutService::still_returns`) with `state`, else to `/account/sign-in?notice=signed-out`. Every answer is `Cache-Control: no-store`. `LogoutState { logout, sessions, public_url, front_channel: Option<FrontChannel> }`; `None` tells no client through the browser. |
@@ -62,8 +62,12 @@ the set of re-exports in `lib.rs`.
 `factors: FactorService` (`hodor_authentication::api`),
 `external: Option<ExternalSignIn>` (`hodor_federation::api`; `None` means no
 provider is offered), `digest: Arc<dyn Digest>` and `clock: Arc<dyn Clock>`
-(`hodor_kernel`), and `front_channel: Option<FrontChannel>` (`None` when the
-installation issues no ID token: no client knows a session then).
+(`hodor_kernel`), `front_channel: Option<FrontChannel>` (`None` when the
+installation issues no ID token: no client knows a session then),
+`attributes: Option<AttributeService>` (`hodor_identity::api`), and
+`consents: Option<ConsentService>` (`hodor_oauth::api`; the applications
+signed in with each of a person's sessions, and signing one out; `None`
+lists no application with any session).
 
 The layer of `admin/conventions.rs` wraps every route of both
 interfaces (`with_conventions`). From `ADMIN_OPERATIONS` and
@@ -245,14 +249,18 @@ routes and the whole router.
 | POST | `/sign-in/providers/{alias}/password` | `sign_in_with_directory` (LDAP directory sign-in) |
 | GET, DELETE | `/session` | `current_session`, `sign_out` |
 | GET | `/signed-out` | `frames_of_sign_out` (`{ "frames": [...] }`, the frames kept under the handle of `__Secure-hodor_signed_out`, `no-store`; no session needed) |
-| GET, DELETE | `/sessions` | `list_sessions`, `end_other_sessions` |
+| GET, DELETE | `/sessions` | `list_sessions` (each session with `applications`, `[{ "client_id", "application" }]`, from `ConsentService::applications_of_sessions`), `end_other_sessions` |
 | DELETE | `/sessions/{session_id}` | `end_session` |
+| DELETE | `/sessions/{session_id}/applications/{client_id}` | `sign_application_out` (session and CSRF token; `ConsentService::sign_out_application`, `204`) |
+| GET | `/links` | `links::list_links` (`interaction/links.rs`; `{ "links": [{ "id", "provider", "display_name", "linked_at", "last_used_at" }], "providers": [{ "alias", "display_name", "kind" }] }`, the person's links and the providers they may link; both empty when `InteractionState.external` is `None`) |
+| POST, DELETE | `/links/{link}` | `links::begin_link` (`{link}` is a provider's alias; `ExternalSignIn::begin_link`, `200` `{ "redirect" }`), `links::unlink` (`{link}` is a link's identifier; `ExternalSignIn::unlink_own`, `204`) |
+| POST | `/links/{link}/callback` | `links::finish_link` (`{link}` is the provider's alias; body `{ "state", "code"?, "receipt"? }` as for a sign-in's callback, session and CSRF token; `ExternalSignIn::finish_link`, `200` `{ "status": "linked" }`) |
 | POST | `/webauthn/registrations` | `begin_webauthn_registration` (session and CSRF token; `{ "passkey": true }` asks for a passkey) |
 | POST | `/webauthn/registrations/{registration_id}` | `finish_webauthn_registration` (session and CSRF token) |
 | POST | `/registration` | `request_registration` |
-| POST | `/registration/complete` | `complete_registration` |
+| POST | `/registration/complete` | `complete_registration` (then `signed_in_at_the_end`: `200` with the answer of a sign-in) |
 | POST | `/recovery` | `request_recovery` |
-| POST | `/recovery/complete` | `reset_password` |
+| POST | `/recovery/complete` | `reset_password` (then `signed_in_at_the_end`, as for a registration) |
 | POST | `/sign-in/providers/{alias}/saml` | `receive_saml_response` (SAML assertion consumer; outside the origin check) |
 | GET | `/sign-in/providers/{alias}/saml/metadata` | `saml_metadata` (`application/samlmetadata+xml`) |
 
@@ -532,7 +540,9 @@ A client's secret is written only by `create_client` (`client_secret` in
 
 `Pages::page_routes` answers `GET` with the in-memory `index.html` on every
 path of `PAGE_PATHS` plus `PROVIDER_CALLBACK_PAGE` (hosted pages) or of
-`CONSOLE_PATHS` (console), to be mounted under `/t/{slug}`. The hosted pages
+`CONSOLE_PATHS` (console), to be mounted under `/t/{slug}`. The account
+pages in `PAGE_PATHS` include `/account/sessions` and
+`/account/identities`. The hosted pages
 also answer `SIGNED_OUT_PAGE` with `signed_out_page` (`signed_out.rs`).
 `Pages::asset_routes` serves the `assets` directory with
 `.nest_service(PAGE_ASSETS_PATH | CONSOLE_ASSETS_PATH, ServeDir)`, at the
@@ -629,13 +639,15 @@ root, outside any tenant.
   `Path=/t/{slug}; Max-Age=120; HttpOnly; Secure; SameSite=Lax`
   (`FRAMES_LIFETIME`); it is set, or cleared when there is no frame, on
   sign-out, when the current session is ended through
-  `/sessions/{session_id}`, and when the end-session endpoint ends the
-  session at once.
+  `/sessions/{session_id}`, when one application is signed out of the
+  current session, and when the end-session endpoint ends the session at
+  once.
 - Cross-site request forgery: the token is the hexadecimal SHA-256 of
   `csrf:` followed by the sign-in secret or the session token
   (`csrf_token`). It must be sent in the `x-csrf-token` header on step
-  submissions, provider choice, cancellation, sign-out and ending sessions,
-  and is compared in constant time (`same`). A wrong or missing token gets
+  submissions, provider choice, cancellation, sign-out, ending sessions,
+  signing an application out, and linking and unlinking an identity, and
+  is compared in constant time (`same`). A wrong or missing token gets
   `403 request.csrf_token_invalid`.
 - `/profile` answers only a signed-in person (`401 session.not_authenticated`
   otherwise); its `PUT` needs the CSRF token and reads the body only once
@@ -667,6 +679,46 @@ root, outside any tenant.
   `state` and `receipt` when a response was kept.
 - Registration and recovery requests answer `202 {"status":"accepted"}`
   whether or not the address has an account (`accepted`).
+- Completing a registration or a recovery signs the person in
+  (`signed_in_at_the_end`). A refusal of the token or the password is the
+  problem of the account context, as before. Once the password is set,
+  `AuthenticationService::start_proven` starts a sign-in with `password`
+  already proven, with the client's address and user agent (`client_of`).
+  It answers `200` as every sign-in answers (`respond`): completed, with
+  the session cookie, or pending at the next step the flow asks, with the
+  sign-in cookie. A person who may not sign in gets `200`
+  `{"status":"failed"}`; the password is set all the same. A failure to
+  start the sign-in is logged as a warning and answered as its problem.
+- `/sessions` lists, with each session, the applications signed in with
+  it. `DELETE /sessions/{session_id}/applications/{client_id}` needs the
+  CSRF token. A session that is not one of the person's active sessions,
+  or an identifier that does not read, is `404 session.not_found`. A
+  client identifier that does not read, a client not signed in with that
+  session, or no `consents`, is `404 oauth.application_not_signed_in`.
+  When the session is the browser's own, the answer carries the cookie of
+  that application's one frame (`keep_application_frame`).
+- Linked identities (`interaction/links.rs`) follow the federation
+  context's rules. `GET /links` needs a session. Beginning a link and
+  unlinking need a recent sign-in (`factors::recently_signed_in`: the CSRF
+  token, then `403 authentication.recent_sign_in_required`), checked before
+  anything else is read. Finishing a link needs the session and its CSRF
+  token. A link is named by its identifier, never by its subject.
+- `begin_link` answers `404 federation.provider_not_found` without
+  `external`, or for an alias the tenant has no enabled provider for that a
+  person leaves for. The provider sends the browser back to the one
+  callback page, `PROVIDER_CALLBACK_PAGE`; the state starts with `link-`,
+  so the page posts to `/links/{alias}/callback` instead of the sign-in's.
+- `finish_link` answers `422 federation.link_refused` for every refusal
+  alike, and `409 federation.identity_already_linked` when the identity
+  belongs to anyone, this person included. The reason is recorded in the
+  event `federation.link_refused`.
+  It reads its body only after the session: a request without a session
+  answers `401 session.not_authenticated` whatever its body.
+- `unlink` answers `404 federation.link_not_found` without `external`, for
+  an identifier that does not read, and for a link that is not the
+  person's. It counts a password (`AccountService::has_password`) or a
+  passkey (a key with `discoverable` true) as another way in;
+  without one, removing the last link is `409 federation.last_way_in`.
 
 ### Front-channel logout (`signed_out.rs`)
 
@@ -676,6 +728,13 @@ root, outside any tenant.
   each after the session has ended. The issuer given is
   `{public_url}/t/{slug}`. A failure to make them is logged with its code
   and counts as no frame: the session has ended all the same.
+- `keep_application_frame` makes the one frame of one application signed
+  out of the browser's own session, through
+  `FrontChannelLogoutService::sign_out_application`, with the same issuer.
+  It sets the cookie of the frames, which forgets an older one when there
+  is no frame. Without `FrontChannel` it sets no cookie. A failure is
+  logged and counts as no frame: the application is signed out all the
+  same.
 - `kept_frames` reads the frames by the handle the cookie holds, in the
   tenant of the address; none without `FrontChannel`, without the cookie,
   or when they cannot be read (logged).
@@ -768,8 +827,10 @@ root, outside any tenant.
   reads the session cookie.
 - State changes happen only through the domain services the handlers call:
   sign-in steps, sessions revoked (`sign_out`, `ended_by_user`,
-  `revoked_by_administrator`), the frames of a sign-out kept,
-  registration, recovery, a person's own
+  `revoked_by_administrator`), the frames of a sign-out kept, an
+  application signed out of a session, a person's links to identities of
+  other providers made and removed, registration and recovery (each
+  followed by a sign-in), a person's own
   profile and custom attributes, user creation, suspension, standard claims and custom attributes, the tenant's
   schema of custom attributes, and identity provider creation, change, secret change and
   status change. Each authenticated or anonymous `Caller` carries a freshly

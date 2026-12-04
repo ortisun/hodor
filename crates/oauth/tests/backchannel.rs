@@ -15,9 +15,9 @@ use hodor_keys::api::KeyService;
 use hodor_keys::testing::{FakeKeyProvider, InMemoryKeys};
 use hodor_oauth::api::{
     ApplicationPorts, ApplicationService, ApplicationSettings, BackChannelLogoutFanOut,
-    BackChannelLogoutSender, Client, ClientSettings, ClientType, CreateClient, Grant, GrantId,
-    GrantStatus, GrantStore, IdTokenAlgorithm, LogoutDeliverySettings, LogoutDeliveryStatus,
-    LogoutOutcome, LogoutRetryPolicy, LogoutSenderPorts, Status,
+    BackChannelLogoutSender, Client, ClientId, ClientSettings, ClientType, CreateClient, Grant,
+    GrantId, GrantStatus, GrantStore, IdTokenAlgorithm, LogoutDeliverySettings,
+    LogoutDeliveryStatus, LogoutOutcome, LogoutRetryPolicy, LogoutSenderPorts, Status,
 };
 use hodor_oauth::testing::{
     ClientAnswer, DistinctRandom, FakeDestinations, FixedIssuer, InMemoryGrants,
@@ -189,11 +189,38 @@ impl World {
         user: UserId,
         session: SessionId,
     ) -> Result<(), DomainError> {
-        let event = revoked(tenant.tenant_id(), user, session);
+        self.hand(tenant, &revoked(tenant.tenant_id(), user, session))
+            .await
+    }
+
+    /// The outbox hands an event to the handler, in `tenant`.
+    async fn hand(&self, tenant: &TenantContext, event: &EventEnvelope) -> Result<(), DomainError> {
         let mut uow = self.units.begin(tenant).await.expect("begin");
-        self.fan_out.handle(uow.as_mut(), &event).await?;
+        self.fan_out.handle(uow.as_mut(), event).await?;
         uow.commit().await.expect("commit");
         Ok(())
+    }
+}
+
+fn signed_out(
+    tenant: TenantId,
+    user: UserId,
+    session: SessionId,
+    client: ClientId,
+) -> EventEnvelope {
+    EventEnvelope {
+        metadata: EventMetadata::new(
+            tenant,
+            Actor::User(user),
+            CorrelationId::generate(),
+            &FixedClock::at(Timestamp::UNIX_EPOCH),
+        ),
+        event_type: "oauth.application_signed_out".to_owned(),
+        payload: json!({
+            "client_id": client.to_string(),
+            "session_id": session.to_string(),
+            "user_id": user.to_string(),
+        }),
     }
 }
 
@@ -305,15 +332,10 @@ async fn every_client_signed_in_to_with_the_session_and_only_those_gets_one_deli
         .signed_in(&tenant, &elsewhere, ana, SessionId::generate(), &["openid"])
         .await;
 
-    world
-        .session_ended(&tenant, ana, session)
-        .await
-        .expect("handled");
+    let ended = revoked(tenant.tenant_id(), ana, session);
+    world.hand(&tenant, &ended).await.expect("handled");
     // Handled again, as after a failure: nothing is made twice.
-    world
-        .session_ended(&tenant, ana, session)
-        .await
-        .expect("handled");
+    world.hand(&tenant, &ended).await.expect("handled");
 
     let mut made: Vec<_> = world
         .deliveries
@@ -807,4 +829,80 @@ async fn a_pairwise_client_is_told_of_the_person_and_session_as_it_knows_them() 
     let delivered = world.deliveries.all(tenant.tenant_id());
     assert_eq!(delivered[0].snapshot().user_id, ana);
     assert_eq!(delivered[0].snapshot().session_id, session);
+}
+
+#[tokio::test]
+async fn an_application_signed_out_is_told_alone_and_told_again_when_the_session_ends() {
+    let world = world();
+    let tenant = a_tenant();
+    let application = world.application(&tenant).await;
+    let payroll = world
+        .client(
+            &tenant,
+            application,
+            Some("https://payroll.example.com/logout"),
+        )
+        .await;
+    let billing = world
+        .client(
+            &tenant,
+            application,
+            Some("https://billing.example.com/logout"),
+        )
+        .await;
+    let (ana, session) = (UserId::generate(), SessionId::generate());
+    for client in [&payroll, &billing] {
+        world
+            .signed_in(&tenant, client, ana, session, &["openid"])
+            .await;
+    }
+
+    let event = signed_out(tenant.tenant_id(), ana, session, payroll.id());
+    world.hand(&tenant, &event).await.expect("handled");
+    world.hand(&tenant, &event).await.expect("handled again");
+    let made = world.deliveries.all(tenant.tenant_id());
+    assert_eq!(made.len(), 1, "one delivery, to the client signed out");
+    let state = made[0].snapshot();
+    assert_eq!(state.client_id, payroll.id());
+    assert_eq!((state.session_id, state.user_id), (session, ana));
+    assert_eq!(state.event_id, event.metadata.event_id);
+
+    // The session ends later: both clients are told, the first again.
+    world
+        .session_ended(&tenant, ana, session)
+        .await
+        .expect("handled");
+    let mut told: Vec<_> = world
+        .deliveries
+        .all(tenant.tenant_id())
+        .into_iter()
+        .map(|delivery| delivery.snapshot().client_id)
+        .collect();
+    told.sort();
+    let mut expected = vec![payroll.id(), payroll.id(), billing.id()];
+    expected.sort();
+    assert_eq!(told, expected);
+}
+
+#[tokio::test]
+async fn an_application_signed_out_of_another_tenant_is_not_told() {
+    let world = world();
+    let (tenant, other) = (a_tenant(), a_tenant());
+    let application = world.application(&tenant).await;
+    let payroll = world
+        .client(
+            &tenant,
+            application,
+            Some("https://payroll.example.com/logout"),
+        )
+        .await;
+    let (ana, session) = (UserId::generate(), SessionId::generate());
+    // An event of this tenant handed over in another one is refused.
+    let event = signed_out(tenant.tenant_id(), ana, session, payroll.id());
+    assert!(world.hand(&other, &event).await.is_err());
+    // An event of the other tenant naming this tenant's client finds none.
+    let event = signed_out(other.tenant_id(), ana, session, payroll.id());
+    world.hand(&other, &event).await.expect("handled");
+    assert!(world.deliveries.all(tenant.tenant_id()).is_empty());
+    assert!(world.deliveries.all(other.tenant_id()).is_empty());
 }

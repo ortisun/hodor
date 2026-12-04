@@ -60,6 +60,7 @@ A link says that one external identity belongs to one user.
 
 | Part | Rules |
 |---|---|
+| Identifier | Generated when the link is made; never changes. What the account pages name a link by, so that the subject never leaves the server |
 | Provider | The identity provider, by its identifier |
 | Subject | The provider's own identifier for the person. 1 to 255 characters, compared exactly: no trimming, no change of case |
 | User | The user of this tenant it belongs to |
@@ -76,10 +77,35 @@ A link says that one external identity belongs to one user.
 | Find the user | Answers whose a provider's subject is, if anyone's |
 | Link | Records that an external identity belongs to a user. Refused if it already belongs to anyone (`federation.identity_already_linked`), the same user included |
 | Mark as used | Records that the link just signed its user in |
-| List | The external identities of a user |
+| List | The external identities of a user, oldest first |
 | Unlink | Removes a link |
+| Unlink one's own | For the person: removes their link by its identifier, unless it is their last way in, as [the next section](#linking-from-the-account-page) says. A link of someone else, or none, is `federation.link_not_found` |
 
 The federation context does not check that the user exists: users belong to the identity context, and whoever asks for a link has just read or created the user in the same unit of work.
+
+### Linking from the account page
+
+A person who is signed in links an identity of a provider to their account, on [the linked identities page](../hosted-pages.md#a-persons-linked-identities) of the account pages, after proving both: the account, by a recent sign-in, and the external identity, at the provider (Issue-176, [Decision 0119](../../decisions/0119-the-account-pages-completed.md)). Linking at a sign-in, when an identity arrives whose address an account of the tenant has, is [Issue-183](../../product/epics.md#milestone-24-every-provider-and-the-way-to-the-right-one).
+
+![Linking an identity from the account page, between the person's browser, Hodor and the identity provider: the browser, signed in within five minutes, asks to link a provider; Hodor keeps a pending authorization for the session and the person, with a state that starts with link-, and answers the address at the provider; the browser goes there and the person signs in; the provider sends the browser back to Hodor's callback page with a code and the state; the page sees a link by the state and finishes it with the session's token; Hodor takes the pending authorization, once, checks the provider's answer as for a sign-in, finds the identity by its provider and subject, and links it to the person of the session; Hodor answers linked, or why not](../../images/diagrams/federation-linking.svg)
+
+1. The browser asks to link a provider, `POST /interaction/links/{alias}`, with the session cookie and its CSRF token. The session must have proved who the person is at most five minutes before, as a change of factors asks ([proving oneself again](authentication.md#proving-oneself-again)).
+2. Hodor keeps a [pending authorization](#the-pending-authorization) for the link: as for a sign-in, but belonging to the session instead of a sign-in in progress, and naming the person of the session. Its state starts with `link-`. A link begun again in the same session replaces it. Hodor answers the address at the provider.
+3. The browser goes to the provider, where the person signs in.
+4. The provider sends the browser back to `/account/providers/{alias}/callback`, the provider's one callback page, with the code and the state; a SAML identity provider posts its response to the assertion consumer, which keeps the answer on the pending authorization its relay state names and sends the browser to the same page with the state and a receipt.
+5. The page sees by the state that this answer is a link's, and presents it to `POST /interaction/links/{alias}/callback`, with the session cookie and its CSRF token.
+6. Hodor takes the pending authorization of the session away before anything is checked, and checks the provider's answer [as it checks a sign-in's](#finishing): unexpired, the state, the provider, and the provider's own checks of the code, the ID token and its nonce, or the receipt and the kept SAML answer. It must also name the person of the session.
+7. The external identity is found by its provider and subject, and by nothing else. One that belongs to anyone, this person included, is refused with `federation.identity_already_linked`. Otherwise it is linked to the person, in one unit of work with its event; the person's profile is not changed.
+8. Hodor answers that the identity was linked, or why not: any other refusal is `federation.link_refused`, in the same words, and its reason is recorded in `federation.link_refused`.
+
+| Rule | Why |
+|---|---|
+| Only the providers a person leaves for: OpenID Connect, GitHub and SAML. A directory is `federation.provider_not_found` | Nobody types a directory's password on the account page |
+| The pending authorization belongs to one session and its person; the finish needs that session's cookie and token | A link begun in one browser is never finished in another, nor for another person (Threat-Federation-13) |
+| The external identity is never found by an email address or a name | Threat-Federation-01 and 11: linking never happens on an address alone |
+| An identity linked to anyone is refused, not moved | Moving one would take a way in from another account; merging accounts is Issue-207 |
+
+**The last way in.** A person unlinks one of their links on the same page, also within five minutes of a sign-in. Unlinking is refused with `federation.last_way_in` when the person would be left with no way in: no password, no passkey and no other link. A security key, an authenticator application and recovery codes are second factors, which sign nobody in alone; a code or a link by email is not counted, since whether a tenant offers one can change. The person sets a password, through recovery, or links another identity first (Threat-Federation-14).
 
 ## Asking an OpenID Connect provider who somebody is
 
@@ -384,7 +410,7 @@ When a person chooses a provider, Hodor keeps one **pending authorization** for 
 
 | Part | Rules |
 |---|---|
-| The sign-in it belongs to | A pending authorization belongs to one sign-in in progress, which belongs to one browser. Choosing a provider again replaces the pending authorization |
+| The sign-in it belongs to | A pending authorization belongs to one sign-in in progress, which belongs to one browser. Choosing a provider again replaces the pending authorization. One [for a link](#linking-from-the-account-page) belongs instead to one session and names its person |
 | The provider | The answer is only ever checked against the provider the pending authorization was made for |
 | The state | Only its SHA-256 hash is kept |
 | The nonce and the PKCE verifier | The verifier is [kept encrypted](../../security/secrets-at-rest.md), for the purpose `federation.code_verifier` |
@@ -422,7 +448,7 @@ The link is looked up by the provider and the token's subject, and by nothing el
 | It is not linked, and the provider gives no email address or does not vouch for it | Refused. A user needs a login identifier, and an address nobody vouches for is not one |
 | It is not linked, and a user of the tenant already has the email address | **Refused. The external identity is never let into an existing account because of an email address** (Threat-Federation-01). The existing account stays exactly as it was |
 
-The last row is the rule that matters most. An email address at a provider proves control of a mailbox at best, at some time, according to that provider. Letting it into an account that already exists would make every provider a tenant adds a way into every account of the tenant. Connecting an external identity to an existing account needs proof of both, which comes with the account console.
+The last row is the rule that matters most. An email address at a provider proves control of a mailbox at best, at some time, according to that provider. Letting it into an account that already exists would make every provider a tenant adds a way into every account of the tenant. Connecting an external identity to an existing account needs proof of both: the person, signed in, links it [from the account page](#linking-from-the-account-page).
 
 It has a cost that is accepted for now: a person who registered with a password and later tries a social login with the same address is refused, and is told only that it did not work.
 
@@ -438,8 +464,9 @@ A sign-in through a provider is recorded in the session with the method `externa
 | `federation.provider_changed` | Its settings were changed | Its identifier and alias |
 | `federation.provider_secret_changed` | Its secret was replaced | Its identifier and alias |
 | `federation.provider_disabled`, `federation.provider_enabled` | Its status changed | Its identifier and alias |
-| `federation.identity_linked` | A link was made | The provider, the user. Not the subject |
-| `federation.identity_unlinked` | A link was removed | The provider, the user |
+| `federation.identity_linked` | A link was made | The provider, the user, and `through`: `sign_in` when a provider created the person, `account_page` when the person linked it. Not the subject |
+| `federation.identity_unlinked` | A link was removed | The provider, the user, and `through`: `account_page` |
+| `federation.link_refused` | Linking from the account page was refused | The provider, the user, and the reason as a fixed name such as `state_mismatch`, `another_person` or `already_linked` |
 | `federation.sign_in_refused` | A sign-in through a provider was refused | The provider, the reason as a fixed name such as `state_mismatch` or `email_belongs_to_a_user`, and what the check of the provider's answer said when that is the reason |
 
 No event carries a secret. No event carries a subject either: it identifies a person at another organization, and events are kept for a long time and read by many.
@@ -454,7 +481,9 @@ No event carries a secret. No event carries a subject either: it identifies a pe
 | `federation.provider_not_found` | Not found | No provider has this identifier or alias in this tenant |
 | `federation.provider_modified_concurrently` | Conflict | Someone else changed the provider first |
 | `federation.identity_already_linked` | Conflict | The external identity already belongs to a user |
-| `federation.link_not_found` | Not found | There is no such link |
+| `federation.link_not_found` | Not found | There is no such link, or not one of this person |
+| `federation.link_refused` | Invalid | Linking from the account page was refused: the pending authorization was missing, expired or another's, or the provider's answer did not pass a check. The reason is recorded, never answered |
+| `federation.last_way_in` | Conflict | Unlinking would leave the person no way in |
 | `federation.provider_unavailable` | Unavailable | The provider did not answer, or answered something that cannot be used: no description, a description for another issuer, no keys |
 | `federation.directory_invalid` | Invalid | A directory's base, filter or attribute name breaks its rule |
 | `federation.saml_invalid` | Invalid | A SAML provider's single sign-on address, certificate or attribute name breaks its rule; the certificate's reason, such as `key_too_short`, is in the detail |
@@ -507,6 +536,7 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | Column | Type | Notes |
 |---|---|---|
 | `tenant_id`, `provider_id`, `subject` | `uuid`, `uuid`, `text` | Primary key. The provider is a foreign key within the tenant |
+| `id` | `uuid` | The link's identifier, unique in the tenant. Added by migration 0170, which gave each link made before one |
 | `user_id` | `uuid` | A user of the identity context; deliberately not a foreign key, since contexts do not reference each other's tables |
 | `linked_at`, `last_used_at` | `timestamptz` | |
 
@@ -514,7 +544,8 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 
 | Column | Type | Notes |
 |---|---|---|
-| `tenant_id`, `transaction_id` | `uuid` | Primary key: one pending authorization per sign-in in progress. The sign-in belongs to the authentication context; deliberately not a foreign key |
+| `tenant_id`, `transaction_id` | `uuid` | Primary key: one pending authorization per sign-in in progress, or, for a link, per session. The sign-in belongs to the authentication context and the session to the session context; deliberately not a foreign key |
+| `link_user_id` | `uuid` | The person a link is for; absent for a sign-in. Added by migration 0170 |
 | `provider_id` | `uuid` | Foreign key within the tenant |
 | `state_hash` | `bytea` | SHA-256 of the state |
 | `nonce`, `redirect_uri` | `text` | For SAML the nonce holds the identifier of the request |
@@ -541,7 +572,8 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | A cache of provider descriptions and keys shared between server instances. Each instance keeps its own | With Redis, when instances are many |
 | What happens to the sessions of a provider's users when it is disabled (Threat-Federation-10). Today disabling stops new sign-ins only | With the consoles |
 | Mapping what a provider says about a person to the user's groups or roles | Not scheduled |
-| Linking and unlinking by the person themself, routing by email domain | The account console |
-| Letting a person who already has an account connect an external identity to it, with proof of both | The account console |
+| Routing by email domain | Milestone 24 |
+| Linking through a directory from the account page | When it is asked for |
+| Linking at a sign-in whose address an account of the tenant has, after the person proves that account | Issue-183 |
 | Bringing the name, the language, the standard claims and the custom attributes up to date on later sign-ins, as a setting of the provider | Milestone 24 ([Decision 0065](../../decisions/0065-where-the-standard-claims-come-from.md), [Decision 0113](../../decisions/0113-custom-attributes.md)) |
-| Protection against a local account made in advance with someone else's address (Threat-Federation-02). Such an account keeps the person's external identity out; it is not taken over | With linking, in the account console |
+| Protection against a local account made in advance with someone else's address (Threat-Federation-02). Such an account keeps the person's external identity out; it is not taken over | With linking at a sign-in, Issue-183 |

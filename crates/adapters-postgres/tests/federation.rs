@@ -442,6 +442,7 @@ async fn expired_pending_authorizations_are_removed_in_every_tenant_and_no_other
                     unit.as_mut(),
                     &PendingAuthorization {
                         transaction_id,
+                        link_user_id: None,
                         provider_id: provider.id(),
                         state_hash: [u8::try_from(index).expect("small"); 32],
                         nonce: "nonce".to_owned(),

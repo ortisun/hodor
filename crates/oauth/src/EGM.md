@@ -32,7 +32,9 @@ follows is `docs/architecture/contexts/oauth.md`.
     `MAX_PUBLISHED_KEYS`, `KEY_SET_ACCEPT`;
     `AccessTokenRegister`; `WorkloadTokens`; `UserInfoService`, `UserInfoPorts`;
     `LogoutService`, `LogoutPorts`, `LogoutRefusal`; `ConsentService`,
-    `ConsentPorts`, `ConsentQuestion`, `AskedScope`, `ListedConsent`;
+    `ConsentPorts`, `ConsentQuestion`, `AskedScope`, `ListedConsent`, and
+    for the account pages `SignedInApplication`, `ReadHistoryEntry`,
+    `HISTORY_READ` and `SIGNED_OUT`;
     `BackChannelLogoutFanOut`, `BackChannelLogoutSender`,
     `LogoutSenderPorts`, `LogoutDeliverySettings`, `LogoutLease`,
     `LogoutOutcome`; `FrontChannelLogoutService`,
@@ -65,7 +67,8 @@ follows is `docs/architecture/contexts/oauth.md`.
     `LogoutTokenSubject`, `logout_token_claims`, `logout_token_header`,
     `check_backchannel_logout_uri`, and `BACKCHANNEL_LOGOUT_EVENT`,
     `LOGOUT_TOKEN_TYPE`, `LOGOUT_TOKEN_LIFETIME`, `SESSION_REVOKED`,
-    `MAX_BACKCHANNEL_LOGOUT_URI_LENGTH`, `MAX_LOGOUT_ERROR_LENGTH`.
+    `APPLICATION_SIGNED_OUT`, `MAX_BACKCHANNEL_LOGOUT_URI_LENGTH`,
+    `MAX_LOGOUT_ERROR_LENGTH`.
   - Front-channel logout's domain: `FrontChannelLogout`,
     `FrontChannelLogoutId`, `HandleHash`, `SignedOutHandle`,
     `check_frontchannel_logout_uri`, `frame_address`, `frame_sources`, and
@@ -178,7 +181,7 @@ follows is `docs/architecture/contexts/oauth.md`.
     `signed_introspection_claims`, `SIGNED_INTROSPECTION_MEDIA_TYPE` and
     `SIGNED_INTROSPECTION_TYPE`.
   - Consent: `Consent`, `ConsentAnswer`, `ConsentWait`, `ConsentActor`,
-    `ConsentAction`, `ConsentHistoryEntry`, `must_ask`, and
+    `ConsentAction` (with `from_stored`), `ConsentHistoryEntry`, `must_ask`, and
     `DEFAULT_CONSENT_LIFETIME`, `SHORTEST_CONSENT_LIFETIME`,
     `LONGEST_CONSENT_LIFETIME`.
   - Event: `OauthEvent`.
@@ -322,9 +325,14 @@ follows is `docs/architecture/contexts/oauth.md`.
 - The consent contract requires that a consent loads back whole and is
   replaced by the next save; that `list_standing` lists only the person's
   consents that are neither withdrawn nor expired, the most recently given
-  first; that the history takes the same entry twice; and that no consent
-  is read across tenants or names another tenant's client
-  (`oauth.client_not_found`).
+  first; that the history takes the same entry twice; that `history_of`
+  reads only the person's own entries, whole, newest first, at most
+  `limit` of them; and that no consent or history entry is read across
+  tenants or names another tenant's client (`oauth.client_not_found`).
+- The logout delivery contract requires that a client gets one delivery
+  per event: a second delivery for the same event and client is ignored
+  (`insert` answers `false`), while one event reaches each of its clients,
+  and a later event for the same session and client is stored again.
 - The assertion contract requires that a `jti` is remembered once per
   client (the second call answers `false`), that the same `jti` of another
   client is another assertion, and that a row cannot name a client of

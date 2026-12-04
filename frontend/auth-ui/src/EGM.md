@@ -3,8 +3,9 @@
 ## Overview
 
 The React application behind Hodor's hosted pages. `main.tsx` reads the
-tenant and the page from the address, picks the person's language, and
-renders `App` inside the Hodor theme. `App` shows the page the address names.
+tenant and the page from the address and renders `Pages`, which picks the
+person's language and appearance and renders `App` inside the Hodor theme.
+`App` shows the page the address names.
 `client.ts` is the only code that knows the paths, headers and answer shapes
 of the interaction interface (see `docs/api/interaction-api.md`, cited in
 its header); the pages see plain values.
@@ -14,26 +15,44 @@ its header); the pages see plain values.
 - `main.tsx` (entry, loaded by `../index.html`) - imports the IBM Plex Sans
   font files, `@astryxdesign/core/reset.css`, `@astryxdesign/core/astryx.css`
   and `auth-ui.css`. When `#root` exists and `placeOf(location.pathname)` is
-  not `null`, it picks the language with `chooseMessages` from
-  `uiLocalesOf(location.search)` followed by `navigator.languages`, sets
-  `document.documentElement.lang`, reads `noticeOf`, `providerAnswerOf`,
-  `tokenOf`, `continuesAuthorization`, `loginHintOf` and `continuesLogout`,
-  and renders `<Theme
-  theme={themes[defaultThemeSlug]} mode="light"><App .../></Theme>` with
-  `client={new Client(place.tenant)}`, `go` (`window.location.assign(pathOf(...))`)
-  and `leave` (`window.location.assign(url)`).
+  not `null`, it reads `noticeOf`, `providerAnswerOf` and `tokenOf`, keeps
+  the query string as it arrived, and renders the root component `Pages`
+  with them.
+- `main.tsx:Pages({ place, notice, token, providerAnswer, search })` - the
+  root component. It keeps the chosen language and appearance in React
+  state, read first from local storage (`rememberedLanguage` among the
+  locales of `LANGUAGES`, `rememberedAppearance`; `storage()` is `null` when
+  the browser refuses local storage). It picks the language with
+  `chooseMessages` from the chosen language, then
+  `uiLocalesOf(search)`, then `navigator.languages`, and sets
+  `document.documentElement.lang` to it. It renders `<Theme
+  theme={themes[defaultThemeSlug]} mode={modeOf(appearance)}>`, holding
+  `PreferencesContext.Provider` (`parts/Preferences.tsx`), holding `<App
+  .../>` with `client={new Client(place.tenant)}`, `go`
+  (`window.location.assign(pathOf(...))`), `leave`
+  (`window.location.assign(url)`), and `continuesLogout` and
+  `continuesSessions` from `signedOutContinuation(search)`. Choosing a
+  language or an appearance changes the state and keeps it with
+  `remember` under `LANGUAGE_KEY` or `MODE_KEY`.
 - `App.tsx:App(AppProps)` - `AppProps` is `{ place, client, text, notice,
   token, go, leave, providerAnswer, signInAgain?, forApplication?,
-  loginHint?, afterSignIn?, reauthenticate?, continuesLogout? }`;
+  loginHint?, afterSignIn?, reauthenticate?, continuesLogout?,
+  continuesSessions? }`;
   `signInAgain`, `loginHint` and `afterSignIn` go to `SignInPage`,
   `forApplication` (from `continuesAuthorization`) to the registration
-  `AskPage`, `continuesLogout` (`false` unless given) to `SignedOutPage`;
+  `AskPage`, `continuesLogout` and `continuesSessions` (`false` unless
+  given) to `SignedOutPage`;
   `main.tsx` sets `signInAgain`, `afterSignIn` and
   `reauthenticate` from `continuationOf(location.search)` and
-  `signInAgainPath`. It renders `sign-in` as `SignInPage`,
+  `signInAgainPath`: the profile and the linked identities pages come back
+  to themselves, any other page to the security page. A completed sign-in
+  goes back to `security`, `profile` or `identities` when the continuation
+  names one, otherwise to `account`. It renders `sign-in` as `SignInPage`,
   `register` / `recover` as `AskPage`, `complete-registration` /
   `reset-password` as `FinishPage`, `account` as `AccountPage`, `sign-out`
-  as `SignOutPage`, `signed-out` as `SignedOutPage`, `security` as
+  as `SignOutPage`, `signed-out` as `SignedOutPage`, `sessions` as
+  `SessionsPage` and `identities` as `IdentitiesPage` (each given `notice`;
+  `IdentitiesPage` also `reauthenticate`), `security` as
   `SecurityPage`, `profile` as
   `ProfilePage`, `attributes` as `AttributesPage`, `sign-in-link` as
   `SignInLinkPage` and `confirm-email` as `ConfirmEmailPage` (`main.tsx`
@@ -44,15 +63,19 @@ its header); the pages see plain values.
   - `PAGES` / `PageName` - `sign-in`, `register`, `complete-registration`,
     `recover`, `reset-password`, `consent`, `account`, `sign-out`,
     `security`, `profile`, `attributes`, `accept-invitation`, `sign-in-link`,
-    `signed-out`, `confirm-email`.
+    `signed-out`, `confirm-email`, `sessions`, `identities`.
+  - `SignInAgainFor` - `"security" | "profile" | "identities"`, a page that
+    asks the person to sign in again for a change and is come back to.
   - `continuationOf(search)` - `"authorization"`, `"security"`,
-    `"profile"`, `"account"` (a step-up started by approving a backchannel
-    request on the account page) or `null`, from `?continue=`;
-    `signInAgainPath(tenant, back = "security")` is
-    `/t/{tenant}/account/sign-in?continue={back}`, `back` being `security`
-    or `profile`; `main.tsx` gives the profile page `profile`.
+    `"profile"`, `"identities"`, `"account"` (a step-up started by
+    approving a backchannel request on the account page) or `null`, from
+    `?continue=`; `signInAgainPath(tenant, back = "security")` is
+    `/t/{tenant}/account/sign-in?continue={back}`, `back` being a
+    `SignInAgainFor`; `main.tsx` gives the profile page `profile` and the
+    linked identities page `identities`.
   - `NOTICES` / `NoticeName` - `registered`, `password-changed`, `signed-out`,
-    `provider-refused`, `provider-cancelled`.
+    `provider-refused`, `provider-cancelled`, `application-signed-out`,
+    `identity-linked`, `identity-already-linked`, `link-refused`.
   - `Place` - `{ tenant, page: PageName | "provider-callback" | null,
     provider? }`.
   - `placeOf(pathname): Place | null` - understands
@@ -63,9 +86,14 @@ its header); the pages see plain values.
     `/t/{tenant}/account/{page}`, with `?notice={notice}` when given.
   - `noticeOf(search)` - the `notice` query parameter if it is in `NOTICES`.
   - `continuesAuthorization(search)` - whether `continue=authorization`.
-  - `continuesLogout(search)` - whether `continue=logout`: the signed-out
-    page goes on to the finish of an application's request to sign out,
-    rather than to the sign-in page.
+  - `signedOutContinuation(search)` - `"logout"`, `"sessions"` or `null`,
+    from `?continue=`: where the signed-out page goes on to, other than the
+    sign-in page. `logout` is the finish of an application's request to
+    sign out; `sessions` is back to the sessions page after one application
+    was signed out of this browser's session. It names one of Hodor's own
+    places, never an address.
+  - `continuesLogout(search)` - whether `signedOutContinuation` is
+    `logout`.
   - `loginHintOf(search)` - `login_hint`, or `null` when missing, blank or
     longer than 255 characters.
   - `uiLocalesOf(search)` - the tags of `ui_locales`, separated by spaces, in
@@ -74,6 +102,9 @@ its header); the pages see plain values.
     `^[0-9a-f]{16,128}$`.
   - `ProviderAnswer` / `providerAnswerOf(search)` - `code`, `state`, `error`,
     `binding` (`"saml"` or `null`) and `receipt` from the query string.
+  - `LINK_MARK` - `"link-"`, what the state of a link begun on the linked
+    identities page starts with, so that the provider's one callback page
+    tells it from a sign-in's.
 - `client.ts`:
   - `Failure` - `code` (the problem document's `code`), `status` (`0` when
     unreachable), `requestId`, `retryAfterSeconds`, `detail` (the problem's
@@ -85,6 +116,23 @@ its header); the pages see plain values.
     `EnrollmentKind` (`authenticator_application | security_key | passkey`), `OfferedProvider`
     (`alias`, `displayName`, `isDirectory` when `kind === "ldap"`), `Session`
     (`userId`, `sessionId`, `signedInAt`, `expiresAt`).
+  - The types of the account pages:
+    - `ListedSession` - one of the person's sessions: `sessionId`,
+      `current` (the session of this browser), `startedAt`,
+      `lastActivityAt`, `address` and `description` (the browser's
+      description when the session started), each `null` when unknown, and
+      `applications`, a list of `SignedInApplication` (`clientId`,
+      `application`). An entry without an identifier or a time is left out,
+      and so is an application without a client or a name.
+    - `ConsentHistoryEntry` - `clientId`, `application` (empty for a client
+      removed since), `action` (`given`, `refused` or `withdrawn`), `by`
+      (`person` or `administrator`), `scopes` and `at`. An entry with
+      another action or author is left out.
+    - `LinkedIdentity` - `id`, `provider`, `displayName` (the provider's
+      alias when the server gives none), `linkedAt` and `lastUsedAt` (the
+      link's time when the server gives none). `LinkableProvider` -
+      `alias`, `displayName`. `Links` - `{ links, providers }`.
+    - `ProviderProof` - `{ code }` or, for SAML, `{ receipt }`.
   - `CLAIM_FIELDS` / `ClaimField` - the seventeen fields of a person's
     standard claims the pages edit: `given_name`, `middle_name`,
     `family_name`, `nickname`, `gender`, `birthdate`, `zoneinfo`, `profile`,
@@ -141,9 +189,18 @@ its header); the pages see plain values.
     | `finishApplicationEnrollment(code)` | `POST /sign-in/steps/enrollment` `{ "code" }` |
     | `finishKeyEnrollment(registration, name)` | `POST /sign-in/steps/enrollment` with the registration and the name, left out when blank |
     | `askToRegister(email, locale)` | `POST /registration` |
-    | `completeRegistration(token, password, displayName)` | `POST /registration/complete` |
+    | `completeRegistration(token, password, displayName)` | `POST /registration/complete` (answers a `SignInAnswer`: finishing signs the person in through what their sign-in still asks) |
     | `askToRecover(email, locale)` | `POST /recovery` |
-    | `resetPassword(token, password)` | `POST /recovery/complete` |
+    | `resetPassword(token, password)` | `POST /recovery/complete` (answers a `SignInAnswer`: every session ends, and the person is signed in again through what their sign-in still asks) |
+    | `sessions()` | `GET /sessions` (answers `ListedSession`s, newest first) |
+    | `endSession(sessionId)` | `DELETE /sessions/{sessionId}`, another session than this browser's |
+    | `endOtherSessions()` | `DELETE /sessions` (answers how many ended, `ended`, `0` when it is not a number) |
+    | `signApplicationOut(sessionId, clientId)` | `DELETE /sessions/{sessionId}/applications/{clientId}`; the session stays |
+    | `consentHistory()` | `GET /consents/history` (answers the latest `ConsentHistoryEntry`s, newest first, from `entries`) |
+    | `links()` | `GET /links` (answers `Links`: the person's linked identities and the providers they may link) |
+    | `beginLink(alias)` | `POST /links/{alias}` (answers `redirect`, the address at the provider, refused unless it starts with `http://` or `https://`) |
+    | `finishLink(alias, state, proof)` | `POST /links/{alias}/callback` with the `ProviderProof` and `state` |
+    | `unlink(id)` | `DELETE /links/{id}` |
     | `changePassword(currentPassword, newPassword)` | `PUT /password` `{ current_password, new_password }` |
     | `askToChangeEmail(email, locale)` | `POST /email` |
     | `confirmEmail(token)` | `POST /email/confirm` (answers the account's address now) |
@@ -155,6 +212,28 @@ its header); the pages see plain values.
   `askAuthenticator(options, credentials?, { mediation?, signal? })`, which
   answers `null` when the authenticator gave no answer or the request was
   abandoned.
+- `device.ts:deviceOf(description): Device` - the `browser` and the
+  `system` a session's browser description names, each `null` when none
+  is recognized; `null` gives both `null`. The first pattern that matches
+  wins: Edge, Opera, Firefox, Chrome, Safari for the browser, and Windows,
+  iOS, macOS, Android, ChromeOS, Linux for the system, so that an iPhone is
+  not read as a Mac and Android is not read as Linux. It only helps a
+  person recognize their devices; the page decides nothing by it.
+- `preferences.ts` - what a browser remembers of the pages, for every
+  tenant of the host:
+  - `LANGUAGE_KEY` (`"hodor-pages-language"`) and `MODE_KEY`
+    (`"hodor-pages-mode"`), the keys in local storage.
+  - `Appearance` - `"device" | "light" | "dark"`; `Mode` - `"light" |
+    "dark" | "system"`, what the design system is given.
+  - `Remembered` - the `getItem` and `setItem` of `Storage`, so that a
+    test can give its own.
+  - `rememberedLanguage(storage, locales)` - the kept language when it is
+    one of `locales`, otherwise `null`.
+  - `rememberedAppearance(storage)` - the kept `light` or `dark`,
+    otherwise `device`.
+  - `remember(storage, key, value)` - keeps a choice.
+  - `modeOf(appearance)` - `system` for `device`, otherwise the
+    appearance itself.
 - `astryx-themes.ts` (generated by `astryx theme`) - `themes` (`{ hodor }`),
   `ThemeSlug`, `defaultThemeSlug = "hodor"`; imports
   `./themes/hodor/hodor.js` and `./themes/hodor/hodor.css`.
@@ -163,7 +242,12 @@ its header); the pages see plain values.
   `.auth-fieldset`, a group of fields whose legend reads as a heading,
   without a frame), using theme tokens only, and `.signed-out-frame`, a
   frame of the signed-out page placed absolutely, of no size, without a
-  border, hidden and taking no clicks (`pointer-events: none`).
+  border, hidden and taking no clicks (`pointer-events: none`). Also
+  `.auth-sessions`, the list of sessions, one block each, without bullets;
+  `.auth-history > summary`, the heading of the folded history of
+  agreements; and `.auth-preferences`, the language and appearance fields
+  at the end of every page, side by side where there is room, below a
+  border.
 - `testing.ts` (unit test support) - `json`, `problem` (a problem document
   with `type: urn:hodor:error:{code}` and `request_id: "request-1"`),
   `empty`, and `scripted(script)`, which returns a `Client` of tenant `acme`
@@ -174,10 +258,11 @@ its header); the pages see plain values.
   - [messages](./messages/EGM.md) - the English and Portuguese catalogs,
     `chooseMessages`, `describe`, `fieldProblem`.
   - [pages](./pages/EGM.md) - `SignInPage`, `AskPage`, `FinishPage`,
-    `AccountPage`, `ProfilePage`, `SignOutPage`, `SignedOutPage`,
-    `ComingBackPage`, `PageProps`.
+    `AccountPage`, `SessionsPage`, `IdentitiesPage`, `ProfilePage`,
+    `SignOutPage`, `SignedOutPage`, `ComingBackPage`, `PageProps`.
   - [parts](./parts/EGM.md) - `Frame`, `Form`, `Field`, `PasswordField`,
-    `Submit`, `Action`, `Notice`, `Words`, `PageLink`, `Ways`.
+    `Submit`, `Action`, `Notice`, `Words`, `PageLink`, `Ways`,
+    `PreferenceFields`, `PreferencesContext`.
   - [themes](./themes/EGM.md) - the Hodor theme source and its compiled
     files.
 
@@ -197,13 +282,21 @@ its header); the pages see plain values.
   error becomes `Failure(null, 0)`; a non-success status becomes a `Failure`
   carrying `code`, `request_id` (or the `X-Request-Id` header), a positive
   `Retry-After` and `detail`.
-- `chooseProvider` accepts only an `http://` or `https://` redirect address;
-  anything else is a `Failure`. An answer with an unknown sign-in `status`,
+- `chooseProvider` and `beginLink` accept only an `http://` or `https://`
+  redirect address; anything else is a `Failure`. `endSession`,
+  `signApplicationOut`, `finishLink` and `unlink` put each identifier in the
+  path with `encodeURIComponent`. An answer with an unknown sign-in `status`,
   or a session missing a field, is also a `Failure`.
 - `abandonSignIn` does not fail on a client-error status (a sign-in already
   gone); it does fail when unreachable or on a status of 500 or more.
 - `completeRegistration` sends `display_name` only when the trimmed name is
-  not empty.
+  not empty. It and `resetPassword` read their answer as a sign-in answer,
+  so they keep or forget the `csrf_token` as any sign-in answer does.
+- A chosen language comes before an application's `ui_locales` and the
+  browser's own languages. Until an appearance is chosen, the pages follow
+  the device's, and its changes (`mode="system"`). A browser that refuses
+  local storage keeps a choice for the page it was made on only
+  (`preferences.ts`).
 - `saveProfile` replaces the whole profile: it trims every field and sends
   only those not empty, so a field left empty removes the claim; it sends
   `address` as an object of its parts only when one part has a value,
@@ -219,6 +312,8 @@ its header); the pages see plain values.
   (`client.ts`), with the browser's cookies (`credentials: "same-origin"`).
 - `main.tsx` writes `document.documentElement.lang`, rewrites the address
   with `history.replaceState`, and navigates with `window.location.assign`.
+- `Pages` reads and writes the local storage keys `hodor-pages-language`
+  and `hodor-pages-mode`. Nothing of them is sent to the server.
 
 ## Verification
 

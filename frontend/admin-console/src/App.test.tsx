@@ -630,20 +630,21 @@ describe("the applications", () => {
     expect(screen.getByText(en.noResourceServer)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: en.addClient }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText(en.clientNameLabel), "Billing web site");
-    await user.type(within(dialog).getByLabelText(en.redirectUrisLabel), "https://billing.example.com/callback");
-    await user.type(
-      within(dialog).getByLabelText(en.postLogoutRedirectUrisLabel),
-      "https://billing.example.com/signed-out",
-    );
+    // Each value is pasted, as a person would from where the application
+    // is described: typed one key at a time, every key renders the whole
+    // dialog again, which made the test outlast its time on a busy runner.
+    const fill = async (label: string, value: string) => {
+      await user.click(within(dialog).getByLabelText(label));
+      await user.paste(value);
+    };
+    await fill(en.clientNameLabel, "Billing web site");
+    await fill(en.redirectUrisLabel, "https://billing.example.com/callback");
+    await fill(en.postLogoutRedirectUrisLabel, "https://billing.example.com/signed-out");
     expect(within(dialog).getByText(en.frontchannelLogoutUriHint)).toBeTruthy();
-    await user.type(
-      within(dialog).getByLabelText(en.frontchannelLogoutUriLabel),
-      "https://billing.example.com/frontchannel-logout",
-    );
+    await fill(en.frontchannelLogoutUriLabel, "https://billing.example.com/frontchannel-logout");
     await user.click(within(dialog).getByRole("switch", { name: en.frontchannelLogoutSessionRequiredLabel }));
     expect(within(dialog).getByText(en.allowedOriginsHint)).toBeTruthy();
-    await user.type(within(dialog).getByLabelText(en.allowedOriginsLabel), "https://billing.example.com");
+    await fill(en.allowedOriginsLabel, "https://billing.example.com");
     expect(within(dialog).getByText(en.introspectionAlgorithmHint)).toBeTruthy();
     await user.click(within(dialog).getByRole("radio", { name: "PS256" }));
     await user.click(within(dialog).getByRole("button", { name: en.addClient }));

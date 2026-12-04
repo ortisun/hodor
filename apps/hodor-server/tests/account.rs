@@ -94,9 +94,13 @@ async fn a_person_registers_signs_in_and_recovers_a_forgotten_password() {
         serde_json::json!({ "token": token_of(link), "password": PASSWORD, "display_name": "Ana" }),
     )
     .await;
-    assert_eq!(finished, StatusCode::NO_CONTENT);
+    assert_eq!(finished, StatusCode::OK, "signed in at the end");
+    let (status, _) = browser
+        .send(Method::GET, "/t/acme/interaction/session", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
 
-    // The person signs in with the password they chose.
+    // The person signs in again with the password they chose.
     let (_, body) = browser.sign_in("acme", "ana@example.com", PASSWORD).await;
     assert_eq!(body["status"], "completed");
     let (status, _) = browser
@@ -133,7 +137,11 @@ async fn a_person_registers_signs_in_and_recovers_a_forgotten_password() {
         serde_json::json!({ "token": token_of(link), "password": NEW_PASSWORD }),
     )
     .await;
-    assert_eq!(reset, StatusCode::NO_CONTENT);
+    assert_eq!(reset, StatusCode::OK, "signed in at the end");
+    let (status, _) = forgetful
+        .send(Method::GET, "/t/acme/interaction/session", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
 
     // The browser that was signed in no longer is; the old password no
     // longer works and the new one does.

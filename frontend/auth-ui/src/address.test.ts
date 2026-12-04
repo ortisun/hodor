@@ -7,6 +7,7 @@ import {
   pathOf,
   placeOf,
   providerAnswerOf,
+  signedOutContinuation,
   signInAgainPath,
   tokenOf,
   uiLocalesOf,
@@ -29,6 +30,17 @@ describe("placeOf", () => {
     expect(placeOf("/t/acme/account/sign-in-link")).toEqual({ tenant: "acme", page: "sign-in-link" });
     expect(placeOf("/t/acme/account/signed-out")).toEqual({ tenant: "acme", page: "signed-out" });
     expect(placeOf("/t/acme/account/confirm-email")).toEqual({ tenant: "acme", page: "confirm-email" });
+    expect(placeOf("/t/acme/account/sessions")).toEqual({ tenant: "acme", page: "sessions" });
+    expect(placeOf("/t/acme/account/identities")).toEqual({ tenant: "acme", page: "identities" });
+  });
+
+  it("goes back to the sessions page after signing one application out, and nowhere it is not told", () => {
+    expect(signedOutContinuation("?continue=sessions")).toBe("sessions");
+    expect(signedOutContinuation("?continue=logout")).toBe("logout");
+    for (const search of ["", "?continue=account", "?continue=%2Ft%2Facme%2Faccount%2Fsessions", "?next=sessions"]) {
+      expect(signedOutContinuation(search), search).toBeNull();
+    }
+    expect(continuesLogout("?continue=sessions")).toBe(false);
   });
 
   it("goes on to the finish of a logout only when the address says so in its own words", () => {
@@ -144,9 +156,12 @@ describe("signing in again", () => {
     expect(continuationOf("?continue=security")).toBe("security");
     expect(continuationOf("?continue=account")).toBe("account");
     expect(continuationOf("?continue=profile")).toBe("profile");
+    expect(continuationOf("?continue=identities")).toBe("identities");
+    expect(continuationOf("?continue=sessions")).toBeNull();
     expect(continuationOf("?continue=https://elsewhere.example")).toBeNull();
     expect(continuationOf("")).toBeNull();
     expect(signInAgainPath("acme")).toBe("/t/acme/account/sign-in?continue=security");
     expect(signInAgainPath("acme", "profile")).toBe("/t/acme/account/sign-in?continue=profile");
+    expect(signInAgainPath("acme", "identities")).toBe("/t/acme/account/sign-in?continue=identities");
   });
 });

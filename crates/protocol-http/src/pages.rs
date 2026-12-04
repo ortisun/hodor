@@ -35,6 +35,8 @@ pub const PAGE_PATHS: &[&str] = &[
     "/account/security",
     "/account/profile",
     "/account/attributes",
+    "/account/sessions",
+    "/account/identities",
     "/account/consent",
     "/account/accept-invitation",
     "/account/sign-in-link",

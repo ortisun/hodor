@@ -1,7 +1,7 @@
 //! In-memory stores and the contract every implementation passes.
 
 use crate::api::{
-    Alias, ExternalIdentity, IdentityProvider, LinkStore, PendingAuthorization,
+    Alias, ExternalIdentity, IdentityProvider, LinkId, LinkStore, PendingAuthorization,
     PendingAuthorizationStore, ProviderId, ProviderKind, ProviderSettings, ProviderSnapshot,
     ProviderStatus, ProviderStore, SamlAnswer, Subject,
 };
@@ -172,6 +172,15 @@ impl LinkStore for InMemoryFederation {
         if rows.contains_key(&key) {
             return Ok(false);
         }
+        if rows
+            .iter()
+            .any(|((owner, _, _), kept)| *owner == tenant && kept.id == link.id)
+        {
+            return Err(DomainError::conflict(
+                "federation.link_taken",
+                "a link with this identifier exists",
+            ));
+        }
         rows.insert(key, link.clone());
         Ok(true)
     }
@@ -200,6 +209,19 @@ impl LinkStore for InMemoryFederation {
             .get_mut(&(uow.tenant().tenant_id(), provider_id, subject.clone()))
             .map(|link| link.last_used_at = now)
             .is_some())
+    }
+
+    async fn get(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: LinkId,
+    ) -> Result<Option<ExternalIdentity>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(self
+            .links()
+            .iter()
+            .find(|((owner, _, _), link)| *owner == tenant && link.id == id)
+            .map(|(_, link)| link.clone()))
     }
 
     async fn list_for_user(
@@ -393,6 +415,7 @@ fn link(
     at: Timestamp,
 ) -> ExternalIdentity {
     ExternalIdentity {
+        id: LinkId::generate(),
         provider_id: provider.id(),
         subject: Subject::parse(subject).expect("subject"),
         user_id: user,
@@ -610,6 +633,33 @@ pub async fn run_contract(ports: Ports<'_>) {
         .expect("list"));
     assert_eq!(of_ana, [first.clone(), second.clone()]);
 
+    // A link is read by its identifier, in its own tenant only.
+    assert_eq!(
+        within!(ports, &tenant, |uow| ports
+            .links
+            .get(uow, second.id)
+            .await
+            .expect("get")),
+        Some(second.clone())
+    );
+    assert!(
+        within!(ports, &tenant, |uow| ports
+            .links
+            .get(uow, LinkId::generate())
+            .await
+            .expect("get"))
+        .is_none()
+    );
+    assert!(
+        within!(ports, &elsewhere, |uow| ports
+            .links
+            .get(uow, second.id)
+            .await
+            .expect("get"))
+        .is_none(),
+        "another tenant reads no link by its identifier"
+    );
+
     // A link names a provider of the same tenant.
     let mut unit = ports.units_of_work.begin(&tenant).await.expect("begin");
     let foreign = link(&their_google, "subject-9", ana, later);
@@ -704,6 +754,7 @@ pub async fn run_contract(ports: Ports<'_>) {
     let sign_in = TransactionId::generate();
     let pending = |provider: &IdentityProvider, nonce: &str| PendingAuthorization {
         transaction_id: sign_in,
+        link_user_id: None,
         provider_id: provider.id(),
         state_hash: [7; 32],
         nonce: nonce.to_owned(),
@@ -758,6 +809,38 @@ pub async fn run_contract(ports: Ports<'_>) {
         .expect("take"))
     .expect("the pending");
     assert_eq!(taken, pending(&entra, "second"));
+
+    // A link's names its person, and is kept whole; begun again it
+    // replaces the one before, and becomes a sign-in's again only when
+    // stored as one.
+    let session_key = TransactionId::generate();
+    let a_link = PendingAuthorization {
+        transaction_id: session_key,
+        link_user_id: Some(ana),
+        ..pending(&google, "link")
+    };
+    within!(ports, &tenant, |uow| ports
+        .pending
+        .put(uow, &a_link)
+        .await
+        .expect("put"));
+    let replaced = PendingAuthorization {
+        link_user_id: Some(bia),
+        ..a_link.clone()
+    };
+    within!(ports, &tenant, |uow| ports
+        .pending
+        .put(uow, &replaced)
+        .await
+        .expect("put"));
+    assert_eq!(
+        within!(ports, &tenant, |uow| ports
+            .pending
+            .take(uow, session_key)
+            .await
+            .expect("take")),
+        Some(replaced)
+    );
 
     // A SAML response claims the pending authorization of its provider and
     // state, in its tenant, before it expires, once; only the response that

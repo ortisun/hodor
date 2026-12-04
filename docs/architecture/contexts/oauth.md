@@ -2223,7 +2223,7 @@ Issue-100. When a person's session at Hodor ends, every application they signed 
 
 ### Which sessions, which clients
 
-**When.** Whenever a session is ended on purpose: its event `session.revoked` ([the session context](session.md)). That is the person signing out, or ending their other sessions, through [the interaction interface](../../api/interaction-api.md#routes-for-a-signed-in-person); [logout initiated by the relying party](#logout-initiated-by-the-relying-party); an administrator ending a session (`DELETE /sessions/{session_id}` of [the administration interface](../../api/admin-api.md)); a password reset, which ends every session of the person; and a SCIM directory [deprovisioning](provisioning.md) the person. A session that runs out by itself, idle or at its absolute end, has no event and sends nothing; nor does one that ends because its person was suspended, which happens at its next request.
+**When.** Whenever a session is ended on purpose: its event `session.revoked` ([the session context](session.md)). That is the person signing out, or ending their other sessions, through [the interaction interface](../../api/interaction-api.md#routes-for-a-signed-in-person); [logout initiated by the relying party](#logout-initiated-by-the-relying-party); an administrator ending a session (`DELETE /sessions/{session_id}` of [the administration interface](../../api/admin-api.md)); a password reset, which ends every session of the person; and a SCIM directory [deprovisioning](provisioning.md) the person. And for one client, when the person [signs that application out](#signing-an-application-out-of-a-session) of the session: its event `oauth.application_signed_out`. A session that runs out by itself, idle or at its absolute end, has no event and sends nothing; nor does one that ends because its person was suspended, which happens at its next request.
 
 **Which clients.** Every client that was issued a code in that session for a request with the scope `openid`, that is, every client with a [grant](#the-authorization-code) made in the session with `openid` among its scopes, whatever the grant's status since. Of those, the ones that, when the session ends:
 
@@ -2235,7 +2235,7 @@ A client gets **one** logout token for a session, however many codes it got in i
 **Rules:**
 
 - **A tenant's sessions only ever reach its own clients.** The handler runs in the session's tenant and reads that tenant's grants and clients only, under row-level security.
-- **Deliveries are made once.** The outbox hands `session.revoked` to the OAuth context's handler, beside the audit log and the fan-out of webhooks; it writes one delivery per client inside the dispatcher's transaction, unique per client and session, so an event handled again makes none twice.
+- **Deliveries are made once per event.** The outbox hands `session.revoked` and `oauth.application_signed_out` to the OAuth context's handler, beside the audit log and the fan-out of webhooks; it writes one delivery per client inside the dispatcher's transaction, unique per event and client, so an event handled again makes none twice. A client signed out of a session and signed in again in it is told again when the session ends; one signed out that never came back gets a second logout token for the same `sid` then, which it handles as a repeated one ([Decision 0119](../../decisions/0119-the-account-pages-completed.md)).
 - **The address is the client's at the time of each attempt.** A client whose address was changed is sent to the new one; one that lost its address or was disabled before the attempt gets nothing, and its delivery is [set aside](#deliveries-and-retries) at once.
 
 ### The logout token
@@ -2327,7 +2327,7 @@ It goes to the audit log. It carries no address and no token, and it is not in [
 | Port | Purpose |
 |---|---|
 | `SessionClients` | The clients issued a code with `openid` in a session, from the tenant's grants |
-| `LogoutDeliveryStore` | Store a tenant's deliveries, unique per client and session; hold a client while its leases are counted; take a delivery for a lease, skipping one another worker holds; count a client's leased deliveries; record what an attempt did |
+| `LogoutDeliveryStore` | Store a tenant's deliveries, unique per event and client; hold a client while its leases are counted; take a delivery for a lease, skipping one another worker holds; count a client's leased deliveries; record what an attempt did |
 | `DueLogoutDeliveries` | Find the deliveries that are due, across tenants. Not bound to a tenant; only the worker is given it |
 | `TenantIssuer` | The issuer of a tenant, for the worker, which has no request to read it from |
 | `ClientStore`, `ApplicationStore` | Whether a client has an address, and whether it and its application are enabled |
@@ -2344,7 +2344,8 @@ It goes to the audit log. It carries no address and no token, and it is not in [
 |---|---|---|
 | `tenant_id`, `id` | `uuid` | Primary key |
 | `client_id` | `uuid` | References `oauth.client` with the tenant; removed with it |
-| `session_id`, `user_id` | `uuid` | The session and the person. Not references: contexts do not reference each other's tables. Unique with the client |
+| `session_id`, `user_id` | `uuid` | The session and the person. Not references: contexts do not reference each other's tables |
+| `event_id` | `uuid` | The event that made the delivery, `session.revoked` or `oauth.application_signed_out`. Unique with the client (migration 0169); a delivery made before it took the delivery's own identifier |
 | `status` | `text` | `pending`, `delivered`, `set_aside` |
 | `attempts` | `integer` | |
 | `next_attempt_at`, `leased_until` | `timestamptz` | |
@@ -2383,7 +2384,7 @@ Issue-139. When a person's session at Hodor ends in their browser, every applica
 
 ### When, and which clients
 
-**When.** A session ends in the browser that holds it: the person signs out, on the account page or on the [sign-out page](#asking-the-person), through `DELETE /interaction/session` of [the interaction interface](../../api/interaction-api.md#routes-for-a-signed-in-person), or ends that same session from the list of their sessions; or the end-session endpoint ends the session [at once](#what-happens) for a hint that proves it. A session ended any other way, by the person ending their other sessions, by an administrator, by a password reset or by a SCIM directory deprovisioning the person, has no page in its own browser to load frames in: its clients are told through [back-channel logout](#back-channel-logout) if they have an address for it, or not at all. The console says so beside the address.
+**When.** A session ends in the browser that holds it: the person signs out, on the account page or on the [sign-out page](#asking-the-person), through `DELETE /interaction/session` of [the interaction interface](../../api/interaction-api.md#routes-for-a-signed-in-person), or ends that same session from the list of their sessions; or the end-session endpoint ends the session [at once](#what-happens) for a hint that proves it. And for one client, when the person [signs that application out](#signing-an-application-out-of-a-session) of the session the browser holds: one frame, for that client alone. A session ended any other way, by the person ending their other sessions, by an administrator, by a password reset or by a SCIM directory deprovisioning the person, has no page in its own browser to load frames in: its clients are told through [back-channel logout](#back-channel-logout) if they have an address for it, or not at all. The console says so beside the address.
 
 **Which clients.** Those [back-channel logout](#which-sessions-which-clients) finds: every client with a grant made in the session with `openid` among its scopes, whatever the grant's status since. Of those, the ones that, when the session ends, have a front-channel logout address and are enabled, and so is their application. A client gets **one** frame, however many codes it got in the session. A client with both addresses is told both ways, and handles the second notice of one logout as it handles a repeated logout token.
 
@@ -2466,6 +2467,39 @@ The HTTP layer ends the session through the session context, then asks the OAuth
 | `created_at`, `expires_at` | `timestamptz` | `expires_at` is 120 seconds after `created_at`, by a check constraint |
 
 An index on `expires_at` serves the cleanup.
+
+## Signing an application out of a session
+
+Issue-176. A person signs one application out of one of their sessions on [the sessions page](../hosted-pages.md#a-persons-sessions), and the other applications of the session stay signed in ([Decision 0119](../../decisions/0119-the-account-pages-completed.md)).
+
+### The applications of a session
+
+The applications signed in with a session are the clients with an **active** [grant](#the-authorization-code) of the person made in that session whose scopes hold `openid`, each once. A client that used a request without `openid` signed nobody in, and is not listed. A grant revoked, for any reason, takes its client off the list until the client gets a new grant in the session. Each is named as [the list of consents](#what-the-page-shows) names it: its application's name, or a registered client's own `client_name`. `GET /interaction/sessions` of [the interaction interface](../../api/interaction-api.md#listing-sessions) answers them with each session.
+
+### What signing out does
+
+`DELETE /interaction/sessions/{session_id}/applications/{client_id}`, for a session of the person that is active:
+
+1. Every active grant of the person for that client made in that session is revoked, with the reason `signed_out`, in one unit of work. A refresh of their families is refused from then on, and their access tokens are no longer in force: introspection answers them inactive and UserInfo refuses them ([the register of access tokens](#revocation-introspection-and-metadata)). A resource server that checks tokens on its own accepts one until it expires.
+2. `oauth.application_signed_out` is recorded, with the client, the person and the session, and `oauth.grant_revoked` for each grant.
+3. The client is told through [back-channel logout](#back-channel-logout): the worker's fan-out hears the event and makes one delivery for that client, with the logout token of that session, its `sub` and `sid` as for the session's end, when the client has a back-channel logout address and is enabled with its application.
+4. When the session is the browser's own, the client is told through [front-channel logout](#front-channel-logout) too: the server keeps one frame for it, when it has a front-channel logout address and is enabled with its application, and the browser loads it on the signed-out page, which comes back to the sessions page.
+
+| Rule | Why |
+|---|---|
+| Only the person's own active session, in the tenant of the address. One that is not theirs, has ended or does not exist is `404` `session.not_found`, all alike | A person never signs another's applications out, nor learns of their sessions |
+| A client with no active `openid` grant of the person in that session is `404` `oauth.application_not_signed_in` | Nothing to sign out |
+| The session and the other clients' grants are untouched | The acceptance: signing one application out leaves the others |
+| The application may sign the person in again without asking, while the session lasts | Signing an application out ends what it holds, not the person's session at Hodor. Ending the session ends both |
+| Another session's browser is not told through the front channel | It is not here to load a frame, as when another session is ended |
+
+### Events
+
+| Event type | When |
+|---|---|
+| `oauth.application_signed_out` | A person signed an application out of a session. It carries the client, the user and the session |
+
+It goes to the audit log, with the person as its actor.
 
 ## Session management
 
@@ -2746,6 +2780,10 @@ It never shows the redirect address or anything else a client an administrator m
 
 The account page's list of consents names a registered client by its own name too.
 
+### The history a person reads
+
+A person reads their own history on the account page, through `GET /t/{slug}/interaction/consents/history` ([the interaction interface](../../api/interaction-api.md#the-persons-consents)): their latest 100 entries, newest first, each with the client named as the list of consents names it, what happened, the scopes, by whom and when (Issue-176). The audiences are not shown. Only their own entries, of the tenant of the address, are read; the history is not changed by reading it.
+
 ### Withdrawing a consent
 
 A consent is withdrawn by the person, at `DELETE /t/{slug}/interaction/consents/{client_id}`, or by an administrator of the tenant, at `DELETE /api/v1/admin/users/{user_id}/consents/{client_id}` ([the administration interface](../../api/admin-api.md#consents)).
@@ -2768,7 +2806,7 @@ Withdrawing also records `oauth.grant_revoked` for each grant it revokes. No eve
 
 | Port | Purpose |
 |---|---|
-| `ConsentStore` | Load a person's consent for a client; store it; list a person's consents; append to the history |
+| `ConsentStore` | Load a person's consent for a client; store it; list a person's consents; append to the history; read a person's latest entries of the history |
 | `AuthorizationRequestStore` | As for a sign-in, and record the answer to a request that waits for consent, only if it has none |
 | `GrantStore` | As before, and list a person's active grants for a client |
 

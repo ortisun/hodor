@@ -29,7 +29,9 @@ import sys
 import time
 import urllib.parse
 
-from demo import SERVER, Browser, Failed, check, cli, link_from_message, request, shown, step
+from demo import (
+    SERVER, Browser, Failed, check, cli, ended_signed_in, from_the_link, link_from_message, request, shown, step
+)
 from external_identities import post_form, query_of
 from strong_authentication import REDIRECT_URI, Application, decode
 
@@ -107,9 +109,8 @@ def two_tenants_and_a_person(tenant, other, address):
     asked = request("POST", f"{SERVER}/t/{tenant}/interaction/registration", {"email": address})
     check(asked.status == 202, f"{tenant} accepted the request to register {address}")
     _, token = link_from_message(address, tenant)
-    done = request("POST", f"{SERVER}/t/{tenant}/interaction/registration/complete",
-                   {"token": token, "password": PASSWORD})
-    check(done.status == 204, f"{address} registered with a password")
+    browser, done = from_the_link(tenant, "registration", token, PASSWORD)
+    check(ended_signed_in(browser, done), f"{address} registered with a password, and is signed in")
 
 
 def a_third_party_application(tenant):

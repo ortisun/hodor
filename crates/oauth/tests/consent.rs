@@ -788,3 +788,247 @@ async fn a_client_an_administrator_made_shows_nothing_it_chose() {
     assert_eq!(question.application, "Billing");
     assert_eq!(question.registered, None);
 }
+
+/// A second application, with a public client allowed `openid` only.
+async fn payroll(world: &World, tenant: &TenantContext) -> String {
+    let application = world
+        .applications
+        .create_application(
+            tenant,
+            ApplicationSettings {
+                name: "Payroll".to_owned(),
+                first_party: false,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("application");
+    let mut settings = ClientSettings::new(
+        "Payroll web",
+        ClientType::Public,
+        vec![GrantType::AuthorizationCode],
+        vec![REDIRECT.to_owned()],
+    );
+    settings.allowed_scopes = vec!["openid".to_owned()];
+    let (client, _) = world
+        .applications
+        .create_client(
+            tenant,
+            CreateClient {
+                application_id: application.id(),
+                client_type: ClientType::Public,
+                settings,
+                secret_lifetime: None,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("client");
+    client.id().to_string()
+}
+
+#[tokio::test]
+async fn a_session_lists_its_openid_applications_and_one_is_signed_out_alone() {
+    let world = world();
+    let tenant = a_tenant();
+    let billing = registered(&world, &tenant).await;
+    let payroll = payroll(&world, &tenant).await;
+    let ana = person();
+    let elsewhere = SignedInPerson {
+        session_id: SessionId::generate(),
+        ..ana.clone()
+    };
+    let sign_in = async |client: &str, scope: &str, who: &SignedInPerson| {
+        let request = checked(&world, &tenant, client, scope, &[]).await;
+        agree(&world, &tenant, request.clone(), who).await;
+        world
+            .codes
+            .issue_code(&tenant, &request, who, Caller::system())
+            .await
+            .expect("code");
+        request.client_id
+    };
+    let billing_id = sign_in(&billing, "openid invoices:read", &ana).await;
+    sign_in(&billing, "openid", &ana).await;
+    let payroll_id = sign_in(&payroll, "openid", &ana).await;
+    sign_in(&payroll, "openid", &elsewhere).await;
+    // A request without `openid` signed nobody in.
+    let quiet = SignedInPerson {
+        session_id: SessionId::generate(),
+        ..ana.clone()
+    };
+    sign_in(&billing, "invoices:read", &quiet).await;
+
+    let listed = world
+        .consent
+        .applications_of_sessions(
+            &tenant,
+            ana.user_id,
+            &[ana.session_id, elsewhere.session_id, quiet.session_id],
+        )
+        .await
+        .expect("listed");
+    let ids = |session: SessionId| -> Vec<_> {
+        let mut ids: Vec<_> = listed[&session].iter().map(|a| a.client_id).collect();
+        ids.sort();
+        ids
+    };
+    let mut both = vec![billing_id, payroll_id];
+    both.sort();
+    assert_eq!(ids(ana.session_id), both, "each client once");
+    assert_eq!(ids(elsewhere.session_id), vec![payroll_id]);
+    assert!(ids(quiet.session_id).is_empty());
+    let names: Vec<_> = listed[&ana.session_id]
+        .iter()
+        .map(|application| application.application.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["Billing", "Payroll"],
+        "named as the list of consents names them, in order"
+    );
+    // Another person asking for Ana's sessions finds nothing in them.
+    let theirs = world
+        .consent
+        .applications_of_sessions(&tenant, person().user_id, &[ana.session_id])
+        .await
+        .expect("listed");
+    assert!(theirs[&ana.session_id].is_empty());
+
+    // Nobody else signs Billing out of Ana's session, in this tenant or
+    // another.
+    for (where_, who) in [(&tenant, person().user_id), (&a_tenant(), ana.user_id)] {
+        assert_eq!(
+            world
+                .consent
+                .sign_out_application(where_, who, ana.session_id, billing_id, Caller::system())
+                .await
+                .expect_err("not theirs")
+                .code(),
+            "oauth.application_not_signed_in"
+        );
+    }
+
+    world
+        .consent
+        .sign_out_application(
+            &tenant,
+            ana.user_id,
+            ana.session_id,
+            billing_id,
+            Caller::system(),
+        )
+        .await
+        .expect("signed out");
+    let after = world
+        .consent
+        .applications_of_sessions(
+            &tenant,
+            ana.user_id,
+            &[ana.session_id, elsewhere.session_id],
+        )
+        .await
+        .expect("listed");
+    let left: Vec<_> = after[&ana.session_id].iter().map(|a| a.client_id).collect();
+    assert_eq!(left, vec![payroll_id], "the other application stays");
+    assert_eq!(after[&elsewhere.session_id].len(), 1);
+    let grants = world.grants.all(tenant.tenant_id());
+    let revoked: Vec<_> = grants
+        .iter()
+        .filter(|grant| grant.status == GrantStatus::Revoked)
+        .collect();
+    assert_eq!(revoked.len(), 2, "both of Billing's grants in the session");
+    assert!(revoked.iter().all(|grant| grant.client_id == billing_id
+        && grant.session_id == ana.session_id
+        && grant.revocation_reason.as_deref() == Some("signed_out")));
+    assert!(
+        grants.iter().any(|grant| grant.client_id == billing_id
+            && grant.session_id == quiet.session_id
+            && grant.status == GrantStatus::Active),
+        "Billing's grant of another session stays"
+    );
+    let signed_out: Vec<_> = world
+        .units
+        .committed_events()
+        .into_iter()
+        .filter(|event| event.event_type == "oauth.application_signed_out")
+        .collect();
+    assert_eq!(signed_out.len(), 1);
+    assert_eq!(
+        signed_out[0].payload["session_id"],
+        ana.session_id.to_string()
+    );
+    assert_eq!(signed_out[0].payload["client_id"], billing_id.to_string());
+    // Signed out already: nothing more to sign out.
+    assert_eq!(
+        world
+            .consent
+            .sign_out_application(
+                &tenant,
+                ana.user_id,
+                ana.session_id,
+                billing_id,
+                Caller::system()
+            )
+            .await
+            .expect_err("once")
+            .code(),
+        "oauth.application_not_signed_in"
+    );
+}
+
+#[tokio::test]
+async fn a_person_reads_their_own_history_newest_first_with_names() {
+    let world = world();
+    let tenant = a_tenant();
+    let client = registered(&world, &tenant).await;
+    let ana = person();
+    let request = checked(&world, &tenant, &client, "openid invoices:read", &[]).await;
+    agree(&world, &tenant, request.clone(), &ana).await;
+    world.clock.advance(Duration::minutes(1));
+    world
+        .consent
+        .withdraw(
+            &tenant,
+            ana.user_id,
+            request.client_id,
+            ConsentActor::Administrator,
+            Caller::system(),
+        )
+        .await
+        .expect("withdrawn");
+    let bruno = person();
+    agree(&world, &tenant, request.clone(), &bruno).await;
+
+    let history = world
+        .consent
+        .history(&tenant, ana.user_id)
+        .await
+        .expect("history");
+    let read: Vec<_> = history
+        .iter()
+        .map(|read| (read.entry.action, read.entry.by, read.application.as_str()))
+        .collect();
+    assert_eq!(
+        read,
+        vec![
+            (
+                ConsentAction::Withdrawn,
+                ConsentActor::Administrator,
+                "Billing"
+            ),
+            (ConsentAction::Given, ConsentActor::Person, "Billing"),
+        ],
+        "Ana's own, newest first"
+    );
+    assert!(history.iter().all(|read| read.entry.user_id == ana.user_id));
+    assert!(
+        world
+            .consent
+            .history(&a_tenant(), ana.user_id)
+            .await
+            .expect("history")
+            .is_empty(),
+        "nothing of it in another tenant"
+    );
+}

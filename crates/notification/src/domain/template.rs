@@ -35,11 +35,14 @@ pub enum Template {
     EmailInUse,
     /// The account's address was replaced; sent to the previous one.
     EmailChanged,
+    /// A second factor was put in use for the account. Names nothing of
+    /// the factor.
+    SecondFactorAdded,
 }
 
 impl Template {
     /// Every template.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::EmailVerification,
         Self::AlreadyRegistered,
         Self::PasswordRecovery,
@@ -51,6 +54,7 @@ impl Template {
         Self::EmailChangeVerification,
         Self::EmailInUse,
         Self::EmailChanged,
+        Self::SecondFactorAdded,
     ];
 
     /// The name the template is stored and reported under.
@@ -68,6 +72,7 @@ impl Template {
             Self::EmailChangeVerification => "email_change_verification",
             Self::EmailInUse => "email_in_use",
             Self::EmailChanged => "email_changed",
+            Self::SecondFactorAdded => "second_factor_added",
         }
     }
 
@@ -100,7 +105,8 @@ impl Template {
             Self::AlreadyRegistered
             | Self::PasswordChanged
             | Self::EmailInUse
-            | Self::EmailChanged => &["tenant_name"],
+            | Self::EmailChanged
+            | Self::SecondFactorAdded => &["tenant_name"],
             Self::OrganizationInvitation => {
                 &["link", "tenant_name", "organization_name", "expires_at"]
             }
@@ -180,6 +186,26 @@ impl Template {
                  A senha da sua conta em {tenant_name} acaba de ser alterada.\n\n\
                  Se foi você, não há nada a fazer.\n\n\
                  Se não foi você, escolha uma nova senha agora na página de entrada \
+                 e avise as pessoas responsáveis por {tenant_name}.\n",
+            ),
+            (Self::SecondFactorAdded, Language::English) => (
+                "A second factor was added to your account at {tenant_name}",
+                "Hello,\n\n\
+                 A second factor, an authenticator application, a security key or a passkey, \
+                 was just added to your account at {tenant_name}.\n\n\
+                 If it was you, there is nothing to do.\n\n\
+                 If it was not you, someone holds your account: sign in, end your other sessions, \
+                 change your password and remove the factor on your security page, \
+                 and tell the people who run {tenant_name}.\n",
+            ),
+            (Self::SecondFactorAdded, Language::Portuguese) => (
+                "Um segundo fator foi adicionado à sua conta em {tenant_name}",
+                "Olá,\n\n\
+                 Um segundo fator, um aplicativo autenticador, uma chave de segurança ou uma chave de acesso, \
+                 acaba de ser adicionado à sua conta em {tenant_name}.\n\n\
+                 Se foi você, não há nada a fazer.\n\n\
+                 Se não foi você, alguém tem acesso à sua conta: entre, encerre suas outras sessões, \
+                 troque sua senha e remova o fator na sua página de segurança, \
                  e avise as pessoas responsáveis por {tenant_name}.\n",
             ),
             (Self::EmailChangeVerification, Language::English) => (

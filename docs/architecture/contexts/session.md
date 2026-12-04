@@ -4,7 +4,7 @@ The `session` context owns sessions: the record that a user signed in to a tenan
 
 It does not sign anyone in. The `authentication` context decides that a user proved who they are and asks this context to start a session. Everything after that, such as the session's expiry and its revocation, belongs here.
 
-This page specifies the part built in Milestone 1. Sessions of individual applications inside a browser session, trusted devices and limits on concurrent sessions are added by later phases.
+This page specifies the part built in Milestone 1, and what the account pages ask of it since Issue-176. Trusted devices and limits on concurrent sessions are added by later phases.
 
 ## What a session is
 
@@ -66,6 +66,24 @@ Rules:
 - The timeouts are copied into the session when it starts, from the tenant's [session policy](tenant.md#session-policy). Changing the policy affects new sessions, not existing ones.
 - Revoking is final and can be repeated without effect. An expired session can still be revoked, which records why.
 - Replacing the token gives the session a new secret and makes the old one useless at once. It is done whenever what the session is allowed to do increases, so that a token captured earlier cannot ride along.
+
+## A person's own sessions
+
+A person sees and ends their own sessions on [the sessions page](../hosted-pages.md#a-persons-sessions) of the account pages, through [the interaction interface](../../api/interaction-api.md#listing-sessions) (Requirement-Session-04 and 06, for the person; [Decision 0119](../../decisions/0119-the-account-pages-completed.md)).
+
+| What the person sees | Where it comes from |
+|---|---|
+| Their active sessions, newest first | List a user's sessions |
+| The device of each | The browser's description kept when the session started, read into words by the page. Nothing else is kept of a device |
+| The address, the start and the last activity | The session, as stored |
+| The applications signed in with each | The [OAuth context](oauth.md#signing-an-application-out-of-a-session): the clients with an active grant made in the session whose scopes hold `openid`. This context does not know which applications a session served |
+
+| Rule | Why |
+|---|---|
+| Only the person's own sessions are listed, and only those of the tenant of the address | A person never learns of another's sessions |
+| Ending a session that is not the person's, does not exist or has ended is answered the same | The same |
+| Signing an application out of a session leaves the session active | The person's other applications still use it |
+| Ending a session tells its applications, as any revocation does | `session.revoked` reaches back-channel logout |
 
 ## Administrator sessions
 
@@ -154,5 +172,4 @@ A tenant table under row-level security (migration 0160). The idle limit is not 
 | Item | Planned in |
 |---|---|
 | Removing old rows | Later in Phase 1 |
-| Sessions of individual applications, and signing them out | Phase 2 |
 | Limits on concurrent sessions, trusted devices | Phase 4 |

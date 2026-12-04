@@ -34,7 +34,10 @@ import time
 import urllib.parse
 
 from authorization import API, Administrator, application, decided, evaluate
-from demo import SERVER, Browser, Failed, check, cli, compose, link_from_message, request, shown, step, until
+from demo import (
+    SERVER, Browser, Failed, check, cli, compose, ended_signed_in, from_the_link, link_from_message, request, shown,
+    step, until
+)
 from external_identities import completed, post_form, query_of
 from strong_authentication import REDIRECT_URI, Application
 
@@ -85,9 +88,8 @@ def a_person(admin, address):
     asked = request("POST", f"{SERVER}/t/{admin.tenant}/interaction/recovery", {"email": address})
     check(asked.status == 202, f"{address} asks for a link to choose a password")
     _, token = link_from_message(address, admin.tenant)
-    done = request("POST", f"{SERVER}/t/{admin.tenant}/interaction/recovery/complete",
-                   {"token": token, "password": PASSWORD})
-    check(done.status == 204, f"{address} chose a password")
+    browser, done = from_the_link(admin.tenant, "recovery", token, PASSWORD)
+    check(ended_signed_in(browser, done), f"{address} chose a password, and is signed in")
     return person
 
 

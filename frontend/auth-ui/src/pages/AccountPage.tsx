@@ -1,7 +1,7 @@
 import { Link } from "@astryxdesign/core/Link";
 import { VStack } from "@astryxdesign/core/VStack";
 import { useEffect, useState } from "react";
-import type { BackchannelRequest, Failure, GivenConsent, Session } from "../client";
+import type { BackchannelRequest, ConsentHistoryEntry, Failure, GivenConsent, Session } from "../client";
 import { describe } from "../messages";
 import { Frame } from "../parts/Frame";
 import { Notice } from "../parts/Notice";
@@ -21,6 +21,7 @@ export function AccountPage({ tenant, client, text, go, leave, path }: PageProps
   const [session, setSession] = useState<Session | null>(null);
   const [consents, setConsents] = useState<GivenConsent[]>([]);
   const [requests, setRequests] = useState<BackchannelRequest[]>([]);
+  const [history, setHistory] = useState<ConsentHistoryEntry[]>([]);
   const [answered, setAnswered] = useState<Answered | null>(null);
   const [withdrawn, setWithdrawn] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -28,9 +29,11 @@ export function AccountPage({ tenant, client, text, go, leave, path }: PageProps
 
   useEffect(() => {
     let current = true;
-    const load = async (): Promise<[Session, GivenConsent[], BackchannelRequest[]] | null> => {
+    const load = async (): Promise<[Session, GivenConsent[], BackchannelRequest[], ConsentHistoryEntry[]] | null> => {
       const found = await client.session();
-      return found === null ? null : [found, await client.consents(), await client.backchannelRequests()];
+      return found === null
+        ? null
+        : [found, await client.consents(), await client.backchannelRequests(), await client.consentHistory()];
     };
     load().then(
       (found) => {
@@ -43,6 +46,7 @@ export function AccountPage({ tenant, client, text, go, leave, path }: PageProps
           setSession(found[0]);
           setConsents(found[1]);
           setRequests(found[2]);
+          setHistory(found[3]);
         }
       },
       (thrown: unknown) => {
@@ -96,6 +100,8 @@ export function AccountPage({ tenant, client, text, go, leave, path }: PageProps
       await client.withdrawConsent(consent.clientId);
       setConsents((listed) => listed.filter((other) => other.clientId !== consent.clientId));
       setWithdrawn(consent.application);
+      // The withdrawal is the newest entry of the history now.
+      setHistory(await client.consentHistory().catch(() => history));
     } catch (thrown) {
       setFailure(asFailure(thrown));
     } finally {
@@ -158,7 +164,14 @@ export function AccountPage({ tenant, client, text, go, leave, path }: PageProps
             text={text}
             withdraw={(consent) => void withdraw(consent)}
           />
+          <History entries={history} text={text} />
           <Ways>
+            <li>
+              <PageLink href={path("sessions")}>{text.sessionsLink}</PageLink>
+            </li>
+            <li>
+              <PageLink href={path("identities")}>{text.identitiesLink}</PageLink>
+            </li>
             <li>
               <PageLink href={path("profile")}>{text.profileLink}</PageLink>
             </li>
@@ -222,6 +235,50 @@ function Consents({ consents, withdrawn, busy, text, withdraw }: ConsentsProps) 
         </ul>
       )}
     </VStack>
+  );
+}
+
+/** What one entry of the history says happened. */
+function happened(entry: ConsentHistoryEntry, text: Messages): string {
+  const application = entry.application === "" ? text.historyRemovedApplication : entry.application;
+  switch (entry.action) {
+    case "given":
+      return text.historyGiven(application);
+    case "refused":
+      return text.historyRefused(application);
+    case "withdrawn":
+      return entry.by === "administrator"
+        ? text.historyWithdrawnByAdministrator(application)
+        : text.historyWithdrawn(application);
+  }
+}
+
+/**
+ * The history of the person's agreements, folded in the browser's own
+ * disclosure element, shown only when there is one. It is read only.
+ */
+function History({ entries, text }: { entries: ConsentHistoryEntry[]; text: Messages }) {
+  if (entries.length === 0) {
+    return null;
+  }
+  const when = (moment: string) =>
+    new Intl.DateTimeFormat(text.locale, { dateStyle: "long", timeStyle: "short" }).format(new Date(moment));
+  return (
+    <details className="auth-history">
+      <summary>{text.consentHistoryTitle}</summary>
+      <ul className="auth-consent-scopes">
+        {entries.map((entry, index) => (
+          // The same client may have several entries at the same moment.
+          <li key={`${index}-${entry.clientId}-${entry.at}`}>
+            <VStack gap={1}>
+              <Words>{happened(entry, text)}</Words>
+              <Words quiet>{text.historyWhen(when(entry.at))}</Words>
+              {entry.scopes.length === 0 ? null : <Words quiet>{text.historyScopes(entry.scopes.join(", "))}</Words>}
+            </VStack>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
