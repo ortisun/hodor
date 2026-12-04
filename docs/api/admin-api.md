@@ -686,7 +686,7 @@ What an administrator does through this interface is itself recorded: the actor 
 
 ### The security posture
 
-The tenant's [security posture](../design/control-plane.md#security-posture) is computed by the server when it is asked: fifteen checks, each finding one kind of case, a score from 0 to 100, and its trend over 30 days ([Decision 0116](../decisions/0116-the-security-posture-completed.md)). Reading it needs `audit:read`; accepting a finding as a known risk needs `posture:write`.
+The tenant's [security posture](../design/control-plane.md#security-posture) is computed by the server when it is asked: sixteen checks, each finding one kind of case, a score from 0 to 100, and its trend over 30 days ([Decision 0116](../decisions/0116-the-security-posture-completed.md)). Reading it needs `audit:read`; accepting a finding as a known risk needs `posture:write`.
 
 | Route | Answers |
 |---|---|

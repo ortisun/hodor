@@ -524,7 +524,7 @@ The [security posture](../../api/admin-api.md#the-security-posture) is computed 
 
 ### Checks and the score
 
-The fifteen checks are a fixed list of the context, `PostureCheck`, each with its name and its severity, in the order the posture lists them. The score is a rule of the context: given the checks that fail, 100 less 20 for each of severity high, 10 for each of medium and 5 for each of low, never below 0. A check fails when it has at least one finding that is not accepted.
+The sixteen checks are a fixed list of the context, `PostureCheck`, each with its name and its severity, in the order the posture lists them. The score is a rule of the context: given the checks that fail, 100 less 20 for each of severity high, 10 for each of medium and 5 for each of low, never below 0. A check fails when it has at least one finding that is not accepted.
 
 ### Acceptances
 

@@ -1,6 +1,6 @@
 # Read the security posture
 
-The security posture tells you whether your tenant is configured safely and whether anything is wrong right now. Hodor runs fifteen checks against what the tenant holds, lists what each finds, and sums it up in a score from 0 to 100 with its trend over 30 days ([the security posture](../../api/admin-api.md#the-security-posture), [Decision 0116](../../decisions/0116-the-security-posture-completed.md)). The score is a summary; the findings are what you act on.
+The security posture tells you whether your tenant is configured safely and whether anything is wrong right now. Hodor runs sixteen checks against what the tenant holds, lists what each finds, and sums it up in a score from 0 to 100 with its trend over 30 days ([the security posture](../../api/admin-api.md#the-security-posture), [Decision 0116](../../decisions/0116-the-security-posture-completed.md)). The score is a summary; the findings are what you act on.
 
 ## Before you begin
 
