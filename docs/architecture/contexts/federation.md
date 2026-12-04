@@ -572,7 +572,7 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | A cache of provider descriptions and keys shared between server instances. Each instance keeps its own | With Redis, when instances are many |
 | What happens to the sessions of a provider's users when it is disabled (Threat-Federation-10). Today disabling stops new sign-ins only | With the consoles |
 | Mapping what a provider says about a person to the user's groups or roles | Not scheduled |
-| Routing by email domain | Milestone 24 |
+| Routing by email domain, over the tenant's [verified domains](tenant.md#verified-domains) | Issue-182 |
 | Linking through a directory from the account page | When it is asked for |
 | Linking at a sign-in whose address an account of the tenant has, after the person proves that account | Issue-183 |
 | Bringing the name, the language, the standard claims and the custom attributes up to date on later sign-ins, as a setting of the provider | Milestone 24 ([Decision 0065](../../decisions/0065-where-the-standard-claims-come-from.md), [Decision 0113](../../decisions/0113-custom-attributes.md)) |

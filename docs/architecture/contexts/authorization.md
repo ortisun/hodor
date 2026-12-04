@@ -56,6 +56,8 @@ A permission names something that can be done: a kind of resource and an action 
 | `tenants:write` | Scheduling another tenant's deletion. Used only in the system tenant |
 | `support-grants:read` | Seeing the [support grants](../admin-console.md#support-grants) asked of the tenant; in the system tenant, those asked of another tenant |
 | `support-grants:write` | Approving, denying and ending the support grants asked of the tenant; in the system tenant, asking another tenant for one, withdrawing it, and reading through it ([Decision 0117](../../decisions/0117-break-glass-accounts-and-support-grants.md)) |
+| `domains:read` | Seeing the tenant's [domains](tenant.md#verified-domains), with the record that proves each |
+| `domains:write` | Claiming, verifying and releasing the tenant's domains ([Decision 0123](../../decisions/0123-verified-domains.md)) |
 | `posture:write` | Accepting a finding of the [security posture](../../api/admin-api.md#the-security-posture) as a known risk, and withdrawing an acceptance ([Decision 0116](../../decisions/0116-the-security-posture-completed.md)) |
 | `backchannel-authentication:answer` | Listing the [backchannel authentication requests](oauth.md#through-an-authentication-device-service) waiting for a person, and approving or denying one on the person's behalf, as the tenant's authentication device service does, and nothing else. Also the one scope of that service's API key |
 
@@ -66,7 +68,7 @@ A role is a named set of permissions. The roles of Hodor's administration are fi
 | Role | Permissions | Meant for |
 |---|---|---|
 | `tenant_administrator` | All of the above | The people who run a tenant |
-| `tenant_auditor` | `users:read`, `sessions:read`, `audit:read`, `identity-providers:read`, `keys:read`, `applications:read`, `assurance-levels:read`, `credentials:read`, `decisions:read`, `roles:read`, `bindings:read`, `policies:read`, `groups:read`, `organizations:read`, `workloads:read`, `webhooks:read`, `access-entries:read`, `certificate-authority:read`, `tenants:read`, `support-grants:read` | People who must be able to see everything and change nothing |
+| `tenant_auditor` | `users:read`, `sessions:read`, `audit:read`, `identity-providers:read`, `keys:read`, `applications:read`, `assurance-levels:read`, `credentials:read`, `decisions:read`, `roles:read`, `bindings:read`, `policies:read`, `groups:read`, `organizations:read`, `workloads:read`, `webhooks:read`, `access-entries:read`, `certificate-authority:read`, `tenants:read`, `support-grants:read`, `domains:read` | People who must be able to see everything and change nothing |
 | `certificate_signer` | `certificate-authority:sign` | The workload that signs the intermediates of the tenant's meshes, such as the service account of `hodor-cert-manager-issuer`, and nothing else ([Decision 0071](../../decisions/0071-signing-intermediates.md)) |
 | `authentication_device_service` | `backchannel-authentication:answer` | The service account of the tenant's authentication device service, which reports a person's answer to a backchannel authentication request, and nothing else ([Decision 0100](../../decisions/0100-approving-a-backchannel-authentication-request.md)) |
 

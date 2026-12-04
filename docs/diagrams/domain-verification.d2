@@ -1,0 +1,23 @@
+# How a tenant proves a domain: the administrator claims it, publishes the
+# TXT record Hodor answers, and asks Hodor to verify it; Hodor looks the
+# record up through the resolver the operator named, and the worker looks
+# it up again every day. The numbers are the steps of the numbered list
+# under the diagram. Shown in docs/architecture/contexts/tenant.md, section
+# "Verified domains", and docs/guide/tenants/verify-a-domain.md.
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+administrator: Acme's administrator {class: [actor; participant]; icon: ../../site/diagrams/icons/administrator.svg}
+zone: DNS of example.com {class: [actor; participant]; icon: ../../site/diagrams/icons/cloud.svg}
+server: Acme's interface {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+resolver: Operator's resolver {class: [actor; participant]; icon: ../../site/diagrams/icons/cloud.svg}
+worker: Hodor worker {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-worker.svg}
+
+administrator -> server: "① POST /domains example.com" {class: flow}
+server -> administrator: "the TXT record to publish" {class: reply}
+administrator -> zone: "② the TXT record" {class: flow}
+administrator -> server: "③ POST /domains/{id}:verify" {class: flow}
+server -> resolver: "④ TXT _hodor-challenge…" {class: flow}
+resolver -> server: "the record: verified" {class: reply}
+worker -> resolver: "⑤ every day, every hour while failing" {class: flow}

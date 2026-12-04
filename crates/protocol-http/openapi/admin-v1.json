@@ -19267,6 +19267,405 @@
         }
       }
     },
+    "/domains": {
+      "get": {
+        "operationId": "listDomains",
+        "summary": "List the tenant's domains, at most 50, ordered by name",
+        "x-hodor-permission": "domains:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The domains.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Domain"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "claimDomain",
+        "summary": "Claim a domain, and be given the DNS TXT record that proves it",
+        "x-hodor-permission": "domains:write",
+        "description": "A claim blocks nobody: another tenant may claim the same name with its own record. Only a verified domain is held, by one tenant at a time.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDomain"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Claimed, `unverified`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Domain"
+                }
+              }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant claimed the name already, `tenant.domain_already_claimed`; another tenant holds it verified, `tenant.domain_taken`; or the tenant has 50 domains, `tenant.too_many_domains`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The name is not a domain name Hodor takes, `tenant.domain_name_invalid`, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/domains/{domain_id}": {
+      "get": {
+        "operationId": "getDomain",
+        "summary": "Read one of the tenant's domains",
+        "x-hodor-permission": "domains:read",
+        "parameters": [
+          {
+            "name": "domain_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The domain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Domain"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No domain of that identifier in the tenant: `tenant.domain_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "releaseDomain",
+        "summary": "Release a domain in any state: routing and a host on it stop at once, and another tenant can hold its name. Through the console, needs a recent sign-in",
+        "x-hodor-permission": "domains:write",
+        "parameters": [
+          {
+            "name": "domain_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Released."
+          },
+          "404": {
+            "description": "No domain of that identifier in the tenant: `tenant.domain_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "description": "The domain changed while it was being released, `tenant.domain_changed`. Or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/domains/{domain_id}:verify": {
+      "post": {
+        "operationId": "verifyDomain",
+        "summary": "Look the domain's TXT record up now, through the installation's resolver, and record the check",
+        "x-hodor-permission": "domains:write",
+        "description": "An `unverified` domain becomes `verified` when one TXT record at the record's name holds its value exactly, and stays `unverified` otherwise, `last_check` saying what was found. A `verified` or `failing` domain is checked as the worker checks it.",
+        "parameters": [
+          {
+            "name": "domain_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The domain as the check left it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Domain"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "No domain of that identifier in the tenant: `tenant.domain_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another tenant holds the name, `tenant.domain_taken`; or the domain changed while it was being checked, `tenant.domain_changed`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        }
+      }
+    },
     "/support-grants": {
       "get": {
         "operationId": "listSupportGrants",
@@ -27072,6 +27471,7 @@
               "client_weakened_setting",
               "registration_without_pkce",
               "identity_provider_trusts_email",
+              "domain_verification_failing",
               "password_policy_below_baseline",
               "client_secret_expiring",
               "session_lifetime_above_baseline"
@@ -27106,6 +27506,7 @@
                   "identity_provider",
                   "resource_server",
                   "audit_stream",
+                  "domain",
                   "tenant"
                 ]
               },
@@ -28517,6 +28918,7 @@
               "client_weakened_setting",
               "registration_without_pkce",
               "identity_provider_trusts_email",
+              "domain_verification_failing",
               "password_policy_below_baseline",
               "client_secret_expiring",
               "session_lifetime_above_baseline"
@@ -28570,6 +28972,7 @@
               "client_weakened_setting",
               "registration_without_pkce",
               "identity_provider_trusts_email",
+              "domain_verification_failing",
               "password_policy_below_baseline",
               "client_secret_expiring",
               "session_lifetime_above_baseline"
@@ -28666,6 +29069,7 @@
                     "client_weakened_setting",
                     "registration_without_pkce",
                     "identity_provider_trusts_email",
+                    "domain_verification_failing",
                     "password_policy_below_baseline",
                     "client_secret_expiring",
                     "session_lifetime_above_baseline"
@@ -28770,6 +29174,167 @@
                 }
               }
             }
+          }
+        }
+      },
+      "Domain": {
+        "type": "object",
+        "description": "A domain the tenant claimed, with the DNS record that proves it and the state of its checks.",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "record",
+          "claimed_by",
+          "claimed_at",
+          "verified_at",
+          "last_check",
+          "failing_since",
+          "lost_at",
+          "next_check_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 253,
+            "description": "The domain, lowercased, in the ASCII form DNS writes."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "unverified",
+              "verified",
+              "failing"
+            ],
+            "description": "A `failing` domain is still verified until 72 hours after `failing_since`."
+          },
+          "record": {
+            "type": "object",
+            "required": [
+              "type",
+              "name",
+              "value"
+            ],
+            "description": "What to publish at the domain's DNS provider. The same for as long as the domain is claimed.",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "TXT"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "description": "`_hodor-challenge.` followed by the domain."
+              },
+              "value": {
+                "type": "string",
+                "description": "`hodor-domain-verification=` followed by the token."
+              }
+            }
+          },
+          "claimed_by": {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "client",
+                  "system",
+                  "anonymous"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          "claimed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "verified_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was last proved after being unverified."
+          },
+          "last_check": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "at",
+                  "outcome"
+                ],
+                "properties": {
+                  "at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "found",
+                      "record_missing",
+                      "record_mismatch",
+                      "lookup_failed"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failing_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the first of the checks that failed in a row was made."
+          },
+          "lost_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it lost its verification after 72 hours of failures."
+          },
+          "next_check_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the worker checks it next; `null` while it is `unverified`."
+          }
+        }
+      },
+      "NewDomain": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The domain, such as `example.com`; an internationalized name in its `xn--` form."
           }
         }
       },
