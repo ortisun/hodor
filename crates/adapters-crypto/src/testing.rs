@@ -65,6 +65,60 @@ impl SigningKey {
         Self::P256(EcdsaKeyPair::generate(&ECDSA_P256_SHA256_FIXED_SIGNING).expect("a P-256 key"))
     }
 
+    /// The private key of a P-256 key, as a PKCS#8 document in DER.
+    ///
+    /// # Panics
+    ///
+    /// Panics for an RSA key, or if the key cannot be written.
+    #[must_use]
+    pub fn pkcs8(&self) -> Vec<u8> {
+        match self {
+            Self::P256(pair) => pair
+                .to_pkcs8v1()
+                .expect("a PKCS#8 document")
+                .as_ref()
+                .to_vec(),
+            Self::Rsa(_) => panic!("only a P-256 key is written as PKCS#8 here"),
+        }
+    }
+
+    /// The private key of a P-256 key in PEM, as Apple gives it in a
+    /// `.p8` file.
+    #[must_use]
+    pub fn p8(&self) -> String {
+        let body = base64::engine::general_purpose::STANDARD.encode(self.pkcs8());
+        let lines: Vec<&str> = body
+            .as_bytes()
+            .chunks(64)
+            .map(|line| std::str::from_utf8(line).unwrap_or_default())
+            .collect();
+        format!(
+            "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+            lines.join("\n")
+        )
+    }
+
+    /// The public key, as Hodor's kernel holds one.
+    #[must_use]
+    pub fn public_key(&self) -> hodor_kernel::PublicKey {
+        match self {
+            Self::Rsa(pair) => {
+                let public = pair.public_key();
+                hodor_kernel::PublicKey::Rsa {
+                    modulus: public.modulus().big_endian_without_leading_zero().to_vec(),
+                    exponent: public.exponent().big_endian_without_leading_zero().to_vec(),
+                }
+            }
+            Self::P256(pair) => {
+                let point = pair.public_key().as_ref();
+                hodor_kernel::PublicKey::P256 {
+                    x: point[1..33].to_vec(),
+                    y: point[33..65].to_vec(),
+                }
+            }
+        }
+    }
+
     /// The key as a provider publishes it, under `id`.
     ///
     #[must_use]

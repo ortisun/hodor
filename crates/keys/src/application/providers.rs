@@ -123,6 +123,18 @@ impl KeyProvider for KeyProviders {
             .await
     }
 
+    async fn import(
+        &self,
+        tenant: &TenantContext,
+        version: KeyVersionId,
+        algorithm: KeyAlgorithm,
+        private_key: &Secret<Vec<u8>>,
+    ) -> Result<GeneratedKey, DomainError> {
+        self.maker(algorithm)
+            .import(tenant, version, algorithm, private_key)
+            .await
+    }
+
     async fn sign(
         &self,
         tenant: &TenantContext,

@@ -23,7 +23,7 @@ With the `bao` command line, as an administrator of OpenBao. The names `hodor-tr
     bao secrets enable -path=hodor-transit transit
     ```
 
-2. **Hodor's policy.** `deploy/openbao/hodor-policy.hcl`, shipped with Hodor, allows making signing keys, reading them and signing with them on that mount, and importing a key of type `ecdsa-p256` that is not exportable with OpenBao's wrapping key, and nothing else: it never lets Hodor read, export or back up a key, change a key's settings, rotate or delete one, encrypt, decrypt or reach any other path. If the mount is not `hodor-transit`, replace that name in the file first.
+2. **Hodor's policy.** `deploy/openbao/hodor-policy.hcl`, shipped with Hodor, allows making signing keys, reading them and signing with them on that mount, and importing a key of type `ecdsa-p256` through OpenBao's wrapping key, with no parameter that would make it exportable, and nothing else: it never lets Hodor read, export or back up a key, change a key's settings, rotate or delete one, encrypt, decrypt or reach any other path. If the mount is not `hodor-transit`, replace that name in the file first.
 
     ```bash
     bao policy write hodor deploy/openbao/hodor-policy.hcl

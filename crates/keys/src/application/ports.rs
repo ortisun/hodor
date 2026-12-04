@@ -109,6 +109,33 @@ pub trait KeyProvider: Send + Sync {
         algorithm: KeyAlgorithm,
     ) -> Result<GeneratedKey, DomainError>;
 
+    /// Takes a private key made elsewhere, `private_key`, a PKCS#8
+    /// document, for `version` of `algorithm` in `tenant`, and answers as
+    /// [`KeyProvider::generate`] does: its public key, and material only
+    /// this provider can use. Only ES256 is imported, from a key on P-256.
+    /// The document is not kept as given.
+    ///
+    /// # Errors
+    ///
+    /// Returns `keys.import_unsupported` if this provider does not import,
+    /// `keys.algorithm_unsupported` for an algorithm other than ES256,
+    /// `keys.import_invalid` if the document is not a private key on P-256,
+    /// and `keys.provider_unavailable` or `keys.provider_refused` if the
+    /// provider cannot be reached or refuses.
+    async fn import(
+        &self,
+        tenant: &TenantContext,
+        version: KeyVersionId,
+        algorithm: KeyAlgorithm,
+        private_key: &Secret<Vec<u8>>,
+    ) -> Result<GeneratedKey, DomainError> {
+        let _ = (tenant, version, algorithm, private_key);
+        Err(DomainError::invalid(
+            "keys.import_unsupported",
+            "this key provider does not import keys",
+        ))
+    }
+
     /// Signs `message` with a signing key, and writes the signature in
     /// `encoding`.
     ///

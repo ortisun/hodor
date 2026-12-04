@@ -5,6 +5,9 @@
 
 use crate::public_key::{self, Shape};
 use crate::settings::{OpenBaoLogin, OpenBaoSettings};
+use aws_lc_rs::key_wrap::{AES_256, AesKek, KeyWrapPadded as _};
+use aws_lc_rs::rsa::{OAEP_SHA256_MGF1SHA256, OaepPublicEncryptingKey, PublicEncryptingKey};
+use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use hodor_kernel::{
@@ -29,6 +32,10 @@ const MATERIAL_FORMAT: &str = "openbao:1";
 /// never rotated in OpenBao: rotating is a new key version of Hodor's,
 /// with a key of its own.
 const TRANSIT_VERSION: u64 = 1;
+/// The size of OpenBao's wrapping key, an RSA key of 4096 bits, in bytes.
+const WRAPPING_KEY_BYTES: usize = 512;
+/// The size of the key made for one import, an AES-256 key, in bytes.
+const IMPORT_KEY_BYTES: usize = 32;
 
 /// A token OpenBao gave, and when to sign in again for a new one.
 struct Token {
@@ -273,13 +280,15 @@ impl OpenBaoKeyProvider {
             .await
     }
 
-    /// Reads a key and checks it is one Hodor would have made: of the
-    /// type asked, never exportable, with no plaintext backup, not
-    /// imported, and at its first version. Answers its public key.
+    /// Reads a key and checks it is one Hodor would have made or
+    /// imported: of the type asked, never exportable, with no plaintext
+    /// backup, imported only when `imported`, and at its first version.
+    /// Answers its public key.
     async fn read_key(
         &self,
         name: &str,
         algorithm: KeyAlgorithm,
+        imported: bool,
     ) -> Result<hodor_kernel::PublicKey, DomainError> {
         let (kind, shape) = transit_type(algorithm).ok_or_else(|| unusable("not a signing key"))?;
         let response = self
@@ -297,12 +306,12 @@ impl OpenBaoKeyProvider {
         let as_made = is("type", &json!(kind))
             && is("exportable", &json!(false))
             && is("allow_plaintext_backup", &json!(false))
-            && is("imported_key", &json!(false))
+            && is("imported_key", &json!(imported))
             && is("latest_version", &json!(TRANSIT_VERSION));
         if !as_made {
             return Err(failed(format!(
-                "the key {name} in OpenBao is not one Hodor makes: another type, exportable, \
-                 backed up in plaintext, imported or rotated"
+                "the key {name} in OpenBao is not one Hodor makes or imports: another type, \
+                 exportable, backed up in plaintext, imported or not, or rotated"
             )));
         }
         let written = data
@@ -313,6 +322,33 @@ impl OpenBaoKeyProvider {
             .ok_or_else(|| failed("reading a key: no public key"))?;
         public_key::read(written, shape)
             .ok_or_else(|| failed("reading a key: the public key is not of the type asked"))
+    }
+
+    /// OpenBao's wrapping key, the RSA key of 4096 bits a key to import is
+    /// wrapped under.
+    async fn wrapping_key(&self) -> Result<PublicEncryptingKey, DomainError> {
+        let response = self
+            .call(HttpRequest::get(self.transit("wrapping_key")))
+            .await?;
+        if !response.is_success() {
+            return Err(refused(&response, "reading the wrapping key"));
+        }
+        let body: Value = serde_json::from_slice(&response.body)
+            .map_err(|_| failed("reading the wrapping key: the answer is not JSON"))?;
+        let written = body
+            .get("data")
+            .and_then(|data| data.get("public_key"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| failed("reading the wrapping key: no public key"))?;
+        let key = public_key::pem(written)
+            .and_then(|der| PublicEncryptingKey::from_der(&der).ok())
+            .ok_or_else(|| failed("reading the wrapping key: not an RSA public key"))?;
+        if key.key_size_bytes() != WRAPPING_KEY_BYTES {
+            return Err(failed(
+                "reading the wrapping key: not an RSA key of 4096 bits",
+            ));
+        }
+        Ok(key)
     }
 
     /// The name of the key `version` may use in `tenant`, once its
@@ -332,6 +368,58 @@ impl OpenBaoKeyProvider {
         }
         Ok(Self::key_name(tenant, version.id()))
     }
+}
+
+fn import_invalid() -> DomainError {
+    DomainError::invalid(
+        "keys.import_invalid",
+        "the key to import is not a private key on P-256",
+    )
+}
+
+/// The public key of a private key on P-256 given as a PKCS#8 document.
+fn p256_public_key(document: &Secret<Vec<u8>>) -> Result<hodor_kernel::PublicKey, DomainError> {
+    let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, document.expose())
+        .map_err(|_| import_invalid())?;
+    // An uncompressed point: 0x04, then x, then y.
+    let point = pair.public_key().as_ref();
+    if point.len() != 65 {
+        return Err(import_invalid());
+    }
+    Ok(hodor_kernel::PublicKey::P256 {
+        x: point[1..33].to_vec(),
+        y: point[33..65].to_vec(),
+    })
+}
+
+/// What OpenBao's import takes, in base64: an AES-256 key made for this one
+/// import, wrapped under the wrapping key with RSA-OAEP and SHA-256, then
+/// the private key wrapped under that key with AES key wrap with padding
+/// (RFC 5649).
+fn wrapped(
+    wrapping: PublicEncryptingKey,
+    private_key: &Secret<Vec<u8>>,
+) -> Result<String, DomainError> {
+    let mut made = vec![0_u8; IMPORT_KEY_BYTES];
+    aws_lc_rs::rand::fill(&mut made).map_err(|_| failed("no random bytes for a key"))?;
+    let key = Secret::new(made);
+    let oaep = OaepPublicEncryptingKey::new(wrapping)
+        .map_err(|_| failed("the wrapping key cannot encrypt"))?;
+    let mut sealed_key = vec![0_u8; oaep.ciphertext_size()];
+    let sealed_key = oaep
+        .encrypt(&OAEP_SHA256_MGF1SHA256, key.expose(), &mut sealed_key, None)
+        .map_err(|_| failed("the key could not be wrapped"))?
+        .to_vec();
+    let kek =
+        AesKek::new(&AES_256, key.expose()).map_err(|_| failed("the key could not be wrapped"))?;
+    // Key wrap with padding adds at most 15 bytes: padding to 8, and 8.
+    let mut sealed_document = vec![0_u8; private_key.expose().len() + 16];
+    let sealed_document = kek
+        .wrap_with_padding(private_key.expose(), &mut sealed_document)
+        .map_err(|_| failed("the key could not be wrapped"))?;
+    let mut ciphertext = sealed_key;
+    ciphertext.extend_from_slice(sealed_document);
+    Ok(STANDARD.encode(ciphertext))
 }
 
 /// Reads the token of the pod's service account, which the cluster
@@ -390,7 +478,60 @@ impl KeyProvider for OpenBaoKeyProvider {
         }
         // Making a key whose name exists answers the key that exists:
         // reading it back checks it is the one asked for.
-        let public_key = self.read_key(&name, algorithm).await?;
+        let public_key = self.read_key(&name, algorithm, false).await?;
+        Ok(GeneratedKey {
+            public_key: Some(public_key),
+            material: KeyMaterial::from_stored(
+                Self::material(tenant, version, algorithm).into_bytes(),
+            ),
+        })
+    }
+
+    /// Sends the key into Transit with OpenBao's own import: wrapped with
+    /// AES key wrap with padding under an AES-256 key made for this one
+    /// import, itself wrapped under OpenBao's wrapping key with RSA-OAEP
+    /// and SHA-256. Only the type and the hash function are sent besides,
+    /// so the key is not exportable and has no plaintext backup. It is
+    /// read back and kept only if it is that key.
+    async fn import(
+        &self,
+        tenant: &TenantContext,
+        version: KeyVersionId,
+        algorithm: KeyAlgorithm,
+        private_key: &Secret<Vec<u8>>,
+    ) -> Result<GeneratedKey, DomainError> {
+        if algorithm != KeyAlgorithm::Es256 {
+            return Err(DomainError::invalid(
+                "keys.algorithm_unsupported",
+                "only a key for ES256 is imported",
+            ));
+        }
+        let expected = p256_public_key(private_key)?;
+        let wrapping = self.wrapping_key().await?;
+        let ciphertext = wrapped(wrapping, private_key)?;
+        let name = Self::key_name(tenant, version);
+        let response = self
+            .call(HttpRequest::post(
+                self.transit(&format!("keys/{name}/import")),
+                "application/json",
+                json!({
+                    "ciphertext": ciphertext,
+                    "type": "ecdsa-p256",
+                    "hash_function": "SHA256",
+                })
+                .to_string()
+                .into_bytes(),
+            ))
+            .await?;
+        if !response.is_success() {
+            return Err(refused(&response, "importing a key"));
+        }
+        let public_key = self.read_key(&name, algorithm, true).await?;
+        if public_key != expected {
+            return Err(failed(format!(
+                "the key {name} in OpenBao is not the key imported"
+            )));
+        }
         Ok(GeneratedKey {
             public_key: Some(public_key),
             material: KeyMaterial::from_stored(

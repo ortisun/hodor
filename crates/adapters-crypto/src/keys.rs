@@ -120,6 +120,29 @@ fn generate_p256() -> Result<(PublicKey, Secret<Vec<u8>>), DomainError> {
     Ok((public, Secret::new(document.as_ref().to_vec())))
 }
 
+/// Reads a private key on P-256 made elsewhere, and writes it again as
+/// this provider writes the keys it makes.
+fn import_p256(document: &Secret<Vec<u8>>) -> Result<(PublicKey, Secret<Vec<u8>>), DomainError> {
+    let invalid = || {
+        DomainError::invalid(
+            "keys.import_invalid",
+            "the key to import is not a private key on P-256",
+        )
+    };
+    let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, document.expose())
+        .map_err(|_| invalid())?;
+    let written = pair.to_pkcs8v1().map_err(|_| invalid())?;
+    let point = pair.public_key().as_ref();
+    if point.len() != 65 {
+        return Err(invalid());
+    }
+    let public = PublicKey::P256 {
+        x: point[1..33].to_vec(),
+        y: point[33..65].to_vec(),
+    };
+    Ok((public, Secret::new(written.as_ref().to_vec())))
+}
+
 fn generate_rsa(size: KeySize) -> Result<(PublicKey, Secret<Vec<u8>>), DomainError> {
     let pair = RsaKeyPair::generate(size).map_err(|_| failed("an RSA key could not be made"))?;
     let document = pair
@@ -198,6 +221,27 @@ impl KeyProvider for LocalKeyProvider {
         let material = self.wrap(tenant, version, algorithm, key)?;
         Ok(GeneratedKey {
             public_key,
+            material,
+        })
+    }
+
+    async fn import(
+        &self,
+        tenant: &TenantContext,
+        version: KeyVersionId,
+        algorithm: KeyAlgorithm,
+        private_key: &Secret<Vec<u8>>,
+    ) -> Result<GeneratedKey, DomainError> {
+        if algorithm != KeyAlgorithm::Es256 {
+            return Err(DomainError::invalid(
+                "keys.algorithm_unsupported",
+                "only a key for ES256 is imported",
+            ));
+        }
+        let (public, key) = import_p256(private_key)?;
+        let material = self.wrap(tenant, version, algorithm, key)?;
+        Ok(GeneratedKey {
+            public_key: Some(public),
             material,
         })
     }
