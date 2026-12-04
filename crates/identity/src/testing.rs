@@ -5,15 +5,16 @@
 
 use crate::api::{
     AttributeDefinition, AttributeSchemaRepository, AttributeSettings, AttributeType,
-    AttributeValues, Group, GroupMember, GroupName, GroupPolicy, GroupRepository, IdentifierKind,
-    Invitation, InvitationId, InvitationRepository, InvitationStatus, Membership,
-    NormalizedIdentifier, Organization, OrganizationName, OrganizationRepository, PostalAddress,
-    Profile, StandardClaims, Unit, UnitId, UnitKind, User, UserKind, UserRepository,
+    AttributeValues, BreakGlassAccount, BreakGlassAccountSnapshot, BreakGlassAccountStore, Group,
+    GroupMember, GroupName, GroupPolicy, GroupRepository, IdentifierKind, Invitation, InvitationId,
+    InvitationRepository, InvitationStatus, Membership, NormalizedIdentifier, Organization,
+    OrganizationName, OrganizationRepository, PostalAddress, Profile, StandardClaims, Unit, UnitId,
+    UnitKind, User, UserKind, UserRepository,
 };
 use hodor_kernel::Page;
 use hodor_kernel::list::ListQuery;
 use hodor_kernel::{
-    DomainError, GroupId, OrganizationId, TenantContext, TenantId, Timestamp, UnitOfWork,
+    Actor, DomainError, GroupId, OrganizationId, TenantContext, TenantId, Timestamp, UnitOfWork,
     UnitOfWorkFactory, UserId,
 };
 use std::collections::BTreeMap;
@@ -2700,4 +2701,222 @@ pub async fn run_workload_contract(ports: WorkloadPorts<'_>) {
         .await
         .expect("owners"));
     assert_eq!(kept, vec![ana.id()]);
+}
+
+/// The marks of break-glass accounts kept in memory, beside the users they
+/// mark.
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryBreakGlassAccounts {
+    users: InMemoryUsers,
+    rows: Arc<Mutex<BTreeMap<(TenantId, UserId), BreakGlassAccount>>>,
+}
+
+impl InMemoryBreakGlassAccounts {
+    /// Marks of the users kept in `users`.
+    #[must_use]
+    pub fn over(users: InMemoryUsers) -> Self {
+        Self {
+            users,
+            rows: Arc::default(),
+        }
+    }
+
+    fn rows(&self) -> std::sync::MutexGuard<'_, BTreeMap<(TenantId, UserId), BreakGlassAccount>> {
+        self.rows.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+#[async_trait::async_trait]
+impl BreakGlassAccountStore for InMemoryBreakGlassAccounts {
+    async fn get(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user_id: UserId,
+    ) -> Result<Option<BreakGlassAccount>, DomainError> {
+        let key = (uow.tenant().tenant_id(), user_id);
+        // A person removed from storage takes their mark with them.
+        if !self.users.rows().contains_key(&key) {
+            return Ok(None);
+        }
+        Ok(self.rows().get(&key).cloned())
+    }
+
+    async fn put(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        account: &BreakGlassAccount,
+    ) -> Result<(), DomainError> {
+        let key = (uow.tenant().tenant_id(), account.user_id());
+        if !self.users.rows().contains_key(&key) {
+            return Err(DomainError::not_found(
+                "identity.user_not_found",
+                "the user does not exist",
+            ));
+        }
+        self.rows().insert(key, account.clone());
+        Ok(())
+    }
+
+    async fn remove(&self, uow: &mut dyn UnitOfWork, user_id: UserId) -> Result<bool, DomainError> {
+        Ok(self
+            .rows()
+            .remove(&(uow.tenant().tenant_id(), user_id))
+            .is_some())
+    }
+
+    async fn list(&self, uow: &mut dyn UnitOfWork) -> Result<Vec<BreakGlassAccount>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let users = self.users.rows();
+        let mut accounts: Vec<BreakGlassAccount> = self
+            .rows()
+            .iter()
+            .filter(|(key, _)| key.0 == tenant && users.contains_key(key))
+            .map(|(_, account)| account.clone())
+            .collect();
+        accounts.sort_by_key(|account| (account.snapshot().marked_at, account.user_id()));
+        Ok(accounts)
+    }
+}
+
+/// The ports under test for the marks of break-glass accounts: the users
+/// they mark are stored through `users`.
+#[derive(Clone)]
+pub struct BreakGlassPorts<'a> {
+    /// Starts units of work.
+    pub units_of_work: &'a dyn UnitOfWorkFactory,
+    /// Where the users are stored.
+    pub users: &'a dyn UserRepository,
+    /// The store under test.
+    pub accounts: &'a dyn BreakGlassAccountStore,
+}
+
+impl std::fmt::Debug for BreakGlassPorts<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BreakGlassPorts").finish_non_exhaustive()
+    }
+}
+
+impl<'a> BreakGlassPorts<'a> {
+    fn users(&self) -> Ports<'a> {
+        Ports {
+            units_of_work: self.units_of_work,
+            users: self.users,
+        }
+    }
+
+    async fn put(
+        &self,
+        tenant: &TenantContext,
+        account: &BreakGlassAccount,
+    ) -> Result<(), DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.accounts.put(uow.as_mut(), account).await?;
+        uow.commit().await
+    }
+
+    async fn get(&self, tenant: &TenantContext, user_id: UserId) -> Option<BreakGlassAccount> {
+        let mut uow = self.units_of_work.begin(tenant).await.expect("begin");
+        self.accounts.get(uow.as_mut(), user_id).await.expect("get")
+    }
+
+    async fn list(&self, tenant: &TenantContext) -> Vec<BreakGlassAccount> {
+        let mut uow = self.units_of_work.begin(tenant).await.expect("begin");
+        self.accounts.list(uow.as_mut()).await.expect("list")
+    }
+
+    async fn remove(&self, tenant: &TenantContext, user_id: UserId) -> bool {
+        let mut uow = self.units_of_work.begin(tenant).await.expect("begin");
+        let removed = self
+            .accounts
+            .remove(uow.as_mut(), user_id)
+            .await
+            .expect("remove");
+        uow.commit().await.expect("commit");
+        removed
+    }
+}
+
+/// A mark of `user`, used `uses` times, marked at `marked_at`.
+fn break_glass(user: &User, marked_at: Timestamp, uses: u32) -> BreakGlassAccount {
+    let used = (uses > 0).then(|| marked_at + time::Duration::minutes(5));
+    BreakGlassAccount::from_snapshot(BreakGlassAccountSnapshot {
+        user_id: user.id(),
+        reason: "Sealed in the safe of the security office; é".to_owned(),
+        marked_at,
+        marked_by: Actor::User(UserId::generate()),
+        uses,
+        first_used_at: used,
+        last_used_at: used.map(|first| first + time::Duration::minutes(uses.into())),
+    })
+}
+
+/// Runs the contract of the stores of break-glass accounts. Each case uses
+/// tenants of its own, so runs can share one database.
+///
+/// # Panics
+///
+/// Panics when the implementation breaks the contract.
+pub async fn run_break_glass_contract(ports: BreakGlassPorts<'_>) {
+    a_mark_is_stored_replaced_and_removed(&ports).await;
+    marks_are_listed_oldest_first(&ports).await;
+    a_mark_stays_in_its_tenant(&ports).await;
+}
+
+async fn a_mark_is_stored_replaced_and_removed(ports: &BreakGlassPorts<'_>) {
+    let tenant = tenant();
+    let user = person(vec![email("emergency@example.com")]);
+    store(&ports.users(), &tenant, &user).await.expect("user");
+    assert_eq!(ports.get(&tenant, user.id()).await, None);
+
+    let marked = break_glass(&user, MOMENT, 0);
+    ports.put(&tenant, &marked).await.expect("put");
+    assert_eq!(ports.get(&tenant, user.id()).await, Some(marked));
+
+    let used = break_glass(&user, MOMENT, 3);
+    ports.put(&tenant, &used).await.expect("put again");
+    assert_eq!(ports.get(&tenant, user.id()).await, Some(used));
+
+    assert!(ports.remove(&tenant, user.id()).await);
+    assert!(!ports.remove(&tenant, user.id()).await);
+    assert_eq!(ports.get(&tenant, user.id()).await, None);
+
+    let stranger = person(vec![email("stranger@example.com")]);
+    let error = ports
+        .put(&tenant, &break_glass(&stranger, MOMENT, 0))
+        .await
+        .expect_err("no such user");
+    assert_eq!(error.code(), "identity.user_not_found");
+}
+
+async fn marks_are_listed_oldest_first(ports: &BreakGlassPorts<'_>) {
+    let tenant = tenant();
+    let first = person(vec![email("first@example.com")]);
+    let second = person(vec![email("second@example.com")]);
+    let unmarked = person(vec![email("unmarked@example.com")]);
+    for user in [&first, &second, &unmarked] {
+        store(&ports.users(), &tenant, user).await.expect("user");
+    }
+    let later = break_glass(&second, MOMENT + time::Duration::hours(1), 1);
+    let earlier = break_glass(&first, MOMENT, 0);
+    ports.put(&tenant, &later).await.expect("put");
+    ports.put(&tenant, &earlier).await.expect("put");
+    assert_eq!(ports.list(&tenant).await, vec![earlier, later]);
+}
+
+async fn a_mark_stays_in_its_tenant(ports: &BreakGlassPorts<'_>) {
+    let (acme, globex) = (tenant(), tenant());
+    let user = person(vec![email("emergency@example.com")]);
+    store(&ports.users(), &acme, &user).await.expect("user");
+    let marked = break_glass(&user, MOMENT, 2);
+    ports.put(&acme, &marked).await.expect("put");
+
+    assert_eq!(ports.get(&globex, user.id()).await, None);
+    assert!(ports.list(&globex).await.is_empty());
+    assert!(!ports.remove(&globex, user.id()).await);
+    let error = ports
+        .put(&globex, &break_glass(&user, MOMENT, 0))
+        .await
+        .expect_err("the user is acme's");
+    assert_eq!(error.code(), "identity.user_not_found");
+    assert_eq!(ports.get(&acme, user.id()).await, Some(marked));
 }

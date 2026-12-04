@@ -7,11 +7,14 @@
 
 use crate::attributes;
 use crate::lists::{ListOptions, every};
-use crate::{caller, existing};
+use crate::{caller, existing, written};
 use clap::Subcommand;
-use hodor_adapters_postgres::{Database, PgTenantDirectory, PgTenantRepository, PgUserRepository};
+use hodor_adapters_postgres::{
+    Database, PgBreakGlassAccountStore, PgTenantDirectory, PgTenantRepository, PgUserRepository,
+};
 use hodor_identity::api::{
-    ClaimField, IdentifierKind, IdentityService, StandardClaims, USERS, User,
+    BreakGlassAccount, BreakGlassService, ClaimField, IdentifierKind, IdentityService,
+    StandardClaims, USERS, User,
 };
 use hodor_kernel::{DomainError, SystemClock, TenantContext, UserId};
 use hodor_tenant::api::TenantService;
@@ -50,6 +53,30 @@ pub(crate) enum UserCommand {
         /// several.
         #[arg(long, value_name = "NAME")]
         unset: Vec<String>,
+    },
+    /// Mark a person as a break-glass account, or mark them again after a
+    /// use, as Hodor itself; or, with `--remove`, take the mark away.
+    BreakGlass {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+        /// The person: their identifier, or a username or an email address
+        /// they have.
+        #[arg(long)]
+        user: String,
+        /// Why the tenant keeps the account: 1 to 500 characters.
+        #[arg(long, required_unless_present = "remove", conflicts_with = "remove")]
+        reason: Option<String>,
+        /// Take the mark away.
+        #[arg(long)]
+        remove: bool,
+    },
+    /// List the tenant's break-glass accounts, oldest mark first, with
+    /// their uses since they were marked.
+    BreakGlassAccounts {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
     },
 }
 
@@ -153,6 +180,16 @@ pub(crate) fn identity(database: &Database) -> IdentityService {
     )
 }
 
+/// The use cases of break-glass accounts, on the database.
+pub(crate) fn break_glass(database: &Database) -> BreakGlassService {
+    BreakGlassService::new(
+        Arc::new(database.clone()),
+        Arc::new(PgBreakGlassAccountStore),
+        Arc::new(PgUserRepository),
+        Arc::new(SystemClock),
+    )
+}
+
 pub(crate) async fn tenant_of(
     database: &Database,
     slug: &str,
@@ -206,6 +243,36 @@ fn listed(user: &User) -> String {
             .as_deref()
             .unwrap_or_default()
     )
+}
+
+/// `<id> <address or -> uses <count> marked <time> [last-used <time>]`.
+async fn break_glass_line(
+    service: &IdentityService,
+    tenant: &TenantContext,
+    account: &BreakGlassAccount,
+) -> Result<String, DomainError> {
+    let state = account.snapshot();
+    let address = service
+        .get(tenant, state.user_id)
+        .await
+        .ok()
+        .and_then(|user| {
+            user.identifiers()
+                .iter()
+                .find(|identifier| identifier.value.kind() == IdentifierKind::Email)
+                .map(|identifier| identifier.value.normalized().to_owned())
+        })
+        .unwrap_or_else(|| "-".to_owned());
+    let mut line = format!(
+        "{} {address} uses {} marked {}",
+        state.user_id,
+        state.uses,
+        written(state.marked_at)
+    );
+    if let Some(last) = state.last_used_at {
+        line.push_str(&format!(" last-used {}", written(last)));
+    }
+    Ok(line)
 }
 
 /// One line per claim the person has, `address.` and the part for the
@@ -279,6 +346,41 @@ pub(crate) async fn run(database: &Database, command: UserCommand) -> Result<Str
                 .change(&tenant, user.id(), change, caller())
                 .await?;
             Ok(attributes::printed(&user))
+        }
+        UserCommand::BreakGlass {
+            tenant,
+            user,
+            reason,
+            remove,
+        } => {
+            let tenant = tenant_of(database, &tenant).await?;
+            let user = named(&service, &tenant, &user).await?;
+            let marks = break_glass(database);
+            if remove {
+                marks.unmark(&tenant, user.id(), caller()).await?;
+                return Ok(format!("break-glass {} removed", user.id()));
+            }
+            let account = marks
+                .mark(
+                    &tenant,
+                    user.id(),
+                    reason.as_deref().unwrap_or_default(),
+                    caller(),
+                )
+                .await?;
+            Ok(format!(
+                "break-glass {} marked {}",
+                user.id(),
+                written(account.snapshot().marked_at)
+            ))
+        }
+        UserCommand::BreakGlassAccounts { tenant } => {
+            let tenant = tenant_of(database, &tenant).await?;
+            let mut lines = Vec::new();
+            for account in break_glass(database).list(&tenant).await? {
+                lines.push(break_glass_line(&service, &tenant, &account).await?);
+            }
+            Ok(lines.join("\n"))
         }
     }
 }

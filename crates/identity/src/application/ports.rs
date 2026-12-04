@@ -1,6 +1,7 @@
 //! What the identity context needs from storage.
 
 use crate::domain::attribute::AttributeDefinition;
+use crate::domain::break_glass::BreakGlassAccount;
 use crate::domain::group::{Group, GroupMember};
 use crate::domain::identifier::NormalizedIdentifier;
 use crate::domain::organization::{
@@ -729,4 +730,46 @@ pub trait WorkloadAccess: Send + Sync {
         workload: UserId,
         caller: Caller,
     ) -> Result<(), DomainError>;
+}
+
+/// Stores the marks of the tenant's break-glass accounts. Every method
+/// works inside the tenant the unit of work is bound to.
+#[async_trait::async_trait]
+pub trait BreakGlassAccountStore: Send + Sync {
+    /// Loads the mark of a person, if they are marked.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn get(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user_id: UserId,
+    ) -> Result<Option<BreakGlassAccount>, DomainError>;
+
+    /// Stores a mark, replacing the person's mark if there is one.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` with `identity.user_not_found` when the person is
+    /// not a user of the tenant, or an error if storage fails.
+    async fn put(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        account: &BreakGlassAccount,
+    ) -> Result<(), DomainError>;
+
+    /// Takes a person's mark away. Answers whether there was one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn remove(&self, uow: &mut dyn UnitOfWork, user_id: UserId) -> Result<bool, DomainError>;
+
+    /// Every mark of the tenant, oldest mark first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn list(&self, uow: &mut dyn UnitOfWork) -> Result<Vec<BreakGlassAccount>, DomainError>;
 }

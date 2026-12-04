@@ -57,8 +57,11 @@ reach other crates through `hodor_authorization::api`.
   | `BackchannelAuthenticationAnswer` | `backchannel-authentication:answer` |
   | `TenantsRead` | `tenants:read` |
   | `TenantsWrite` | `tenants:write` |
+  | `SupportGrantsRead` | `support-grants:read` |
+  | `SupportGrantsWrite` | `support-grants:write` |
 
-  `Permission::ALL` lists all forty, `backchannel-authentication:answer`, `tenants:read` and `tenants:write` the last; the two of tenants are served only in the system tenant (Decision 0110); `from_name(name) -> Option<Permission>`.
+  `Permission::ALL` lists all forty-two, `backchannel-authentication:answer`, `tenants:read`, `tenants:write`, `support-grants:read` and `support-grants:write` the last; the two of tenants are served only in the system tenant (Decision 0110), and the two of support grants in every tenant, for the grants asked of it, and in the system tenant, for asking and reading through them (Decision 0117); `from_name(name) -> Option<Permission>`.
+  `is_grantable_to_support()` says whether a support grant may hold the permission: the auditor's, but `tenants:read` and `support-grants:read`, eighteen in all.
   The auditor holds every permission that ends in `:read`, and nothing else.
 - `AUTHORIZATION_API_SCOPES` (`authz:evaluate`, `authz:simulate`, `authz:explain`) and `check_key_scopes(scopes, names_application)`: the rule every interface that makes an API key follows; a scope is a `Permission` name or one of those three (`authorization.scope_unknown`), and a scope of the Authorization API comes with an application, which comes with one (`authorization.scope_needs_application`, `authorization.application_without_scope`).
 - `Role` (`role.rs:Role`): `TenantAdministrator` (`tenant_administrator`),

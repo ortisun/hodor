@@ -249,7 +249,12 @@ an `enrollment` step last, conditional on the assurance not being reached
 `FactorService` as the factor routes, built earlier for it, and the
 alternatives `passkey`, `email_code` and `email_link`, the last two
 `EmailAuthenticator`s over `PgEmailSignInStore` and the message queue, offered
-where the tenant turned them on), `authorization` (given the interaction's
+where the tenant turned them on; the `AuthenticationService` is wired
+`with_break_glass`, so a sign-in or a step-up of a break-glass account is
+recorded before it completes), `break_glass` (`BreakGlassService` over
+`PgBreakGlassAccountStore`) and `support_grants` (`SupportGrantService` over
+`PgSupportGrantStore` and `PgTenantDirectory`), both given to
+`administration`, `authorization` (given the interaction's
 `AuthenticationService`, for step-ups, and `tenant_service`, for the
 assurance levels, which `administration` and the discovery document read
 too),

@@ -205,3 +205,142 @@ async fn an_operator_lists_the_users_with_a_filter_a_search_and_an_order() {
         assert!(said.contains("request.query_invalid"), "{wrong:?}: {said}");
     }
 }
+
+#[tokio::test]
+async fn an_operator_marks_lists_and_unmarks_break_glass_accounts_and_a_bootstrap_is_a_use() {
+    let database = TestDatabase::start().await;
+    for slug in ["acme", "globex"] {
+        said(&run(
+            &database,
+            &["tenant", "create", "--slug", slug, "--name", slug],
+        ));
+    }
+    let bootstrap = |tenant: &str| {
+        run(
+            &database,
+            &[
+                "admin",
+                "bootstrap",
+                "--tenant",
+                tenant,
+                "--email",
+                "emergency@example.com",
+            ],
+        )
+    };
+    said(&bootstrap("acme"));
+    let marked = said(&run(
+        &database,
+        &[
+            "user",
+            "break-glass",
+            "--tenant",
+            "acme",
+            "--user",
+            "emergency@example.com",
+            "--reason",
+            "Sealed in the safe",
+        ],
+    ));
+    let words: Vec<&str> = marked.split(' ').collect();
+    assert_eq!(words[0], "break-glass");
+    assert_eq!(words[2], "marked");
+    let id = words[1].to_owned();
+
+    let listed = || {
+        said(&run(
+            &database,
+            &["user", "break-glass-accounts", "--tenant", "acme"],
+        ))
+    };
+    let line = listed();
+    assert!(
+        line.starts_with(&format!("{id} emergency@example.com uses 0 marked ")),
+        "{line}"
+    );
+    assert!(!line.contains("last-used"), "{line}");
+
+    // A token of `admin bootstrap` for the account is a use of it.
+    said(&bootstrap("acme"));
+    let line = listed();
+    assert!(line.contains(" uses 1 marked "), "{line}");
+    assert!(line.contains(" last-used "), "{line}");
+
+    // The same address in globex is another person, unmarked.
+    said(&bootstrap("globex"));
+    assert_eq!(
+        said(&run(
+            &database,
+            &["user", "break-glass-accounts", "--tenant", "globex"]
+        )),
+        ""
+    );
+    let refused_here = refused(&run(
+        &database,
+        &[
+            "user",
+            "break-glass",
+            "--tenant",
+            "globex",
+            "--user",
+            "emergency@example.com",
+            "--remove",
+        ],
+    ));
+    assert!(
+        refused_here.contains("identity.break_glass_account_not_found"),
+        "{refused_here}"
+    );
+
+    // Marking again starts the count from nothing.
+    said(&run(
+        &database,
+        &[
+            "user",
+            "break-glass",
+            "--tenant",
+            "acme",
+            "--user",
+            &id,
+            "--reason",
+            "Sealed again",
+        ],
+    ));
+    assert!(listed().contains(" uses 0 marked "));
+
+    let too_long = "a".repeat(501);
+    let invalid = refused(&run(
+        &database,
+        &[
+            "user",
+            "break-glass",
+            "--tenant",
+            "acme",
+            "--user",
+            &id,
+            "--reason",
+            &too_long,
+        ],
+    ));
+    assert!(
+        invalid.contains("identity.break_glass_reason_invalid"),
+        "{invalid}"
+    );
+
+    assert_eq!(
+        said(&run(
+            &database,
+            &[
+                "user",
+                "break-glass",
+                "--tenant",
+                "acme",
+                "--user",
+                &id,
+                "--remove"
+            ],
+        )),
+        format!("break-glass {id} removed")
+    );
+    assert_eq!(listed(), "");
+}

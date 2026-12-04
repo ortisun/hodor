@@ -7,7 +7,7 @@ use crate::domain::enrollment::Enrolled;
 use crate::domain::event::AuthenticationEvent;
 use crate::domain::flow::AuthFlow;
 use crate::domain::transaction::{AuthTransaction, TransactionId, TransactionState};
-use hodor_identity::api::{IdentifierKind, IdentityService};
+use hodor_identity::api::{BreakGlassService, BreakGlassUse, IdentifierKind, IdentityService};
 use hodor_kernel::{
     Caller, Clock, Digest, DomainError, ErrorKind, EventEnvelope, EventMetadata, RandomSource,
     Secret, TenantContext, UnitOfWork, UnitOfWorkFactory, UserId,
@@ -114,6 +114,7 @@ pub struct AuthenticationService {
     digest: Arc<dyn Digest>,
     random: Arc<dyn RandomSource>,
     clock: Arc<dyn Clock>,
+    break_glass: Option<BreakGlassService>,
 }
 
 impl std::fmt::Debug for AuthenticationService {
@@ -163,7 +164,17 @@ impl AuthenticationService {
             digest,
             random,
             clock,
+            break_glass: None,
         })
+    }
+
+    /// Records each sign-in and step-up of a break-glass account through
+    /// `break_glass`, and fails the sign-in when the use cannot be
+    /// recorded. Without it, nothing is recorded.
+    #[must_use]
+    pub fn with_break_glass(mut self, break_glass: BreakGlassService) -> Self {
+        self.break_glass = Some(break_glass);
+        self
     }
 
     /// Starts a sign-in. Returns its identifier, the secret that binds it
@@ -597,6 +608,25 @@ impl AuthenticationService {
             }
         };
         let (session, token) = started;
+
+        // The use of a break-glass account is never silent: if it cannot
+        // be recorded, the token is never returned.
+        if let Some(break_glass) = &self.break_glass {
+            let how = if transaction.snapshot().raised_session.is_some() {
+                BreakGlassUse::StepUp
+            } else {
+                BreakGlassUse::SignIn
+            };
+            break_glass
+                .record_use(
+                    tenant,
+                    user_id,
+                    how,
+                    Some(session.id().to_string()),
+                    Caller::system(),
+                )
+                .await?;
+        }
 
         let mut uow = self.units_of_work.begin(tenant).await?;
         let event = AuthenticationEvent::Succeeded {

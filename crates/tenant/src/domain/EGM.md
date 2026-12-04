@@ -123,6 +123,44 @@ The vocabulary of limits on requests (Decision 0105).
   `SecondFactorPolicy { NotRequired (default), Required }`, serialized in snake
   case. Read by the authentication context when a sign-in advances and completes.
 
+### `support.rs`
+
+A support grant: one platform administrator's read of a tenant, asked from
+the system tenant and answered by the tenant (Decision 0117), kept in the
+tenant it reaches.
+
+- `SupportGrantId` (`define_id!`). Bounds: a reason of 1 to
+  `LONGEST_SUPPORT_REASON` = 1000 characters, 1 to
+  `MAX_SUPPORT_PERMISSIONS` = 20 permissions, `SHORTEST_SUPPORT_MINUTES` =
+  15 to `LONGEST_SUPPORT_MINUTES` = 480, `SUPPORT_ANSWER_WINDOW` = 24 hours,
+  and a requester's name of at most `LONGEST_REQUESTER` = 320.
+- `SupportGrantStatus` (stored: `requested`, `active`, `denied`, `ended`)
+  and `SupportGrantState` (read at a time: the same and `expired`, for a
+  request unanswered or a grant past its end). `EndedBy`: `Tenant` or
+  `Platform`.
+- `SupportGrant`:
+  - `request(SupportRequest { requested_by: RequestedBy { id, name },
+    reason, scope, minutes }, now)`: the reason trimmed; the scope sorted,
+    each permission once, each a lowercase name ending in `:read`
+    (`Invalid` `tenant.support_grant_reason_invalid`,
+    `tenant.support_grant_scope_invalid`,
+    `tenant.support_grant_minutes_invalid`). It expires unanswered after
+    `SUPPORT_ANSWER_WINDOW`. Which permissions a grant may hold is the
+    authorization context's rule (`Permission::is_grantable_to_support`),
+    checked by the interface.
+  - `state_at(now)`; `approve(by, now)` sets the end to `now` plus the
+    minutes; `deny(by, now)`; `end(by, side, now)` from requested or active.
+    Any other change is `Conflict` `tenant.support_grant_invalid_transition`.
+  - `admit(person, permission, now) -> Result<(), Refusal>`: `NotInForce`
+    unless the grant is active now and `person` asked for it,
+    `OutsideScope` unless the permission is in its scope.
+- `SupportGrantEvent`, untagged: `Requested` (`tenant.support_grant_requested`,
+  with the requester's identifier and name, the reason, the scope and the
+  minutes), `Approved { expires_at }` (`tenant.support_grant_approved`),
+  `Denied` (`tenant.support_grant_denied`), `Ended { by }`
+  (`tenant.support_grant_ended`), `Used { grant_id, operation, path }`
+  (`tenant.support_grant_used`).
+
 ### `event.rs`
 
 `TenantEvent` (`Serialize`, untagged) implements `hodor_kernel::DomainEvent`:

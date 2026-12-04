@@ -17,6 +17,7 @@ modules are private; other crates use the `api` module.
   - Organizations: `Organization`, `OrganizationName`, `OrganizationSnapshot`, `OrganizationEvent`, `Unit`, `UnitId`, `UnitKind`, `UnitChange`, `Membership`, `Tree`, `MAX_UNIT_LEVELS` and the pure rule `check_placement`.
   - Groups: `Group`, `GroupEvent`, `GroupMember`, `GroupName`, `GroupSnapshot`, `MAX_NAME_CHARACTERS`, `MAX_DESCRIPTION_CHARACTERS`, and the pure rules `check_nesting`, `depth`, `effective_groups`.
   - Custom attributes: `AttributeService`, `AttributeChange`, `Defined`, `AttributeDefinition`, `AttributeDefinitionSnapshot`, `AttributeEvent`, `AttributeSchema`, `AttributeSettings`, `AttributeType`, `AttributeValues`, `Editor`, the list `CUSTOM_ATTRIBUTES` with `attribute_value`, `attribute_matches` and `attribute_named`, `is_attribute_name`, and the bounds `MAX_ATTRIBUTES`, `LONGEST_ATTRIBUTE_NAME`, `LONGEST_ATTRIBUTE_DISPLAY_NAME`, `LONGEST_TEXT_ATTRIBUTE`, `MAX_ALLOWED_VALUES`, `LARGEST_SAFE_INTEGER`, `LARGEST_ATTRIBUTE_VALUE`, `RESERVED_ATTRIBUTE_NAMES` and `SCIM_ATTRIBUTES`.
+  - Break-glass accounts (Decision 0117): `BreakGlassService`, the port `BreakGlassAccountStore`, `BreakGlassAccount`, `BreakGlassAccountSnapshot`, `BreakGlassEvent`, `BreakGlassUse`, and the bounds `MAX_BREAK_GLASS_ACCOUNTS` and `LONGEST_BREAK_GLASS_REASON`.
   - Events: `UserEvent`.
   - Identifiers: `IdentifierId`, `IdentifierKind`, `LoginIdentifier`, `NormalizedIdentifier`.
   - Users: `Profile`, `User`, `UserKind`, `UserSnapshot`, `UserStatus`.
@@ -30,6 +31,7 @@ modules are private; other crates use the `api` module.
   - `InMemoryGroups`, `FixedGroupPolicy(depth)`, `GroupPorts<'a> { units_of_work, users, groups }` and `run_group_contract(ports)`: the same for groups.
   - `InMemoryOrganizations`, `OrganizationPorts<'a> { units_of_work, users, organizations }` and `run_organization_contract(ports)`: the same for organizations.
   - `InMemoryWorkloads::over(users)`, `WorkloadPorts<'a> { units_of_work, users, workloads }` and `run_workload_contract(ports)`: the same for the owners of service accounts and agents; the in-memory store lists from the `InMemoryUsers` it is given. `RecordingWorkloadAccess` remembers each `(tenant, workload, reason)` it was asked to end, for use case tests.
+  - `InMemoryBreakGlassAccounts::over(users)`, `BreakGlassPorts<'a> { units_of_work, users, accounts }` and `run_break_glass_contract(ports)`: the same for the marks of break-glass accounts, other tenants included; a mark of a user that is not in the tenant is refused as the database's foreign key refuses it.
 - Subdirectories:
   - [application](./application/EGM.md): `IdentityService`, `GroupService`, `OrganizationService` and `WorkloadService` use cases and their ports.
   - [domain](./domain/EGM.md): the `User` aggregate, login identifiers, a person's standard claims, groups, organizations, workloads and their events.

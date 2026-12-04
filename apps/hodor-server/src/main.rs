@@ -18,21 +18,22 @@ use hodor_adapters_postgres::{
     Database, KeyReportSigner, PgAccessListStore, PgAccessTokenRecordStore, PgAccessTokenStore,
     PgAdministratorSessionStore, PgApiKeyStore, PgApplicationStore, PgAttemptStore,
     PgAttributeSchemaRepository, PgAuditLog, PgAuthorityStore, PgAuthorizationCodeStore,
-    PgAuthorizationRequestStore, PgBackchannelRequestStore, PgBundleStore, PgClaimMapperStore,
-    PgClientAssertionStore, PgClientCertificateAuthorityStore, PgClientRegistrationStore,
-    PgClientStore, PgConsentStore, PgDecisionLogStore, PgDeliveryStore, PgDeprovisioningPolicy,
-    PgDpopProofStore, PgEmailSignInStore, PgEndpointStore, PgEngineBindingStore,
-    PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy, PgGroupRepository, PgIdempotencyStore,
-    PgInitialAccessTokenStore, PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore,
-    PgInvitationRepository, PgKeyStore, PgLinkStore, PgMessageQueue, PgNativeRoleStore,
-    PgOrganizationRepository, PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore,
-    PgPolicyVersionStore, PgProviderStore, PgProvisionedGroupRepository,
-    PgProvisionedUserRepository, PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore,
-    PgRequestLimiter, PgResourceLocks, PgResourceServerStore, PgRoleAssignmentStore,
-    PgSealingStateStore, PgSessionClients, PgSessionStore, PgSimulationStore,
-    PgSoftwareStatementIssuerStore, PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository,
-    PgTotpStore, PgTransactionStore, PgTrustDomainStore, PgUploadedDecisionStore, PgUserRepository,
-    PgVerificationTokenStore, PgWebAuthnStore, PgWorkloadRepository,
+    PgAuthorizationRequestStore, PgBackchannelRequestStore, PgBreakGlassAccountStore,
+    PgBundleStore, PgClaimMapperStore, PgClientAssertionStore, PgClientCertificateAuthorityStore,
+    PgClientRegistrationStore, PgClientStore, PgConsentStore, PgDecisionLogStore, PgDeliveryStore,
+    PgDeprovisioningPolicy, PgDpopProofStore, PgEmailSignInStore, PgEndpointStore,
+    PgEngineBindingStore, PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy,
+    PgGroupRepository, PgIdempotencyStore, PgInitialAccessTokenStore, PgInstanceStatusStore,
+    PgInstanceStore, PgIntermediateStore, PgInvitationRepository, PgKeyStore, PgLinkStore,
+    PgMessageQueue, PgNativeRoleStore, PgOrganizationRepository, PgPairwiseSecretStore,
+    PgPasswordStore, PgPendingAuthorizationStore, PgPolicyVersionStore, PgProviderStore,
+    PgProvisionedGroupRepository, PgProvisionedUserRepository, PgPublicationStore,
+    PgRecoveryCodeStore, PgRefreshTokenStore, PgRequestLimiter, PgResourceLocks,
+    PgResourceServerStore, PgRoleAssignmentStore, PgSealingStateStore, PgSessionClients,
+    PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore, PgSupportGrantStore,
+    PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore, PgTransactionStore,
+    PgTrustDomainStore, PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore,
+    PgWebAuthnStore, PgWorkloadRepository,
 };
 use hodor_audit::api::AuditService;
 use hodor_authentication::api::{
@@ -59,7 +60,8 @@ use hodor_federation::api::{
     LockoutPolicy, OpenIdClient, SamlClient,
 };
 use hodor_identity::api::{
-    AttributeService, GroupService, IdentityService, OrganizationService, WorkloadService,
+    AttributeService, BreakGlassService, GroupService, IdentityService, OrganizationService,
+    WorkloadService,
 };
 use hodor_kernel::{DomainError, HttpClient, Secret, SecretBox, SystemClock, TenantContext};
 use hodor_keys::api::{
@@ -95,7 +97,7 @@ use hodor_provisioning::api::{ProvisioningPorts, ProvisioningService};
 use hodor_session::api::{AdministratorSessionService, SessionService};
 use hodor_tenant::api::{
     InterfaceGuardPorts, InterfaceGuards, PurgePorts, RequestLimitCeilings, RequestLimits,
-    TenantDirectory as _, TenantPurgeService, TenantService, TenantStatus,
+    SupportGrantService, TenantDirectory as _, TenantPurgeService, TenantService, TenantStatus,
 };
 use hodor_webhooks::api::WebhookService;
 use standing::{ServerMemberships, ServerStanding};
@@ -894,7 +896,10 @@ fn interaction(
         digest.clone(),
         random,
         clock.clone(),
-    )?;
+    )?
+    // Every sign-in and step-up of a break-glass account is recorded, or
+    // fails.
+    .with_break_glass(break_glass(database));
     Ok((
         InteractionState {
             authentication,
@@ -924,6 +929,27 @@ fn tenant_service(database: &Database) -> TenantService {
 /// Deleting tenants and reading their reports, as the system tenant's
 /// administration interface does: the server purges nothing and signs
 /// nothing; the worker does both.
+/// The tenant's break-glass accounts, and the record of their uses.
+fn break_glass(database: &Database) -> BreakGlassService {
+    BreakGlassService::new(
+        Arc::new(database.clone()),
+        Arc::new(PgBreakGlassAccountStore),
+        Arc::new(PgUserRepository),
+        Arc::new(SystemClock),
+    )
+}
+
+/// The support grants, asked from the system tenant and kept by the
+/// tenant they reach.
+fn support_grants(database: &Database) -> SupportGrantService {
+    SupportGrantService::new(
+        Arc::new(database.clone()),
+        Arc::new(PgSupportGrantStore),
+        Arc::new(PgTenantDirectory::new(database.clone())),
+        Arc::new(SystemClock),
+    )
+}
+
 fn tenant_purge(database: &Database) -> TenantPurgeService {
     TenantPurgeService::new(PurgePorts {
         units_of_work: Arc::new(database.clone()),
@@ -2157,6 +2183,8 @@ fn administration(
         request_limit_ceilings: config.request_limits.clone(),
         guards: interface_guards(config, database)?,
         tenant_purge: tenant_purge(database),
+        break_glass: break_glass(database),
+        support_grants: support_grants(database),
         sessions: SessionService::new(
             units(),
             Arc::new(PgSessionStore),

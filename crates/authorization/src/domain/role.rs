@@ -104,11 +104,18 @@ pub enum Permission {
     /// Scheduling a tenant's deletion. Held in the system tenant, the only
     /// one that serves it.
     TenantsWrite,
+    /// Seeing the support grants asked of the tenant, and, in the system
+    /// tenant, those asked of another tenant.
+    SupportGrantsRead,
+    /// Approving, denying and ending the support grants asked of the
+    /// tenant; in the system tenant, asking another tenant for one,
+    /// withdrawing it and reading through it.
+    SupportGrantsWrite,
 }
 
 impl Permission {
     /// Every permission.
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 42] = [
         Self::UsersRead,
         Self::UsersWrite,
         Self::SessionsRead,
@@ -149,6 +156,8 @@ impl Permission {
         Self::BackchannelAuthenticationAnswer,
         Self::TenantsRead,
         Self::TenantsWrite,
+        Self::SupportGrantsRead,
+        Self::SupportGrantsWrite,
     ];
 
     /// The permission written as `resource:action`.
@@ -195,7 +204,19 @@ impl Permission {
             Self::BackchannelAuthenticationAnswer => "backchannel-authentication:answer",
             Self::TenantsRead => "tenants:read",
             Self::TenantsWrite => "tenants:write",
+            Self::SupportGrantsRead => "support-grants:read",
+            Self::SupportGrantsWrite => "support-grants:write",
         }
+    }
+
+    /// Whether a support grant may hold the permission: one the tenant
+    /// auditor role holds, which only reads, but `tenants:read` and
+    /// `support-grants:read`, which a platform administrator has no use
+    /// for in another tenant.
+    #[must_use]
+    pub fn is_grantable_to_support(self) -> bool {
+        Role::TenantAuditor.allows(self)
+            && !matches!(self, Self::TenantsRead | Self::SupportGrantsRead)
     }
 
     /// Reads a permission written as `resource:action`.
@@ -327,6 +348,7 @@ impl Role {
                 Permission::AccessEntriesRead,
                 Permission::CertificateAuthorityRead,
                 Permission::TenantsRead,
+                Permission::SupportGrantsRead,
             ],
             Self::CertificateSigner => &[Permission::CertificateAuthoritySign],
             Self::AuthenticationDeviceService => &[Permission::BackchannelAuthenticationAnswer],
@@ -408,6 +430,21 @@ mod tests {
                 permission.as_str()
             );
         }
+    }
+
+    #[test]
+    fn a_support_grant_holds_only_reads_of_the_tenant_auditor_but_two() {
+        let grantable: Vec<&str> = Permission::ALL
+            .into_iter()
+            .filter(|permission| permission.is_grantable_to_support())
+            .map(Permission::as_str)
+            .collect();
+        assert_eq!(grantable.len(), 18);
+        assert!(grantable.iter().all(|name| name.ends_with(":read")));
+        assert!(!grantable.contains(&"tenants:read"));
+        assert!(!grantable.contains(&"support-grants:read"));
+        assert!(grantable.contains(&"users:read"));
+        assert!(grantable.contains(&"audit:read"));
     }
 
     #[test]

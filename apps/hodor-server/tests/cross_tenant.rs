@@ -51,6 +51,12 @@ struct Tenant {
 }
 
 async fn create_tenant(database: &TestDatabase, slug: &'static str) -> Tenant {
+    create_tenant_with(database, slug, false).await
+}
+
+/// A tenant made as [`create_tenant`] makes one; `system` makes it the
+/// system tenant, whose slug must be `system`.
+async fn create_tenant_with(database: &TestDatabase, slug: &'static str, system: bool) -> Tenant {
     let units = || Arc::new(database.app().clone());
     let clock = Arc::new(SystemClock);
     let created = TenantService::new(
@@ -64,7 +70,7 @@ async fn create_tenant(database: &TestDatabase, slug: &'static str) -> Tenant {
             slug: slug.to_owned(),
             display_name: slug.to_owned(),
             open_registration: true,
-            system: false,
+            system,
         },
         Caller::system(),
     )
@@ -508,6 +514,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
                 .replace("{token_id}", &globex.ana.to_string())
                 .replace("{issuer_id}", &globex.ana.to_string())
                 .replace("{request_id}", &globex.ana.to_string())
+                .replace("{grant_id}", &globex.ana.to_string())
                 .replace("{name}", "department");
             let method: Method = method.to_uppercase().parse().expect("method");
             let (status, body) = world
@@ -527,7 +534,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 211, "every documented operation was tried");
+    assert_eq!(tried, 224, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -12333,4 +12340,290 @@ async fn a_tenant_deleted_and_purged_leaves_the_other_whole() {
     .await
     .expect("verified");
     assert!(verified.is_intact(), "{verified:?}");
+}
+
+/// A read of `tenant`'s administration interface through a support grant.
+async fn through_grant(
+    world: &World,
+    tenant: &Tenant,
+    token: &str,
+    grant: &str,
+    method: Method,
+    path: &str,
+) -> (StatusCode, serde_json::Value) {
+    let response = Client::new()
+        .request(
+            method,
+            format!("{}/t/{}/api/v1/admin{path}", world.server.base, tenant.slug),
+        )
+        .bearer_auth(token)
+        .header("hodor-support-grant", grant)
+        .json(&serde_json::json!({ "reason": "x", "email": "mallory@example.com" }))
+        .send()
+        .await
+        .expect("response");
+    let status = response.status();
+    (
+        status,
+        response.json().await.unwrap_or(serde_json::Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn a_support_grant_reads_the_tenant_that_approved_it_and_no_other() {
+    let world = world().await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let system = create_tenant_with(&world.database, "system", true).await;
+    let platform = &system.administrator_token;
+
+    let (status, asked) = world
+        .admin(
+            &system,
+            platform,
+            Method::POST,
+            "/tenants/acme/support-grants",
+            Some(serde_json::json!({
+                "reason": "Ticket 4512", "scope": ["users:read"], "minutes": 60
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{asked}");
+    let grant = asked["id"].as_str().expect("id").to_owned();
+
+    // Not yet approved: nothing is read.
+    let (status, refused) =
+        through_grant(&world, acme, platform, &grant, Method::GET, "/users").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["code"], "admin.support_grant_not_in_force");
+
+    // Globex neither sees nor answers Acme's grant.
+    for (method, path) in [
+        (Method::GET, format!("/support-grants/{grant}")),
+        (Method::POST, format!("/support-grants/{grant}:approve")),
+    ] {
+        let (status, answer) = call(&world, globex, method.clone(), path.clone(), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+        assert_eq!(answer["code"], "tenant.support_grant_not_found");
+    }
+    let (_, listed) = call(
+        &world,
+        globex,
+        Method::GET,
+        "/support-grants".to_owned(),
+        None,
+    )
+    .await;
+    assert_eq!(listed["items"], serde_json::json!([]));
+    // Nor does Globex reach the platform's routes.
+    let (status, _) = call(
+        &world,
+        globex,
+        Method::POST,
+        "/tenants/acme/support-grants".to_owned(),
+        Some(serde_json::json!({ "reason": "x", "scope": ["users:read"], "minutes": 60 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, approved) = call(
+        &world,
+        acme,
+        Method::POST,
+        format!("/support-grants/{grant}:approve"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+
+    // Acme is read, and only Acme.
+    let (status, people) =
+        through_grant(&world, acme, platform, &grant, Method::GET, "/users").await;
+    assert_eq!(status, StatusCode::OK, "{people}");
+    let ids: Vec<&str> = people["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|user| user["id"].as_str())
+        .collect();
+    assert!(ids.contains(&acme.ana.to_string().as_str()));
+    assert!(!ids.contains(&globex.ana.to_string().as_str()));
+    for path in ["/users", &format!("/users/{}", globex.ana)] {
+        let (status, refused) =
+            through_grant(&world, globex, platform, &grant, Method::GET, path).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {refused}");
+        assert_eq!(refused["code"], "admin.support_grant_not_in_force");
+    }
+    // Acme's person, named from the grant at Globex, is not found either way.
+    let (status, _) = through_grant(
+        &world,
+        acme,
+        platform,
+        &grant,
+        Method::GET,
+        &format!("/users/{}", globex.ana),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // A change, and a tenant's own token with the header, are refused.
+    let (status, refused) = through_grant(
+        &world,
+        acme,
+        platform,
+        &grant,
+        Method::POST,
+        &format!("/users/{}:suspend", acme.ana),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    let (status, _) = through_grant(
+        &world,
+        acme,
+        &globex.administrator_token,
+        &grant,
+        Method::GET,
+        "/users",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Every row of grants is Acme's.
+    let owners: Vec<sqlx::types::Uuid> =
+        sqlx::query_scalar("SELECT tenant_id FROM tenant.support_grant")
+            .fetch_all(world.database.owner())
+            .await
+            .expect("rows");
+    assert_eq!(owners, [acme.context.tenant_id().as_uuid()]);
+
+    // The reads are in Acme's log, and in no other.
+    world.record_events().await;
+    let (_, log) = call(
+        &world,
+        acme,
+        Method::GET,
+        "/audit-records?limit=200".to_owned(),
+        None,
+    )
+    .await;
+    let used: Vec<&serde_json::Value> = log["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter(|record| record["action"] == "tenant.support_grant_used")
+        .collect();
+    assert_eq!(used.len(), 2, "two reads were answered: {log}");
+    assert_eq!(used[0]["details"]["grant_id"], grant.as_str());
+    assert_eq!(used[0]["actor"]["id"], system.administrator.to_string());
+    for (tenant, token) in [(globex, &globex.administrator_token), (&system, platform)] {
+        let (_, log) = world
+            .admin(tenant, token, Method::GET, "/audit-records?limit=200", None)
+            .await;
+        assert!(
+            !log.to_string().contains("support_grant"),
+            "{}: {log}",
+            tenant.slug
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_break_glass_sign_in_is_found_in_its_tenant_and_not_in_another() {
+    let world = world().await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let (status, marked) = call(
+        &world,
+        acme,
+        Method::PUT,
+        format!("/users/{}/break-glass", acme.ana),
+        Some(serde_json::json!({ "reason": "Sealed in the safe" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{marked}");
+    // Globex cannot read, mark again or take away Acme's mark.
+    for method in [Method::GET, Method::PUT, Method::DELETE] {
+        let (status, answer) = call(
+            &world,
+            globex,
+            method.clone(),
+            format!("/users/{}/break-glass", acme.ana),
+            Some(serde_json::json!({ "reason": "taken" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method}");
+        assert_eq!(answer["code"], "identity.user_not_found", "{method}");
+    }
+
+    // The same address and password sign in to both tenants; only Acme's
+    // person is marked.
+    signed_in(&world, globex).await;
+    signed_in(&world, acme).await;
+    let used = |answer: &serde_json::Value| -> Vec<serde_json::Value> {
+        answer["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter(|finding| finding["check"] == "break_glass_account_used")
+            .cloned()
+            .collect()
+    };
+    let (_, acme_posture) = call(
+        &world,
+        acme,
+        Method::GET,
+        "/posture/findings".to_owned(),
+        None,
+    )
+    .await;
+    let found = used(&acme_posture);
+    assert_eq!(found.len(), 1, "{acme_posture}");
+    assert_eq!(found[0]["severity"], "high");
+    assert_eq!(found[0]["object"]["id"], acme.ana.to_string());
+    assert_eq!(found[0]["detail"]["uses"], 1);
+    let (_, globex_posture) = call(
+        &world,
+        globex,
+        Method::GET,
+        "/posture/findings".to_owned(),
+        None,
+    )
+    .await;
+    assert!(used(&globex_posture).is_empty(), "{globex_posture}");
+    let (_, listed) = call(
+        &world,
+        globex,
+        Method::GET,
+        "/break-glass-accounts".to_owned(),
+        None,
+    )
+    .await;
+    assert_eq!(listed["items"], serde_json::json!([]));
+
+    // The use is in Acme's log, with the session, and in no other.
+    world.record_events().await;
+    let (_, log) = call(
+        &world,
+        acme,
+        Method::GET,
+        "/audit-records?limit=200".to_owned(),
+        None,
+    )
+    .await;
+    let record = log["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|record| record["action"] == "identity.break_glass_account_used")
+        .cloned()
+        .expect("the use is recorded");
+    assert_eq!(record["details"]["how"], "sign_in");
+    assert_eq!(record["actor"]["id"], acme.ana.to_string());
+    assert!(record["details"]["session_id"].is_string());
+    let (_, log) = call(
+        &world,
+        globex,
+        Method::GET,
+        "/audit-records?limit=200".to_owned(),
+        None,
+    )
+    .await;
+    assert!(!log.to_string().contains("break_glass"), "{log}");
 }

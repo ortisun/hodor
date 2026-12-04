@@ -1,11 +1,13 @@
 //! The findings of a tenant's security posture, computed when they are
 //! read.
 //!
-//! Specified in `docs/api/admin-api.md`, "The security posture". Two
+//! Specified in `docs/api/admin-api.md`, "The security posture". Three
 //! checks so far: a client marked for access tokens through the browser
-//! (Decision 0083), and an administrator without a security key or a
-//! passkey (Decision 0115).
+//! (Decision 0083), an administrator without a security key or a passkey
+//! (Decision 0115), and a break-glass account used since it was marked
+//! (Decision 0117).
 
+use super::break_glass::name_of;
 use super::{Shared, authorize, failed, respond, written};
 use axum::Router;
 use axum::extract::State;
@@ -14,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Json};
 use hodor_authorization::api::RoleHolder;
-use hodor_identity::api::IdentifierKind;
+use hodor_identity::api::{BreakGlassAccount, IdentifierKind};
 use hodor_kernel::{DomainError, ErrorKind, TenantContext};
 use hodor_oauth::api::Client;
 use serde::Serialize;
@@ -25,6 +27,9 @@ const MARKED_CLIENT_CHECK: &str = "client_marked_for_browser_access_tokens";
 
 /// The check of an administrator without a security key or a passkey.
 const ADMINISTRATOR_CHECK: &str = "administrator_without_phishing_resistant_factor";
+
+/// The check of a break-glass account used since it was marked.
+const BREAK_GLASS_CHECK: &str = "break_glass_account_used";
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new().route("/posture/findings", get(list_findings))
@@ -113,6 +118,49 @@ async fn administrator_without_a_key(
     }))
 }
 
+/// The findings of the break-glass accounts used since they were marked,
+/// the one used first first.
+async fn break_glass_used(
+    state: &Shared,
+    tenant: &TenantContext,
+) -> Result<Vec<FindingBody>, DomainError> {
+    let mut used: Vec<BreakGlassAccount> = state
+        .break_glass
+        .list(tenant)
+        .await?
+        .into_iter()
+        .filter(BreakGlassAccount::was_used)
+        .collect();
+    used.sort_by_key(|account| (account.snapshot().first_used_at, account.user_id()));
+    let mut findings = Vec::with_capacity(used.len());
+    for account in &used {
+        let mark = account.snapshot();
+        let name = match state.identity.get(tenant, mark.user_id).await {
+            Ok(user) => name_of(&user),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        findings.push(FindingBody {
+            check: BREAK_GLASS_CHECK,
+            severity: "high",
+            summary: "A break-glass account was used since it was marked: change its credentials, \
+                      seal them again and mark it again once the use is explained",
+            object: json!({
+                "type": "user",
+                "id": mark.user_id.to_string(),
+                "name": name,
+            }),
+            detail: json!({
+                "uses": mark.uses,
+                "last_used_at": mark.last_used_at.map(written),
+            }),
+            set_by: json!(mark.marked_by),
+            since: mark.first_used_at.map(written).unwrap_or_default(),
+        });
+    }
+    Ok(findings)
+}
+
 async fn list_findings(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
@@ -136,6 +184,7 @@ async fn list_findings(
                     items.push(finding);
                 }
             }
+            items.extend(break_glass_used(&state, &tenant).await.map_err(failed)?);
             Ok(Json(Findings { items }).into_response())
         }
         .await,

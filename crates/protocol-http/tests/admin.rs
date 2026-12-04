@@ -109,6 +109,10 @@ struct World {
     credentials: hodor_credential::api::CredentialService,
     /// People's change of address, as the account page finishes it.
     accounts: hodor_authentication::api::AccountService,
+    /// The tenants' break-glass accounts, whose uses a sign-in records.
+    break_glass: hodor_identity::api::BreakGlassService,
+    /// The support grants of every tenant, which can be made to fail.
+    support_grants: hodor_tenant::testing::InMemorySupportGrants,
 }
 
 /// Ends a person's sessions when they are suspended or removed, as the
@@ -479,6 +483,15 @@ async fn world_with_keys(with_keys: bool) -> World {
         clock.clone(),
         "https://auth.example",
     );
+    let break_glass = hodor_identity::api::BreakGlassService::new(
+        units(),
+        Arc::new(hodor_identity::testing::InMemoryBreakGlassAccounts::over(
+            (*users).clone(),
+        )),
+        users.clone(),
+        clock.clone(),
+    );
+    let support_grants = hodor_tenant::testing::InMemorySupportGrants::default();
     let state = AdminState {
         accounts: accounts.clone(),
         tokens: tokens.clone(),
@@ -566,7 +579,18 @@ async fn world_with_keys(with_keys: bool) -> World {
             digest: Arc::new(FakeDigest),
             clock: clock.clone(),
         }),
-        tenant_purge: hodor_tenant::testing::in_memory_purge(units(), tenant_rows, clock.clone()),
+        tenant_purge: hodor_tenant::testing::in_memory_purge(
+            units(),
+            tenant_rows.clone(),
+            clock.clone(),
+        ),
+        break_glass: break_glass.clone(),
+        support_grants: hodor_tenant::testing::in_memory_support_grants(
+            units(),
+            support_grants.clone(),
+            tenant_rows,
+            clock.clone(),
+        ),
     };
     let router = public_router(
         Arc::new(Tenants {
@@ -608,6 +632,8 @@ async fn world_with_keys(with_keys: bool) -> World {
         messages,
         credentials,
         accounts,
+        break_glass,
+        support_grants,
     };
     let acme = world.acme.clone();
     let (administrator, token) = world
@@ -887,6 +913,7 @@ impl Operation {
                 .replace("{intermediate_id}", &UserId::generate().to_string())
                 .replace("{token_id}", &UserId::generate().to_string())
                 .replace("{request_id}", &UserId::generate().to_string())
+                .replace("{grant_id}", &UserId::generate().to_string())
         )
     }
 }
@@ -933,7 +960,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 211);
+    assert_eq!(served.len(), 224);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -1005,12 +1032,19 @@ async fn with_the_authority_off_the_document_does_not_name_it() {
     ] {
         assert!(schemas.remove(schema).is_some(), "{schema}");
     }
+    // Nor does a support grant's scope offer its permission.
+    let scope = schemas["SupportGrantRequest"]["properties"]["scope"]["items"]["enum"]
+        .as_array_mut()
+        .expect("the permissions a grant may hold");
+    let before = scope.len();
+    scope.retain(|name| name != "certificate-authority:read");
+    assert_eq!(scope.len(), before - 1);
     assert_eq!(reply.body, whole);
-    assert!(
-        !reply.body["paths"]
-            .to_string()
-            .contains("certificate-authority")
-    );
+    let written = reply
+        .body
+        .to_string()
+        .replace("client-certificate-authorit", "");
+    assert!(!written.contains("certificate-authority"));
 }
 
 #[tokio::test]
@@ -10995,4 +11029,826 @@ async fn the_retention_is_set_by_an_administrator_and_only_read_by_an_auditor() 
         )
         .await;
     assert_eq!(written.status, StatusCode::FORBIDDEN);
+}
+
+// Break-glass accounts and support grants: Issue-170, Decision 0117.
+
+impl World {
+    /// The audit records of Acme, as its administrator reads them.
+    async fn acme_records(&self) -> Vec<serde_json::Value> {
+        self.record_audit().await;
+        self.as_administrator(Method::GET, "/audit-records?limit=200", None)
+            .await
+            .body["items"]
+            .as_array()
+            .expect("items")
+            .clone()
+    }
+
+    /// A platform administrator: a person of the system tenant who holds
+    /// `support-grants:write` there, with a token of the system tenant.
+    async fn platform_administrator(&self, email: &str) -> (UserId, String) {
+        let system = self.system.clone();
+        self.person(&system, email, &[Role::TenantAdministrator])
+            .await
+    }
+
+    /// A request to the system tenant's interface.
+    async fn at_system(
+        &self,
+        method: Method,
+        path: &str,
+        token: &str,
+        body: Option<serde_json::Value>,
+    ) -> Reply {
+        self.send(
+            method,
+            &format!("/t/system/api/v1/admin{path}"),
+            Some(&format!("Bearer {token}")),
+            body,
+        )
+        .await
+    }
+
+    /// Asks Acme for a grant of `scope` from the system tenant.
+    async fn ask_acme(&self, token: &str, scope: &[&str]) -> String {
+        let asked = self
+            .at_system(
+                Method::POST,
+                "/tenants/acme/support-grants",
+                token,
+                Some(serde_json::json!({
+                    "reason": "Ticket 4512: ana cannot sign in",
+                    "scope": scope,
+                    "minutes": 60,
+                })),
+            )
+            .await;
+        assert_eq!(asked.status, StatusCode::CREATED, "{}", asked.body);
+        asked.body["id"].as_str().expect("id").to_owned()
+    }
+
+    /// Asks and approves.
+    async fn active_grant(&self, token: &str, scope: &[&str]) -> String {
+        let grant = self.ask_acme(token, scope).await;
+        let approved = self
+            .as_administrator(
+                Method::POST,
+                &format!("/support-grants/{grant}:approve"),
+                None,
+            )
+            .await;
+        assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+        assert_eq!(approved.body["state"], "active");
+        grant
+    }
+
+    /// A read through a grant, at `tenant`'s own interface.
+    async fn through(&self, tenant: &str, path: &str, token: &str, grant: &str) -> Reply {
+        self.send_with(
+            Method::GET,
+            &format!("/t/{tenant}/api/v1/admin{path}"),
+            token,
+            &[("hodor-support-grant", grant)],
+            serde_json::Value::Null,
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn a_break_glass_account_is_marked_used_reported_marked_again_and_unmarked() {
+    let world = world().await;
+    let (emergency, _) = world
+        .person(
+            &world.acme,
+            "emergency@example.com",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let path = format!("/users/{emergency}/break-glass");
+    let unmarked = world.as_administrator(Method::GET, &path, None).await;
+    assert_eq!(unmarked.status, StatusCode::NOT_FOUND);
+    assert_eq!(unmarked.code(), "identity.break_glass_account_not_found");
+
+    let marked = world
+        .as_administrator(
+            Method::PUT,
+            &path,
+            Some(serde_json::json!({ "reason": "  Sealed in the safe  " })),
+        )
+        .await;
+    assert_eq!(marked.status, StatusCode::OK, "{}", marked.body);
+    assert_eq!(marked.body["reason"], "Sealed in the safe");
+    assert_eq!(marked.body["name"], "emergency@example.com");
+    assert_eq!(marked.body["uses"], 0);
+    assert_eq!(marked.body["first_used_at"], serde_json::Value::Null);
+    assert_eq!(
+        marked.body["marked_by"],
+        serde_json::json!({ "kind": "user", "id": world.administrator })
+    );
+    let read = world.as_administrator(Method::GET, &path, None).await;
+    assert_eq!(read.body, marked.body);
+    assert!(read.headers.contains_key(header::ETAG), "a tagged read");
+
+    let findings = || async {
+        world
+            .as_administrator(Method::GET, "/posture/findings", None)
+            .await
+            .body["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter(|finding| finding["check"] == "break_glass_account_used")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert!(findings().await.is_empty(), "no finding before a use");
+
+    world.clock.advance(Duration::minutes(30));
+    world
+        .break_glass
+        .record_use(
+            &world.acme,
+            emergency,
+            hodor_identity::api::BreakGlassUse::SignIn,
+            Some("a-session".to_owned()),
+            Caller::system(),
+        )
+        .await
+        .expect("used");
+    let found = findings().await;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["severity"], "high");
+    assert_eq!(found[0]["object"]["id"], emergency.to_string());
+    assert_eq!(found[0]["object"]["name"], "emergency@example.com");
+    assert_eq!(found[0]["detail"]["uses"], 1);
+    assert_eq!(
+        found[0]["set_by"],
+        serde_json::json!({ "kind": "user", "id": world.administrator })
+    );
+    assert_eq!(found[0]["since"], "1970-01-01T00:30:00Z");
+    let listed = world
+        .as_administrator(Method::GET, "/break-glass-accounts", None)
+        .await;
+    assert_eq!(listed.body["items"][0]["uses"], 1);
+    assert_eq!(
+        listed.body["items"][0]["last_used_at"],
+        "1970-01-01T00:30:00Z"
+    );
+
+    // Marked again after the use: the count starts again, the finding ends.
+    let again = world
+        .as_administrator(
+            Method::PUT,
+            &path,
+            Some(serde_json::json!({ "reason": "Changed and sealed again" })),
+        )
+        .await;
+    assert_eq!(again.body["uses"], 0);
+    assert!(findings().await.is_empty());
+
+    let removed = world.as_administrator(Method::DELETE, &path, None).await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+    let listed = world
+        .as_administrator(Method::GET, "/break-glass-accounts", None)
+        .await;
+    assert_eq!(listed.body["items"], serde_json::json!([]));
+
+    let actions: Vec<String> = world
+        .acme_records()
+        .await
+        .iter()
+        .filter_map(|record| record["action"].as_str())
+        .filter(|action| action.starts_with("identity.break_glass"))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        actions
+            .iter()
+            .filter(|a| *a == "identity.break_glass_account_marked")
+            .count(),
+        2
+    );
+    assert!(actions.contains(&"identity.break_glass_account_used".to_owned()));
+    assert!(actions.contains(&"identity.break_glass_account_unmarked".to_owned()));
+}
+
+#[tokio::test]
+async fn a_break_glass_mark_breaks_no_rule_and_stays_in_its_tenant() {
+    let world = world().await;
+    let (emergency, _) = world
+        .person(&world.acme, "emergency@example.com", &[])
+        .await;
+    let path = format!("/users/{emergency}/break-glass");
+    for (body, status, code) in [
+        (
+            serde_json::json!({ "reason": "" }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "identity.break_glass_reason_invalid",
+        ),
+        (
+            serde_json::json!({ "reason": "a".repeat(501) }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "identity.break_glass_reason_invalid",
+        ),
+        (
+            serde_json::json!({ "reason": "ok", "uses": 0 }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "request.body_invalid",
+        ),
+    ] {
+        let refused = world.as_administrator(Method::PUT, &path, Some(body)).await;
+        assert_eq!((refused.status, refused.code()), (status, code));
+    }
+    let robot = world
+        .as_administrator(
+            Method::POST,
+            "/service-accounts",
+            Some(serde_json::json!({ "name": "Robot", "owners": [emergency.to_string()] })),
+        )
+        .await;
+    let robot = robot.body["id"].as_str().expect("id").to_owned();
+    let refused = world
+        .as_administrator(
+            Method::PUT,
+            &format!("/users/{robot}/break-glass"),
+            Some(serde_json::json!({ "reason": "no" })),
+        )
+        .await;
+    assert_eq!(refused.code(), "identity.break_glass_account_not_a_person");
+
+    world
+        .as_administrator(
+            Method::PUT,
+            &path,
+            Some(serde_json::json!({ "reason": "Sealed" })),
+        )
+        .await;
+    // Globex's administrator neither sees nor changes Acme's mark.
+    let globex = world.globex.clone();
+    let (_, globex_token) = world
+        .person(&globex, "root@globex.example", &[Role::TenantAdministrator])
+        .await;
+    let at_globex = |method: Method, path: &str, body: Option<serde_json::Value>| {
+        let token = globex_token.clone();
+        let path = format!("/t/globex/api/v1/admin{path}");
+        let world = &world;
+        async move {
+            world
+                .send(method, &path, Some(&format!("Bearer {token}")), body)
+                .await
+        }
+    };
+    let listed = at_globex(Method::GET, "/break-glass-accounts", None).await;
+    assert_eq!(listed.body["items"], serde_json::json!([]));
+    for (method, body) in [
+        (Method::GET, None),
+        (Method::PUT, Some(serde_json::json!({ "reason": "taken" }))),
+        (Method::DELETE, None),
+    ] {
+        let refused = at_globex(method.clone(), &path, body).await;
+        assert_eq!(refused.status, StatusCode::NOT_FOUND, "{method}");
+        assert_eq!(refused.code(), "identity.user_not_found", "{method}");
+    }
+    // And Acme's token is unknown at Globex.
+    let refused = world
+        .send(
+            Method::GET,
+            "/t/globex/api/v1/admin/break-glass-accounts",
+            Some(&format!("Bearer {}", world.administrator_token)),
+            None,
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    let still = world.as_administrator(Method::GET, &path, None).await;
+    assert_eq!(still.body["reason"], "Sealed");
+}
+
+#[tokio::test]
+async fn a_platform_administrator_asks_from_the_system_tenant_and_the_tenant_answers() {
+    let world = world().await;
+    let (support, token) = world.platform_administrator("support@hodor.example").await;
+    let grant = world.ask_acme(&token, &["users:read", "audit:read"]).await;
+
+    let seen = world
+        .as_administrator(Method::GET, &format!("/support-grants/{grant}"), None)
+        .await;
+    assert_eq!(seen.status, StatusCode::OK);
+    assert_eq!(seen.body["state"], "requested");
+    assert_eq!(
+        seen.body["requested_by"],
+        serde_json::json!({ "id": support, "name": "support@hodor.example" })
+    );
+    assert_eq!(
+        seen.body["scope"],
+        serde_json::json!(["audit:read", "users:read"])
+    );
+    assert_eq!(seen.body["expires_at"], "1970-01-02T00:00:00Z");
+    assert!(seen.headers.contains_key(header::ETAG));
+    let from_platform = world
+        .at_system(
+            Method::GET,
+            &format!("/tenants/acme/support-grants/{grant}"),
+            &token,
+            None,
+        )
+        .await;
+    assert_eq!(from_platform.body, seen.body);
+    let listed = world
+        .at_system(Method::GET, "/tenants/acme/support-grants", &token, None)
+        .await;
+    assert_eq!(listed.body["items"][0]["id"], grant.as_str());
+    // Globex was asked nothing, and does not see Acme's grant.
+    let globex = world
+        .at_system(Method::GET, "/tenants/globex/support-grants", &token, None)
+        .await;
+    assert_eq!(globex.body["items"], serde_json::json!([]));
+    let globex = world.globex.clone();
+    let (_, globex_token) = world
+        .person(&globex, "root@globex.example", &[Role::TenantAdministrator])
+        .await;
+    for (method, path) in [
+        (Method::GET, format!("/support-grants/{grant}")),
+        (Method::POST, format!("/support-grants/{grant}:approve")),
+        (Method::POST, format!("/support-grants/{grant}:end")),
+    ] {
+        let refused = world
+            .send(
+                method,
+                &format!("/t/globex/api/v1/admin{path}"),
+                Some(&format!("Bearer {globex_token}")),
+                None,
+            )
+            .await;
+        assert_eq!(refused.status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(refused.code(), "tenant.support_grant_not_found", "{path}");
+    }
+
+    let denied = world
+        .as_administrator(Method::POST, &format!("/support-grants/{grant}:deny"), None)
+        .await;
+    assert_eq!(denied.body["state"], "denied");
+    assert_eq!(denied.body["expires_at"], serde_json::Value::Null);
+    assert_eq!(
+        denied.body["answered_by"],
+        serde_json::json!({ "kind": "user", "id": world.administrator })
+    );
+    let again = world
+        .as_administrator(
+            Method::POST,
+            &format!("/support-grants/{grant}:approve"),
+            None,
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::CONFLICT);
+    assert_eq!(again.code(), "tenant.support_grant_invalid_transition");
+
+    let records = world.acme_records().await;
+    let asked = records
+        .iter()
+        .find(|record| record["action"] == "tenant.support_grant_requested")
+        .expect("the asking is in Acme's log");
+    assert_eq!(
+        asked["actor"],
+        serde_json::json!({ "kind": "user", "id": support })
+    );
+    assert_eq!(
+        asked["details"]["requested_by"]["name"],
+        "support@hodor.example"
+    );
+    assert!(
+        records
+            .iter()
+            .any(|record| record["action"] == "tenant.support_grant_denied")
+    );
+}
+
+#[tokio::test]
+async fn asking_is_served_only_in_the_system_tenant_and_only_for_reads() {
+    let world = world().await;
+    let (_, token) = world.platform_administrator("support@hodor.example").await;
+    let ask = |scope: serde_json::Value, slug: &'static str, minutes: u32| {
+        let token = token.clone();
+        let world = &world;
+        async move {
+            world
+                .at_system(
+                    Method::POST,
+                    &format!("/tenants/{slug}/support-grants"),
+                    &token,
+                    Some(serde_json::json!({
+                        "reason": "Ticket", "scope": scope, "minutes": minutes
+                    })),
+                )
+                .await
+        }
+    };
+    for (scope, slug, minutes, status, code) in [
+        (
+            serde_json::json!(["users:write"]),
+            "acme",
+            60,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.support_grant_scope_invalid",
+        ),
+        (
+            serde_json::json!(["tenants:read"]),
+            "acme",
+            60,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.support_grant_scope_invalid",
+        ),
+        (
+            serde_json::json!(["support-grants:read"]),
+            "acme",
+            60,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.support_grant_scope_invalid",
+        ),
+        (
+            serde_json::json!(["users:delete"]),
+            "acme",
+            60,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.support_grant_scope_invalid",
+        ),
+        (
+            serde_json::json!([]),
+            "acme",
+            60,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.support_grant_scope_invalid",
+        ),
+        (
+            serde_json::json!(["users:read"]),
+            "acme",
+            14,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.support_grant_minutes_invalid",
+        ),
+        (
+            serde_json::json!(["users:read"]),
+            "acme",
+            481,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.support_grant_minutes_invalid",
+        ),
+        (
+            serde_json::json!(["users:read"]),
+            "system",
+            60,
+            StatusCode::CONFLICT,
+            "tenant.system_tenant_protected",
+        ),
+        (
+            serde_json::json!(["users:read"]),
+            "initech",
+            60,
+            StatusCode::NOT_FOUND,
+            "tenant.not_found",
+        ),
+    ] {
+        let refused = ask(scope.clone(), slug, minutes).await;
+        assert_eq!(
+            (refused.status, refused.code()),
+            (status, code),
+            "{scope} {slug} {minutes}"
+        );
+    }
+    world
+        .tenants
+        .suspend(&world.globex, "unpaid", Caller::system())
+        .await
+        .expect("suspended");
+    let refused = ask(serde_json::json!(["users:read"]), "globex", 60).await;
+    assert_eq!(refused.code(), "tenant.not_active");
+
+    // From a tenant other than the system tenant, the routes do not exist.
+    let refused = world
+        .as_administrator(
+            Method::POST,
+            "/tenants/globex/support-grants",
+            Some(serde_json::json!({ "reason": "x", "scope": ["users:read"], "minutes": 60 })),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::NOT_FOUND);
+    assert_eq!(refused.code(), "route.not_found");
+    // An auditor of the system tenant reads grants and asks for none.
+    let system = world.system.clone();
+    let (_, auditor) = world
+        .person(&system, "auditor@hodor.example", &[Role::TenantAuditor])
+        .await;
+    let refused = world
+        .at_system(
+            Method::POST,
+            "/tenants/acme/support-grants",
+            &auditor,
+            Some(serde_json::json!({ "reason": "x", "scope": ["users:read"], "minutes": 60 })),
+        )
+        .await;
+    assert_eq!(refused.code(), "admin.forbidden");
+    let read = world
+        .at_system(Method::GET, "/tenants/acme/support-grants", &auditor, None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_read_through_an_approved_grant_answers_as_the_tenant_and_is_recorded_first() {
+    let world = world().await;
+    let (support, token) = world.platform_administrator("support@hodor.example").await;
+    let grant = world.active_grant(&token, &["users:read"]).await;
+
+    let read = world.through("acme", "/users", &token, &grant).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    let own = world.as_administrator(Method::GET, "/users", None).await;
+    assert_eq!(
+        read.body, own.body,
+        "the answer the tenant's administrator gets"
+    );
+    let one = world
+        .through(
+            "acme",
+            &format!("/users/{}", world.administrator),
+            &token,
+            &grant,
+        )
+        .await;
+    assert_eq!(one.status, StatusCode::OK);
+    assert!(
+        one.headers.contains_key(header::ETAG),
+        "a tagged read stays tagged"
+    );
+
+    let used: Vec<serde_json::Value> = world
+        .acme_records()
+        .await
+        .into_iter()
+        .filter(|record| record["action"] == "tenant.support_grant_used")
+        .collect();
+    assert_eq!(used.len(), 2);
+    let paths: BTreeSet<&str> = used
+        .iter()
+        .filter_map(|record| record["details"]["path"].as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        BTreeSet::from(["/users", format!("/users/{}", world.administrator).as_str()])
+    );
+    for record in &used {
+        assert_eq!(
+            record["actor"],
+            serde_json::json!({ "kind": "user", "id": support })
+        );
+        assert_eq!(record["details"]["grant_id"], grant.as_str());
+    }
+    assert!(
+        used.iter()
+            .any(|record| record["details"]["operation"] == "GET /users/{user_id}")
+    );
+    // The system tenant's own log records none of it.
+    world.record_audit().await;
+    let platform_log = world
+        .at_system(Method::GET, "/audit-records?limit=200", &token, None)
+        .await;
+    assert!(
+        !platform_log.body.to_string().contains("support_grant_used"),
+        "{}",
+        platform_log.body
+    );
+}
+
+#[tokio::test]
+async fn a_grant_reads_nothing_it_does_not_allow_and_changes_nothing() {
+    let world = world().await;
+    let (_, token) = world.platform_administrator("support@hodor.example").await;
+    let grant = world
+        .active_grant(&token, &["users:read", "audit:read"])
+        .await;
+    let recorded_before = world.units_of_work.committed_event_types().len();
+
+    // Outside the scope, a recent sign-in, or a change: forbidden.
+    let sessions = format!("/users/{}/sessions", world.administrator);
+    for path in [
+        "/keys/sig",
+        "/support-grants",
+        "/audit-records/export",
+        sessions.as_str(),
+    ] {
+        let refused = world.through("acme", path, &token, &grant).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(refused.code(), "admin.forbidden", "{path}");
+    }
+    for (method, path, body) in [
+        (
+            Method::POST,
+            "/users",
+            serde_json::json!({ "email": "mallory@example.com" }),
+        ),
+        (
+            Method::POST,
+            "/role-assignments",
+            serde_json::json!({ "user_id": UserId::generate(), "role": "tenant_administrator" }),
+        ),
+        (Method::PUT, "/retention", serde_json::json!({})),
+        (
+            Method::DELETE,
+            "/users/0193f1c2-0000-7000-8000-000000000000",
+            serde_json::Value::Null,
+        ),
+    ] {
+        let refused = world
+            .send_with(
+                method.clone(),
+                &format!("/t/acme/api/v1/admin{path}"),
+                &token,
+                &[("hodor-support-grant", &grant)],
+                body,
+            )
+            .await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{method} {path}");
+        assert_eq!(refused.code(), "admin.forbidden", "{method} {path}");
+    }
+    let users = world.as_administrator(Method::GET, "/users", None).await;
+    assert!(
+        !users.body.to_string().contains("mallory"),
+        "nothing was made"
+    );
+    assert_eq!(
+        world.units_of_work.committed_event_types().len(),
+        recorded_before,
+        "a refused request records nothing and changes nothing"
+    );
+}
+
+#[tokio::test]
+async fn a_grant_is_good_only_for_its_person_in_its_tenant_while_in_force() {
+    let world = world().await;
+    let (support, token) = world.platform_administrator("support@hodor.example").await;
+    let (_, colleague) = world
+        .platform_administrator("colleague@hodor.example")
+        .await;
+    let grant = world.active_grant(&token, &["users:read"]).await;
+    let not_in_force = |reply: &Reply, label: &str| {
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{label}");
+        assert_eq!(reply.code(), "admin.support_grant_not_in_force", "{label}");
+    };
+
+    // Another platform administrator, another tenant, the system tenant,
+    // a grant that does not exist, a malformed one.
+    not_in_force(
+        &world.through("acme", "/users", &colleague, &grant).await,
+        "colleague",
+    );
+    not_in_force(
+        &world.through("globex", "/users", &token, &grant).await,
+        "globex",
+    );
+    not_in_force(
+        &world.through("system", "/users", &token, &grant).await,
+        "system",
+    );
+    let unknown = UserId::generate().to_string();
+    not_in_force(
+        &world.through("acme", "/users", &token, &unknown).await,
+        "unknown",
+    );
+    not_in_force(
+        &world.through("acme", "/users", &token, "nope").await,
+        "malformed",
+    );
+
+    // A grant only asked, then one ended by the tenant, then one withdrawn
+    // by the platform, then one expired.
+    let asked = world.ask_acme(&token, &["users:read"]).await;
+    not_in_force(
+        &world.through("acme", "/users", &token, &asked).await,
+        "asked",
+    );
+    world
+        .as_administrator(Method::POST, &format!("/support-grants/{grant}:end"), None)
+        .await;
+    not_in_force(
+        &world.through("acme", "/users", &token, &grant).await,
+        "ended",
+    );
+    let withdrawn = world.active_grant(&token, &["users:read"]).await;
+    let ended = world
+        .at_system(
+            Method::POST,
+            &format!("/tenants/acme/support-grants/{withdrawn}:withdraw"),
+            &token,
+            None,
+        )
+        .await;
+    assert_eq!(ended.body["state"], "ended");
+    assert_eq!(ended.body["ended_by"]["kind"], "user");
+    not_in_force(
+        &world.through("acme", "/users", &token, &withdrawn).await,
+        "withdrawn",
+    );
+    let expiring = world.active_grant(&token, &["users:read"]).await;
+    assert_eq!(
+        world
+            .through("acme", "/users", &token, &expiring)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    world.clock.advance(Duration::minutes(60));
+    // A new token: the first one has expired by now too.
+    let system = world.system.clone();
+    let token = world.token_for(&system, support, Duration::hours(1)).await;
+    not_in_force(
+        &world.through("acme", "/users", &token, &expiring).await,
+        "expired",
+    );
+    let administrator = world.administrator;
+    let acme = world.acme.clone();
+    let acme_token = world
+        .token_for(&acme, administrator, Duration::hours(1))
+        .await;
+    let expired = world
+        .send(
+            Method::GET,
+            &format!("/t/acme/api/v1/admin/support-grants/{expiring}"),
+            Some(&format!("Bearer {acme_token}")),
+            None,
+        )
+        .await;
+    assert_eq!(expired.body["state"], "expired");
+
+    // None of these refusals was recorded in any tenant's log.
+    let used = world
+        .units_of_work
+        .committed_event_types()
+        .iter()
+        .filter(|event| *event == "tenant.support_grant_used")
+        .count();
+    assert_eq!(used, 1, "only the one read that was answered");
+}
+
+#[tokio::test]
+async fn reading_through_a_grant_needs_a_platform_administrators_token() {
+    let world = world().await;
+    let (_, token) = world.platform_administrator("support@hodor.example").await;
+    let grant = world.active_grant(&token, &["users:read"]).await;
+
+    // Acme's own administrator's token is unknown in the system tenant.
+    let refused = world
+        .through("acme", "/users", &world.administrator_token, &grant)
+        .await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(refused.code(), "admin.not_authenticated");
+    for bad in ["hodor_ak_not-a-key", "nonsense"] {
+        let refused = world.through("acme", "/users", bad, &grant).await;
+        assert_eq!(refused.code(), "admin.not_authenticated", "{bad}");
+    }
+    let missing = world
+        .send(Method::GET, "/t/acme/api/v1/admin/users", None, None)
+        .await;
+    assert_eq!(missing.status, StatusCode::UNAUTHORIZED);
+    // A person of the system tenant without `support-grants:write`.
+    let system = world.system.clone();
+    let (_, auditor) = world
+        .person(&system, "auditor@hodor.example", &[Role::TenantAuditor])
+        .await;
+    let refused = world.through("acme", "/users", &auditor, &grant).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(refused.code(), "admin.forbidden");
+    // The token is suspended with its person.
+    let support = world
+        .identity
+        .find_by_login(&system, "support@hodor.example")
+        .await
+        .expect("find")
+        .expect("support")
+        .id();
+    world
+        .identity
+        .suspend(&system, support, "left", Caller::system())
+        .await
+        .expect("suspended");
+    let refused = world.through("acme", "/users", &token, &grant).await;
+    assert_eq!(refused.code(), "admin.not_authenticated");
+}
+
+#[tokio::test]
+async fn a_read_whose_record_cannot_be_written_is_not_answered() {
+    let world = world().await;
+    let (_, token) = world.platform_administrator("support@hodor.example").await;
+    let grant = world.active_grant(&token, &["users:read"]).await;
+    // The grant is found in force, then its read cannot be recorded.
+    world.support_grants.fail_after(1);
+    let refused = world.through("acme", "/users", &token, &grant).await;
+    world.support_grants.recover();
+    assert_eq!(
+        refused.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        refused.body
+    );
+    assert_eq!(refused.code(), "admin.support_read_not_recorded");
+    assert!(refused.body["items"].is_null(), "nothing was read");
 }

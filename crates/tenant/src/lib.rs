@@ -27,6 +27,21 @@ pub mod api {
         SessionManagementPolicy, SessionPolicy, TenantSettings,
     };
     pub use crate::domain::slug::Slug;
+
+    /// Support grants: `docs/architecture/contexts/tenant.md`, "Support
+    /// grants".
+    pub use crate::application::ports::SupportGrantStore;
+    pub use crate::application::support::{
+        LISTED_SUPPORT_GRANTS, SupportGrantService, SupportRead,
+    };
+    pub use crate::domain::support::{
+        EndedBy, FEWEST_SUPPORT_MINUTES, LONGEST_REQUESTER, LONGEST_SUPPORT_REASON,
+        MOST_SUPPORT_MINUTES, MOST_SUPPORT_PERMISSIONS, Refusal, RequestedBy,
+        SUPPORT_ANSWER_WINDOW, SupportGrant, SupportGrantEvent, SupportGrantId,
+        SupportGrantSnapshot, SupportGrantState, SupportGrantStatus, SupportRequest,
+        not_in_force as support_grant_not_in_force, scope_invalid as support_grant_scope_invalid,
+        support_grant_not_found,
+    };
     pub use crate::domain::tenant::{Tenant, TenantSnapshot, TenantStatus};
 
     /// Deleting a tenant: `docs/architecture/contexts/tenant.md`,

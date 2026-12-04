@@ -71,6 +71,15 @@ bound to. Implemented outside this crate by `PgUserRepository` in
 - `change(tenant, kind, id, ChangeWorkload { name, owners }, caller)`: renames through `change_profile` and replaces the owners, each only if it differs.
 - `disable`: Active or Suspended to Deactivated, then `access.revoke_access(uow, id, WORKLOAD_DISABLED, caller)`; a Deactivated workload is answered unchanged. `enable`: Deactivated is restored; Suspended has its access revoked first and is then reactivated. `delete`: deactivates if needed, marks Deleted, forgets the owners and revokes with `WORKLOAD_DELETED`. All in one unit of work each.
 
+### Break-glass accounts (`break_glass.rs`)
+
+- Port (`ports.rs`): `BreakGlassAccountStore` with `get(uow, user)`, `put(uow, &account)` (a user not in the tenant is `identity.user_not_found`), `remove(uow, user) -> bool` and `list(uow)`, the oldest mark first. Implemented by `PgBreakGlassAccountStore` and `testing::InMemoryBreakGlassAccounts`.
+- `BreakGlassService::new(units_of_work, accounts, users, clock)`:
+  - `mark(tenant, user, reason, caller)`: reads the user, refuses an eleventh mark with `Conflict` `identity.break_glass_accounts_too_many` (marking again a person already marked is not one more), stores and records `identity.break_glass_account_marked`.
+  - `unmark(tenant, user, caller)`: removes and records `identity.break_glass_account_unmarked`; a person not marked is `identity.break_glass_account_not_found`.
+  - `get(tenant, user)` (`identity.user_not_found`, then `identity.break_glass_account_not_found`) and `list(tenant)`.
+  - `record_use(tenant, user, how, session_id, caller) -> bool`: for a marked person, counts the use and records `identity.break_glass_account_used` with the person as actor, in a unit of work of its own; `false`, and nothing written, for a person not marked. An error is returned to the caller, which then refuses what it was doing.
+
 ### Ports of people (`ports.rs`)
 
 - `PersonAccess`: `revoke_access(uow, person, reason, caller)`, in the caller's unit of work. Implemented by `ServerAccessRevoker` in `apps/hodor-server`; `testing::RecordingPersonAccess` remembers each call.

@@ -94,7 +94,21 @@ parameters of each list to its shape.
 `admin/applications.rs`, `GET /posture/findings` of `admin/posture.rs`, the
 findings of the security posture computed from
 `ApplicationService::marked_clients`, one per client marked for access
-tokens through the browser, `audit:read`),
+tokens through the browser, then the administrators without a security key
+or a passkey, then `break_glass_account_used`, high, one per break-glass
+account used since it was marked, `audit:read`),
+`break_glass: BreakGlassService` (`hodor_identity`; `admin/break_glass.rs`:
+`GET`, `PUT` and `DELETE /users/{user_id}/break-glass`, the `PUT` taking
+only `reason`, and `GET /break-glass-accounts`; marking and unmarking need a
+recent sign-in through the console),
+`support_grants: SupportGrantService` (`hodor_tenant`;
+`admin/support_grants.rs`: the tenant's `GET /support-grants`,
+`GET /support-grants/{grant_id}` and its `:approve`, `:deny` and `:end`;
+and, in the system tenant alone, `POST` and `GET
+/tenants/{slug}/support-grants`, `GET /tenants/{slug}/support-grants/{grant_id}`
+and its `:withdraw`, whose scope is checked with
+`Permission::is_grantable_to_support` and whose requester is the caller with
+their primary address),
 `attributes: AttributeService` (`hodor_identity`; the tenant's custom
 attributes and a person's values of them, `admin/attributes.rs`:
 `PUT /users/{user_id}/attributes`, the whole set of values,
@@ -685,6 +699,20 @@ root, outside any tenant.
   `404 route.not_found` outside the system tenant
   (`TenantPurgeService::is_system`); `grace_days` that is not a number gets
   `422 request.query_invalid`.
+- A request with the `Hodor-Support-Grant` header and no console session
+  is a read through a support grant (`support_grants.rs:through_grant`,
+  called by `conventions::guard` before any handler): the bearer must be an
+  access token good in the system tenant (an API key, or a token of another
+  tenant, is `401 admin.not_authenticated`); its person must hold
+  `support-grants:write` there (`403 admin.forbidden`); the grant must be
+  in force in this tenant and asked by that person
+  (`403 admin.support_grant_not_in_force`); the operation must be a `GET`,
+  not in `ADMIN_RECENT_AUTHENTICATION`, with a permission in the grant's
+  scope that `is_grantable_to_support` (`403 admin.forbidden`). Then
+  `SupportGrantService::admit` records `tenant.support_grant_used` with the
+  operation and the real path before the handler runs; a record that cannot
+  be written is `500 admin.support_read_not_recorded`. The handler answers
+  as for the tenant's own administrator. The console ignores the header.
 - Provider routes answer `503 federation.not_configured` when
   `AdminState.federation` is `None`. Provider responses never include the
   client secret.

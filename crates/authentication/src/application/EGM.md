@@ -52,6 +52,12 @@ the tenant the unit of work is bound to.
   - `new(units_of_work, transactions, engine, flow, identity, sessions, tenants, digest, random, clock)`:
     wires the use cases; returns `Invalid` if `FlowEngine::validate` rejects
     the flow.
+  - `with_break_glass(BreakGlassService)`: once a sign-in completes, after
+    the session is started or raised, `complete` calls
+    `BreakGlassService::record_use` with `sign_in` or `step_up` and the
+    session's identifier. A person not marked records nothing; a use that
+    cannot be recorded fails the sign-in, so no break-glass sign-in goes
+    unrecorded (Decision 0117).
   - `start_step_up(tenant, client, StepUpRequest { session_id, user_id, carried, demanded }) -> StepUp`
     (`Started(StartedSignIn)`, `Unreachable`, `NotNeeded`): a step-up of a
     session, counted against the person's primary identifier; completing it

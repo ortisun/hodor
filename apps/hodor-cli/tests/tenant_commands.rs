@@ -926,3 +926,99 @@ async fn registration_is_opened_closed_and_printed() {
     );
     assert!(!refused.status.success());
 }
+
+#[tokio::test]
+async fn an_operator_lists_a_tenants_support_grants_and_ends_one_at_once() {
+    use hodor_adapters_postgres::{PgSupportGrantStore, PgTenantDirectory};
+    use hodor_kernel::{Actor, Caller, CorrelationId, SystemClock, TenantContext, UserId};
+    use hodor_tenant::api::{SupportGrantService, SupportRequest, TenantDirectory as _};
+    use std::sync::Arc;
+
+    let database = TestDatabase::start().await;
+    cli(&database, &["create-system"]);
+    for slug in ["acme", "globex"] {
+        cli(&database, &["create", "--slug", slug, "--name", slug]);
+    }
+    let directory = PgTenantDirectory::new(database.app().clone());
+    let system = directory
+        .find_by_slug("system")
+        .await
+        .expect("directory")
+        .expect("system");
+    let grants = SupportGrantService::new(
+        Arc::new(database.app().clone()),
+        Arc::new(PgSupportGrantStore),
+        Arc::new(directory),
+        Arc::new(SystemClock),
+    );
+    let support = UserId::generate();
+    let grant = grants
+        .ask(
+            &TenantContext::assume(system.tenant_id),
+            "acme",
+            SupportRequest {
+                requested_by: support,
+                requester: "support@hodor.example".to_owned(),
+                reason: "Ticket 4512".to_owned(),
+                scope: vec!["users:read".to_owned(), "audit:read".to_owned()],
+                minutes: 60,
+            },
+            Caller {
+                actor: Actor::User(support),
+                correlation_id: CorrelationId::generate(),
+            },
+        )
+        .await
+        .expect("asked");
+
+    let listed = stdout(&cli(&database, &["support-grants", "--slug", "acme"]));
+    let prefix = format!(
+        "{} requested support@hodor.example audit:read,users:read expires ",
+        grant.id()
+    );
+    assert!(listed.starts_with(&prefix), "{listed}");
+    assert_eq!(listed.lines().count(), 1);
+    assert_eq!(
+        stdout(&cli(&database, &["support-grants", "--slug", "globex"])),
+        "",
+        "a grant of acme is nothing of globex"
+    );
+
+    let id = grant.id().to_string();
+    let refused = cli(
+        &database,
+        &["end-support-grant", "--slug", "globex", "--grant", &id],
+    );
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("tenant.support_grant_not_found"),
+        "{}",
+        stderr(&refused)
+    );
+    assert_eq!(
+        stdout(&cli(
+            &database,
+            &["end-support-grant", "--slug", "acme", "--grant", &id]
+        )),
+        format!("{id} ended")
+    );
+    let listed = stdout(&cli(&database, &["support-grants", "--slug", "acme"]));
+    assert_eq!(
+        listed,
+        format!("{id} ended support@hodor.example audit:read,users:read expires -")
+    );
+    let again = cli(
+        &database,
+        &["end-support-grant", "--slug", "acme", "--grant", &id],
+    );
+    assert!(
+        stderr(&again).contains("tenant.support_grant_invalid_transition"),
+        "{}",
+        stderr(&again)
+    );
+    let malformed = cli(
+        &database,
+        &["end-support-grant", "--slug", "acme", "--grant", "nope"],
+    );
+    assert!(stderr(&malformed).contains("tenant.support_grant_not_found"));
+}

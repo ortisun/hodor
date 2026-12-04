@@ -75,6 +75,19 @@ A tenant's custom attributes (`docs/architecture/contexts/identity.md`, "Custom 
 - `AttributeEvent`: `Defined { name, type }` (`identity.attribute_defined`), `Changed { name }` (`identity.attribute_changed`), `Removed { name, values_removed }` (`identity.attribute_removed`).
 - The list `CUSTOM_ATTRIBUTES` (filters `type`, `editable_by`, `required`; orders `name`, `created_at`, `updated_at`; a search on the name or the display name) with `attribute_value`, `attribute_matches`, `attribute_named`.
 
+### `break_glass.rs`
+
+A person marked as one of the tenant's break-glass accounts, with the uses counted since the mark was set (`docs/architecture/contexts/identity.md`, "Break-glass accounts"; Decision 0117).
+
+- Bounds: `MAX_BREAK_GLASS_ACCOUNTS` = 10 per tenant, `LONGEST_BREAK_GLASS_REASON` = 500 characters.
+- `BreakGlassUse`: `SignIn`, `StepUp`, `AccessToken`; `as_str()` gives `sign_in`, `step_up`, `access_token`.
+- `BreakGlassAccountSnapshot { user_id, reason, marked_at, marked_by: Actor, uses, first_used_at, last_used_at }`.
+- `BreakGlassAccount`:
+  - `mark(&User, reason, by, now) -> (Self, BreakGlassEvent)`: a Deleted user is `NotFound` `identity.user_not_found`; a service account or an agent is `Invalid` `identity.break_glass_account_not_a_person`; the reason is trimmed and 1 to 500 characters (`Invalid` `identity.break_glass_reason_invalid`). Marking again starts the count from nothing.
+  - `used(self, how, session_id, now) -> (Self, BreakGlassEvent)`: one more use; the first use is kept.
+  - `unmarked() -> BreakGlassEvent`, `user_id`, `was_used`, `snapshot`, `from_snapshot`.
+- `BreakGlassEvent`, untagged: `Marked { user_id, reason }` (`identity.break_glass_account_marked`), `Unmarked { user_id }` (`identity.break_glass_account_unmarked`), `Used { user_id, how, session_id }` with `session_id` left out when there is none (`identity.break_glass_account_used`). The use is the event an alert of Issue-172 is to follow.
+
 ### Domain events (`event.rs`)
 
 `UserEvent` implements `hodor_kernel::DomainEvent` and serializes untagged.

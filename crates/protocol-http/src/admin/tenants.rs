@@ -45,7 +45,10 @@ struct ReportBody {
 /// Outside the system tenant these routes do not exist. The check comes
 /// after the caller's, so that every operation of the interface refuses a
 /// caller in the same way first.
-async fn only_in_system(state: &Shared, tenant: &TenantContext) -> Result<(), Box<Response>> {
+pub(super) async fn only_in_system(
+    state: &Shared,
+    tenant: &TenantContext,
+) -> Result<(), Box<Response>> {
     if state.tenant_purge.is_system(tenant).await.map_err(failed)? {
         Ok(())
     } else {

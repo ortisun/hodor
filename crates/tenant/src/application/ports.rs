@@ -2,6 +2,7 @@
 
 use crate::domain::purge::{AuditChainEnd, TenantPurge};
 use crate::domain::slug::Slug;
+use crate::domain::support::{SupportGrant, SupportGrantId};
 use crate::domain::tenant::{Tenant, TenantStatus};
 use hodor_kernel::{DomainError, PublicKey, TenantContext, TenantId, Timestamp, UnitOfWork};
 
@@ -178,4 +179,57 @@ pub trait ReportSigner: Send + Sync {
         system: &TenantContext,
         key_id: &str,
     ) -> Result<Option<PublicKey>, DomainError>;
+}
+
+/// Stores the support grants asked of a tenant. Every method works inside
+/// the tenant the unit of work is bound to, the tenant the grants reach.
+#[async_trait::async_trait]
+pub trait SupportGrantStore: Send + Sync {
+    /// Stores a new grant.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn insert(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        grant: &SupportGrant,
+    ) -> Result<(), DomainError>;
+
+    /// Stores changes to a grant loaded earlier. The grant's version must
+    /// be the one that was loaded; on success the stored version is one
+    /// higher.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Conflict` with `tenant.support_grant_modified_concurrently`
+    /// if the stored version differs, and `NotFound` with
+    /// `tenant.support_grant_not_found` if the tenant has no such grant.
+    async fn update(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        grant: &SupportGrant,
+    ) -> Result<(), DomainError>;
+
+    /// Loads a grant of the tenant, if it has one with the identifier.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn get(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: SupportGrantId,
+    ) -> Result<Option<SupportGrant>, DomainError>;
+
+    /// The `limit` grants of the tenant asked most recently, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn list(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        limit: usize,
+    ) -> Result<Vec<SupportGrant>, DomainError>;
 }

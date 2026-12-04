@@ -1469,7 +1469,7 @@ From the system tenant, a platform administrator who holds `support-grants:write
 | `scope` | 1 to 20 permissions, each one the tenant auditor role holds but `tenants:read` and `support-grants:read`: `users:read`, `sessions:read`, `audit:read`, `identity-providers:read`, `keys:read`, `applications:read`, `assurance-levels:read`, `credentials:read`, `decisions:read`, `roles:read`, `bindings:read`, `policies:read`, `groups:read`, `organizations:read`, `workloads:read`, `webhooks:read`, `access-entries:read` and `certificate-authority:read`. Answered sorted, each once |
 | `minutes` | 15 to 480: how long the grant lasts once approved |
 
-The answer is `201` with the grant, `requested`, and `Location`; the grant is written in the tenant, and `tenant.support_grant_requested` recorded in the tenant's audit log, with the platform administrator as the actor, by their identifier in the system tenant. `GET /tenants/{slug}/support-grants` and `GET /tenants/{slug}/support-grants/{grant_id}` read the grants asked of the tenant as the tenant reads them. `POST /tenants/{slug}/support-grants/{grant_id}:withdraw` ends a grant that is `requested` or `active`, recorded as `tenant.support_grant_ended`. These routes are served only under `/t/system/api/v1/admin`, as [the deletion of a tenant](#tenants) is.
+The answer is `201` with the grant, `requested`; the grant is written in the tenant, and `tenant.support_grant_requested` recorded in the tenant's audit log, with the platform administrator as the actor, by their identifier in the system tenant. `GET /tenants/{slug}/support-grants` and `GET /tenants/{slug}/support-grants/{grant_id}` read the grants asked of the tenant as the tenant reads them. `POST /tenants/{slug}/support-grants/{grant_id}:withdraw` ends a grant that is `requested` or `active`, recorded as `tenant.support_grant_ended`. These routes are served only under `/t/system/api/v1/admin`, as [the deletion of a tenant](#tenants) is.
 
 | Situation | Status | Code |
 |---|---|---|
@@ -1503,7 +1503,7 @@ With `Hodor-Support-Grant`, a request is answered only if all of these hold, che
 | 2 or 4 | `403` | `admin.forbidden` |
 | 3 | `403` | `admin.support_grant_not_in_force`, the same whether the grant does not exist in this tenant, is another person's, waits for an answer, or was denied, ended or expired |
 
-A request that passes is recorded in the tenant's audit log as `tenant.support_grant_used`, with the grant, the operation and the path, before it is answered; if the record cannot be written, the request is answered `500` and nothing is read. The answer is the one the tenant's own administrator would get.
+A request that passes is recorded in the tenant's audit log as `tenant.support_grant_used`, with the grant, the operation and the path, before it is answered; if the record cannot be written, the request is answered `500` with `admin.support_read_not_recorded` and nothing is read. The answer is the one the tenant's own administrator would get.
 
 ### Breached passwords
 
