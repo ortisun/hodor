@@ -53,11 +53,12 @@ import {
 } from "lucide-react";
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { accountPath, isIdentifier, pathOf, type Place, type Screen, securityPath, signInPath } from "./address";
-import type { Client, Me, Permission } from "./client";
+import type { Client, Me } from "./client";
 import { moment, named, type Messages } from "./messages";
 import { asFailure, Failed, type Loading, Waiting } from "./parts/Loaded";
 import { reasonOf, StepUp, type StepUpReason } from "./parts/StepUp";
-import { needsOf, show, underOf } from "./screens/registry";
+import { mayOpen, type Needs, needsOf, show, underOf } from "./screens/registry";
+import { SETTINGS_READS } from "./screens/SettingsScreen";
 import { nameOf } from "./screens/UsersScreen";
 
 export type Mode = "dark" | "light";
@@ -78,7 +79,7 @@ interface Entry {
   screen: Screen;
   label: (text: Messages) => string;
   icon: LucideIcon;
-  needs: Permission;
+  needs: Needs;
 }
 
 /**
@@ -212,14 +213,14 @@ const SECTIONS: { title: (text: Messages) => string; entries: Entry[] }[] = [
         screen: { name: "settings" },
         label: (text) => text.tenantSettings,
         icon: SlidersHorizontal,
-        needs: "users:read",
+        needs: SETTINGS_READS,
       },
     ],
   },
 ];
 
 function entriesFor(me: Me): Entry[] {
-  return SECTIONS.flatMap((section) => section.entries).filter((entry) => me.permissions.includes(entry.needs));
+  return SECTIONS.flatMap((section) => section.entries).filter((entry) => mayOpen(me.permissions, entry.needs));
 }
 
 /** A page that is all there is to show: nobody to show the console to. */
@@ -468,7 +469,7 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
 
   const screen = place.screen;
   const props = { client, tenant, me, text, go, path, say };
-  const allowed = (needs: Permission) => me.permissions.includes(needs);
+  const allowed = (needs: Needs) => mayOpen(me.permissions, needs);
   // The start opens the first screen the person may; any other screen, only for those who may open it.
   const opens = (shown: Screen) => {
     const needs = needsOf(shown);

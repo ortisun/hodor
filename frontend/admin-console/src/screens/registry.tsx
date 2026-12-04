@@ -33,7 +33,7 @@ import { PostureScreen } from "./PostureScreen";
 import { ProviderScreen } from "./ProviderScreen";
 import { ProvidersScreen } from "./ProvidersScreen";
 import { ResourceServerScreen } from "./ResourceServerScreen";
-import { SettingsScreen } from "./SettingsScreen";
+import { SETTINGS_READS, SettingsScreen } from "./SettingsScreen";
 import type { ScreenProps } from "./shared";
 import { SupportGrantsScreen } from "./SupportGrantsScreen";
 import { TrustDomainScreen } from "./TrustDomainScreen";
@@ -47,9 +47,17 @@ import { WorkloadsScreen } from "./WorkloadsScreen";
 
 type Of<Name extends Screen["name"]> = Extract<Screen, { name: Name }>;
 
+/** What opens a screen: one permission, or several of which any one does. */
+export type Needs = Permission | readonly Permission[];
+
+/** Whether permissions held open what a screen or an entry of the navigation needs. */
+export function mayOpen(held: readonly string[], needs: Needs): boolean {
+  return typeof needs === "string" ? held.includes(needs) : needs.some((permission) => held.includes(permission));
+}
+
 interface Registered<Name extends Screen["name"]> {
   /** What a person needs to open it; `null` for the start, which opens the first screen they may. */
-  needs: Permission | null;
+  needs: Needs | null;
   /** The screen of the navigation it is selected under: a list for the page of one of its items. */
   under: Screen["name"];
   show: (screen: Of<Name>, props: ScreenProps) => ReactNode;
@@ -205,11 +213,11 @@ export const SCREENS: { [Name in Screen["name"]]: Registered<Name> } = {
     show: (_, props) => <SupportGrantsScreen {...props} />,
   },
   // One card for each document of the tenant's settings the person may read (Decision 0120).
-  settings: { needs: "users:read", under: "settings", show: (_, props) => <SettingsScreen {...props} /> },
+  settings: { needs: SETTINGS_READS, under: "settings", show: (_, props) => <SettingsScreen {...props} /> },
 };
 
 /** What a screen needs; `null` for the start. */
-export function needsOf(screen: Screen): Permission | null {
+export function needsOf(screen: Screen): Needs | null {
   return SCREENS[screen.name].needs;
 }
 

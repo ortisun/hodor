@@ -112,6 +112,36 @@ describe("the tenant's settings", () => {
     expect(sent.some((request) => request.path === "/console/api/retention")).toBe(false);
   });
 
+  it("open for a person who reads only the assurance levels, with that card alone", async () => {
+    const { sent } = show("/t/acme/console/settings", settings(["assurance-levels:read"]));
+    const link = await screen.findByRole("link", { name: en.tenantSettings });
+    expect(link.getAttribute("href")).toBe("/t/acme/console/settings");
+    expect(await screen.findByText("urn:hodor:acr:mfa")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: en.passwordPolicyTitle })).toBeNull();
+    expect(screen.queryByRole("heading", { name: en.limitsTitle })).toBeNull();
+    expect(screen.queryByRole("heading", { name: en.retentionTitle })).toBeNull();
+    expect(screen.queryByRole("heading", { name: en.notFoundTitle })).toBeNull();
+    expect(sent.some((request) => request.path === "/console/api/password-policy")).toBe(false);
+  });
+
+  it("open for a person who reads only the audit log, with the retention alone", async () => {
+    const { sent } = show("/t/acme/console/settings", settings(["audit:read"]));
+    expect(await screen.findByRole("heading", { name: en.retentionTitle })).toBeTruthy();
+    expect(await screen.findByText(en.keptForever)).toBeTruthy();
+    expect(screen.getByRole("link", { name: en.tenantSettings })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: en.passwordPolicyTitle })).toBeNull();
+    expect(screen.queryByRole("heading", { name: en.assuranceTitle })).toBeNull();
+    expect(sent.some((request) => request.path === "/console/api/password-policy")).toBe(false);
+    expect(sent.some((request) => request.path === "/console/api/assurance-levels")).toBe(false);
+  });
+
+  it("stay closed, and out of the navigation, for a person who reads none of them", async () => {
+    const { sent } = show("/t/acme/console/settings", settings(["groups:read"]));
+    expect(await screen.findByRole("heading", { name: en.notFoundTitle })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: en.tenantSettings })).toBeNull();
+    expect(sent.some((request) => request.path.startsWith("/console/api/") && request.path !== "/console/api/me")).toBe(false);
+  });
+
   it("changes the password policy at level 2, with the tenant typed, the tag of its read and a warning when weaker", async () => {
     const { sent, user } = show("/t/acme/console/settings", {
       ...settings(),

@@ -26,7 +26,8 @@ change sends the tag of what the person saw (Decision 0118).
 ## Interface
 
 - `registry.tsx:SCREENS` - for each screen of `../address.ts`, `needs` (the
-  permission to open it; `null` for `home`), `under` (the entry of the
+  permission to open it, or a list of which any one opens it, read by
+  `mayOpen(held, needs)`; `null` for `home`), `under` (the entry of the
   navigation it is selected under: a list for the page of one of its items,
   `authorization` for a resource server, `policies` for a version) and
   `show(screen, props)`. `registry.tsx:needsOf(screen)`,
@@ -452,7 +453,10 @@ change sends the tag of what the person saw (Decision 0118).
     removing it with its name typed.
   - `SettingsScreen.tsx:SettingsScreen` - one `SettingCard` per document of
     the tenant's settings the person may read, each replaced whole from its
-    own form at its action's level; the screen itself needs `users:read`.
+    own form at its action's level; the screen opens with any one of
+    `SETTINGS_READS` (`users:read`, `assurance-levels:read`,
+    `applications:read`, `audit:read`), which `registry.tsx` and
+    `../App.tsx` use as its `needs`.
   - `SupportGrantsScreen.tsx:SupportGrantsScreen` - the grants asked of the
     tenant, those waiting first; one is read whole before Approve (level 2,
     slug typed), Deny or End.
