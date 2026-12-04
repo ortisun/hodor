@@ -524,6 +524,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
                 .replace("{request_id}", &globex.ana.to_string())
                 .replace("{grant_id}", &globex.ana.to_string())
                 .replace("{acceptance_id}", &globex.ana.to_string())
+                .replace("{audit_stream_id}", &globex.ana.to_string())
                 .replace("{name}", "department");
             let method: Method = method.to_uppercase().parse().expect("method");
             let (status, body) = world
@@ -543,7 +544,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 231, "every documented operation was tried");
+    assert_eq!(tried, 239, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -3966,6 +3967,156 @@ async fn one_tenants_webhooks_and_their_deliveries_are_out_of_reach_of_another()
         )
         .await;
     assert_eq!(still["items"], listed["items"]);
+}
+
+#[tokio::test]
+async fn one_tenants_alerts_and_audit_streams_are_out_of_reach_of_another() {
+    let world = world_with(&[
+        ("HODOR_SECRET_KEYS", ROOT_KEY),
+        ("HODOR_OUTBOUND_DEVELOPMENT_HOSTS", RECEIVER),
+    ])
+    .await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let globex_token = &globex.administrator_token;
+
+    // Acme names its security contacts and makes a stream of each format.
+    let (status, chosen) = world
+        .admin(
+            acme,
+            &acme.administrator_token,
+            Method::PUT,
+            "/alerts",
+            Some(serde_json::json!({
+                "security_contacts": ["security@acme.example"],
+                "turned_off": ["policy_published"],
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{chosen}");
+    let mut streams = Vec::new();
+    for body in [
+        serde_json::json!({ "format": "syslog", "address": RECEIVER }),
+        serde_json::json!({ "format": "json_lines", "address": format!("http://{RECEIVER}/acme") }),
+    ] {
+        let (status, made) = world
+            .admin(
+                acme,
+                &acme.administrator_token,
+                Method::POST,
+                "/audit-streams",
+                Some(body),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        streams.push(made["audit_stream"]["id"].as_str().expect("id").to_owned());
+    }
+
+    // Globex sees its own choices and no stream.
+    let (_, theirs) = world
+        .admin(globex, globex_token, Method::GET, "/alerts", None)
+        .await;
+    assert_eq!(theirs["security_contacts"], serde_json::json!([]));
+    assert_eq!(theirs["updated_at"], serde_json::Value::Null);
+    let (_, listed) = world
+        .admin(globex, globex_token, Method::GET, "/audit-streams", None)
+        .await;
+    assert_eq!(listed["items"], serde_json::json!([]), "{listed}");
+
+    // Globex's administrator names Acme's streams.
+    for stream in &streams {
+        for (method, path) in [
+            (Method::GET, format!("/audit-streams/{stream}")),
+            (Method::DELETE, format!("/audit-streams/{stream}")),
+            (Method::POST, format!("/audit-streams/{stream}:retry")),
+            (
+                Method::POST,
+                format!("/audit-streams/{stream}:rotate-secret"),
+            ),
+        ] {
+            let (status, answer) = world
+                .admin(globex, globex_token, method.clone(), &path, None)
+                .await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}: {answer}");
+            assert_eq!(
+                answer["code"], "webhooks.audit_stream_not_found",
+                "{method} {path}"
+            );
+        }
+    }
+
+    // Globex replacing its own choices leaves Acme's as they were.
+    let (status, _) = world
+        .admin(
+            globex,
+            globex_token,
+            Method::PUT,
+            "/alerts",
+            Some(serde_json::json!({ "security_contacts": [], "turned_off": ["key_revoked"] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, kept) = world
+        .admin(
+            acme,
+            &acme.administrator_token,
+            Method::GET,
+            "/alerts",
+            None,
+        )
+        .await;
+    assert_eq!(kept, chosen);
+
+    // Under row-level security, Globex's connection reads none of Acme's
+    // rows, and Acme's rows are all Acme's.
+    for (table, owners_of, of_acme) in [
+        (
+            "webhooks.alert_settings",
+            "SELECT DISTINCT tenant_id::text FROM webhooks.alert_settings",
+            "SELECT tenant_id::text FROM webhooks.alert_settings WHERE tenant_id = $1",
+        ),
+        (
+            "webhooks.audit_stream",
+            "SELECT DISTINCT tenant_id::text FROM webhooks.audit_stream",
+            "SELECT tenant_id::text FROM webhooks.audit_stream WHERE tenant_id = $1",
+        ),
+        (
+            "webhooks.audit_stream_secret",
+            "SELECT DISTINCT tenant_id::text FROM webhooks.audit_stream_secret",
+            "SELECT tenant_id::text FROM webhooks.audit_stream_secret WHERE tenant_id = $1",
+        ),
+    ] {
+        let owners: Vec<(String,)> = sqlx::query_as(owners_of)
+            .fetch_all(world.database.owner())
+            .await
+            .expect("owners");
+        assert!(!owners.is_empty(), "{table}");
+        assert!(
+            owners
+                .iter()
+                .all(|(owner,)| *owner == acme.context.tenant_id().to_string()
+                    || *owner == globex.context.tenant_id().to_string()),
+            "{table}"
+        );
+        let mut uow = hodor_kernel::UnitOfWorkFactory::begin(world.database.app(), &globex.context)
+            .await
+            .expect("begin");
+        let seen: Vec<(String,)> = sqlx::query_as(of_acme)
+            .bind(acme.context.tenant_id().as_uuid())
+            .fetch_all(hodor_adapters_postgres::connection(uow.as_mut()).expect("connection"))
+            .await
+            .expect("rows");
+        assert!(seen.is_empty(), "{table}: Globex reads Acme's rows");
+    }
+    let (_, still) = world
+        .admin(
+            acme,
+            &acme.administrator_token,
+            Method::GET,
+            "/audit-streams",
+            None,
+        )
+        .await;
+    assert_eq!(still["items"].as_array().map(Vec::len), Some(2));
 }
 
 /// Turns on both ways of signing in by email in a tenant.
