@@ -1,6 +1,6 @@
 # Troubleshooting the console
 
-The problems an administrator meets while the console protects itself. The audit log, `GET /audit-records`, records each administrator session that started, as `session.administrator_session_started`, and every change with its actor.
+The problems an administrator meets while the console protects itself, and those of break-glass accounts and support grants. The audit log, `GET /audit-records`, records each administrator session that started, as `session.administrator_session_started`, and every change with its actor.
 
 ### The console asks me to sign in again although my account page works
 
@@ -37,3 +37,22 @@ The problems an administrator meets while the console protects itself. The audit
 **Cause.** The program calls the console interface, which is for the console only, with a person's session cookie.
 
 **Solution.** Programs use [the administration interface](../../api/admin-api.md), with an access token or an API key; it does not ask for a recent sign-in.
+
+### The posture reports a break-glass account I did not use
+
+**Cause.** Someone signed in with it, stepped up with it, or an operator issued it a token with `hodor-cli admin bootstrap`, since it was last marked. The check `break_glass_account_used` stays until the account is marked again ([break-glass accounts](../../architecture/admin-console.md#break-glass-accounts)).
+
+**Solution.** Find each use in the audit log with `filter[action]=identity.break_glass_account_used` and `filter[target]=<the user's identifier>`, and its session and address. If nobody expected it, treat it as a breach: end the account's sessions, change its password and second factor, and look at what the sessions did. Then [seal the account again](keep-break-glass-accounts.md#to-seal-an-account-again-after-a-use).
+
+### `403 admin.support_grant_not_in_force` when reading through a grant
+
+**Cause.** The grant is not in force in the tenant of the address: it is still waiting for an answer, it was denied, ended or expired, it was asked by another platform administrator, or it is a grant of another tenant. The answer is the same in every case ([reading through a support grant](../../api/admin-api.md#reading-through-a-support-grant)).
+
+**Solution.** Read the grant from the system tenant, `GET /tenants/<slug>/support-grants/<grant id>`, and look at its `state`. An ended, denied or expired grant is never good again: ask for a new one.
+
+### `403 admin.forbidden` when reading through a grant that is in force
+
+**Cause.** The operation is not a `GET`, its permission is not in the grant's scope, or it is one of the operations that need a recent sign-in, such as exporting the audit log, which no grant allows.
+
+**Solution.** Ask for a new grant with the permission the operation needs, listed beside it in [the routes](../../api/admin-api.md#routes). A grant never changes anything: ask the tenant's administrators to make the change.
+

@@ -7,7 +7,7 @@ The specification uses *tenant* and *organization* in overlapping ways and also 
 - A **tenant** is the hard isolation boundary: its own issuer, signing keys, users, clients, identity providers, policies, sessions and audit trail. A user belongs to exactly one tenant.
 - An **organization** lives inside a tenant and models a B2B customer. A user of the tenant may be a member of many organizations. This is what "global users with multiple memberships" maps to: global *within the tenant*.
 - **Cross-tenant access** is federation: tenant A registers tenant B as an OpenID Connect identity provider. No row is ever shared across tenants.
-- The **`system` tenant** holds platform administrators. Platform operations (create tenant, suspend tenant, platform health) are a separate API with separate permissions; a platform administrator has no standing access to a tenant's data and gains it only through an audited, time-boxed support grant issued by that tenant or by break-glass.
+- The **`system` tenant** holds platform administrators. Platform operations (create tenant, suspend tenant, platform health) are a separate API with separate permissions; a platform administrator has no standing access to a tenant's data and gains it only through a [support grant](admin-console.md#support-grants) that tenant approved: time-boxed, read-only, and every read recorded in the tenant's audit log ([Decision 0117](../decisions/0117-break-glass-accounts-and-support-grants.md)).
 
 ![What one Hodor installation holds: the system tenant, with the platform administrators; tenant globex, with its users and its clients, identity providers, policies and keys; and tenant acme, with its users, who are members of the organizations Contoso and Fabrikam, and its own clients, identity providers, policies and keys. A dashed arrow from globex to acme is federation: globex trusts acme as an identity provider](../images/diagrams/tenants-in-an-installation.svg)
 
@@ -55,6 +55,8 @@ A few operations legitimately span tenants. They are kept few and each has its o
 | Finding pending outbox events | The worker's connection as a member of `hodor_platform`, used only to find work; each event is then handled inside its tenant as the application role |
 | Cleanup jobs | Same as the outbox |
 | Migrations | The schema owner, through `hodor-cli migrate` |
+| Deleting a tenant, asking for a support grant | A use case of the tenant context, asked from inside the system tenant, finds the other tenant by its slug in the directory and works in that tenant's own unit of work, under its row-level security. Never the tenant of a request's body or header ([Decision 0110](../decisions/0110-deleting-a-tenant.md), [Decision 0117](../decisions/0117-break-glass-accounts-and-support-grants.md)) |
+| Reading through a support grant | The request's tenant is the one in its path, as always; the platform administrator's token is checked in the system tenant, found in the directory, and the grant in the tenant of the path, under its row-level security. Each read is recorded in that tenant's audit log ([reading through a support grant](../api/admin-api.md#reading-through-a-support-grant)) |
 
 `hodor-server` holds no cross-tenant database role at all.
 

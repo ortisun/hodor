@@ -138,8 +138,8 @@ The console is a privileged tool; most of its protection is in the server, and t
 | Phishing-resistant multi-factor authentication for administrators | A posture finding until every administrator has a security key or a passkey; a tenant's rule that enforces it ([built](../architecture/admin-console.md#the-rule-of-a-security-key-or-a-passkey)) |
 | Recent authentication for sensitive actions | The inline step-up prompt on actions of level 2 and above ([built](../architecture/admin-console.md#recent-authentication)) |
 | Second approver for the most dangerous changes | An approval request card instead of an immediate change (Phase 7) |
-| No standing platform access | Support grants with a reason, a scope and an expiry; the warning scope bar while one is in use |
-| Break-glass accounts | Listed under Administrators; any use raises a high-severity finding and an alert |
+| No standing platform access | Support grants with a reason, a scope and an expiry ([built](../architecture/admin-console.md#support-grants), through the administration interface); the warning scope bar while one is in use (later) |
+| Break-glass accounts | Listed under Administrators; any use raises a high-severity finding and an alert (the mark and the finding [built](../architecture/admin-console.md#break-glass-accounts), the alert with Issue-172) |
 | Optimistic concurrency (`ETag` and `If-Match`) | When two administrators edit the same object, the second sees a conflict with a diff instead of silently overwriting |
 | Alerts on administrative activity | Notifications for administrator role grants, key revocations, policy publications and posture regressions |
 | Strict Content Security Policy, no framing, no token in the browser | Nothing visible; this is the baseline from [Decision 0011](../decisions/0011-frontends-bff.md) |

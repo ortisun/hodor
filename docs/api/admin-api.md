@@ -34,6 +34,8 @@ An access token of Hodor's token endpoint is neither of these, and is not good h
 
 The check comes before anything else. A request that is refused learns nothing about what it asked for: not whether a user exists, not whether a body was valid.
 
+A platform administrator, a person of the system tenant, is known nowhere else: their token is unknown in any other tenant. They read a tenant only through a [support grant](#reading-through-a-support-grant) the tenant approved, by naming it in the header `Hodor-Support-Grant`, and the request is then checked as that section says.
+
 There are no cookies on this interface, so there is nothing for another site to forge and no CSRF token. The [admin console](../architecture/admin-console.md) reaches the same routes through the [console interface](console-interface.md), which recognizes a person by their session.
 
 ### The first administrator
@@ -78,6 +80,10 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /users/{user_id}/password` | `credentials:write` | Give a person a temporary password, which they replace at their next sign-in |
 | `PUT /users/{user_id}/claims` | `users:write` | Replace a person's standard claims |
 | `PUT /users/{user_id}/attributes` | `users:write` | Replace a person's custom attributes |
+| `GET /users/{user_id}/break-glass` | `users:read` | Read a person's mark as a [break-glass account](#break-glass-accounts) |
+| `PUT /users/{user_id}/break-glass` | `users:write` | Mark a person as a break-glass account, or mark them again after a use |
+| `DELETE /users/{user_id}/break-glass` | `users:write` | Take the mark away |
+| `GET /break-glass-accounts` | `users:read` | List the tenant's break-glass accounts, with their uses since they were marked |
 | `GET /custom-attributes` | `users:read` | List the tenant's custom attributes, its schema, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `GET /custom-attributes/{name}` | `users:read` | Read one custom attribute |
 | `PUT /custom-attributes/{name}` | `users:write` | Add a custom attribute to the schema, or replace it |
@@ -168,6 +174,11 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /registration-policy` | `users:write` | Set it |
 | `GET /administrator-sessions` | `users:read` | Read how long administrators' sessions of the console last without activity, and whether administrators must sign in with a security key or a passkey |
 | `PUT /administrator-sessions` | `users:write` | Set it |
+| `GET /support-grants` | `support-grants:read` | List the [support grants](#support-grants) asked of the tenant, newest first |
+| `GET /support-grants/{grant_id}` | `support-grants:read` | Read one |
+| `POST /support-grants/{grant_id}:approve` | `support-grants:write` | Approve a grant that waits for an answer |
+| `POST /support-grants/{grant_id}:deny` | `support-grants:write` | Deny it |
+| `POST /support-grants/{grant_id}:end` | `support-grants:write` | End a grant at once, approved or waiting |
 | `GET /breached-passwords` | `users:read` | Read whether new passwords found in breach lists are refused, and what happens when the list cannot be read |
 | `PUT /breached-passwords` | `users:write` | Set it |
 | `GET /email-sign-in` | `users:read` | Read whether people of the tenant may sign in with a code or a link by email |
@@ -278,6 +289,10 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `DELETE /agents/{agent_id}/api-keys/{api_key_id}` | `workloads:write` | Revoke a key at once |
 | `DELETE /tenants/{slug}` | `tenants:write` | Schedule another tenant's deletion. Routed only in the system tenant |
 | `GET /tenants/{slug}/purge-report` | `tenants:read` | Read the signed report of a deleted tenant's purge. Routed only in the system tenant |
+| `POST /tenants/{slug}/support-grants` | `support-grants:write` | Ask another tenant for a [support grant](#asking-for-a-support-grant). Routed only in the system tenant |
+| `GET /tenants/{slug}/support-grants` | `support-grants:read` | List the grants asked of another tenant, newest first. Routed only in the system tenant |
+| `GET /tenants/{slug}/support-grants/{grant_id}` | `support-grants:read` | Read one. Routed only in the system tenant |
+| `POST /tenants/{slug}/support-grants/{grant_id}:withdraw` | `support-grants:write` | Withdraw a request, or end a grant in force. Routed only in the system tenant |
 
 ### A user
 
@@ -657,14 +672,15 @@ What an administrator does through this interface is itself recorded: the actor 
 }
 ```
 
-There are two checks so far:
+There are three checks so far:
 
 | Check | Severity | One finding for each | `object`, `detail`, `set_by` and `since` |
 |---|---|---|---|
 | `client_marked_for_browser_access_tokens` | `medium` | Client [marked for access tokens through the browser](../architecture/contexts/oauth.md#the-mark-for-access-tokens-through-the-browser), disabled or not | The client with its application; the scopes of its mark; who set the mark, written as the actor of an audit record is: an administrator, or Hodor itself for the command-line tool; and since when |
 | `administrator_without_phishing_resistant_factor` | `high` | Person who holds a role in the tenant, may sign in, and has no security key or passkey ([Decision 0115](../decisions/0115-administrators-sessions.md)), whether or not the tenant requires one of its [administrators](#administrators-sessions) | `{ "type": "user", "id": "…", "name": "ana@example.com" }`, named by their primary address or username; `{ "roles": ["tenant_administrator"] }`; `null`; and since when they hold a role |
+| `break_glass_account_used` | `high` | [Break-glass account](#break-glass-accounts) used since it was marked ([Decision 0117](../decisions/0117-break-glass-accounts-and-support-grants.md)) | `{ "type": "user", "id": "…", "name": "ana@example.com" }`; `{ "uses": 2, "last_used_at": "…" }`; who marked it; and its first use since |
 
-Nothing is stored: a finding is there while what it names holds, and not in the next answer once the mark is removed or the person adds a security key or a passkey, loses their roles or is suspended. The findings come in the order of the checks, then oldest first. The score, `GET /posture`, accepting a finding as a known risk and the other checks of the design come with the console's posture screen, Requirement-Console-07.
+Nothing is stored: a finding is there while what it names holds, and not in the next answer once the mark is removed, the person adds a security key or a passkey, loses their roles or is suspended, or the break-glass account is marked again or loses its mark. The findings come in the order of the checks, then oldest first. The score, `GET /posture`, accepting a finding as a known risk and the other checks of the design, a tenant with fewer than two break-glass accounts among them, come with the console's posture screen, Requirement-Console-07 and Issue-171.
 
 ### Identity providers
 
@@ -1362,6 +1378,132 @@ The tenant's [administrator session policy](../architecture/contexts/tenant.md#a
 | `phishing_resistant_required` | Whether an administrator session starts only on a session whose assurance is phishing-resistant: an administrator signs in with a security key or a passkey, or adds one before using the console | `false` |
 
 `GET /administrator-sessions` answers the policy in force, with its tag. `PUT /administrator-sessions` takes the same document, both members required, and answers it as it is now; it applies from the next request of the console, to administrator sessions already in force too, and is recorded as `tenant.settings_changed`. An `idle_minutes` outside 5 to 15 is `422` with `tenant.settings_invalid`; another body is `422` with `request.body_invalid`. Through the console, changing it needs [a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in).
+
+### Break-glass accounts
+
+A tenant marks the persons it keeps for the day every other way in has failed, its [break-glass accounts](../architecture/admin-console.md#break-glass-accounts), and every use of one is then recorded and reported ([Decision 0117](../decisions/0117-break-glass-accounts-and-support-grants.md)). `PUT /users/{user_id}/break-glass` marks a person, with the reason the tenant keeps the account:
+
+```json
+{ "reason": "Sealed in the safe of the security office; for when the identity provider is down" }
+```
+
+It answers the mark, `200`:
+
+```json
+{
+  "user_id": "0193f1c2-…",
+  "name": "emergency-1@example.com",
+  "reason": "Sealed in the safe of the security office; for when the identity provider is down",
+  "marked_at": "2026-12-04T10:00:00Z",
+  "marked_by": { "kind": "user", "id": "0193f0aa-…" },
+  "uses": 0,
+  "first_used_at": null,
+  "last_used_at": null
+}
+```
+
+`name` is the person's primary address, or their username, or `null`. `uses` counts the sign-ins, step-ups and access tokens of `hodor-cli admin bootstrap` of the account since it was marked, and `first_used_at` and `last_used_at` say when; each use is recorded as `identity.break_glass_account_used`, and while `uses` is above zero [the posture](#the-security-posture) reports the account with the check `break_glass_account_used`. Marking an account that is already marked marks it again, with the reason given: its count goes back to zero and the finding ends. That is what a tenant does after a use, once it has changed the account's credentials and sealed them again.
+
+`GET /users/{user_id}/break-glass` reads the mark, with its tag; `DELETE /users/{user_id}/break-glass` takes it away and answers `204`. `GET /break-glass-accounts` answers `{ "items": [ … ] }`, every mark of the tenant, oldest first, with no pages. Marking is recorded as `identity.break_glass_account_marked`, with the reason, and taking it away as `identity.break_glass_account_unmarked`. Through the console, the three changes need [a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in).
+
+| Situation | Status | Code |
+|---|---|---|
+| No person of the tenant has the identifier | `404` | `identity.user_not_found` |
+| The person is not marked, on a read or a removal | `404` | `identity.break_glass_account_not_found` |
+| The user is a service account or an agent | `422` | `identity.break_glass_account_not_a_person` |
+| The reason is empty or longer than 500 characters | `422` | `identity.break_glass_reason_invalid` |
+| The tenant already marks ten persons | `409` | `identity.break_glass_accounts_too_many` |
+
+### Support grants
+
+A platform administrator reads a tenant's data only through a [support grant](../architecture/admin-console.md#support-grants) the tenant approved: for a reason, a time and permissions that only read ([Decision 0117](../decisions/0117-break-glass-accounts-and-support-grants.md)). The grant is a resource of the tenant it reaches, which sees every one asked of it, answers it and ends it.
+
+```json
+{
+  "id": "0193f3a0-…",
+  "state": "active",
+  "requested_by": { "id": "0193a0f1-…", "name": "support@hodor.example" },
+  "reason": "Ticket 4512: ana@example.com cannot sign in since Tuesday",
+  "scope": ["audit:read", "users:read"],
+  "minutes": 60,
+  "requested_at": "2026-12-04T10:00:00Z",
+  "answered_by": { "kind": "user", "id": "0193f0aa-…" },
+  "answered_at": "2026-12-04T10:05:00Z",
+  "expires_at": "2026-12-04T11:05:00Z",
+  "ended_by": null,
+  "ended_at": null
+}
+```
+
+| Member | Meaning |
+|---|---|
+| `state` | `requested`, waiting for an answer; `active`, approved and in force; `denied`; `ended`, by the tenant or the platform; or `expired`, its time passed |
+| `requested_by` | The platform administrator who asked, by their identifier in the system tenant and their primary address there when they asked. Only they may read through it |
+| `reason`, `scope`, `minutes` | What was asked: why, which permissions, and for how long once approved |
+| `answered_by`, `answered_at` | Who approved or denied it, and when; `null` until then |
+| `expires_at` | When a request expires unanswered, 24 hours after it was asked, or when an approved grant ends, `minutes` after its approval; `null` once denied or ended |
+| `ended_by`, `ended_at` | Who ended it, written as the actor of an audit record, and when; `null` unless it was ended |
+
+`GET /support-grants` answers `{ "items": [ … ] }`, the 100 grants asked most recently, newest first; older ones are in the audit log. `GET /support-grants/{grant_id}` reads one, with its tag. `POST /support-grants/{grant_id}:approve` approves a grant whose state is `requested`, as it was asked: it is in force from now for its minutes. `:deny` refuses it, and `:end` ends a grant that is `requested` or `active` at once; the next read through it is refused. Each answers the grant as it is now, and is recorded in the tenant's audit log as `tenant.support_grant_approved`, `tenant.support_grant_denied` and `tenant.support_grant_ended`. Through the console, approving needs [a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in).
+
+| Situation | Status | Code |
+|---|---|---|
+| The tenant has no grant with the identifier | `404` | `tenant.support_grant_not_found` |
+| Approving or denying a grant that is not `requested`, or ending one that is neither `requested` nor `active` | `409` | `tenant.support_grant_invalid_transition` |
+
+#### Asking for a support grant
+
+From the system tenant, a platform administrator who holds `support-grants:write` asks another tenant for a grant, `POST /tenants/{slug}/support-grants`:
+
+```json
+{
+  "reason": "Ticket 4512: ana@example.com cannot sign in since Tuesday",
+  "scope": ["users:read", "audit:read"],
+  "minutes": 60
+}
+```
+
+| Member | Rule |
+|---|---|
+| `reason` | 1 to 1000 characters, what the tenant reads before answering |
+| `scope` | 1 to 20 permissions, each one the tenant auditor role holds but `tenants:read` and `support-grants:read`: `users:read`, `sessions:read`, `audit:read`, `identity-providers:read`, `keys:read`, `applications:read`, `assurance-levels:read`, `credentials:read`, `decisions:read`, `roles:read`, `bindings:read`, `policies:read`, `groups:read`, `organizations:read`, `workloads:read`, `webhooks:read`, `access-entries:read` and `certificate-authority:read`. Answered sorted, each once |
+| `minutes` | 15 to 480: how long the grant lasts once approved |
+
+The answer is `201` with the grant, `requested`, and `Location`; the grant is written in the tenant, and `tenant.support_grant_requested` recorded in the tenant's audit log, with the platform administrator as the actor, by their identifier in the system tenant. `GET /tenants/{slug}/support-grants` and `GET /tenants/{slug}/support-grants/{grant_id}` read the grants asked of the tenant as the tenant reads them. `POST /tenants/{slug}/support-grants/{grant_id}:withdraw` ends a grant that is `requested` or `active`, recorded as `tenant.support_grant_ended`. These routes are served only under `/t/system/api/v1/admin`, as [the deletion of a tenant](#tenants) is.
+
+| Situation | Status | Code |
+|---|---|---|
+| No tenant has the slug | `404` | `tenant.not_found` |
+| The slug is `system` | `409` | `tenant.system_tenant_protected` |
+| The tenant is not active | `409` | `tenant.not_active` |
+| A reason, a scope or a number of minutes that breaks its rule | `422` | `tenant.support_grant_reason_invalid`, `tenant.support_grant_scope_invalid`, `tenant.support_grant_minutes_invalid` |
+| The tenant has no grant with the identifier | `404` | `tenant.support_grant_not_found` |
+| Withdrawing a grant that is neither `requested` nor `active` | `409` | `tenant.support_grant_invalid_transition` |
+
+#### Reading through a support grant
+
+The platform administrator reads at the tenant's own address and paths, with their access token of the system tenant and the grant's identifier:
+
+```
+GET /t/acme/api/v1/admin/users/0193f1c2-…
+Authorization: Bearer hodor_at_9e41…
+Hodor-Support-Grant: 0193f3a0-…
+```
+
+With `Hodor-Support-Grant`, a request is answered only if all of these hold, checked in this order:
+
+1. **The token is good in the system tenant**, which the server finds in its directory and never takes from the request: well formed, known there, not expired, not revoked, and its person may sign in. An API key is never good here.
+2. **Its person may use grants**: they hold `support-grants:write` in the system tenant.
+3. **The grant is in force here**: the tenant of the path has a grant with that identifier, asked by this same person, whose state is `active`.
+4. **The operation is one the grant allows**: a `GET`, whose permission is in the grant's scope, and which is not one of [the operations that need a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in), such as exporting the audit log.
+
+| Failing | Status | Code |
+|---|---|---|
+| 1 | `401`, with `WWW-Authenticate: Bearer` | `admin.not_authenticated` |
+| 2 or 4 | `403` | `admin.forbidden` |
+| 3 | `403` | `admin.support_grant_not_in_force`, the same whether the grant does not exist in this tenant, is another person's, waits for an answer, or was denied, ended or expired |
+
+A request that passes is recorded in the tenant's audit log as `tenant.support_grant_used`, with the grant, the operation and the path, before it is answered; if the record cannot be written, the request is answered `500` and nothing is read. The answer is the one the tenant's own administrator would get.
 
 ### Breached passwords
 
