@@ -62,7 +62,7 @@ A person with no role gets an empty `roles` and `permissions`; the console tells
 
 ### Starting a step-up
 
-`POST /step-up` needs a session, the origin and the CSRF token, and no permission or administrator session. It starts a [step-up](../architecture/contexts/authentication.md#step-up) of the session the browser holds, carrying only the methods the person proved in the last five minutes, and demanding a phishing-resistant sign-in when the tenant requires it of administrators. The browser chooses neither. It takes no body. It answers as the start of a sign-in does:
+`POST /step-up` needs a session, the origin and the CSRF token, and no permission or administrator session. It starts a [step-up](../architecture/contexts/authentication.md#step-up) of the session the browser holds, carrying none of its methods, so that the person proves every step of the tenant's flow again, and demanding the assurance the session already has, or a phishing-resistant sign-in when the tenant requires it of administrators: a person who signed in with a second factor gives it again. The browser chooses neither. It takes no body. It answers as the start of a sign-in does:
 
 ```json
 { "status": "pending", "step": "password", "csrf_token": "5b1e…" }
@@ -72,7 +72,6 @@ and sets the sign-in cookie of the step-up, whose `Path` is `/t/{slug}/interacti
 
 | Situation | Status | Code or answer |
 |---|---|---|
-| The methods the person proved in the last five minutes already reach what it must | `200` | `{ "status": "completed" }`, and no cookie is set |
 | The person cannot reach it by the steps of the tenant's flow: they sign in only through an identity provider or with a passkey alone, or the tenant requires a security key or a passkey they do not have | `409` | `console.step_up_unreachable` |
 
 ### Operations that need a recent sign-in

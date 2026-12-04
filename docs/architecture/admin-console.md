@@ -259,8 +259,8 @@ One thing differs from the hosted pages. Astryx places a menu, a tooltip or a to
 
 | Path | What it holds |
 |---|---|
-| `frontend/admin-console/src/` | The application: the frame, the screens, the client of the console interface, the action catalog, the copy in both languages |
-| `frontend/admin-console/src/parts/` | Hodor's own components the console needs: the confirmation dialogs of the ladder, the identifier, the step-up dialog and the warning before the idle limit |
+| `frontend/admin-console/src/` | The application: the frame, with the end of the console session and the warning before the idle limit, the screens, the client of the console interface, which sends a refused request again after a step-up, the action catalog, the copy in both languages |
+| `frontend/admin-console/src/parts/` | Hodor's own components the console needs: the confirmation dialogs of the ladder, the identifier, the step-up dialog |
 | `frontend/admin-console/src/webauthn.ts` | Turning the options of the WebAuthn step into what the browser takes, and its answer back |
 | `crates/protocol-http/src/admin.rs` | The handlers shared by the administration interface and the console interface, how each knows who is asking, the administrator session the console interface keeps, and the table of operations that need a recent sign-in |
 | `crates/session/src/domain/administrator.rs` | The administrator session and its rules |
