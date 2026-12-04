@@ -759,3 +759,106 @@ async fn without_keys_a_stream_of_json_lines_cannot_be_made_and_a_syslog_one_can
         .await
         .expect("made");
 }
+
+/// Every time of a stream's answer, to compare with what is stored.
+fn times_of(details: &hodor_webhooks::api::AuditStreamDetails) -> Vec<Option<Timestamp>> {
+    let state = details.stream.snapshot();
+    let mut times = vec![
+        Some(state.next_attempt_at),
+        state.leased_until,
+        state.failing_since,
+        state.last_delivered_at,
+        Some(state.created_at),
+        Some(state.updated_at),
+    ];
+    for secret in &details.secrets {
+        times.push(Some(secret.created_at));
+        times.push(secret.expires_at);
+    }
+    times
+}
+
+async fn stored_as_answered(world: &World, answered: &hodor_webhooks::api::AuditStreamDetails) {
+    let stored = world
+        .service
+        .get(&world.tenant, answered.stream.id())
+        .await
+        .expect("read");
+    assert_eq!(times_of(&stored), times_of(answered), "answered as stored");
+}
+
+fn to_the_microsecond(times: &[Option<Timestamp>]) -> bool {
+    times
+        .iter()
+        .flatten()
+        .all(|at| at.nanosecond() % 1_000 == 0)
+}
+
+#[tokio::test]
+async fn every_time_answered_is_the_time_stored_with_a_clock_of_nanoseconds() {
+    let world = world();
+    // The operating system's clock of Linux ticks in nanoseconds;
+    // PostgreSQL keeps microseconds.
+    world.clock.advance(Duration::nanoseconds(307_610_419));
+
+    let chosen = world
+        .alerts
+        .replace(
+            &world.tenant,
+            &["security@acme.example"],
+            &["policy_published"],
+            caller(),
+        )
+        .await
+        .expect("replaced");
+    assert!(to_the_microsecond(&[chosen.updated_at]), "{chosen:?}");
+    assert_eq!(
+        world.alerts.settings(&world.tenant).await.expect("read"),
+        chosen
+    );
+
+    let (made, _) = world
+        .service
+        .create(
+            &world.tenant,
+            CreateAuditStream {
+                format: "json_lines".to_owned(),
+                address: "https://siem.acme.example/hodor".to_owned(),
+                description: None,
+                certificate_authority: None,
+            },
+            caller(),
+        )
+        .await
+        .expect("created");
+    assert!(to_the_microsecond(&times_of(&made)));
+    let id = made.stream.id();
+    stored_as_answered(&world, &made).await;
+
+    world.clock.advance(Duration::nanoseconds(1_000_000_123));
+    let (rotated, _) = world
+        .service
+        .rotate_secret(&world.tenant, id, Some(2), caller())
+        .await
+        .expect("rotated");
+    assert!(to_the_microsecond(&times_of(&rotated)));
+    stored_as_answered(&world, &rotated).await;
+
+    // An attempt that fails, then a retry asked for.
+    world.record(&world.tenant, 1);
+    world
+        .http
+        .answer("https://siem.acme.example/hodor", Answer::Status(503));
+    world.clock.advance(Duration::nanoseconds(1_000_000_777));
+    assert_eq!(world.send_due().await, [StreamOutcome::Retrying]);
+    let stored = world.service.get(&world.tenant, id).await.expect("read");
+    assert!(to_the_microsecond(&times_of(&stored)), "{stored:?}");
+    world.clock.advance(Duration::nanoseconds(999));
+    let retried = world
+        .service
+        .retry(&world.tenant, id, caller())
+        .await
+        .expect("retried");
+    assert!(to_the_microsecond(&times_of(&retried)));
+    stored_as_answered(&world, &retried).await;
+}

@@ -23,7 +23,7 @@ use crate::domain::stream::{
 use hodor_kernel::{
     Caller, Clock, DestinationCheck, DomainError, ErrorKind, EventEnvelope, EventMetadata,
     HttpClient, HttpRequest, RandomSource, Secret, SecretBox, TenantContext, Timestamp, UnitOfWork,
-    UnitOfWorkFactory,
+    UnitOfWorkFactory, to_the_microsecond,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -197,7 +197,7 @@ impl AuditStreamService {
         uow: &mut dyn UnitOfWork,
         stream: AuditStream,
     ) -> Result<AuditStreamDetails, DomainError> {
-        let now = self.clock.now();
+        let now = to_the_microsecond(self.clock.now());
         let secrets = self
             .streams
             .secrets(uow, stream.id())
@@ -233,7 +233,7 @@ impl AuditStreamService {
         command: CreateAuditStream,
         caller: Caller,
     ) -> Result<(AuditStreamDetails, Option<Secret<String>>), DomainError> {
-        let now = self.clock.now();
+        let now = to_the_microsecond(self.clock.now());
         let mut stream = AuditStream::create(
             &command.format,
             &command.address,
@@ -390,7 +390,7 @@ impl AuditStreamService {
         caller: Caller,
     ) -> Result<(AuditStreamDetails, Secret<String>), DomainError> {
         let overlap = overlap(overlap_hours)?;
-        let now = self.clock.now();
+        let now = to_the_microsecond(self.clock.now());
         let mut uow = self.units_of_work.begin(tenant).await?;
         // Two rotations of one stream happen one after the other.
         let stream = self
@@ -445,7 +445,7 @@ impl AuditStreamService {
             .lock(uow.as_mut(), id)
             .await?
             .ok_or_else(stream_not_found)?;
-        let event = stream.retry_now(self.clock.now());
+        let event = stream.retry_now(to_the_microsecond(self.clock.now()));
         self.streams.update(uow.as_mut(), &stream).await?;
         record(uow.as_mut(), self.clock.as_ref(), caller, &event)?;
         let details = self.details(uow.as_mut(), stream).await?;
@@ -616,7 +616,7 @@ impl AuditStreamSender {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let now = self.ports.clock.now();
+        let now = to_the_microsecond(self.ports.clock.now());
         let candidates = self.ports.due.due(now, limit.saturating_mul(2)).await?;
         let mut leases = Vec::new();
         for (tenant_id, stream) in candidates {
@@ -696,7 +696,7 @@ impl AuditStreamSender {
     /// attempt.
     pub async fn send(&self, lease: StreamLease) -> Result<StreamOutcome, DomainError> {
         let attempt = self.attempt(&lease).await;
-        let now = self.ports.clock.now();
+        let now = to_the_microsecond(self.ports.clock.now());
 
         let mut uow = self.ports.units_of_work.begin(&lease.tenant).await?;
         let Some(mut stream) = self.ports.streams.lock(uow.as_mut(), lease.stream).await? else {

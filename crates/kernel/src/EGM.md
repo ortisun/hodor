@@ -27,7 +27,7 @@ All thirteen modules are public (`lib.rs`: `pub mod clock` through `pub mod uow`
 
 ### Types and functions
 
-- `Timestamp`: alias of `time::OffsetDateTime`, documented as always handled in Coordinated Universal Time (`clock.rs:Timestamp`). `SystemClock` implements `Clock` (`clock.rs:SystemClock`).
+- `Timestamp`: alias of `time::OffsetDateTime`, documented as always handled in Coordinated Universal Time (`clock.rs:Timestamp`). `SystemClock` implements `Clock` (`clock.rs:SystemClock`). `to_the_microsecond(moment)` cuts a moment to the microsecond, as PostgreSQL keeps time, so that a time answered after it is stored is the time a later read answers (`clock.rs:to_the_microsecond`).
 - `ErrorKind`: `#[non_exhaustive]` enumeration with `NotFound`, `Conflict`, `Invalid`, `Forbidden`, `Unauthenticated`, `RateLimited`, `Unavailable` and `Internal`. The HTTP layer maps it to a status code (`error.rs:ErrorKind`).
 - `DomainError`: constructors `new(kind, code, message)`, `not_found`, `conflict`, `invalid` and `internal`; builders `with_retry_after(seconds)` and `with_detail(detail)`; getters `kind`, `code`, `message`, `retry_after_seconds` and `detail`. Its display text is `"{code}: {message}"` (`error.rs:DomainError`).
 - `Actor`: `User(UserId)`, `Client(ClientActorId)`, `System` or `Anonymous`, serialized with `kind` and `id` tags (`event.rs:Actor`). `Caller { actor, correlation_id }`, where `Caller::system()` makes a system caller with a new correlation identifier (`event.rs:Caller`).

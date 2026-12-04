@@ -6,7 +6,7 @@ use crate::application::ports::{AlertMailbox, AlertNotice, AlertSettingsStore};
 use crate::domain::alert::{Alert, AlertSettings};
 use hodor_kernel::{
     Caller, Clock, DomainError, EventEnvelope, EventHandler, EventMetadata, TenantContext,
-    UnitOfWork, UnitOfWorkFactory,
+    UnitOfWork, UnitOfWorkFactory, to_the_microsecond,
 };
 use std::sync::Arc;
 
@@ -65,7 +65,11 @@ impl AlertService {
     ) -> Result<AlertSettings, DomainError> {
         let mut uow = self.units_of_work.begin(tenant).await?;
         let mut settings = self.store.lock(uow.as_mut()).await?.unwrap_or_default();
-        let event = settings.replace(security_contacts, turned_off, self.clock.now())?;
+        let event = settings.replace(
+            security_contacts,
+            turned_off,
+            to_the_microsecond(self.clock.now()),
+        )?;
         self.store.save(uow.as_mut(), &settings).await?;
         let metadata = EventMetadata::new(
             uow.tenant().tenant_id(),
