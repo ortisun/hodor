@@ -110,7 +110,7 @@ Marking a person Deleted, by any of the ways a person is removed, asks the port 
 | Context | What is removed |
 |---|---|
 | [Credential](credential.md) | The password with its history; the authenticator application; every security key and passkey, and registrations not finished; recovery codes; access tokens of the administration interface |
-| [Federation](federation.md) | Every link to an identity provider, with the subject; a link waiting for the provider's answer |
+| [Federation](federation.md) | Every link to an identity provider, with the subject; a link waiting for the provider's answer; a sign-in at a SAML identity provider whose kept answer names one of the person's linked subjects at that provider, or one of their addresses |
 | [Session](session.md) | Every session, active or ended, with its address and browser's description; the administrator session within it |
 | [Authentication](authentication.md) | Sign-ins in progress for the person; codes and links to sign in by email for the person or their addresses; the counts of failed attempts at their identifiers; links of registration, recovery and change of address for the person or their addresses |
 | [OAuth](oauth.md) | Consents; the history of consents, through the function `oauth.erase_consent_history`; backchannel authentication requests for the person |
@@ -128,6 +128,12 @@ Marking a person Deleted, by any of the ways a person is removed, asks the port 
 | Roles given to the identifier, and the ownership of workloads | They name the identifier only; a review shows that the owner or holder left |
 | Who did an administrator's work: who wrote a policy, accepted a finding of the posture, asked for a grant of support or for the tenant's deletion, or holds a lock for a few seconds | They name the identifier only, for a review |
 | The [audit log](audit.md#a-person-erased) | Its records are never changed. They name the person by identifier, and keep the addresses the person's requests came from until the tenant's retention removes them |
+
+**Kept for a short time**, because nothing links it to the person:
+
+| Kept | For how long |
+|---|---|
+| A sign-in at a SAML identity provider whose kept answer names a subject the person never linked at that provider and an address that is not theirs | Until its [pending authorization](federation.md#the-pending-authorization) expires, ten minutes after the sign-in began; the worker removes it within the next minute |
 
 A test reads, from the database, every column of every table that can name a person, by its identifier, an address or a key made from an identifier, and fails for a table that the eraser does not erase and that the list of what is kept does not name.
 
@@ -460,7 +466,7 @@ A workload uses three of a user's statuses:
 
 - **A workload is created Active.** Nothing about it needs confirming.
 - **Disabling** deactivates it, a suspended one included. **Enabling** restores a deactivated workload, or reactivates a suspended one after revoking its tokens, since suspending it as a user revoked nothing. Disabling a deactivated workload or enabling an active one changes nothing and records nothing.
-- **Deleting** deactivates it if it is not already, then marks it Deleted, in one unit of work: its name is erased, it leaves every group and organization, its owners are forgotten and its API keys are revoked, with the reason `workload_deleted`.
+- **Deleting** deactivates it if it is not already, then ends its access, then marks it Deleted, in one unit of work, in the order a person is removed: its access tokens and API keys are revoked first, with the reason `workload_deleted`, so that every revocation is recorded while the workload still exists; then its name is erased, it leaves every group and organization, it is [erased](#erasure) from the other contexts, and its owners are forgotten.
 - **Disabling and deleting end its access at once, in the same unit of work**: through the [`WorkloadAccess`](#port) port, every access token issued for it is revoked, with the reason `workload_disabled` or `workload_deleted`. Enabling it again does not bring a revoked token back; its clients ask for new ones. Even without the revocation, a token of a workload that is not active is not [in force](oauth.md#the-register-of-access-tokens), so a workload suspended as a user stops too.
 
 ### Owners
