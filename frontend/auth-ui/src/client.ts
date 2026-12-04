@@ -58,6 +58,47 @@ export interface OfferedProvider {
   isDirectory: boolean;
 }
 
+/**
+ * What a tenant's routing rules decide for a sign-in: the providers the
+ * page offers, and whether Hodor's own ways, a password, a passkey, a code
+ * or a link by email, are allowed. See docs/api/interaction-api.md, "The
+ * route of a sign-in".
+ */
+export interface Route {
+  /** Whether a rule decided. When it did not, every enabled provider is offered and Hodor's own ways are allowed. */
+  routed: boolean;
+  /** The providers to offer, in order. */
+  providers: OfferedProvider[];
+  /** Whether Hodor's own ways are allowed. */
+  ownWays: boolean;
+  /** Whether a rule names a domain: the page asks for the route of the address typed before it submits it. */
+  byAddress: boolean;
+}
+
+/** The providers of a list, as the sign-in page shows them; anything else in the list is left out. */
+function offeredOf(listed: unknown): OfferedProvider[] {
+  if (!Array.isArray(listed)) {
+    return [];
+  }
+  return listed.flatMap((entry: unknown) => {
+    const fields = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
+    const alias = text(fields["alias"]);
+    const displayName = text(fields["display_name"]);
+    const isDirectory = text(fields["kind"]) === "ldap";
+    return alias !== null && displayName !== null ? [{ alias, displayName, isDirectory }] : [];
+  });
+}
+
+function routeOf(body: Record<string, unknown>): Route {
+  return {
+    routed: body["routed"] === true,
+    providers: offeredOf(body["providers"]),
+    // Only a route that says so keeps the person from Hodor's own ways; the server holds the rule whatever the page shows.
+    ownWays: body["own_ways"] !== false,
+    byAddress: body["by_address"] === true,
+  };
+}
+
 /** Who is signed in. */
 export interface Session {
   userId: string;
@@ -645,17 +686,20 @@ export class Client {
   /** The identity providers the tenant offers. */
   async providers(): Promise<OfferedProvider[]> {
     const reply = await this.#send("GET", "/sign-in/providers");
-    const listed = reply.body["providers"];
-    if (!Array.isArray(listed)) {
-      return [];
-    }
-    return listed.flatMap((entry: unknown) => {
-      const fields = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
-      const alias = text(fields["alias"]);
-      const displayName = text(fields["display_name"]);
-      const isDirectory = text(fields["kind"]) === "ldap";
-      return alias !== null && displayName !== null ? [{ alias, displayName, isDirectory }] : [];
-    });
+    return offeredOf(reply.body["providers"]);
+  }
+
+  /** The route of this sign-in before an address is given. Needs no sign-in, and changes nothing. */
+  async route(): Promise<Route> {
+    return routeOf((await this.#send("GET", "/sign-in/route")).body);
+  }
+
+  /**
+   * The route of an address the person typed, or of a domain alone, in
+   * the sign-in in progress. Changes nothing.
+   */
+  async routeOf(given: { address: string } | { domain: string }): Promise<Route> {
+    return routeOf((await this.#send("POST", "/sign-in/route", given)).body);
   }
 
   /**

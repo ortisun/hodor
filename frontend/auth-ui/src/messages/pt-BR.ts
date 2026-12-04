@@ -307,6 +307,11 @@ export const ptBR: Messages = {
   comingBackTitle: "Entrando",
   directoryIdentifierLabel: (directory) => `Usuário em ${directory}`,
   otherWays: "Outras formas de entrar",
+  takingYouTo: (provider) => `Levando você para ${provider}`,
+  organizationSignsYouInWith: "A sua organização faz você entrar com:",
+  continueWithPassword: "Continuar com uma senha",
+  organizationSignInUnavailable: "A entrada da sua organização não está disponível agora. Fale com o seu administrador.",
+  organizationOwnProvider: "A sua organização faz você entrar pelo provedor dela",
 
   pageNotFoundTitle: "Página não encontrada",
   pageNotFound: "Não há nada neste endereço.",

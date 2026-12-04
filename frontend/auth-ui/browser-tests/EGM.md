@@ -69,6 +69,9 @@ watched page and the steps a person repeats.
   - `operator(...arguments)` - runs `hodor-cli` in the stack through
     `docker compose run … server` from the root of the repository, honoring
     `COMPOSE_FILE` and `COMPOSE_PROJECT_NAME`, and returns what it printed.
+    `operatorWith(environment, ...arguments)` does the same with variables
+    of its own given to the command (`-e`), and `compose(...arguments)` runs
+    any `docker compose` command from the root of the repository.
   - `fromBase32(text)` (RFC 4648, spaces ignored) and `phone(secret, steps
     = 0)` - the code an authenticator application shows, computed with
     `node:crypto` as RFC 6238 says, `steps` periods of thirty seconds from
@@ -295,6 +298,22 @@ watched page and the steps a person repeats.
     the field (the virtual authenticator takes such an offer at once), and
     once through the offer in the identifier field; the session's methods
     are `passkey`, multi-factor.
+  - `routing.spec.ts` (Issue-182) - routing by the domain of an address, in
+    a tenant of its own (`newTenant()`). Before the tests: the development
+    provider is added to the tenant (`provider add`, its client secret in
+    `HODOR_PROVIDER_CLIENT_SECRET`), a domain `routed-<8 hexadecimal
+    digits>.example` is claimed (`tenant claim-domain`, whose `TXT` line
+    gives the record), CoreDNS (`coredns/coredns:1.12.4`) is started with
+    `docker` on the network of the stack's server serving that record, the
+    domain is verified through it (`tenant verify-domain` with
+    `HODOR_DNS_RESOLVERS` set to its address, asked up to ten times while it
+    starts), and a rule sends the domain to the provider without Hodor's own
+    ways (`routing add --domain --provider`). After them the container is
+    removed and the domain released (`tenant release-domain`). With a
+    pointer, an address of the domain lands at the provider's page, and,
+    with the cookies cleared, another address is asked for its password;
+    both pages pass the accessibility check. With the keyboard alone, the
+    same both ways.
 
 ## Invariants
 

@@ -14,6 +14,7 @@ import { createRoot } from "react-dom/client";
 import {
   continuationOf,
   continuesAuthorization,
+  domainHintOf,
   loginHintOf,
   type NoticeName,
   noticeOf,
@@ -141,6 +142,7 @@ function Pages({ place, notice, token, providerAnswer, search }: PagesProps) {
           signInAgain={continuationOf(search) !== null}
           forApplication={continuesAuthorization(search)}
           loginHint={loginHintOf(search)}
+          domainHint={domainHintOf(search)}
           afterSignIn={afterSignInOf(continuationOf(search))}
           reauthenticate={() =>
             window.location.assign(

@@ -9,6 +9,13 @@ import { Action, Submit } from "../parts/Submit";
 import { PageLink, Ways, Words } from "../parts/Words";
 import { asFailure, type PageProps } from "./shared";
 
+/**
+ * The refusal of an address whose domain the tenant's routing rules send
+ * to its organization's provider, without Hodor's own ways: that person
+ * signs in there, and has nothing to register or recover here.
+ */
+const OWN_PROVIDER = "authentication.method_not_offered";
+
 interface AskPageProps extends PageProps {
   /** What the link in the message will be for. */
   purpose: "registration" | "recovery";
@@ -80,7 +87,17 @@ export function AskPage({ tenant, client, text, path, purpose, forApplication = 
     <Frame tenant={tenant} title={registering ? text.registerTitle : text.recoverTitle} text={text}>
       <Words>{registering ? text.registerLead : text.recoverLead}</Words>
       {forAnApplication ? <Words quiet>{text.registerForApplication}</Words> : null}
-      {failure !== null ? <Notice kind="danger">{describe(failure, text)}</Notice> : null}
+      {failure !== null && failure.code === OWN_PROVIDER ? (
+        <>
+          <Notice kind="info">{text.organizationOwnProvider}</Notice>
+          <Ways>
+            <li>
+              <PageLink href={signIn}>{text.goToSignIn}</PageLink>
+            </li>
+          </Ways>
+        </>
+      ) : null}
+      {failure !== null && failure.code !== OWN_PROVIDER ? <Notice kind="danger">{describe(failure, text)}</Notice> : null}
       <Form onSubmit={submit}>
         <Field
           label={text.emailLabel}

@@ -40,6 +40,8 @@ export interface AppProps {
   forApplication?: boolean;
   /** The identifier an application suggested, to fill the sign-in field. */
   loginHint?: string | null;
+  /** The domain of the person's organization an application named, whose route the sign-in page asks for. */
+  domainHint?: string | null;
   /** Where a completed sign-in goes when nothing else is said. */
   afterSignIn?: PageName;
   /** Sends the person to sign in again and come back to the security, the profile, the linked identities or the data page. */
@@ -63,6 +65,7 @@ export function App({
   signInAgain = false,
   forApplication = false,
   loginHint = null,
+  domainHint = null,
   afterSignIn = "account",
   reauthenticate = () => undefined,
   continuesLogout = false,
@@ -79,6 +82,7 @@ export function App({
           notice={notice}
           signInAgain={signInAgain}
           loginHint={loginHint}
+          domainHint={domainHint}
           afterSignIn={afterSignIn}
         />
       );

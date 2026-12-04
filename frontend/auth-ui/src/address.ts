@@ -145,6 +145,31 @@ export function loginHintOf(search: string): string | null {
   return hint !== null && hint.trim() !== "" && hint.length <= 255 ? hint : null;
 }
 
+const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/**
+ * The domain of the person's organization an application named with
+ * `domain_hint`, written as the names of verified domains are: trimmed,
+ * lowercased, without a final dot. A hint that is not a domain name, at
+ * most 253 characters of at least two labels of letters, digits and
+ * hyphens whose last is not digits alone, is ignored. See
+ * docs/architecture/hosted-pages.md, "Being sent to one's organization's
+ * provider".
+ */
+export function domainHintOf(search: string): string | null {
+  const hint = new URLSearchParams(search).get("domain_hint");
+  if (hint === null || hint.length > 255) {
+    return null;
+  }
+  const name = hint.trim().toLowerCase().replace(/\.$/, "");
+  const labels = name.split(".");
+  const last = labels[labels.length - 1] ?? "";
+  if (name.length > 253 || labels.length < 2 || !labels.every((label) => DOMAIN_LABEL.test(label))) {
+    return null;
+  }
+  return /^[0-9]+$/.test(last) ? null : name;
+}
+
 /**
  * The languages an application asked for with `ui_locales`, in its order:
  * language tags separated by spaces.

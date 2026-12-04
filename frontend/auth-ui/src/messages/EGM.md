@@ -15,7 +15,8 @@ words (comment on `index.ts:describe`).
   `newPasswordLabel`, `createAccount`, `noticeRegistered`, `unreachable`,
   `somethingWentWrong`. Some are functions: `signingInAs(identifier)`,
   `attemptsLeft(count)`, `checkMailbox(email)`, `signedInSince(moment)`,
-  `continueWith(provider)`, `directoryIdentifierLabel(directory)`,
+  `continueWith(provider)`, `takingYouTo(provider)`,
+  `directoryIdentifierLabel(directory)`,
   `tryAgainInSeconds(seconds)`, `tryAgainInMinutes(minutes)`,
   `requestIdentifier(identifier)`. The profile page has `profileLink`,
   `profileTitle`, `profileLead`, the headings `profileNamesHeading`,
@@ -28,6 +29,10 @@ words (comment on `index.ts:describe`).
   `claimInvalid(label)`. The signed-out page has `signedOutTitle`,
   `signedOutTelling` and `signedOutFrameTitle`, the title of each of its
   frames.
+  Routing, the sentences of docs/architecture/hosted-pages.md:
+  `takingYouTo(provider)`, `organizationSignsYouInWith`,
+  `continueWithPassword`, `organizationSignInUnavailable` and
+  `organizationOwnProvider`.
 - `en.ts:en`, the groups of the account pages:
   - Preferences: `languageName` (the catalog's own name for its language,
     shown in the language field), `languageLabel`, `appearanceLabel`,

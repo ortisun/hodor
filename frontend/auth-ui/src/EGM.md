@@ -36,9 +36,9 @@ its header); the pages see plain values.
   `remember` under `LANGUAGE_KEY` or `MODE_KEY`.
 - `App.tsx:App(AppProps)` - `AppProps` is `{ place, client, text, notice,
   token, go, leave, providerAnswer, signInAgain?, forApplication?,
-  loginHint?, afterSignIn?, reauthenticate?, continuesLogout?,
+  loginHint?, domainHint?, afterSignIn?, reauthenticate?, continuesLogout?,
   continuesSessions? }`;
-  `signInAgain`, `loginHint` and `afterSignIn` go to `SignInPage`,
+  `signInAgain`, `loginHint`, `domainHint` and `afterSignIn` go to `SignInPage`,
   `forApplication` (from `continuesAuthorization`) to the registration
   `AskPage`, `continuesLogout` and `continuesSessions` (`false` unless
   given) to `SignedOutPage`;
@@ -97,6 +97,10 @@ its header); the pages see plain values.
     `logout`.
   - `loginHintOf(search)` - `login_hint`, or `null` when missing, blank or
     longer than 255 characters.
+  - `domainHintOf(search)` - `domain_hint` as a domain name: trimmed,
+    lowercased, without a final dot, at most 253 characters, two labels or
+    more of letters, digits and hyphens, the last not all digits; `null`
+    when missing, longer than 255 characters or not such a name.
   - `uiLocalesOf(search)` - the tags of `ui_locales`, separated by spaces, in
     their order.
   - `tokenOf(hash)` - the `token` of the fragment if it matches
@@ -115,7 +119,9 @@ its header); the pages see plain values.
     `SignInAnswer` (`status`, `step`, `attemptsLeft`, `continueTo?`, and
     `recoveryCodes?` when the answer holds a non-empty `recovery_codes`),
     `EnrollmentKind` (`authenticator_application | security_key | passkey`), `OfferedProvider`
-    (`alias`, `displayName`, `isDirectory` when `kind === "ldap"`), `Session`
+    (`alias`, `displayName`, `isDirectory` when `kind === "ldap"`), `Route`
+    (`routed`, `providers`, `ownWays` unless `own_ways` is `false`, and
+    `byAddress` only when `by_address` is `true`), `Session`
     (`userId`, `sessionId`, `signedInAt`, `expiresAt`).
   - The types of the account pages:
     - `ListedSession` - one of the person's sessions: `sessionId`,
@@ -158,6 +164,8 @@ its header); the pages see plain values.
     | `startSignIn()` | `POST /sign-in` |
     | `abandonSignIn()` | `DELETE /sign-in` |
     | `providers()` | `GET /sign-in/providers` |
+    | `route()` | `GET /sign-in/route`: the route of the sign-in before an address is known |
+    | `routeOf({ address } or { domain })` | `POST /sign-in/route`: the route of an address typed or of a domain hint |
     | `chooseProvider(alias)` | `POST /sign-in/providers/{alias}` |
     | `signInWithDirectory(alias, identifier, password)` | `POST /sign-in/providers/{alias}/password` |
     | `finishWithProvider(alias, state, { code } or { receipt })` | `POST /sign-in/providers/{alias}/callback` |
