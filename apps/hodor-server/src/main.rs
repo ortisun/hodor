@@ -11,29 +11,30 @@ use hodor_adapters_crypto::{
     HashingLimits, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest, X509CertificateCheck,
     X509Certificates,
 };
-use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient};
+use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient, TlsSyslogSender};
 use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_ldap::LdapDirectoryClient;
 use hodor_adapters_postgres::{
     Database, KeyReportSigner, PgAccessListStore, PgAccessTokenRecordStore, PgAccessTokenStore,
-    PgAdministratorSessionStore, PgApiKeyStore, PgApplicationStore, PgAttemptStore,
-    PgAttributeSchemaRepository, PgAuditLog, PgAuthorityStore, PgAuthorizationCodeStore,
-    PgAuthorizationRequestStore, PgBackchannelRequestStore, PgBreakGlassAccountStore,
-    PgBundleStore, PgClaimMapperStore, PgClientAssertionStore, PgClientCertificateAuthorityStore,
-    PgClientRegistrationStore, PgClientStore, PgConsentStore, PgDecisionLogStore, PgDeliveryStore,
-    PgDeprovisioningPolicy, PgDpopProofStore, PgEmailSignInStore, PgEndpointStore,
-    PgEngineBindingStore, PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy,
-    PgGroupRepository, PgIdempotencyStore, PgInitialAccessTokenStore, PgInstanceStatusStore,
-    PgInstanceStore, PgIntermediateStore, PgInvitationRepository, PgKeyStore, PgLinkStore,
-    PgMessageQueue, PgNativeRoleStore, PgOrganizationRepository, PgPairwiseSecretStore,
-    PgPasswordStore, PgPendingAuthorizationStore, PgPersonalDataEraser, PgPolicyVersionStore,
-    PgPostureStore, PgProviderStore, PgProvisionedGroupRepository, PgProvisionedUserRepository,
-    PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore, PgRequestLimiter,
-    PgResourceLocks, PgResourceServerStore, PgRoleAssignmentStore, PgSealingStateStore,
-    PgSessionClients, PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore,
-    PgSupportGrantStore, PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore,
-    PgTransactionStore, PgTrustDomainStore, PgUploadedDecisionStore, PgUserRepository,
-    PgVerificationTokenStore, PgWebAuthnStore, PgWorkloadRepository,
+    PgAdministratorSessionStore, PgAlertSettingsStore, PgApiKeyStore, PgApplicationStore,
+    PgAttemptStore, PgAttributeSchemaRepository, PgAuditLog, PgAuditStreamStore, PgAuthorityStore,
+    PgAuthorizationCodeStore, PgAuthorizationRequestStore, PgBackchannelRequestStore,
+    PgBreakGlassAccountStore, PgBundleStore, PgClaimMapperStore, PgClientAssertionStore,
+    PgClientCertificateAuthorityStore, PgClientRegistrationStore, PgClientStore, PgConsentStore,
+    PgDecisionLogStore, PgDeliveryStore, PgDeprovisioningPolicy, PgDpopProofStore,
+    PgEmailSignInStore, PgEndpointStore, PgEngineBindingStore, PgFrontChannelLogoutStore,
+    PgGrantStore, PgGroupPolicy, PgGroupRepository, PgIdempotencyStore, PgInitialAccessTokenStore,
+    PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore, PgInvitationRepository,
+    PgKeyStore, PgLinkStore, PgMessageQueue, PgNativeRoleStore, PgOrganizationRepository,
+    PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore, PgPersonalDataEraser,
+    PgPolicyVersionStore, PgPostureStore, PgProviderStore, PgProvisionedGroupRepository,
+    PgProvisionedUserRepository, PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore,
+    PgRequestLimiter, PgResourceLocks, PgResourceServerStore, PgRoleAssignmentStore,
+    PgSealingStateStore, PgSessionClients, PgSessionStore, PgSimulationStore,
+    PgSoftwareStatementIssuerStore, PgStreamRecords, PgSupportGrantStore, PgTenantDirectory,
+    PgTenantPurgeStore, PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
+    PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgWebAuthnStore,
+    PgWorkloadRepository,
 };
 use hodor_audit::api::AuditService;
 use hodor_authentication::api::{
@@ -100,7 +101,7 @@ use hodor_tenant::api::{
     RequestLimits, SupportGrantService, TenantDirectory as _, TenantPurgeService, TenantService,
     TenantStatus,
 };
-use hodor_webhooks::api::WebhookService;
+use hodor_webhooks::api::{AlertService, AuditStreamPorts, AuditStreamService, WebhookService};
 use standing::{ServerMemberships, ServerStanding};
 use std::error::Error;
 use std::net::SocketAddr;
@@ -2425,6 +2426,12 @@ fn administration(
         ),
         invitations,
         webhooks: webhooks(config, database)?,
+        alerts: AlertService::new(
+            Arc::new(database.clone()),
+            Arc::new(PgAlertSettingsStore),
+            Arc::new(SystemClock),
+        ),
+        audit_streams: audit_streams(config, database)?,
     })
 }
 
@@ -2474,6 +2481,31 @@ fn webhooks(config: &Config, database: &Database) -> Result<Option<WebhookServic
         Arc::new(OsRandom),
         Arc::new(SystemClock),
     )))
+}
+
+/// The tenants' audit streams. Addresses are checked by the guarded
+/// outbound client and the syslog sender, with the development exception
+/// of this installation; without keys to seal secrets with, only streams
+/// of syslog can be made.
+fn audit_streams(config: &Config, database: &Database) -> Result<AuditStreamService, DomainError> {
+    let policy = OutboundPolicy {
+        development_hosts: development_hosts(config),
+        ..OutboundPolicy::default()
+    };
+    let secrets = match &config.secret_keys {
+        Some(setting) => Some(secret_box(setting, database)?),
+        None => None,
+    };
+    Ok(AuditStreamService::new(AuditStreamPorts {
+        units_of_work: Arc::new(database.clone()),
+        streams: Arc::new(PgAuditStreamStore),
+        records: Arc::new(PgStreamRecords),
+        secrets,
+        destinations: Arc::new(GuardedHttpClient::new(policy.clone())?),
+        syslog: Arc::new(TlsSyslogSender::new(policy)),
+        random: Arc::new(OsRandom),
+        clock: Arc::new(SystemClock),
+    }))
 }
 
 /// The guards of the administration interface: its idempotency keys,

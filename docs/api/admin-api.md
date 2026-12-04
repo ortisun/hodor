@@ -2154,7 +2154,7 @@ Specified in [audit streams](../architecture/contexts/webhooks.md#audit-streams)
   "place": 4210,
   "attempts": 9,
   "next_attempt_at": "2026-12-04T11:00:00Z",
-  "last_error": "webhooks.syslog_unreachable: the receiver did not answer",
+  "last_error": "http.unreachable: the address did not answer",
   "failing_since": "2026-12-04T09:47:12Z",
   "last_delivered_at": "2026-12-04T09:30:02Z",
   "secrets": [],

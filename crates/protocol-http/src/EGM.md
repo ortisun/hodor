@@ -191,6 +191,16 @@ active; `signing_workload` holds the rule; the actor is
 subscriptions, secrets shown once with `Cache-Control: no-store`,
 deliveries and delivering again, `admin/webhooks.rs`; `None` answers `503`
 `webhooks.not_configured`, except `GET /webhook-event-types`),
+`alerts: AlertService` (`hodor_webhooks`; `admin/alerts.rs`, Decision 0121:
+`GET /alerts`, the security contacts and each alert with its severity,
+event type and whether it is on, and `PUT /alerts`),
+`audit_streams: AuditStreamService` (`hodor_webhooks`;
+`admin/audit_streams.rs`, Decision 0121: `GET` and `POST /audit-streams`,
+`GET` and `DELETE /audit-streams/{audit_stream_id}`, and its `:retry` and
+`:rotate-secret`, each action authorized as itself; the answers that show a
+secret carry `Cache-Control: no-store`; a `json_lines` stream without keys
+answers `503` `webhooks.not_configured`; the posture's
+`audit_stream_failing` reads its failing streams),
 `federation: Option<FederationService>` (`None` when the installation has no
 keys to keep provider secrets with), `keys: Option<KeyService>`
 (`hodor_keys`; `None` makes the key routes answer `503`

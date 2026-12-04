@@ -413,6 +413,24 @@ async fn world() -> World {
         ),
         // Webhooks are tested in `admin.rs`; here they are not configured.
         webhooks: None,
+        alerts: hodor_webhooks::api::AlertService::new(
+            units(),
+            Arc::new(hodor_webhooks::testing::InMemoryAlertSettings::default()),
+            clock.clone(),
+        ),
+        audit_streams: {
+            let streams = hodor_webhooks::testing::InMemoryStreams::default();
+            hodor_webhooks::api::AuditStreamService::new(hodor_webhooks::api::AuditStreamPorts {
+                units_of_work: units(),
+                streams: Arc::new(streams.clone()),
+                records: Arc::new(streams),
+                secrets: None,
+                destinations: Arc::new(hodor_webhooks::testing::FakeDestinations),
+                syslog: Arc::new(hodor_webhooks::testing::RecordingSyslog::default()),
+                random: Arc::new(SequentialRandom::default()),
+                clock: clock.clone(),
+            })
+        },
         api_keys: hodor_credential::api::ApiKeyService::new(
             units(),
             Arc::new(hodor_credential::testing::InMemoryApiKeys::default()),

@@ -95,6 +95,10 @@ struct World {
     endpoints: hodor_webhooks::testing::RecordingEndpoints,
     /// How many committed events were handed to the webhooks fan-out.
     fanned_out: AtomicUsize,
+    /// The audit streams of every tenant with the records they read, and
+    /// the syslog receivers they write to.
+    streams: hodor_webhooks::testing::InMemoryStreams,
+    syslog: hodor_webhooks::testing::RecordingSyslog,
     /// The bundle endpoints trust domains are fetched from.
     bundle_endpoints: hodor_keys::testing::FakeBundleEndpoints,
     /// The idempotency keys and locks of the conventions of the interface.
@@ -419,6 +423,24 @@ async fn world_with_keys(with_keys: bool) -> World {
             clock.clone(),
         )
     });
+    let streams = hodor_webhooks::testing::InMemoryStreams::default();
+    let syslog = hodor_webhooks::testing::RecordingSyslog::default();
+    let alerts = hodor_webhooks::api::AlertService::new(
+        units(),
+        Arc::new(hodor_webhooks::testing::InMemoryAlertSettings::default()),
+        clock.clone(),
+    );
+    let audit_streams =
+        hodor_webhooks::api::AuditStreamService::new(hodor_webhooks::api::AuditStreamPorts {
+            units_of_work: units(),
+            streams: Arc::new(streams.clone()),
+            records: Arc::new(streams.clone()),
+            secrets: with_keys.then(|| Arc::new(FakeSecretBox) as Arc<dyn hodor_kernel::SecretBox>),
+            destinations: Arc::new(hodor_webhooks::testing::FakeDestinations),
+            syslog: Arc::new(syslog.clone()),
+            random: Arc::new(SequentialRandom::default()),
+            clock: clock.clone(),
+        });
     let bundle_endpoints = hodor_keys::testing::FakeBundleEndpoints::default();
     let trust_domain_rows = hodor_keys::testing::InMemoryTrustDomains::default();
     // The certificate authority is on, for development, wherever the
@@ -563,6 +585,8 @@ async fn world_with_keys(with_keys: bool) -> World {
             clock.clone(),
         ),
         webhooks,
+        alerts,
+        audit_streams,
         api_keys: hodor_credential::api::ApiKeyService::new(
             units(),
             Arc::new(hodor_credential::testing::InMemoryApiKeys::default()),
@@ -642,6 +666,8 @@ async fn world_with_keys(with_keys: bool) -> World {
         webhooks: webhook_rows,
         endpoints: hodor_webhooks::testing::RecordingEndpoints::default(),
         fanned_out: AtomicUsize::new(0),
+        streams,
+        syslog,
         bundle_endpoints,
         idempotency_keys,
         resource_locks,
@@ -978,7 +1004,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 231);
+    assert_eq!(served.len(), 239);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -12026,7 +12052,7 @@ async fn a_new_tenant_scores_60_and_its_trend_keeps_the_last_score_of_each_day()
         serde_json::json!({ "high": 2, "medium": 0, "low": 0, "accepted": 0 })
     );
     let checks = posture["checks"].as_array().expect("checks");
-    assert_eq!(checks.len(), 14, "every check, failing or not");
+    assert_eq!(checks.len(), 15, "every check, failing or not");
     assert_eq!(
         checks[0],
         serde_json::json!({
@@ -12037,8 +12063,9 @@ async fn a_new_tenant_scores_60_and_its_trend_keeps_the_last_score_of_each_day()
         })
     );
     assert_eq!(checks[2]["check"], "fewer_than_two_break_glass_accounts");
-    assert_eq!(checks[13]["check"], "session_lifetime_above_baseline");
-    assert_eq!(checks[13]["severity"], "low");
+    assert_eq!(checks[4]["check"], "audit_stream_failing");
+    assert_eq!(checks[14]["check"], "session_lifetime_above_baseline");
+    assert_eq!(checks[14]["severity"], "low");
     assert_eq!(
         posture["trend"],
         serde_json::json!([{ "day": "1970-01-01", "score": 60 }])
@@ -12701,10 +12728,22 @@ async fn an_accepted_finding_leaves_the_score_and_returns_when_its_acceptance_en
         .filter(|record| {
             record["action"]
                 .as_str()
-                .is_some_and(|action| action.starts_with("tenant.posture"))
+                .is_some_and(|action| action.starts_with("tenant.posture_"))
+                && record["action"] != "tenant.posture_worsened"
         })
         .collect();
     assert_eq!(posture_records.len(), 3, "{posture_records:?}");
+    // When an acceptance ends or is withdrawn, the check fails again:
+    // the posture got worse, as the system saw when it next kept a score.
+    let worsened: Vec<&serde_json::Value> = records
+        .iter()
+        .filter(|record| record["action"] == "tenant.posture_worsened")
+        .collect();
+    assert!(!worsened.is_empty());
+    assert!(worsened.iter().all(|record| record["actor"]
+        == serde_json::json!({ "kind": "system" })
+        && record["details"]["newly_failing"]
+            == serde_json::json!(["fewer_than_two_break_glass_accounts"])));
     assert!(posture_records.iter().all(|record| {
         record["actor"]
             == serde_json::json!({ "kind": "user", "id": world.administrator.to_string() })
@@ -13308,4 +13347,454 @@ async fn the_read_of_a_user_says_when_a_deletion_they_asked_for_is_due() {
         .as_administrator(Method::GET, &format!("/users/{ana}"), None)
         .await;
     assert!(read.body["deletion_due_at"].is_string(), "{}", read.body);
+}
+
+#[tokio::test]
+async fn an_administrator_names_the_security_contacts_and_turns_alerts_off_in_their_tenant_only() {
+    let world = world().await;
+    let read = world.as_administrator(Method::GET, "/alerts", None).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(read.body["security_contacts"], serde_json::json!([]));
+    assert_eq!(read.body["updated_at"], serde_json::Value::Null);
+    let alerts = read.body["alerts"].as_array().expect("alerts");
+    assert_eq!(alerts.len(), 5);
+    assert_eq!(
+        alerts[3],
+        serde_json::json!({
+            "alert": "break_glass_account_used",
+            "severity": "high",
+            "event_type": "identity.break_glass_account_used",
+            "on": true,
+        })
+    );
+    let tag = read
+        .headers
+        .get(header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .expect("a tag")
+        .to_owned();
+
+    let replaced = world
+        .as_administrator_with(
+            Method::PUT,
+            "/alerts",
+            &[("if-match", &tag)],
+            Some(serde_json::json!({
+                "security_contacts": ["security@acme.example"],
+                "turned_off": ["policy_published"],
+            })),
+        )
+        .await;
+    assert_eq!(replaced.status, StatusCode::OK, "{}", replaced.body);
+    assert_eq!(
+        replaced.body["security_contacts"],
+        serde_json::json!(["security@acme.example"])
+    );
+    assert_eq!(replaced.body["alerts"][2]["on"], false);
+    assert_eq!(replaced.body["updated_at"], "1970-01-01T00:00:00Z");
+    let stale = world
+        .as_administrator_with(
+            Method::PUT,
+            "/alerts",
+            &[("if-match", &tag)],
+            Some(serde_json::json!({ "security_contacts": [], "turned_off": [] })),
+        )
+        .await;
+    assert_eq!(
+        stale.status,
+        StatusCode::PRECONDITION_FAILED,
+        "{}",
+        stale.body
+    );
+
+    for (body, code) in [
+        (
+            serde_json::json!({ "security_contacts": ["not an address"], "turned_off": [] }),
+            "webhooks.security_contacts_invalid",
+        ),
+        (
+            serde_json::json!({ "security_contacts": [], "turned_off": ["everything"] }),
+            "webhooks.alert_unknown",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::PUT, "/alerts", Some(body))
+            .await;
+        assert_eq!(
+            (refused.status, refused.code()),
+            (StatusCode::UNPROCESSABLE_ENTITY, code)
+        );
+    }
+
+    // Globex's administrator sees Globex's choices, untouched.
+    let (_, globex_token) = world
+        .person(
+            &world.globex,
+            "root@globex.example",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let theirs = world
+        .send(
+            Method::GET,
+            "/t/globex/api/v1/admin/alerts",
+            Some(&format!("Bearer {globex_token}")),
+            None,
+        )
+        .await;
+    assert_eq!(theirs.status, StatusCode::OK);
+    assert_eq!(theirs.body["security_contacts"], serde_json::json!([]));
+    assert!(
+        theirs.body["alerts"]
+            .as_array()
+            .expect("alerts")
+            .iter()
+            .all(|alert| alert["on"] == true)
+    );
+}
+
+#[tokio::test]
+async fn an_administrator_makes_retries_rotates_and_removes_audit_streams_kept_by_their_tenant() {
+    let world = world().await;
+    let made = world
+        .as_administrator(
+            Method::POST,
+            "/audit-streams",
+            Some(serde_json::json!({
+                "format": "syslog",
+                "address": "siem.acme.example:6514",
+                "description": "Our security event management system",
+            })),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    assert_eq!(made.body["secret"], serde_json::Value::Null);
+    assert_eq!(
+        made.headers
+            .get(header::CACHE_CONTROL)
+            .map(|value| value.as_bytes()),
+        Some(b"no-store".as_slice())
+    );
+    let syslog = made.body["audit_stream"]["id"]
+        .as_str()
+        .expect("an identifier")
+        .to_owned();
+    assert_eq!(made.body["audit_stream"]["status"], "delivering");
+    assert_eq!(
+        made.body["audit_stream"]["certificate_authority"],
+        serde_json::Value::Null
+    );
+    assert_eq!(made.body["audit_stream"]["secrets"], serde_json::json!([]));
+
+    let json_lines = world
+        .as_administrator(
+            Method::POST,
+            "/audit-streams",
+            Some(serde_json::json!({
+                "format": "json_lines",
+                "address": "https://siem.acme.example/hodor",
+            })),
+        )
+        .await;
+    assert_eq!(
+        json_lines.status,
+        StatusCode::CREATED,
+        "{}",
+        json_lines.body
+    );
+    let secret = json_lines.body["secret"]
+        .as_str()
+        .expect("shown once")
+        .to_owned();
+    assert!(secret.starts_with("whsec_"));
+    let json_lines = json_lines.body["audit_stream"]["id"]
+        .as_str()
+        .expect("an identifier")
+        .to_owned();
+
+    let listed = world
+        .as_administrator(Method::GET, "/audit-streams", None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert_eq!(listed.body["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        listed.body["items"][0]["id"],
+        syslog.as_str(),
+        "oldest first"
+    );
+    assert!(!listed.body.to_string().contains(&secret));
+
+    let read = world
+        .as_administrator(Method::GET, &format!("/audit-streams/{syslog}"), None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+    let tag = read
+        .headers
+        .get(header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .expect("a tag")
+        .to_owned();
+    world.clock.advance(Duration::minutes(5));
+    let retried = world
+        .as_administrator_with(
+            Method::POST,
+            &format!("/audit-streams/{syslog}:retry"),
+            &[("if-match", &tag)],
+            None,
+        )
+        .await;
+    assert_eq!(retried.status, StatusCode::OK, "{}", retried.body);
+    assert_eq!(retried.body["next_attempt_at"], "1970-01-01T00:05:00Z");
+    let stale = world
+        .as_administrator_with(
+            Method::DELETE,
+            &format!("/audit-streams/{syslog}"),
+            &[("if-match", &tag)],
+            None,
+        )
+        .await;
+    assert_eq!(
+        stale.status,
+        StatusCode::PRECONDITION_FAILED,
+        "{}",
+        stale.body
+    );
+
+    let rotated = world
+        .as_administrator(
+            Method::POST,
+            &format!("/audit-streams/{json_lines}:rotate-secret"),
+            Some(serde_json::json!({ "overlap_hours": 1 })),
+        )
+        .await;
+    assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.body);
+    assert_ne!(rotated.body["secret"].as_str(), Some(secret.as_str()));
+    assert_eq!(
+        rotated.body["audit_stream"]["secrets"]
+            .as_array()
+            .map(Vec::len),
+        Some(2)
+    );
+    let without = world
+        .as_administrator(
+            Method::POST,
+            &format!("/audit-streams/{syslog}:rotate-secret"),
+            None,
+        )
+        .await;
+    assert_eq!(
+        (without.status, without.code()),
+        (StatusCode::CONFLICT, "webhooks.audit_stream_without_secret")
+    );
+    let unknown = world
+        .as_administrator(
+            Method::POST,
+            &format!("/audit-streams/{syslog}:pause"),
+            None,
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+
+    for (body, code) in [
+        (
+            serde_json::json!({ "format": "cef", "address": "siem.acme.example:6514" }),
+            "webhooks.audit_stream_format_unknown",
+        ),
+        (
+            serde_json::json!({ "format": "syslog", "address": "localhost:6514" }),
+            "webhooks.audit_stream_address_forbidden",
+        ),
+        (
+            serde_json::json!({ "format": "json_lines", "address": "http://siem.acme.example/" }),
+            "webhooks.audit_stream_address_invalid",
+        ),
+        (
+            serde_json::json!({
+                "format": "json_lines",
+                "address": "https://siem.acme.example/",
+                "certificate_authority": "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+            }),
+            "webhooks.audit_stream_certificate_authority_invalid",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::POST, "/audit-streams", Some(body))
+            .await;
+        assert_eq!(
+            (refused.status, refused.code()),
+            (StatusCode::UNPROCESSABLE_ENTITY, code),
+            "{}",
+            refused.body
+        );
+    }
+
+    // Globex's administrator finds none of Acme's streams.
+    let (_, globex_token) = world
+        .person(
+            &world.globex,
+            "root@globex.example",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let globex = format!("Bearer {globex_token}");
+    let theirs = world
+        .send(
+            Method::GET,
+            "/t/globex/api/v1/admin/audit-streams",
+            Some(&globex),
+            None,
+        )
+        .await;
+    assert_eq!(theirs.body["items"], serde_json::json!([]));
+    for (method, path) in [
+        (
+            Method::GET,
+            format!("/t/globex/api/v1/admin/audit-streams/{syslog}"),
+        ),
+        (
+            Method::DELETE,
+            format!("/t/globex/api/v1/admin/audit-streams/{syslog}"),
+        ),
+        (
+            Method::POST,
+            format!("/t/globex/api/v1/admin/audit-streams/{syslog}:retry"),
+        ),
+        (
+            Method::POST,
+            format!("/t/globex/api/v1/admin/audit-streams/{json_lines}:rotate-secret"),
+        ),
+    ] {
+        let reply = world.send(method, &path, Some(&globex), None).await;
+        assert_eq!(
+            (reply.status, reply.code()),
+            (StatusCode::NOT_FOUND, "webhooks.audit_stream_not_found"),
+            "{path}"
+        );
+    }
+
+    let removed = world
+        .as_administrator(
+            Method::DELETE,
+            &format!("/audit-streams/{json_lines}"),
+            None,
+        )
+        .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+    assert_eq!(world.streams.streams_of(world.acme.tenant_id()).len(), 1);
+    world.record_audit().await;
+    let records = world
+        .as_administrator(Method::GET, "/audit-records", None)
+        .await;
+    let actions = records.body.to_string();
+    for action in [
+        "webhooks.audit_stream_created",
+        "webhooks.audit_stream_retry_requested",
+        "webhooks.audit_stream_secret_rotated",
+        "webhooks.audit_stream_removed",
+    ] {
+        assert!(actions.contains(action), "{action}");
+    }
+    assert!(!actions.contains("whsec_"));
+}
+
+#[tokio::test]
+async fn without_keys_only_streams_of_syslog_are_made() {
+    let world = world_with_keys(false).await;
+    let refused = world
+        .as_administrator(
+            Method::POST,
+            "/audit-streams",
+            Some(serde_json::json!({ "format": "json_lines", "address": "https://siem.acme.example/" })),
+        )
+        .await;
+    assert_eq!(
+        (refused.status, refused.code()),
+        (StatusCode::SERVICE_UNAVAILABLE, "webhooks.not_configured")
+    );
+    let made = world
+        .as_administrator(
+            Method::POST,
+            "/audit-streams",
+            Some(serde_json::json!({ "format": "syslog", "address": "siem.acme.example:6514" })),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+}
+
+#[tokio::test]
+async fn a_failing_audit_stream_is_a_finding_of_the_posture_until_it_delivers() {
+    let world = world().await;
+    let made = world
+        .as_administrator(
+            Method::POST,
+            "/audit-streams",
+            Some(serde_json::json!({ "format": "syslog", "address": "siem.acme.example:6514" })),
+        )
+        .await;
+    let stream = made.body["audit_stream"]["id"]
+        .as_str()
+        .expect("an identifier")
+        .to_owned();
+    world.streams.append(
+        world.acme.tenant_id(),
+        Timestamp::UNIX_EPOCH,
+        "session.started",
+    );
+    world
+        .syslog
+        .fail("siem.acme.example:6514", Some("http.unreachable"));
+    let sender = hodor_webhooks::api::AuditStreamSender::new(
+        hodor_webhooks::api::StreamSenderPorts {
+            units_of_work: Arc::new(world.units_of_work.clone()),
+            streams: Arc::new(world.streams.clone()),
+            due: Arc::new(world.streams.clone()),
+            records: Arc::new(world.streams.clone()),
+            secrets: Arc::new(FakeSecretBox),
+            http: Arc::new(world.endpoints.clone()),
+            syslog: Arc::new(world.syslog.clone()),
+            hmac: Arc::new(hodor_webhooks::testing::FakeHmac),
+            clock: world.clock.clone(),
+        },
+        hodor_webhooks::api::StreamSettings::default(),
+    );
+    let attempt = || async {
+        for lease in sender.lease_due(8).await.expect("lease") {
+            sender.send(lease).await.expect("send");
+        }
+    };
+    let findings = || async {
+        let reply = world
+            .as_admin_now(Method::GET, "/posture/findings", None)
+            .await;
+        of_check(&reply.body, "audit_stream_failing")
+    };
+    for attempt_number in 1..=7 {
+        attempt().await;
+        world
+            .clock
+            .advance(hodor_webhooks::api::RetryPolicy::DEFAULT.wait_after(attempt_number));
+    }
+    assert_eq!(findings().await, serde_json::json!([]), "still trying");
+    attempt().await;
+    let found = findings().await;
+    assert_eq!(found.as_array().map(Vec::len), Some(1), "{found}");
+    assert_eq!(found[0]["severity"], "high");
+    assert_eq!(
+        found[0]["object"],
+        serde_json::json!({ "type": "audit_stream", "id": stream, "name": "syslog" })
+    );
+    assert_eq!(found[0]["detail"]["attempts"], 8);
+    assert_eq!(found[0]["detail"]["place"], 0);
+
+    world.syslog.fail("siem.acme.example:6514", None);
+    let retried = world
+        .as_admin_now(
+            Method::POST,
+            &format!("/audit-streams/{stream}:retry"),
+            None,
+        )
+        .await;
+    assert_eq!(retried.status, StatusCode::OK);
+    attempt().await;
+    assert_eq!(findings().await, serde_json::json!([]), "delivering again");
 }
