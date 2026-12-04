@@ -1058,6 +1058,519 @@
         }
       }
     },
+    "/users/{user_id}/attributes": {
+      "put": {
+        "operationId": "replaceUserAttributes",
+        "summary": "Replace a person's custom attributes",
+        "x-hodor-permission": "users:write",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomAttributeValues"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The user, with the custom attributes as they are kept.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No such user.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The user is marked Deleted, or someone else changed it at the same moment. Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value breaks its attribute or is not of its type (`identity.attribute_invalid`), a name the schema does not have (`identity.attribute_unknown`), a required attribute left without a value (`identity.attribute_required`), or the user is a service account or an agent (`identity.workload_attributes_refused`). The message names the attribute, never the value.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        }
+      }
+    },
+    "/custom-attributes": {
+      "get": {
+        "operationId": "listCustomAttributes",
+        "summary": "List the tenant's custom attributes, its schema, in the order they were made",
+        "x-hodor-permission": "users:read",
+        "parameters": [
+          {
+            "name": "filter[type]",
+            "in": "query",
+            "required": false,
+            "description": "Only the items whose `type` is this. With other filters, an item matches each.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "text",
+                "integer",
+                "boolean",
+                "date"
+              ]
+            }
+          },
+          {
+            "name": "filter[editable_by]",
+            "in": "query",
+            "required": false,
+            "description": "Only the items whose `editable_by` is this. With other filters, an item matches each.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "person",
+                "administrators"
+              ]
+            }
+          },
+          {
+            "name": "filter[required]",
+            "in": "query",
+            "required": false,
+            "description": "Only the items whose `required` is this. With other filters, an item matches each.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Only the items for which the name or the display name starts with this text, without regard to case. `%` and `_` are taken as themselves.",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "The order: a field, ascending, or with `-` before it, descending. Items of one value are in the order of their names. `created_at` unless given.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at",
+                "name",
+                "-name"
+              ],
+              "default": "created_at"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ListLimit"
+          },
+          {
+            "$ref": "#/components/parameters/ListCursor"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "A page of the list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CustomAttribute"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "description": "Present when more items follow: the `cursor` of the next page."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value breaks its rule, or the body is not of the expected shape. `request.query_invalid`: a filter or an order the list does not take, or a value its field cannot hold; `request.cursor_invalid`: a cursor of another order.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "description": "Read with the grammar of the lists of the conventions of the administration interface: filters, a search and an order, a page at a time. A tenant has at most 50."
+      }
+    },
+    "/custom-attributes/{name}": {
+      "get": {
+        "operationId": "getCustomAttribute",
+        "summary": "Read one custom attribute",
+        "x-hodor-permission": "users:read",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "The attribute's name.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The attribute.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomAttribute"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No such attribute (`identity.attribute_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        }
+      },
+      "put": {
+        "operationId": "defineCustomAttribute",
+        "summary": "Add a custom attribute to the schema, or replace it",
+        "x-hodor-permission": "users:write",
+        "description": "Adding one has no version to match; replacing one takes its tag in `If-Match`.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "The attribute's name.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomAttributeDefinition"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The attribute, which replaced the one of its name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomAttribute"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "201": {
+            "description": "The attribute, new to the schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomAttribute"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "409": {
+            "description": "Another type than the attribute's (`identity.attribute_type_fixed`); a bound that leaves out a value some person holds, the message saying how many (`identity.attribute_values_out_of_bounds`); a SCIM attribute another attribute names (`identity.attribute_scim_attribute_taken`); a 51st attribute (`identity.too_many_attributes`); someone else changed the attribute at the same moment (`identity.attribute_modified_concurrently`). Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A name, display name, bound or SCIM attribute that breaks its rule, or a bound the type does not take (`identity.attribute_definition_invalid`), or a name Hodor resolves of a subject itself (`identity.attribute_name_reserved`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeCustomAttribute",
+        "summary": "Remove a custom attribute, with every person's value of it",
+        "x-hodor-permission": "users:write",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "The attribute's name.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The attribute and every value of it are removed."
+          },
+          "404": {
+            "description": "No such attribute (`identity.attribute_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
     "/users/{user_id}/sessions": {
       "get": {
         "operationId": "listUserSessions",
@@ -17901,6 +18414,7 @@
           "status",
           "identifiers",
           "claims",
+          "attributes",
           "created_at",
           "updated_at"
         ],
@@ -17953,6 +18467,9 @@
           },
           "claims": {
             "$ref": "#/components/schemas/StandardClaims"
+          },
+          "attributes": {
+            "$ref": "#/components/schemas/CustomAttributeValuesHeld"
           },
           "created_at": {
             "type": "string",
@@ -18251,7 +18768,8 @@
           "updated_at",
           "directory",
           "saml",
-          "metadata_address"
+          "metadata_address",
+          "custom_attributes"
         ],
         "properties": {
           "id": {
@@ -18317,6 +18835,21 @@
           "trusts_email": {
             "type": "boolean",
             "description": "Whether every address the provider gives is taken as vouched for, even when the provider does not say so."
+          },
+          "custom_attributes": {
+            "type": "object",
+            "description": "Which claim or attribute of the provider gives which of the tenant's custom attributes to a person it creates: an attribute's name to the provider's own name. At most 50. Not checked against the tenant's schema.",
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "maxProperties": 50,
+            "examples": [
+              {
+                "department": "dept"
+              }
+            ]
           },
           "directory": {
             "oneOf": [
@@ -18406,6 +18939,21 @@
           },
           "saml": {
             "$ref": "#/components/schemas/SamlInput"
+          },
+          "custom_attributes": {
+            "type": "object",
+            "description": "Which claim or attribute of the provider gives which of the tenant's custom attributes to a person it creates: an attribute's name to the provider's own name. At most 50. Not checked against the tenant's schema.",
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "maxProperties": 50,
+            "examples": [
+              {
+                "department": "dept"
+              }
+            ]
           }
         }
       },
@@ -18441,6 +18989,21 @@
           },
           "saml": {
             "$ref": "#/components/schemas/SamlInput"
+          },
+          "custom_attributes": {
+            "type": "object",
+            "description": "Which claim or attribute of the provider gives which of the tenant's custom attributes to a person it creates: an attribute's name to the provider's own name. At most 50. Not checked against the tenant's schema. Replaced whole when given.",
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "maxProperties": 50,
+            "examples": [
+              {
+                "department": "dept"
+              }
+            ]
           }
         }
       },
@@ -22658,7 +23221,7 @@
         "required": [
           "kind"
         ],
-        "description": "Where the value comes from. `attribute` names `attribute`: `display_name`, `username`, `email`, `email_verified` or `locale`. `groups` has nothing else. `group_member` names `group_id`, a group of the tenant. `organization` names `attribute`: `id` or `name`. `constant` names `value`, any JSON value but null, at most 1024 bytes.",
+        "description": "Where the value comes from. `attribute` names `attribute`: `display_name`, `username`, `email`, `email_verified` or `locale`. `groups` has nothing else. `group_member` names `group_id`, a group of the tenant. `organization` names `attribute`: `id` or `name`. `constant` names `value`, any JSON value but null, at most 1024 bytes. `custom_attribute` names `attribute`, the name of one of the tenant's custom attributes, which is not checked against the schema.",
         "properties": {
           "kind": {
             "type": "string",
@@ -22667,19 +23230,29 @@
               "groups",
               "group_member",
               "organization",
-              "constant"
+              "constant",
+              "custom_attribute"
             ]
           },
           "attribute": {
-            "type": "string",
-            "enum": [
-              "display_name",
-              "username",
-              "email",
-              "email_verified",
-              "locale",
-              "id",
-              "name"
+            "description": "For `attribute` and `organization`, one of the words listed; for `custom_attribute`, a custom attribute's name.",
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "display_name",
+                  "username",
+                  "email",
+                  "email_verified",
+                  "locale",
+                  "id",
+                  "name"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              }
             ]
           },
           "group_id": {
@@ -24843,6 +25416,248 @@
             "description": "Whether anyone may register."
           }
         }
+      },
+      "CustomAttributeValuesHeld": {
+        "type": "object",
+        "description": "The person's custom attributes that have a value, by name; `{}` for a service account or an agent.",
+        "additionalProperties": {
+          "description": "A value as its type writes it: a text or a date (`YYYY-MM-DD`) a string, an integer a number within ±9007199254740991, a boolean `true` or `false`.",
+          "type": [
+            "string",
+            "integer",
+            "boolean"
+          ]
+        },
+        "maxProperties": 50
+      },
+      "CustomAttributeValues": {
+        "type": "object",
+        "description": "Every custom attribute of the person, by name. One left out, `null` or an empty text is removed.",
+        "additionalProperties": {
+          "description": "A value as its type writes it: a text or a date (`YYYY-MM-DD`) a string, an integer a number within ±9007199254740991, a boolean `true` or `false`. `null` removes it.",
+          "type": [
+            "string",
+            "integer",
+            "boolean",
+            "null"
+          ]
+        },
+        "maxProperties": 50,
+        "examples": [
+          {
+            "department": "Sales",
+            "badge_number": 4512,
+            "contractor": false,
+            "start_date": "2026-03-02"
+          }
+        ]
+      },
+      "CustomAttribute": {
+        "type": "object",
+        "required": [
+          "name",
+          "display_name",
+          "type",
+          "max_length",
+          "allowed_values",
+          "minimum",
+          "maximum",
+          "required",
+          "editable_by",
+          "scim_attribute",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "integer",
+              "boolean",
+              "date"
+            ]
+          },
+          "max_length": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 200,
+            "description": "For a `text`; `null` otherwise."
+          },
+          "allowed_values": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "description": "For a `text` limited to these; `null` otherwise."
+          },
+          "minimum": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "For an `integer`, when it has one."
+          },
+          "maximum": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "For an `integer`, when it has one."
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "editable_by": {
+            "type": "string",
+            "enum": [
+              "person",
+              "administrators"
+            ]
+          },
+          "scim_attribute": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "employeeNumber",
+              "costCenter",
+              "organization",
+              "division",
+              "department",
+              null
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CustomAttributeDefinition": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false,
+        "description": "The whole definition but its name. `display_name` is the name unless given; `max_length` is 200 for a `text` unless given; `required` is `false` and `editable_by` `administrators` unless given. A bound the type does not take is refused.",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "integer",
+              "boolean",
+              "date"
+            ]
+          },
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "max_length": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 200
+          },
+          "allowed_values": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "minItems": 1,
+            "maxItems": 50
+          },
+          "minimum": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "maximum": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "required": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "editable_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "person",
+              "administrators",
+              null
+            ]
+          },
+          "scim_attribute": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "employeeNumber",
+              "costCenter",
+              "organization",
+              "division",
+              "department",
+              null
+            ]
+          }
+        },
+        "examples": [
+          {
+            "type": "integer",
+            "display_name": "Badge number",
+            "minimum": 1,
+            "maximum": 99999,
+            "editable_by": "person"
+          }
+        ]
       }
     },
     "parameters": {

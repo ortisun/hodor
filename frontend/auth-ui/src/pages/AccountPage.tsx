@@ -163,6 +163,9 @@ export function AccountPage({ tenant, client, text, go, leave, path }: PageProps
               <PageLink href={path("profile")}>{text.profileLink}</PageLink>
             </li>
             <li>
+              <PageLink href={path("attributes")}>{text.attributesLink}</PageLink>
+            </li>
+            <li>
               <PageLink href={path("security")}>{text.securityLink}</PageLink>
             </li>
           </Ways>

@@ -142,7 +142,7 @@ address.
   (`consentWithdrawn`), and, for one with a `signInUri`, a link
   (`signInAt`) that opens it in a new tab without a referrer to start a
   sign-in at the application (Issue-134), links to the
-  profile page (`text.profileLink`) and the security page, and a sign-out `Action` that calls
+  profile page (`text.profileLink`), the attributes page (`text.attributesLink`) and the security page, and a sign-out `Action` that calls
   `client.signOut()`, then `client.signedOutFrames()` (a failure counts
   as none): with frames it `leave`s to `/t/{tenant}/account/signed-out`,
   whose frames tell the session's applications before it goes on to the
@@ -172,6 +172,20 @@ address.
   display name; a 401 means `go("sign-in")`; any other failure is
   described. A link goes back to the account page. Nothing on the page is
   required.
+- `AttributesPage.tsx:AttributesPage(PageProps)` - what the person's
+  organization keeps about them: the tenant's custom attributes.
+  `client.session()` (none means `go("sign-in")`), then
+  `client.attributes()`. Those the person may not edit are a list of the
+  display name and the value (`text.attributeNotSet` when none, yes or no
+  for a boolean) with `text.attributeKeptByOrganization`; those they may
+  are one form, a checkbox for a boolean and a field otherwise, with a
+  hint of the bounds (`hintOf`). Saving calls
+  `client.saveAttributes(attributes)` and says `text.attributesSaved`.
+  `identity.attribute_invalid`, `identity.attribute_required` and
+  `identity.attribute_not_editable` mark the attribute the problem's
+  `detail` names in its first word (`refusedAttribute`); a 401 means
+  `go("sign-in")`; any other failure is described. With no attribute it
+  says `text.attributesNone`. A link goes back to the account page.
 - `ConsentPage.tsx:ConsentPage(PageProps)` - `client.session()`: none means
   `go("sign-in")`; then `client.consentQuestion()`: none is the "nothing to
   answer" frame with a link to the account page. Otherwise the heading

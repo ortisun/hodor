@@ -13,6 +13,7 @@ import { ComingBackPage } from "./ComingBackPage";
 import { ConfirmEmailPage } from "./ConfirmEmailPage";
 import { ConsentPage } from "./ConsentPage";
 import { FinishPage } from "./FinishPage";
+import { AttributesPage } from "./AttributesPage";
 import { ProfilePage } from "./ProfilePage";
 import { SecurityPage } from "./SecurityPage";
 import { SignInLinkPage } from "./SignInLinkPage";
@@ -1143,6 +1144,121 @@ describe("the profile page", () => {
     render(<ProfilePage {...props} text={ptBR} reauthenticate={vi.fn()} />);
     expect(await screen.findByLabelText(ptBR.claimLabel("family_name"))).toBeTruthy();
     expect(screen.getByRole("button", { name: ptBR.profileSave })).toBeTruthy();
+  });
+});
+
+describe("the attributes page", () => {
+  const session = () =>
+    json(200, {
+      user_id: "u",
+      session_id: "s",
+      signed_in_at: "2026-11-20T14:03:11Z",
+      expires_at: "2026-11-20T15:03:11Z",
+      csrf_token: "of-the-session",
+    });
+  const schema = (values: Record<string, unknown> = {}) =>
+    json(200, {
+      attributes: [
+        {
+          name: "badge_number",
+          display_name: "Badge number",
+          type: "integer",
+          minimum: 1,
+          maximum: 99999,
+          required: false,
+          editable: true,
+          value: values["badge_number"] ?? null,
+        },
+        {
+          name: "department",
+          display_name: "Department",
+          type: "text",
+          max_length: 200,
+          allowed_values: ["Sales", "Support"],
+          required: true,
+          editable: false,
+          value: "Sales",
+        },
+        {
+          name: "pronouns",
+          display_name: "Pronouns",
+          type: "text",
+          max_length: 40,
+          required: false,
+          editable: true,
+          value: values["pronouns"] ?? null,
+        },
+      ],
+    });
+
+  it("sends a person who is not signed in to sign in", async () => {
+    const { props, go } = page({ "GET /session": [nobody] });
+    render(<AttributesPage {...props} />);
+    await waitFor(() => expect(go).toHaveBeenCalledWith("sign-in"));
+  });
+
+  it("shows what the organization keeps and saves only what the person may change", async () => {
+    const { props, sent, user } = page({
+      "GET /session": [session],
+      "GET /attributes": [schema()],
+      "PUT /attributes": [schema({ badge_number: 4512, pronouns: "she/her" })],
+    });
+    render(<AttributesPage {...props} />);
+    const badge = await screen.findByLabelText("Badge number");
+    expect(screen.getByText("Department")).toBeTruthy();
+    expect(screen.getByText(en.attributeKeptByOrganization)).toBeTruthy();
+    expect(screen.queryByLabelText("Department")).toBeNull();
+    expect(describing(badge)).toContain(en.attributeBetween("1", "99999"));
+
+    await user.type(badge, "4512");
+    await user.type(screen.getByLabelText("Pronouns"), "she/her");
+    await user.click(screen.getByRole("button", { name: en.attributesSave }));
+
+    expect(await screen.findByText(en.attributesSaved)).toBeTruthy();
+    expect(sent.at(-1)).toMatchObject({
+      method: "PUT",
+      path: "/attributes",
+      csrfToken: "of-the-session",
+      body: { attributes: { badge_number: 4512, pronouns: "she/her" } },
+    });
+    const body = sent.at(-1)?.body as { attributes: Record<string, unknown> };
+    expect(body.attributes).not.toHaveProperty("department");
+  });
+
+  it("says which attribute was refused, next to its field", async () => {
+    const { props, user } = page({
+      "GET /session": [session],
+      "GET /attributes": [schema()],
+      "PUT /attributes": [
+        json(422, {
+          code: "identity.attribute_invalid",
+          status: 422,
+          detail: "badge_number holds a value its attribute does not take",
+        }),
+      ],
+    });
+    render(<AttributesPage {...props} />);
+    await user.type(await screen.findByLabelText("Badge number"), "0");
+    await user.click(screen.getByRole("button", { name: en.attributesSave }));
+
+    const field = screen.getByLabelText("Badge number");
+    await waitFor(() => expect(field.getAttribute("aria-invalid")).toBe("true"));
+    expect(describing(field)).toContain(en.attributeInvalid("Badge number"));
+    expect(screen.queryByText(en.attributesSaved)).toBeNull();
+  });
+
+  it("says when the organization keeps nothing else", async () => {
+    const { props } = page({ "GET /session": [session], "GET /attributes": [json(200, { attributes: [] })] });
+    render(<AttributesPage {...props} />);
+    expect(await screen.findByText(en.attributesNone)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: en.attributesSave })).toBeNull();
+  });
+
+  it("speaks Brazilian Portuguese", async () => {
+    const { props } = page({ "GET /session": [session], "GET /attributes": [schema()] });
+    render(<AttributesPage {...props} text={ptBR} />);
+    expect(await screen.findByText(ptBR.attributeKeptByOrganization)).toBeTruthy();
+    expect(screen.getByRole("button", { name: ptBR.attributesSave })).toBeTruthy();
   });
 });
 

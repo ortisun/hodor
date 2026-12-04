@@ -240,6 +240,7 @@ fn ana(world: &World, tenant: &TenantContext) -> SignedInPerson {
                 ..StandardClaims::default()
             },
             updated_at: Some(world.clock.now() - Duration::days(1)),
+            custom: Default::default(),
         },
     );
     person

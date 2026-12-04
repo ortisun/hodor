@@ -252,7 +252,10 @@ impl DecisionLogSettings {
         subject_attributes: &Attributes,
         asserted_trusted: bool,
     ) -> (Value, Vec<String>) {
+        // Of the subject, only what Hodor resolves of its own: never a
+        // person's custom attribute, whatever the masks say.
         let mut subject = to_object(subject_attributes);
+        subject.retain(|name, _| RESOLVED_SUBJECT_ATTRIBUTES.contains(&name.as_str()));
         let mut asserted = if asserted_trusted {
             to_object(&request.asserted)
         } else {
@@ -305,6 +308,21 @@ impl DecisionLogSettings {
         (Value::Object(input), applied)
     }
 }
+
+/// The attributes Hodor resolves of a subject itself, of a person and of a
+/// client: the only ones of a subject a record keeps
+/// (`docs/architecture/contexts/authorization.md`, "What Hodor knows about a
+/// subject").
+pub(crate) const RESOLVED_SUBJECT_ATTRIBUTES: &[&str] = &[
+    "status",
+    "kind",
+    "groups",
+    "organizations",
+    "application",
+    "client_type",
+    "enabled",
+    "principal",
+];
 
 fn to_object(attributes: &Attributes) -> Map<String, Value> {
     attributes
@@ -571,7 +589,7 @@ mod tests {
         let settings = DecisionLogSettings::new(
             DecisionLogMode::Full,
             vec![
-                MaskPath::parse("subject.attributes.email").expect("mask"),
+                MaskPath::parse("subject.attributes.groups").expect("mask"),
                 MaskPath::parse("resource.attributes.secret.pin").expect("mask"),
                 MaskPath::parse("context.attributes.*").expect("mask"),
                 MaskPath::parse("asserted.missing").expect("mask"),
@@ -579,7 +597,7 @@ mod tests {
             30,
         )
         .expect("settings");
-        let subject = attributes(json!({ "email": "ana@example.com", "status": "active" }));
+        let subject = attributes(json!({ "groups": ["finance"], "status": "active" }));
         let (input, masked) = settings.reduced_input(&request(), &subject, true);
         assert_eq!(
             input,
@@ -595,9 +613,47 @@ mod tests {
             [
                 "context.attributes.*",
                 "resource.attributes.secret.pin",
-                "subject.attributes.email"
+                "subject.attributes.groups"
             ]
         );
+    }
+
+    #[test]
+    fn a_custom_attribute_of_the_subject_is_never_recorded_whatever_the_masks_say() {
+        let subject = attributes(json!({
+            "status": "active",
+            "kind": "human",
+            "groups": [],
+            "organizations": [],
+            "clearance": "cosmic",
+            "department": "Sales",
+        }));
+        for settings in [
+            DecisionLogSettings::default(),
+            DecisionLogSettings::new(
+                DecisionLogMode::Full,
+                vec![MaskPath::parse("subject.attributes.status").expect("mask")],
+                30,
+            )
+            .expect("settings"),
+        ] {
+            let (input, _) = settings.reduced_input(&request(), &subject, false);
+            let recorded = input["subject"]["attributes"]
+                .as_object()
+                .expect("an object");
+            assert!(
+                recorded
+                    .keys()
+                    .all(|name| RESOLVED_SUBJECT_ATTRIBUTES.contains(&name.as_str())),
+                "{input}"
+            );
+            assert!(recorded.contains_key("kind"), "{input}");
+            let printed = input.to_string();
+            assert!(
+                !printed.contains("cosmic") && !printed.contains("Sales"),
+                "{printed}"
+            );
+        }
     }
 
     #[test]

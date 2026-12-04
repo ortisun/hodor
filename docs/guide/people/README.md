@@ -8,6 +8,7 @@ The people of a tenant are its users who sign in: they register or are created b
 - [Change an email address](change-an-email-address.md)
 - [Give a temporary password](give-a-temporary-password.md)
 - [Set the tenant's policies for people](set-the-policies-for-people.md)
+- [Give people custom attributes](give-people-custom-attributes.md)
 - [Security of people's accounts](security.md)
 - [Troubleshooting](troubleshooting.md)
 
@@ -27,6 +28,9 @@ The pages on how signing in works, its concepts, a first sign-in, and the limits
 **The tenant's rules for everyone**
 :   The length and history of passwords, how long sessions last, whether a second factor is required and whether anyone may register. [Set the tenant's policies for people](set-the-policies-for-people.md)
 
+**Facts of your own about each person**
+:   A schema of attributes, such as a department or an employee number, that administrators, SCIM, identity providers and the person fill in, and that tokens and conditions read. [Give people custom attributes](give-people-custom-attributes.md)
+
 **Everything in the audit log**
 :   Each change is recorded with who made it: the administrator, the person, or the system for `hodor-cli`. [The audit context](../../architecture/contexts/audit.md)
 
@@ -39,7 +43,7 @@ The pages on how signing in works, its concepts, a first sign-in, and the limits
 
 ## What is not built yet
 
-The console's screens for these tasks come with Issue-175 ([the epics](../../product/epics.md#milestone-23-the-consoles-completed)); until then use the administration interface or `hodor-cli`. Custom attributes of a person come with Issue-165, and the export and erasure of a person's data with Issue-177.
+The console's screens for these tasks come with Issue-175 ([the epics](../../product/epics.md#milestone-23-the-consoles-completed)); until then use the administration interface or `hodor-cli`. The export and erasure of a person's data come with Issue-177.
 
 ## How to start
 

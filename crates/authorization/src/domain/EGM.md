@@ -163,7 +163,11 @@ reach other crates through `hodor_authorization::api`.
   (`MIN_RETENTION_DAYS`, `MAX_RETENTION_DAYS`); `Default` is `Full`, no
   mask, 30 days. `reduced_input(request, subject_attributes,
   asserted_trusted)` gives the stored input and the masks that erased
-  something.
+  something. Of the subject's resolved attributes it keeps only those
+  Hodor resolves itself, `RESOLVED_SUBJECT_ATTRIBUTES` (`status`, `kind`,
+  `groups`, `organizations`, `application`, `client_type`, `enabled`,
+  `principal`): a tenant's custom attributes are read by conditions and
+  never recorded, whatever the mode or the masks.
 - `DecisionRecord::of(settings, request, subject_attributes, decision)`;
   `DecisionFilter { from, to, effect, namespace, subject }` with `matches`.
 - Every refusal of a setting is `authorization.decision_log_invalid`.

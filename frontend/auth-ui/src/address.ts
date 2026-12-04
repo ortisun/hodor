@@ -12,6 +12,7 @@ export const PAGES = [
   "sign-out",
   "security",
   "profile",
+  "attributes",
   "accept-invitation",
   "sign-in-link",
   "signed-out",

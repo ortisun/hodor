@@ -34,6 +34,7 @@ use std::sync::Arc;
 use time::format_description::well_known::Rfc3339;
 
 mod account;
+mod attributes;
 pub(crate) mod factors;
 mod profile;
 
@@ -65,6 +66,9 @@ pub struct InteractionState {
     /// browser. `None` when this installation issues no ID token: no
     /// client knows a session then.
     pub front_channel: Option<FrontChannel>,
+    /// The tenant's custom attributes, which a person reads and changes on
+    /// the account page. `None` when this installation keeps none.
+    pub attributes: Option<hodor_identity::api::AttributeService>,
 }
 
 impl std::fmt::Debug for InteractionState {
@@ -122,6 +126,10 @@ pub fn interaction_routes(state: InteractionState) -> Router {
         .route(
             "/profile",
             get(profile::read_profile).put(profile::replace_profile),
+        )
+        .route(
+            "/attributes",
+            get(attributes::read_attributes).put(attributes::replace_attributes),
         )
         .route(
             "/factors/authenticator-application",

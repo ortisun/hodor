@@ -501,7 +501,7 @@ Every use case that changes a user loads it, applies the change, stores it and r
 
 | Port | Purpose |
 |---|---|
-| `UserRepository` | Store and load users with their login identifiers, with optimistic locking on the user's version; find a user by a normalized login identifier; find a page of a list's query |
+| `UserRepository` | Store and load users with their login identifiers, with optimistic locking on the user's version; find a user by a normalized login identifier; find a page of a list's query; read the values of one custom attribute held by the tenant's people, and remove them all |
 | `GroupRepository` | Store, load, change and delete groups with optimistic locking on the group's version; add and remove members; list members; take the tenant's lock on nesting; read every link from a group to a group inside it, and the groups a user is directly in; find a page of a list's query |
 | `GroupPolicy` | The tenant's bound on the depth of groups, read in the unit of work of the change |
 | `InvitationRepository` | Store invitations, withdraw the pending one of an organization and address, find one by the hash of its token, use one up at most once, list an organization's pending invitations |
@@ -604,7 +604,7 @@ Migration 0152 adds the indexes [the lists](../../api/admin-conventions.md#lists
 | `created_at`, `updated_at` | `timestamptz` | |
 | `version` | `integer` | Incremented on every change; a stale change is rejected |
 
-A tenant table under row-level security, added by migration 0158. The database checks the rules of each column; the domain checks the rest, such as the values that a narrowing would leave out. The lock on a tenant's schema is a PostgreSQL advisory lock of the transaction, on a key made from the tenant; a change of values reads the definitions it checks with `FOR SHARE`.
+A tenant table under row-level security, added by migration 0158. The database checks the rules of each column; the domain checks the rest, such as the values that a narrowing would leave out. The lock on a tenant's schema is a PostgreSQL advisory lock of the transaction, on a key made from the tenant, after which the change holds the tenant's definitions with `FOR UPDATE`; a change of values reads the definitions it checks with `FOR SHARE`, so each waits for the other, and a narrowing checks the values held before it stores anything.
 
 ### `identity.group`
 

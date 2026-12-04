@@ -224,6 +224,7 @@ impl PersonClaimSources for ServerClaimSources {
             locale: profile.locale.clone(),
             claims: user.snapshot().claims.clone(),
             updated_at: Some(user.snapshot().updated_at),
+            custom: user.snapshot().attributes.clone(),
         })
     }
 

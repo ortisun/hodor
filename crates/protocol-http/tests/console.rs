@@ -292,6 +292,13 @@ fn world() -> World {
         tokens: tokens.clone(),
         authorization: authorization.clone(),
         identity: identity.clone(),
+        attributes: hodor_identity::api::AttributeService::new(
+            units(),
+            Arc::new(hodor_identity::testing::InMemoryAttributeSchema::default()),
+            users.clone(),
+            identity.clone(),
+            clock.clone(),
+        ),
         sessions: sessions.clone(),
         audit,
         // Identity providers are tested in `admin.rs`; here they are not configured.

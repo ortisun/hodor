@@ -1,9 +1,12 @@
 //! The use cases of the provisioning context, on the in-memory stores.
 
 use hodor_identity::api::{
-    CreateUser, GroupService, IdentifierKind, IdentityService, Profile, UserKind, UserStatus,
+    AttributeChange, AttributeService, AttributeSettings, AttributeType, CreateUser, Editor,
+    GroupService, IdentifierKind, IdentityService, Profile, UserKind, UserStatus,
 };
-use hodor_identity::testing::{FixedGroupPolicy, InMemoryGroups, InMemoryUsers};
+use hodor_identity::testing::{
+    FixedGroupPolicy, InMemoryAttributeSchema, InMemoryGroups, InMemoryUsers,
+};
 use hodor_kernel::clock::testing::FixedClock;
 use hodor_kernel::uow::testing::InMemoryUnitOfWorkFactory;
 use hodor_kernel::{
@@ -29,6 +32,7 @@ struct World {
     clock: Arc<FixedClock>,
     identity: IdentityService,
     service: ProvisioningService,
+    attributes: AttributeService,
     tenant: TenantContext,
     client: Caller,
     policy: FixedDeprovisioning,
@@ -57,6 +61,13 @@ fn world() -> World {
     );
     let policy = FixedDeprovisioning::default();
     let access = RecordingAccessRevoker::default();
+    let attributes = AttributeService::new(
+        Arc::new(units.clone()),
+        Arc::new(InMemoryAttributeSchema::default()),
+        Arc::new(users.clone()),
+        identity.clone(),
+        clock.clone(),
+    );
     let service = ProvisioningService::new(ProvisioningPorts {
         units_of_work: Arc::new(units.clone()),
         identity: identity.clone(),
@@ -66,12 +77,14 @@ fn world() -> World {
         deprovisioning: Arc::new(policy.clone()),
         access: Arc::new(access.clone()),
         clock: clock.clone(),
-    });
+    })
+    .with_attributes(attributes.clone());
     World {
         units,
         clock,
         identity,
         service,
+        attributes,
         tenant: TenantContext::assume(TenantId::generate()),
         client: Caller {
             actor: Actor::Client(ClientActorId::generate()),
@@ -797,4 +810,174 @@ async fn a_patch_adds_and_removes_members_one_by_one() {
         .await
         .expect_err("stale");
     assert_eq!(stale.code(), "provisioning.version_mismatch");
+}
+
+impl World {
+    /// Gives the tenant a department set by SCIM's `department`, and a
+    /// badge number set by `employeeNumber`, the person's to edit.
+    async fn with_schema(&self) {
+        for (name, scim, kind, editable_by) in [
+            (
+                "department",
+                "department",
+                AttributeType::Text {
+                    max_length: 40,
+                    allowed_values: vec!["Tour Operations".into(), "Sales".into()],
+                },
+                Editor::Administrators,
+            ),
+            (
+                "badge_number",
+                "employeeNumber",
+                AttributeType::Integer {
+                    minimum: Some(1),
+                    maximum: None,
+                },
+                Editor::Person,
+            ),
+        ] {
+            self.attributes
+                .define(
+                    &self.tenant,
+                    name,
+                    AttributeSettings {
+                        scim_attribute: Some(scim.to_owned()),
+                        editable_by,
+                        // SCIM is held to neither who edits nor required.
+                        required: true,
+                        ..AttributeSettings::of(kind)
+                    },
+                    Caller::system(),
+                )
+                .await
+                .expect("defined");
+        }
+    }
+
+    async fn custom(&self, id: UserId) -> Value {
+        json!(
+            self.identity
+                .get(&self.tenant, id)
+                .await
+                .expect("there")
+                .snapshot()
+                .attributes
+        )
+    }
+}
+
+const ENTERPRISE: &str = "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User";
+
+#[tokio::test]
+async fn the_enterprise_extension_sets_the_custom_attributes_that_name_it() {
+    let world = world();
+    world.with_schema().await;
+    let mut body = bjensen();
+    body[ENTERPRISE]["employeeNumber"] = json!("701984");
+    body[ENTERPRISE]["costCenter"] = json!("4130");
+    let created = world
+        .service
+        .create_user(&world.tenant, &user(&body), world.client)
+        .await
+        .expect("created");
+    let id = created.user.id();
+    // Read by each attribute's type; costCenter names none, and SCIM
+    // still reads back what it sent.
+    assert_eq!(
+        world.custom(id).await,
+        json!({"department": "Tour Operations", "badge_number": 701_984})
+    );
+    assert_eq!(
+        created.document(BASE)[ENTERPRISE]["employeeNumber"],
+        "701984"
+    );
+
+    // An administrator changes the department; a PATCH of another
+    // attribute leaves it, a PATCH of employeeNumber sets the badge.
+    world
+        .attributes
+        .change(
+            &world.tenant,
+            id,
+            AttributeChange::Administrator(
+                [
+                    ("department".to_owned(), json!("Sales")),
+                    ("badge_number".to_owned(), json!(701_984)),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            Caller::system(),
+        )
+        .await
+        .expect("changed");
+    world
+        .service
+        .patch_user(
+            &world.tenant,
+            id,
+            &patch(json!([
+                { "op": "replace", "path": "name.givenName", "value": "Babs" },
+                { "op": "replace", "path": format!("{ENTERPRISE}:employeeNumber"), "value": "42" }
+            ])),
+            None,
+            world.client,
+        )
+        .await
+        .expect("patched");
+    assert_eq!(
+        world.custom(id).await,
+        json!({"department": "Sales", "badge_number": 42})
+    );
+
+    // A value of the wrong type refuses the whole request, naming both
+    // attributes and never the value.
+    let refused = world
+        .service
+        .patch_user(
+            &world.tenant,
+            id,
+            &patch(json!([
+                { "op": "replace", "path": "name.givenName", "value": "Barbara" },
+                { "op": "replace", "path": format!("{ENTERPRISE}:employeeNumber"), "value": "E-42" }
+            ])),
+            None,
+            world.client,
+        )
+        .await
+        .expect_err("not an integer");
+    assert_eq!(refused.code(), "provisioning.invalid_value");
+    assert!(
+        refused.message().contains("badge_number")
+            && refused.message().contains("employeeNumber")
+            && !refused.message().contains("E-42"),
+        "{}",
+        refused.message()
+    );
+    let kept = world
+        .service
+        .get_user(&world.tenant, id)
+        .await
+        .expect("there");
+    assert_eq!(kept.document(BASE)["name"]["givenName"], "Babs");
+
+    // A PUT that leaves the attributes out clears them, required or not.
+    world
+        .service
+        .replace_user(
+            &world.tenant,
+            id,
+            &user(&json!({
+                "schemas": [USER_SCHEMA],
+                "userName": "bjensen",
+                "emails": [{ "value": "bjensen@example.com", "primary": true }]
+            })),
+            None,
+            world.client,
+        )
+        .await
+        .expect("replaced");
+    assert_eq!(world.custom(id).await, json!({}));
+    let published = format!("{:?}", world.units.committed_events());
+    assert!(!published.contains("Tour Operations"), "{published}");
 }

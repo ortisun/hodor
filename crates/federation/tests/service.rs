@@ -48,6 +48,7 @@ fn settings() -> ProviderSettings {
         creates_users: true,
         trusts_email: false,
         directory: None,
+        custom_attributes: Default::default(),
     }
 }
 
@@ -550,6 +551,7 @@ fn saml(certificate: &str, secret: &str) -> CreateProvider {
                 "https://corp.okta.com/app/sso/saml",
                 certificate,
             )),
+            custom_attributes: Default::default(),
         },
         client_secret: Secret::from(secret.to_owned()),
     }

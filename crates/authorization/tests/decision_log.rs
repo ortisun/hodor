@@ -215,13 +215,18 @@ async fn a_masked_attribute_is_never_recorded() {
     world.subjects.set(
         &world.tenant,
         &ana(),
-        Attributes::new([("email".to_owned(), json!("ana@example.com"))]).expect("attributes"),
+        Attributes::new([
+            ("groups".to_owned(), json!(["finance-of-ana"])),
+            // A person's custom attribute: never recorded, masked or not.
+            ("department".to_owned(), json!("ana-department")),
+        ])
+        .expect("attributes"),
     );
     world
         .set(
             DecisionLogMode::Full,
             &[
-                "subject.attributes.email",
+                "subject.attributes.groups",
                 "resource.attributes.owner",
                 "context.attributes.*",
             ],
@@ -231,7 +236,12 @@ async fn a_masked_attribute_is_never_recorded() {
 
     let records = world.records();
     let written = format!("{records:?}");
-    for secret in ["ana@example.com", "owner@example.com", "203.0.113.7"] {
+    for secret in [
+        "finance-of-ana",
+        "ana-department",
+        "owner@example.com",
+        "203.0.113.7",
+    ] {
         assert!(!written.contains(secret), "{secret} was recorded");
     }
     assert_eq!(
@@ -239,7 +249,7 @@ async fn a_masked_attribute_is_never_recorded() {
         [
             "context.attributes.*",
             "resource.attributes.owner",
-            "subject.attributes.email"
+            "subject.attributes.groups"
         ]
     );
 }

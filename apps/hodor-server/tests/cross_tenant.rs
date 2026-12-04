@@ -504,7 +504,8 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
                 .replace("{authority_id}", &globex.ana.to_string())
                 .replace("{token_id}", &globex.ana.to_string())
                 .replace("{issuer_id}", &globex.ana.to_string())
-                .replace("{request_id}", &globex.ana.to_string());
+                .replace("{request_id}", &globex.ana.to_string())
+                .replace("{name}", "department");
             let method: Method = method.to_uppercase().parse().expect("method");
             let (status, body) = world
                 .admin(
@@ -523,7 +524,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 204, "every documented operation was tried");
+    assert_eq!(tried, 209, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -675,6 +676,110 @@ async fn one_tenants_standard_claims_are_out_of_reach_of_another() {
             )
             .await;
         assert_eq!(user["claims"]["nickname"], name);
+    }
+}
+
+#[tokio::test]
+async fn one_tenants_custom_attributes_are_out_of_reach_of_another() {
+    let world = world().await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    // The same name in both tenants, of another type in each, with a value
+    // of its own.
+    for (tenant, definition, value) in [
+        (
+            acme,
+            serde_json::json!({ "type": "text", "editable_by": "person" }),
+            serde_json::json!("Sales"),
+        ),
+        (
+            globex,
+            serde_json::json!({ "type": "integer", "editable_by": "person" }),
+            serde_json::json!(7),
+        ),
+    ] {
+        let (status, answer) = world
+            .admin(
+                tenant,
+                &tenant.administrator_token,
+                Method::PUT,
+                "/custom-attributes/department",
+                Some(definition),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+        let (status, answer) = world
+            .admin(
+                tenant,
+                &tenant.administrator_token,
+                Method::PUT,
+                &format!("/users/{}/attributes", tenant.ana),
+                Some(serde_json::json!({ "department": value })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+
+    // Globex's administrator names Acme's person.
+    let (status, answer) = world
+        .admin(
+            globex,
+            &globex.administrator_token,
+            Method::PUT,
+            &format!("/users/{}/attributes", acme.ana),
+            Some(serde_json::json!({ "department": 9 })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(answer["code"], "identity.user_not_found");
+
+    // Acme's session reads and changes no attribute at Globex.
+    let (browser, _, csrf) = signed_in(&world, acme).await;
+    let cookie = browser.cookies[SESSION_COOKIE].clone();
+    for method in [Method::GET, Method::PUT] {
+        let (status, body) = world
+            .with_session_cookie(globex, method.clone(), "/attributes", &cookie, Some(&csrf))
+            .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method}");
+        assert_eq!(body["code"], "session.not_authenticated");
+    }
+    let (status, own) = world
+        .with_session_cookie(acme, Method::GET, "/attributes", &cookie, None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    assert_eq!(
+        own["attributes"],
+        serde_json::json!([{
+            "name": "department", "display_name": "department", "type": "text",
+            "max_length": 200, "required": false, "editable": true, "value": "Sales"
+        }])
+    );
+
+    // Each person keeps their own, and the database holds each tenant's
+    // schema apart.
+    for (tenant, value) in [
+        (acme, serde_json::json!("Sales")),
+        (globex, serde_json::json!(7)),
+    ] {
+        let (_, user) = world
+            .admin(
+                tenant,
+                &tenant.administrator_token,
+                Method::GET,
+                &format!("/users/{}", tenant.ana),
+                None,
+            )
+            .await;
+        assert_eq!(user["attributes"]["department"], value);
+        let (_, listed) = world
+            .admin(
+                tenant,
+                &tenant.administrator_token,
+                Method::GET,
+                "/custom-attributes",
+                None,
+            )
+            .await;
+        assert_eq!(listed["items"].as_array().map(Vec::len), Some(1));
     }
 }
 

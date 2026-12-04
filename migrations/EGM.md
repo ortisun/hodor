@@ -121,6 +121,8 @@ Tables created, by file:
 | `0155_authentication_new_password.sql` | `authentication.transaction.new_password_required`, whether a sign-in waits for a new password in place of a temporary one ([choosing a new password at a sign-in](../docs/architecture/contexts/authentication.md#choosing-a-new-password-at-a-sign-in)) |
 | `0156_audit_search.sql` | `platform.outbox.address`; `audit.record.address`, and the generated columns `client_id` and `targets` (function `audit.targets_of(jsonb)`); indexes of the audit log by actor, action, client, address, times and targets |
 | `0157_audit_retention.sql` | `audit.chain_anchor`, where retention cut each chain, append-only (triggers `chain_anchor_is_append_only`, `chain_anchor_is_never_emptied`); function `audit.cut_chain(timestamptz, integer)`, `SECURITY DEFINER`, executable by `hodor_app`; `audit.refuse_change()` replaced to let through the removals named by `hodor.purged_tenant` (Issue-167) and `hodor.audit_cut` |
+| `0158_identity_custom_attributes.sql` | `identity.attribute_definition`, a tenant's schema of [custom attributes](../docs/architecture/contexts/identity.md#custom-attributes), with checks of the name, the reserved names, the bounds of each type and the SCIM attribute, unique per tenant; the column `attributes` of `identity."user"`, an object, `{}` for a workload |
+| `0159_federation_custom_attributes.sql` | the column `custom_attributes` of `federation.identity_provider`, an object from a custom attribute's name to the provider's own name |
 
 No migration creates a type, an extension or seed rows; enumerations are text
 columns with `CHECK ... IN (...)` constraints.

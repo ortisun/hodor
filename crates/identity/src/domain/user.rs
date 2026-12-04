@@ -1,5 +1,6 @@
 //! The user aggregate: lifecycle and login identifiers.
 
+use crate::domain::attribute::AttributeValues;
 use crate::domain::claims::StandardClaims;
 use crate::domain::event::UserEvent;
 use crate::domain::identifier::{
@@ -177,6 +178,9 @@ pub struct UserSnapshot {
     pub profile: Profile,
     /// A person's standard claims; none for a workload.
     pub claims: StandardClaims,
+    /// A person's custom attributes, each checked against the tenant's
+    /// schema when it was set; none for a workload.
+    pub attributes: AttributeValues,
     /// The names the user can be found by, oldest first.
     pub identifiers: Vec<LoginIdentifier>,
     /// When the user was created.
@@ -237,6 +241,7 @@ impl User {
                 status_reason: None,
                 profile: profile.validated()?,
                 claims: StandardClaims::default(),
+                attributes: AttributeValues::new(),
                 identifiers: Vec::new(),
                 created_at: now,
                 updated_at: now,
@@ -408,6 +413,7 @@ impl User {
         self.state.identifiers.clear();
         self.state.profile = Profile::default();
         self.state.claims = StandardClaims::default();
+        self.state.attributes.clear();
         Ok(UserEvent::Deleted {
             user_id: self.state.id,
         })
@@ -647,6 +653,37 @@ impl User {
         self.state.claims = claims;
         self.state.updated_at = now;
         Ok(Some(UserEvent::ProfileChanged {
+            user_id: self.state.id,
+        }))
+    }
+
+    /// Replaces a person's custom attributes with values the tenant's
+    /// schema already checked ([`crate::api::AttributeSchema`]).
+    ///
+    /// Returns `None` when they are what the person already has.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` with `identity.workload_attributes_refused` for a
+    /// service account or an agent, and `Conflict` if the user is deleted.
+    pub fn change_attributes(
+        &mut self,
+        attributes: AttributeValues,
+        now: Timestamp,
+    ) -> Result<Option<UserEvent>, DomainError> {
+        self.require_not_deleted()?;
+        if self.state.kind.is_workload() {
+            return Err(DomainError::invalid(
+                "identity.workload_attributes_refused",
+                "a service account or an agent has no custom attributes",
+            ));
+        }
+        if attributes == self.state.attributes {
+            return Ok(None);
+        }
+        self.state.attributes = attributes;
+        self.state.updated_at = now;
+        Ok(Some(UserEvent::AttributesChanged {
             user_id: self.state.id,
         }))
     }
@@ -1253,6 +1290,55 @@ mod tests {
         // Nor is the old one given back.
         user.change_own_claims(claims(), NOW).expect("own");
         assert!(!user.snapshot().claims.phone_number_verified);
+    }
+
+    #[test]
+    fn a_person_s_attributes_are_replaced_whole_announced_without_values_and_erased() {
+        let values: AttributeValues = [
+            ("department".to_owned(), serde_json::json!("Sales")),
+            ("badge_number".to_owned(), serde_json::json!(4512)),
+        ]
+        .into_iter()
+        .collect();
+        let mut user = person(true);
+        let event = user
+            .change_attributes(values.clone(), NOW)
+            .expect("changed")
+            .expect("an event");
+        assert_eq!(event.event_type(), "identity.attributes_changed");
+        let printed = format!("{event:?} {}", serde_json::to_string(&event).expect("json"));
+        assert!(
+            !printed.contains("Sales") && !printed.contains("department"),
+            "{printed}"
+        );
+        assert_eq!(user.snapshot().attributes, values);
+        assert_eq!(user.change_attributes(values, NOW).expect("same"), None);
+
+        user.deactivate(NOW).expect("deactivate");
+        user.mark_deleted(NOW).expect("delete");
+        assert!(user.snapshot().attributes.is_empty());
+        assert_eq!(
+            user.change_attributes(AttributeValues::new(), NOW)
+                .expect_err("frozen")
+                .code(),
+            "identity.invalid_transition"
+        );
+
+        let (mut workload, _) = User::create(
+            UserKind::ServiceAccount,
+            Vec::new(),
+            Profile::default(),
+            true,
+            NOW,
+        )
+        .expect("a service account");
+        assert_eq!(
+            workload
+                .change_attributes(AttributeValues::new(), NOW)
+                .expect_err("refused")
+                .code(),
+            "identity.workload_attributes_refused"
+        );
     }
 
     #[test]

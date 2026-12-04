@@ -6,9 +6,10 @@ use crate::listing::{self, Listed};
 use crate::uow::{connection, database_error};
 use hodor_authentication::api::TransactionId;
 use hodor_federation::api::{
-    Alias, ClaimAttributes, DirectorySettings, ExternalIdentity, IdentityProvider, LinkStore,
-    PendingAuthorization, PendingAuthorizationStore, ProviderId, ProviderKind, ProviderSettings,
-    ProviderSnapshot, ProviderStatus, ProviderStore, SamlAnswer, SamlSettings, Subject,
+    Alias, ClaimAttributes, CustomAttributes, DirectorySettings, ExternalIdentity,
+    IdentityProvider, LinkStore, PendingAuthorization, PendingAuthorizationStore, ProviderId,
+    ProviderKind, ProviderSettings, ProviderSnapshot, ProviderStatus, ProviderStore, SamlAnswer,
+    SamlSettings, Subject,
 };
 use hodor_kernel::Page;
 use hodor_kernel::list::ListQuery;
@@ -38,6 +39,10 @@ fn provider_from(row: &PgRow) -> Result<IdentityProvider, DomainError> {
     let version: i32 = row.try_get("version").map_err(get)?;
     let claim_attributes: ClaimAttributes = row
         .try_get::<Json<ClaimAttributes>, _>("claim_attributes")
+        .map_err(get)?
+        .0;
+    let custom_attributes: CustomAttributes = row
+        .try_get::<Json<CustomAttributes>, _>("custom_attributes")
         .map_err(get)?
         .0;
     Ok(IdentityProvider::from_snapshot(ProviderSnapshot {
@@ -78,6 +83,7 @@ fn provider_from(row: &PgRow) -> Result<IdentityProvider, DomainError> {
                 }),
                 None => None,
             },
+            custom_attributes,
         },
         client_secret: SealedSecret::from_stored(row.try_get("client_secret").map_err(get)?),
         status: ProviderStatus::from_stored(&status)?,
@@ -183,9 +189,9 @@ impl ProviderStore for PgProviderStore {
                     directory_base, directory_filter, directory_subject_attribute,
                     directory_email_attribute, directory_name_attribute,
                     saml_single_sign_on_address, saml_certificate, saml_email_attribute,
-                    saml_name_attribute, claim_attributes)
+                    saml_name_attribute, claim_attributes, custom_attributes)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 0,
-                     $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)",
+                     $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -229,6 +235,7 @@ impl ProviderStore for PgProviderStore {
         .bind(saml_part(state, |s| &s.email_attribute))
         .bind(saml_part(state, |s| &s.name_attribute))
         .bind(claim_attributes_of(state))
+        .bind(Json(&state.settings.custom_attributes))
         .execute(connection(uow)?)
         .await;
         match inserted {
@@ -263,7 +270,7 @@ impl ProviderStore for PgProviderStore {
                  directory_name_attribute = $17,
                  saml_single_sign_on_address = $18, saml_certificate = $19,
                  saml_email_attribute = $20, saml_name_attribute = $21,
-                 claim_attributes = $22
+                 claim_attributes = $22, custom_attributes = $23
              WHERE tenant_id = $1 AND id = $2 AND version = $12",
         )
         .bind(tenant.as_uuid())
@@ -306,6 +313,7 @@ impl ProviderStore for PgProviderStore {
         .bind(saml_part(state, |s| &s.email_attribute))
         .bind(saml_part(state, |s| &s.name_attribute))
         .bind(claim_attributes_of(state))
+        .bind(Json(&state.settings.custom_attributes))
         .execute(connection(uow)?)
         .await
         .map_err(|e| database_error(&e))?;
@@ -331,7 +339,7 @@ impl ProviderStore for PgProviderStore {
                     directory_base, directory_filter, directory_subject_attribute,
                     directory_email_attribute, directory_name_attribute,
                     saml_single_sign_on_address, saml_certificate, saml_email_attribute,
-                    saml_name_attribute, claim_attributes
+                    saml_name_attribute, claim_attributes, custom_attributes
              FROM federation.identity_provider
              WHERE tenant_id = $1 AND id = $2",
         )
@@ -357,7 +365,7 @@ impl ProviderStore for PgProviderStore {
                     directory_base, directory_filter, directory_subject_attribute,
                     directory_email_attribute, directory_name_attribute,
                     saml_single_sign_on_address, saml_certificate, saml_email_attribute,
-                    saml_name_attribute, claim_attributes
+                    saml_name_attribute, claim_attributes, custom_attributes
              FROM federation.identity_provider
              WHERE tenant_id = $1 AND alias = $2",
         )
@@ -379,7 +387,7 @@ impl ProviderStore for PgProviderStore {
                     directory_base, directory_filter, directory_subject_attribute,
                     directory_email_attribute, directory_name_attribute,
                     saml_single_sign_on_address, saml_certificate, saml_email_attribute,
-                    saml_name_attribute, claim_attributes
+                    saml_name_attribute, claim_attributes, custom_attributes
              FROM federation.identity_provider
              WHERE tenant_id = $1 ORDER BY alias COLLATE \"C\"",
         )

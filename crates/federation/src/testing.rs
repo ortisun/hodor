@@ -377,6 +377,7 @@ fn provider(alias: &str, issuer: &str) -> IdentityProvider {
             trusts_email: false,
             directory: None,
             saml: None,
+            custom_attributes: Default::default(),
         },
         SealedSecret::from_stored(vec![0, 159, 146, 150, 255]),
         &[],

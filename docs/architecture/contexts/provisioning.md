@@ -168,7 +168,7 @@ A person has one telephone number and one postal address ([standard claims](iden
 
 A tenant's [custom attribute](identity.md#custom-attributes) may name an attribute of the enterprise extension, its **SCIM attribute**: `employeeNumber`, `costCenter`, `organization`, `division` or `department`. Then SCIM sets the person's value of that custom attribute through it ([Decision 0113](../../decisions/0113-custom-attributes.md)).
 
-- **Whenever a request sets or removes the enterprise attribute, the custom attribute is set or removed with it**, in the same transaction: a `POST`, a `PUT`, whose leaving it out removes it, and a `PATCH` that names it.
+- **Whenever a request sets or removes the enterprise attribute, the custom attribute is set or removed with it**, in the same transaction: a `POST`, a `PUT`, whose leaving it out removes it, and a `PATCH` that changes it.
 - **The text is read by the custom attribute's type**: `"701984"` is the integer 701984 for an attribute of type `integer`, `"true"` a boolean, `"2026-11-24"` a date. A value that is not of the type, or breaks the attribute's bounds, refuses the whole request with `400` and `invalidValue`, whose detail names the custom attribute and the enterprise attribute, never the value.
 - **What SCIM reads back is what it sent**, kept by the provisioning context as before. The person's value of the custom attribute is the same value read by its type; an administrator or the person who changes it later changes the custom attribute only.
 - **SCIM sets the attribute whoever may edit it**, and whether or not it is required: SCIM is the tenant's system of record speaking.

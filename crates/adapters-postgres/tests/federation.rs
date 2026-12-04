@@ -63,6 +63,7 @@ fn create(alias: &str) -> CreateProvider {
             creates_users: true,
             trusts_email: false,
             directory: None,
+            custom_attributes: Default::default(),
         },
         client_secret: Secret::from(SECRET.to_owned()),
     }
@@ -312,6 +313,7 @@ async fn a_directory_comes_back_with_its_own_settings() {
                     creates_users: true,
                     trusts_email: true,
                     directory: Some(settings.clone()),
+                    custom_attributes: Default::default(),
                 },
                 client_secret: Secret::from("the bind password".to_owned()),
             },
@@ -375,6 +377,7 @@ async fn a_saml_provider_comes_back_with_its_own_settings() {
                     trusts_email: true,
                     directory: None,
                     saml: Some(saml),
+                    custom_attributes: Default::default(),
                 },
                 client_secret: Secret::from(String::new()),
             },

@@ -6,7 +6,7 @@
 
 use crate::application::openid::{AuthorizationRequest, VerifiedIdentity};
 use crate::domain::link::Subject;
-use crate::domain::provider::{IdentityProvider, LONGEST_CLAIM_VALUE};
+use crate::domain::provider::{IdentityProvider, LONGEST_CLAIM_VALUE, custom_values_from};
 use hodor_identity::api::{ClaimField, StandardClaims};
 use hodor_kernel::{
     DomainError, ErrorKind, HttpClient, HttpRequest, HttpResponse, RandomSource, Secret,
@@ -239,6 +239,9 @@ impl GitHubClient {
             name,
             locale: None,
             claims,
+            custom: custom_values_from(&settings.custom_attributes, |member| {
+                user.get(member).cloned()
+            }),
         })
     }
 }

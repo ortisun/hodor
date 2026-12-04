@@ -28,6 +28,10 @@ bound to. Implemented outside this crate by `PgUserRepository` in
 | `list(uow, after: Option<UserId>, limit: u32) -> Vec<User>` | Up to `limit` users of the tenant, in creation order, starting after `after`. |
 | `find(uow, query: &ListQuery) -> Page<User>` | The page of the tenant's users the query asks for, of every kind, with its filters, search and order. `GroupRepository::find`, `OrganizationRepository::find` and `WorkloadRepository::find(uow, kind, query)` (not the deleted ones) do the same for their lists. |
 | `update(uow, user)` | Stores changes to a user loaded earlier, identifiers included. The user's version must be the loaded one; on success the stored version is one higher. `Conflict` `identity.user_modified_concurrently` on a version mismatch, `Conflict` `identity.identifier_taken` if an identifier belongs to another user, `NotFound` if the user does not exist in the tenant. |
+| `attribute_values(uow, name) -> Vec<Value>` | Every value of the custom attribute the tenant's people hold. |
+| `remove_attribute(uow, name, now) -> u64` | Removes every value of it, each person's version moving on; answers how many held one. |
+
+`AttributeSchemaRepository` stores the tenant's definitions: `lock` (one change of the schema at a time, and every definition held against a change of values), `all`, `all_for_values` (each definition under a shared lock), `insert`, `update` (at the version loaded; `identity.attribute_modified_concurrently` otherwise) and `remove`. Implemented by `PgAttributeSchemaRepository` and `InMemoryAttributeSchema`.
 
 ### Service entry points (`service.rs`)
 
@@ -49,6 +53,15 @@ bound to. Implemented outside this crate by `PgUserRepository` in
 - `change_profile(tenant, id, profile, caller)`.
 - `change_claims(tenant, id, claims: StandardClaims, caller)`: replaces a person's standard claims, as an administrator or an operator does. Claims that are what the person already has change nothing and record nothing.
 - `change_own_profile(tenant, id, display_name: Option<String>, claims, caller)`: what the person does on the account page. Replaces the display name and the standard claims in one unit of work, keeps the locale, and records one `identity.profile_changed` at most. The claims go through `User::change_own_claims`, so the person cannot vouch for a telephone number.
+
+### Custom attributes (`attributes.rs`)
+
+- `AttributeService::new(units_of_work, schema: Arc<dyn AttributeSchemaRepository>, users: Arc<dyn UserRepository>, identity: IdentityService, clock)`. A person's values are stored through `identity.change_in`.
+- `define(tenant, name, settings, caller) -> (AttributeDefinition, Defined)`: under `schema.lock`, creates the definition (`Defined::Created`) or replaces it (`Defined::Replaced`). A replacement first reads every value of the attribute held (`users.attribute_values`) and refuses one the new bounds leave out with `Conflict` `identity.attribute_values_out_of_bounds`, then stores. Settings that are already the definition's record nothing.
+- `get`, `schema`, `schema_in(uow)` and `find(tenant, query) -> Page<AttributeDefinition>`, selected in memory from the whole schema.
+- `remove(tenant, name, caller) -> u64`: under the lock, removes the definition and every value of it (`users.remove_attribute`), and records `identity.attribute_removed` with the count.
+- `change(tenant, user, AttributeChange, caller) -> User`: reads the schema with `all_for_values`, then applies `Administrator(values)`, `Person(values)` or `Operator(text changes)`, the last one held to `check_required`.
+- `change_by_scim_in(uow, user, enterprise, caller)`: the enterprise attributes a definition names, set or cleared strictly; a refusal's message names the attribute and the enterprise attribute. `give_from_provider_in(uow, user, given, caller)`: leniently, for a first sign-in.
 
 ### Service accounts and agents (`workloads.rs`)
 

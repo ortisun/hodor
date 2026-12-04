@@ -197,6 +197,7 @@ fn provider() -> CreateProvider {
             creates_users: true,
             trusts_email: false,
             directory: None,
+            custom_attributes: Default::default(),
         },
         client_secret: Secret::from("the-client-secret".to_owned()),
     }

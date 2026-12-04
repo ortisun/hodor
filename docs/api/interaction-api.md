@@ -725,7 +725,7 @@ The audit log records `authentication.email_change_requested` when a link is sen
 | A change made at the same moment elsewhere | `409` | `identity.user_modified_concurrently` |
 | A body of another shape | `422` | `request.invalid_body` |
 
-The detail of each refusal of an attribute is its name, so that the page marks the field. The audit log records `identity.attributes_changed`, with the person's identifier only.
+The detail of each refusal of an attribute begins with its name, so that the page marks the field. The audit log records `identity.attributes_changed`, with the person's identifier only.
 
 ### Protection for these requests
 

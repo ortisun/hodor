@@ -148,6 +148,7 @@ nav:
           - guide/people/change-an-email-address.md
           - guide/people/give-a-temporary-password.md
           - guide/people/set-the-policies-for-people.md
+          - guide/people/give-people-custom-attributes.md
           - guide/people/security.md
           - guide/people/troubleshooting.md
       - The audit log:
