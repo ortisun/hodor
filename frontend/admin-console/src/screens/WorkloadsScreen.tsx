@@ -117,6 +117,8 @@ export function WorkloadsScreen({ kind, client, me, text, go, path, say }: Scree
       {creating ? (
         <WorkloadForm
           kind={kind}
+          client={client}
+          mayReadUsers={me.permissions.includes("users:read")}
           current={null}
           text={text}
           submit={(settings) => client.createWorkload(kind, settings)}

@@ -9,9 +9,9 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type FormEvent, type ReactNode, useState } from "react";
-import { isIdentifier } from "../address";
-import type { Unit, UnitKind, UnitSettings } from "../client";
+import type { Client, Unit, UnitKind, UnitSettings } from "../client";
 import { describe, named, type Messages } from "../messages";
+import { ChooseByName, type Chosen } from "../parts/ChooseByName";
 import { Ladder } from "../parts/Confirm";
 import { asFailure } from "../parts/Loaded";
 
@@ -187,26 +187,27 @@ interface MemberFormProps {
   /** The member whose units are changed, shown as the screen shows them; `null` to put a new one. */
   current: { userId: string; unitIds: string[]; shown: ReactNode } | null;
   units: readonly Unit[];
+  /** Searches the tenant's users, for a new member chosen by name. */
+  client: Client;
   submit: (userId: string, unitIds: string[]) => Promise<void>;
   onClose: () => void;
   text: Messages;
 }
 
-/** Puts a user in the organization with some of its units, or replaces the units of a member. Level 1. */
-export function MemberForm({ organization, current, units, submit, onClose, text }: MemberFormProps) {
-  const [identifier, setIdentifier] = useState("");
+/**
+ * Puts a user, chosen by name, in the organization with some of its units,
+ * or replaces the units of a member. Level 1.
+ */
+export function MemberForm({ organization, current, units, client, submit, onClose, text }: MemberFormProps) {
+  const [person, setPerson] = useState<Chosen | null>(null);
   const [chosen, setChosen] = useState<string[]>(current?.unitIds ?? []);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const userId = current?.userId ?? identifier.trim().toLowerCase();
+  const userId = current?.userId ?? person?.id ?? "";
 
   async function send(event: FormEvent) {
     event.preventDefault();
     if (busy || userId === "") {
-      return;
-    }
-    if (!isIdentifier(userId)) {
-      setMessage(text.notAnIdentifier);
       return;
     }
     setBusy(true);
@@ -235,16 +236,13 @@ export function MemberForm({ organization, current, units, submit, onClose, text
         <VStack gap={4} padding={4}>
           {message !== null ? <Banner status="error" title={message} role="alert" /> : null}
           {current === null ? (
-            <TextInput
-              label={text.userIdentifierLabel}
-              description={text.userIdentifierHint}
-              value={identifier}
-              onChange={setIdentifier}
-              autoComplete="off"
-              autoCapitalize="none"
-              hasSpellCheck={false}
-              hasAutoFocus
-              width="100%"
+            <ChooseByName
+              kind="user"
+              client={client}
+              label={text.memberChoiceLabel}
+              value={person}
+              onChange={setPerson}
+              text={text}
             />
           ) : (
             <Text>{current.shown}</Text>

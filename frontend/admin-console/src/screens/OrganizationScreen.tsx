@@ -417,6 +417,7 @@ export function OrganizationScreen({ id, client, me, text, go, path, say }: Scre
       {open?.kind === "putMember" || open?.kind === "changeMember" ? (
         <MemberForm
           organization={shown.name}
+          client={client}
           current={
             open.kind === "changeMember"
               ? {

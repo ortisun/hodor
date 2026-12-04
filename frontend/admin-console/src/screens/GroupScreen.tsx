@@ -10,13 +10,12 @@ import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList"
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Table } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
-import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type FormEvent, useCallback, useState } from "react";
 import { may } from "../actions";
-import { isIdentifier } from "../address";
-import type { Failure, Group, GroupMember, Page as Paged } from "../client";
+import type { Client, Failure, Group, GroupMember, Page as Paged } from "../client";
 import { describe, moment, named, type Messages } from "../messages";
+import { ChooseByName, type Chosen } from "../parts/ChooseByName";
 import { Confirm, Consequence, Ladder } from "../parts/Confirm";
 import { Identifier } from "../parts/Identifier";
 import { asFailure, Failed, useLoaded, Waiting } from "../parts/Loaded";
@@ -210,6 +209,7 @@ export function GroupScreen({ id, client, me, text, go, path, say }: ScreenProps
       {open?.kind === "add" ? (
         <AddMember
           group={shown}
+          client={client}
           text={text}
           add={(member) => client.addGroupMember(shown.id, member)}
           onClose={close}
@@ -247,6 +247,7 @@ export function GroupScreen({ id, client, me, text, go, path, say }: ScreenProps
 
 interface AddMemberProps {
   group: Group;
+  client: Client;
   text: Messages;
   add: (member: GroupMember) => Promise<void>;
   onClose: () => void;
@@ -254,24 +255,20 @@ interface AddMemberProps {
 }
 
 /**
- * Adds a user or a group by its identifier. Level 1: before its button
- * the form says who will be in the group.
+ * Adds a user or a group, chosen by name (docs/architecture/admin-console.md,
+ * "Choosing by name"). Level 1: before its button the form says who will
+ * be in the group.
  */
-function AddMember({ group, text, add, onClose, onAdded }: AddMemberProps) {
+function AddMember({ group, client, text, add, onClose, onAdded }: AddMemberProps) {
   const [kind, setKind] = useState<GroupMember["kind"]>("user");
-  const [identifier, setIdentifier] = useState("");
+  const [chosen, setChosen] = useState<Chosen | null>(null);
   const [busy, setBusy] = useState(false);
-  // What went wrong, in words: said before asking the server when the identifier is not one.
   const [message, setMessage] = useState<string | null>(null);
-  const wanted = identifier.trim().toLowerCase();
+  const wanted = chosen?.id ?? "";
 
   async function send(event: FormEvent) {
     event.preventDefault();
     if (busy || wanted === "") {
-      return;
-    }
-    if (!isIdentifier(wanted)) {
-      setMessage(text.notAnIdentifier);
       return;
     }
     setBusy(true);
@@ -296,22 +293,23 @@ function AddMember({ group, text, add, onClose, onAdded }: AddMemberProps) {
             <SegmentedControl
               label={text.memberKindLabel}
               value={kind}
-              onChange={(value) => setKind(value === "group" ? "group" : "user")}
+              onChange={(value) => {
+                setKind(value === "group" ? "group" : "user");
+                setChosen(null);
+              }}
             >
               <SegmentedControlItem value="user" label={named(text.memberKinds, "user")} />
               <SegmentedControlItem value="group" label={named(text.memberKinds, "group")} />
             </SegmentedControl>
           </VStack>
-          <TextInput
-            label={kind === "user" ? text.userIdentifierLabel : text.groupIdentifierLabel}
-            description={text.memberIdentifierHint}
-            value={identifier}
-            onChange={setIdentifier}
-            autoComplete="off"
-            autoCapitalize="none"
-            hasSpellCheck={false}
-            hasAutoFocus
-            width="100%"
+          <ChooseByName
+            key={kind}
+            kind={kind}
+            client={client}
+            label={kind === "user" ? text.memberChoiceLabel : text.groupMemberChoiceLabel}
+            value={chosen}
+            onChange={setChosen}
+            text={text}
           />
           <Text color="secondary">
             {kind === "user" ? text.addUserConsequence(group.name) : text.addGroupConsequence(group.name)}

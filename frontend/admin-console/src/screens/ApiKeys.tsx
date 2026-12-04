@@ -18,10 +18,14 @@ import { describe, moment, named, type Messages } from "../messages";
 import { Confirm, Consequence, Ladder } from "../parts/Confirm";
 import { asFailure, Failed, useLoaded, Waiting } from "../parts/Loaded";
 import { ShownOnce } from "../parts/ShownOnce";
+import { SettingsForm, wholeIn } from "../parts/SettingsForm";
+import { within } from "./OAuthSettingsScreen";
 import { linesOf } from "./WorkloadForm";
 
 /** The lifetime of a key unless the person chooses another, as the server's own default. */
 const DEFAULT_LIFETIME_DAYS = 90;
+/** How many days a rotated key keeps working unless the person chooses otherwise. */
+const DEFAULT_KEEP_PREVIOUS_DAYS = 7;
 
 const tone = { active: "success", expired: "neutral", revoked: "error" } as const;
 
@@ -168,20 +172,12 @@ export function ApiKeys({
       ) : null}
 
       {open?.what === "rotate" ? (
-        <Confirm
-          action="rotateApiKey"
-          title={text.rotateApiKeyTitle(open.key.name)}
-          confirmLabel={text.rotateApiKey}
-          isDestructive={false}
+        <RotateApiKeyForm
+          name={open.key.name}
           text={text}
           onClose={close}
-          onConfirm={async () => shown(await client.rotateApiKey(kind, id, open.key.id))}
-        >
-          <ul className="console-facts">
-            <Consequence what={text.rotateApiKeyNew} value={text.rotateApiKeyNewValue} />
-            <Consequence what={text.rotateApiKeyOld} value={text.rotateApiKeyOldValue} />
-          </ul>
-        </Confirm>
+          submit={async (options) => shown(await client.rotateApiKey(kind, id, open.key.id, options))}
+        />
       ) : null}
 
       {open?.what === "revoke" ? (
@@ -312,5 +308,60 @@ function ApiKeyForm({
         </VStack>
       </form>
     </Dialog>
+  );
+}
+
+/**
+ * Rotating a key: the new key's lifetime and how long the old one keeps
+ * working, so that whatever holds it can change to the new one in time.
+ */
+function RotateApiKeyForm({
+  name,
+  submit,
+  onClose,
+  text,
+}: {
+  name: string;
+  submit: (options: { lifetimeDays: number; keepPreviousDays: number }) => Promise<void>;
+  onClose: () => void;
+  text: Messages;
+}) {
+  const [lifetime, setLifetime] = useState(String(DEFAULT_LIFETIME_DAYS));
+  const [keep, setKeep] = useState(String(DEFAULT_KEEP_PREVIOUS_DAYS));
+  const keptDays = wholeIn(keep);
+  return (
+    <SettingsForm
+      action="rotateApiKey"
+      title={text.rotateApiKeyTitle(name)}
+      submitLabel={text.rotateApiKey}
+      ready={within(lifetime, 1, 365) && within(keep, 0, 30)}
+      onSubmit={() => submit({ lifetimeDays: wholeIn(lifetime) ?? DEFAULT_LIFETIME_DAYS, keepPreviousDays: keptDays ?? 0 })}
+      onClose={onClose}
+      text={text}
+    >
+      <TextInput
+        label={text.apiKeyLifetimeLabel}
+        description={text.apiKeyLifetimeHint}
+        value={lifetime}
+        onChange={setLifetime}
+        autoComplete="off"
+        width="50%"
+      />
+      <TextInput
+        label={text.rotateKeepPreviousLabel}
+        description={text.rotateKeepPreviousHint}
+        value={keep}
+        onChange={setKeep}
+        autoComplete="off"
+        width="50%"
+      />
+      <ul className="console-facts">
+        <Consequence what={text.rotateApiKeyNew} value={text.rotateApiKeyNewValue} />
+        <Consequence
+          what={text.rotateApiKeyOld}
+          value={keptDays === null || keptDays > 30 ? text.rotateKeepPreviousHint : text.rotateApiKeyKeptFor(keptDays)}
+        />
+      </ul>
+    </SettingsForm>
   );
 }

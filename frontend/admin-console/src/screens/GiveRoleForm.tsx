@@ -8,6 +8,7 @@ import { useCallback, useState } from "react";
 import { isIdentifier } from "../address";
 import type { Application, Client, Me, PrincipalKind, RoleAssignment, RoleDefinition } from "../client";
 import type { Messages } from "../messages";
+import { ChooseByName, type Chosen } from "../parts/ChooseByName";
 import { Failed, useLoaded, Waiting } from "../parts/Loaded";
 import { SettingsForm } from "../parts/SettingsForm";
 import { reference } from "./RoleForm";
@@ -38,7 +39,8 @@ interface Props {
 }
 
 /**
- * Gives a role to a user, a client or a group: for the whole tenant, one
+ * Gives a role to a user or a group, chosen by name, or to a client, by
+ * its identifier (Decision 0120): for the whole tenant, one
  * application or one organization, from and until a time. An action of
  * level 3, so the role's name is typed before it is given (Decision 0118).
  */
@@ -54,7 +56,9 @@ export function GiveRoleForm({ client, me, principal, text, onDone, onClose }: P
   );
   const [loaded, again] = useLoaded<[RoleDefinition[], Application[]]>(load);
   const [kind, setKind] = useState<PrincipalKind>(principal?.kind ?? "user");
+  // A client's identifier, typed; a user or a group, chosen by name.
   const [id, setId] = useState(principal?.id ?? "");
+  const [named, setNamed] = useState<Chosen | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
   const [where, setWhere] = useState("tenant");
   const [application, setApplication] = useState<string | null>(null);
@@ -68,11 +72,12 @@ export function GiveRoleForm({ client, me, principal, text, onDone, onClose }: P
   const applicationId = application ?? applications[0]?.id ?? null;
   const validFrom = momentIn(from);
   const validUntil = momentIn(until);
-  const wrongPrincipal = id.trim() !== "" && !isIdentifier(id.trim());
+  const principalId = principal !== null || kind === "client" ? id.trim().toLowerCase() : (named?.id ?? "");
+  const wrongPrincipal = principal === null && kind === "client" && id.trim() !== "" && !isIdentifier(id.trim());
   const wrongOrganization = organization.trim() !== "" && !isIdentifier(organization.trim());
   const ready =
     role !== null &&
-    isIdentifier(id.trim()) &&
+    isIdentifier(principalId) &&
     validFrom !== null &&
     validUntil !== null &&
     (where !== "application" || applicationId !== null) &&
@@ -93,7 +98,7 @@ export function GiveRoleForm({ client, me, principal, text, onDone, onClose }: P
         }
         onDone(
           await client.giveRole({
-            principal: { kind, id: id.trim().toLowerCase() },
+            principal: { kind, id: principalId },
             role: { namespace: role.namespace, name: role.name },
             applicationId: where === "application" ? applicationId : null,
             organizationId: where === "organization" ? organization.trim().toLowerCase() : null,
@@ -107,20 +112,40 @@ export function GiveRoleForm({ client, me, principal, text, onDone, onClose }: P
       {loaded.state === "failed" ? <Failed failure={loaded.failure} again={again} text={text} /> : null}
       {principal === null ? (
         <>
-          <RadioList label={text.principalKindLabel} value={kind} onChange={(value) => setKind(value as PrincipalKind)} size="sm">
+          <RadioList
+            label={text.principalKindLabel}
+            value={kind}
+            onChange={(value) => {
+              setKind(value as PrincipalKind);
+              setNamed(null);
+            }}
+            size="sm"
+          >
             {KINDS.map((value) => (
               <RadioListItem key={value} value={value} label={text.principalKinds[value] ?? value} />
             ))}
           </RadioList>
-          <TextInput
-            label={text.principalIdentifierLabel}
-            value={id}
-            onChange={setId}
-            autoComplete="off"
-            autoCapitalize="none"
-            hasSpellCheck={false}
-            width="100%"
-          />
+          {kind === "client" ? (
+            <TextInput
+              label={text.principalIdentifierLabel}
+              value={id}
+              onChange={setId}
+              autoComplete="off"
+              autoCapitalize="none"
+              hasSpellCheck={false}
+              width="100%"
+            />
+          ) : (
+            <ChooseByName
+              key={kind}
+              kind={kind}
+              client={client}
+              label={kind === "user" ? text.principalUserLabel : text.principalGroupLabel}
+              value={named}
+              onChange={setNamed}
+              text={text}
+            />
+          )}
           {wrongPrincipal ? <Banner status="error" title={text.notAnIdentifier} role="alert" /> : null}
         </>
       ) : null}
