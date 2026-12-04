@@ -54,7 +54,7 @@ Each finding names its `check`, its `severity`, a `summary` of why it matters, t
 | `client_weakened_setting` | Turn `require_pkce` on for the client, or shorten its refresh token lifetime to 90 days or less |
 | `registration_without_pkce` | Turn `confidential_clients_without_pkce` off in the client registration policy, unless the tenant runs the conformance suite |
 | `identity_provider_trusts_email` | Turn `trusts_email` off for the provider, unless it vouches for every address it gives |
-| `domain_verification_failing` | Find out why the domain's record is no longer found, from `detail.outcome`, and publish it again, or release the domain if the tenant no longer uses it: [verify a domain](../tenants/verify-a-domain.md#if-a-verified-domain-starts-failing) |
+| `domain_verification_failing` | Find out why the domain's record is no longer found, from `detail.outcome`, and publish it again, or release the domain if the tenant no longer uses it. When `detail.outcome` is `lookup_failed`, the resolver failed, not the record: ask the operator; the domain keeps its state: [verify a domain](../tenants/verify-a-domain.md#if-a-verified-domain-starts-failing) |
 | `password_policy_below_baseline` | Raise the minimum length to 12 and reject passwords found in breach lists |
 | `client_secret_expiring` | Give the client a new secret and put it in the application before the old one expires |
 | `session_lifetime_above_baseline` | Lower the session policy's idle limit to 30 minutes and its lifetime to 12 hours |

@@ -456,7 +456,8 @@ A **verified domain** is a domain name a tenant has proved it controls, by publi
 | Claimed by, claimed at | Who claimed it, as an audit record writes an actor, and when |
 | Verified at | When it was last proved after being unverified |
 | Last check | When it was last looked up, and what was found: `found`, `record_missing`, `record_mismatch` or `lookup_failed` |
-| Failing since | When the first of the checks that failed in a row was made; kept when the domain is lost, cleared when it is verified again |
+| Failing since | When the first of the definitive failures in a row was found: the record missing or not matching; kept when the domain is lost, cleared when it is verified again |
+| Lookup failing since | When the first of the lookups that failed in a row was made, while the domain is held; cleared by the next answer of DNS, whatever it says |
 | Lost at | When it lost its verification after its grace; cleared when it is verified again |
 | Next check at | When the worker checks it next; empty while it is unverified |
 
@@ -480,21 +481,23 @@ A name that breaks a rule is refused with `tenant.domain_name_invalid`.
 |---|---|---|
 | `unverified` | Claimed, and not proved; or proved once and lost after its grace | No |
 | `verified` | The last check found the record | Yes |
-| `failing` | Verified, and the checks since `failing_since` did not find the record; still verified for routing and a host until its grace ends | Yes |
+| `failing` | Verified, and DNS answered since `failing_since` that the record is missing or does not match; still verified for routing and a host until its grace ends | Yes |
 
 | Check, by an administrator or the worker | From | To | Event |
 |---|---|---|---|
 | Found | `unverified` | `verified`; checked again in 24 hours | `tenant.domain_verified` |
-| Not found | `unverified` | `unverified`, the outcome kept | — |
+| Not found, or the lookup failed | `unverified` | `unverified`, the outcome kept | — |
 | Found | `verified` | `verified`; checked again in 24 hours | — |
 | Not found | `verified` | `failing` since now; checked again in an hour | `tenant.domain_check_failed` |
+| The lookup failed | `verified` | `verified`, its lookups failing since the first of them; checked again in an hour | — |
 | Found | `failing` | `verified`; checked again in 24 hours | `tenant.domain_check_recovered` |
 | Not found, less than 72 hours after `failing_since` | `failing` | `failing`; checked again in an hour | — |
 | Not found, 72 hours or more after `failing_since` | `failing` | `unverified`, lost now | `tenant.domain_verification_lost` |
+| The lookup failed | `failing` | `failing`, its lookups failing since the first of them; checked again in an hour; never lost for it | — |
 
-A check finds the record when one of the `TXT` records at `_hodor-challenge.<name>` holds `hodor-domain-verification=<token>` exactly, the strings of each record joined as they are. Every other answer is not found, with what was seen: `record_missing` when the name has no `TXT` record or does not exist, `record_mismatch` when it has `TXT` records and none holds the value, and `lookup_failed` when the resolver did not answer within 10 seconds or answered with an error. Every kind counts toward the grace, the resolver's own failures included: the servers of an expired domain only ever fail to answer.
+A check finds the record when one of the `TXT` records at `_hodor-challenge.<name>` holds `hodor-domain-verification=<token>` exactly, the strings of each record joined as they are. Every other answer is not found, with what was seen: `record_missing` when the name has no `TXT` record or does not exist, `record_mismatch` when it has `TXT` records and none holds the value, and `lookup_failed` when the resolver did not answer within 10 seconds or answered with an error. Only a definitive answer counts toward the grace: `record_missing`, the name having no `TXT` record or not existing at all, and `record_mismatch`. A domain that expired, or whose zone moved to another owner, answers definitively, as its registry removes the delegation or its new servers answer without the record, so it is still lost after its grace. `lookup_failed`, a timeout, a server failure or a refusal, says nothing about the domain: it never unverifies a domain and never starts or ends a grace, so a resolver that fails, Hodor's or the operator's, cannot take every tenant's routing away. The grace runs from the first definitive failure: a definitive failure 72 hours or more after it ends the grace, whatever lookups failed in between. A domain whose own servers stop answering, while it is still delegated to them, stays held until they answer again.
 
-A domain that is verified is shown on the [security posture](#the-security-posture) when it fails: the check `domain_verification_failing` finds each domain that is `failing`, and each that was lost and has been neither verified again nor released.
+A domain that is verified is shown on the [security posture](#the-security-posture) when it fails: the check `domain_verification_failing` finds each domain that is `failing`, each `verified` domain whose lookups fail, and each that was lost and has been neither verified again nor released. The finding's detail says which: its `outcome` is `lookup_failed` when the lookup failed, and its `since` is when the lookups started failing.
 
 ### One tenant at a time
 
@@ -516,7 +519,7 @@ Every lookup goes through the port `DomainResolver`. Its adapter is a stub resol
 
 ### Checking again
 
-The worker leases the domains that are `verified` or `failing` and whose check is due, across tenants, through the platform connection, eight at once per worker and for 30 seconds each, as it leases the bundles of trust domains. It looks each record up outside any transaction, then records the check in the domain's tenant if the domain is still as it was leased: one released or checked by an administrator meanwhile is skipped. Domains of a deleted tenant are not checked. Each check is counted by `hodor.tenant.domain_check.checks`, by outcome, and each pass by `hodor.tenant.domain_check.passes`; the pause when no domain is due is `HODOR_DOMAIN_CHECK_POLL_INTERVAL_MS`, a minute unless told otherwise.
+The worker leases the domains that are `verified` or `failing` and whose check is due, across tenants, through the platform connection, eight at once per worker and for 30 seconds each, as it leases the bundles of trust domains. It looks each record up outside any transaction, then records the check in the domain's tenant if the domain is still as it was leased: one released or checked by an administrator meanwhile is skipped. Domains of a deleted tenant are not checked. Each check is counted by `hodor.tenant.domain_check.checks`, by outcome, `lookup_failed` included, and each pass by `hodor.tenant.domain_check.passes`. When the lookups of more than one tenant fail in one pass, the domains the worker leased together, the worker logs it once, as a failure of the resolver, with how many domains and tenants; a failed lookup of a single tenant is logged with its record's name; the pause when no domain is due is `HODOR_DOMAIN_CHECK_POLL_INTERVAL_MS`, a minute unless told otherwise.
 
 ## The security posture
 
@@ -784,6 +787,7 @@ The tenant's [domains](#verified-domains), one row each, under row-level securit
 | `verified_at` | `timestamptz` | Set once the domain was first proved |
 | `checked_at`, `check_outcome` | `timestamptz`, `text` | Set together after the first check; the outcome is `found`, `record_missing`, `record_mismatch` or `lookup_failed` |
 | `failing_since` | `timestamptz` | Set exactly when the domain is `failing`, or was lost |
+| `lookup_failing_since` | `timestamptz` | Set exactly when the domain is `verified` or `failing` and its last check is `lookup_failed` |
 | `lost_at` | `timestamptz` | Set only while the domain is `unverified` after a loss |
 | `next_check_at` | `timestamptz` | Set exactly when the domain is `verified` or `failing` |
 | `leased_until` | `timestamptz` | Until when a worker holds it for a check |

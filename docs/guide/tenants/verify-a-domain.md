@@ -77,7 +77,11 @@ Leave the record in place for as long as the tenant uses the domain. The worker 
 
 When a check does not find the record, the domain becomes `failing`. It still counts as verified, and the worker looks it up every hour. The tenant's audit log records `tenant.domain_check_failed`, and the [security posture](../administration/read-the-security-posture.md) shows the finding `domain_verification_failing`, which makes the posture worse and raises the alert `posture_worsened` to your security contacts. Publish the record again, then verify the domain to have it checked at once.
 
-If the record is still not found 72 hours after the first failure, the domain becomes `unverified`, with `lost_at` set, and `tenant.domain_verification_lost` is recorded. Routing on it stops, and another tenant that proves the domain can hold it. Verify it again once the record is back, with the same value: the domain keeps its token for as long as it is claimed.
+If DNS still answers that the record is missing, or does not match, 72 hours or more after the first such answer, the domain becomes `unverified`, with `lost_at` set, and `tenant.domain_verification_lost` is recorded. Routing on it stops, and another tenant that proves the domain can hold it. Verify it again once the record is back, with the same value: the domain keeps its token for as long as it is claimed.
+
+### If the lookups fail
+
+When Hodor's resolver does not answer, or answers with an error, the check is `lookup_failed`. That says nothing about the domain, so the domain keeps its state, `verified` or `failing`, and never loses its verification for it. The worker tries every hour, `lookup_failing_since` says since when the lookups fail, and the posture shows the finding `domain_verification_failing` with `outcome` `lookup_failed`. Ask the operator to check the resolver; nothing needs to change in your zone, unless `dig` shows that your own servers do not answer.
 
 ## To release the domain
 
@@ -94,8 +98,8 @@ The answer is `204`. Routing on the domain stops at once, and another tenant can
 |---|---|---|
 | `last_check.outcome` is `record_missing` | No `TXT` record at `_hodor-challenge.example.com`: not published yet, published at the domain itself, or under a name the provider completed with the zone twice, such as `_hodor-challenge.example.com.example.com` | Publish it at the right name, wait for the provider, check it with `dig`, and verify again |
 | `last_check.outcome` is `record_mismatch` | `TXT` records are there, and none holds this tenant's value: a mistyped value, quotes inside the value, or the record of another tenant or of an earlier claim | Copy the `value` of `GET /domains/{domain_id}` again, exactly. A domain released and claimed again has a new value |
-| `last_check.outcome` is `lookup_failed` | Hodor's resolver did not answer within 10 seconds or answered with an error, or the domain's servers do not answer | Check with `dig` that the domain resolves; if it does, ask the operator to check `HODOR_DNS_RESOLVERS` and that the server and the worker can reach it |
-| `409` `tenant.domain_taken` | Another tenant holds the domain: it proved it, and its record is still found, or its grace has not ended | Remove the other tenant's record from your zone if it is not yours to keep; it loses the domain 72 hours after its next check fails, and you can then verify |
+| `last_check.outcome` is `lookup_failed` | Hodor's resolver did not answer within 10 seconds or answered with an error, or the domain's servers do not answer | Check with `dig` that the domain resolves; if it does, ask the operator to check `HODOR_DNS_RESOLVERS` and that the server and the worker can reach it. The domain keeps its state meanwhile |
+| `409` `tenant.domain_taken` | Another tenant holds the domain: it proved it, and its record is still found, or its grace has not ended | Remove the other tenant's record from your zone if it is not yours to keep; it loses the domain 72 hours after its next check finds the record missing, and you can then verify |
 | `409` `tenant.domain_already_claimed` | Your tenant claimed the name already | Use the domain that `GET /domains` lists |
 | `409` `tenant.too_many_domains` | The tenant claims 50 domains | Release those it does not use |
 | `422` `tenant.domain_name_invalid` | Not a domain name Hodor takes: an address with `@`, a single label such as `intranet`, an IP address, a name with spaces or other characters, an internationalized name not written in its `xn--` form, or `localhost` and names under `local`, `invalid` or `arpa` | Give the domain alone, as DNS writes it |

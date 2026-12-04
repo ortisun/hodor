@@ -29190,6 +29190,7 @@
           "verified_at",
           "last_check",
           "failing_since",
+          "lookup_failing_since",
           "lost_at",
           "next_check_at"
         ],
@@ -29305,7 +29306,15 @@
               "null"
             ],
             "format": "date-time",
-            "description": "When the first of the checks that failed in a row was made."
+            "description": "When the first of the definitive failures in a row was found: the record missing or not matching."
+          },
+          "lookup_failing_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the lookups of a held domain started failing. A failed lookup never unverifies a domain."
           },
           "lost_at": {
             "type": [
