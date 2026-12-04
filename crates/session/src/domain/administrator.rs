@@ -155,14 +155,14 @@ impl AdministratorSession {
         if session.state_at(now) != SessionState::Active {
             return Admission::ReauthenticationRequired;
         }
-        if let Some(mut administrator) = previous.clone() {
-            if administrator.in_force_at(session, requirement, now) {
-                let changed = administrator.record_activity(now);
-                return Admission::Continued {
-                    administrator,
-                    changed,
-                };
-            }
+        if let Some(mut administrator) = previous.clone()
+            && administrator.in_force_at(session, requirement, now)
+        {
+            let changed = administrator.record_activity(now);
+            return Admission::Continued {
+                administrator,
+                changed,
+            };
         }
         let state = session.snapshot();
         let fresh = now - state.signed_in_at < Self::FRESH_SIGN_IN;

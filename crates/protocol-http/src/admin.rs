@@ -2497,12 +2497,11 @@ async fn authorize(
     // Checked after the permission, so that a person who may not act
     // learns nothing more. The administration interface's tokens and keys
     // carry no sign-in, and are not asked.
-    if let (Some(signed_in_at), Some(by_session)) = (signed_in_at, &state.by_session) {
-        if needs_recent_authentication(method, path)
-            && !signed_in_recently(signed_in_at, by_session.clock.now())
-        {
-            return Err(step_up_required());
-        }
+    if let (Some(signed_in_at), Some(by_session)) = (signed_in_at, &state.by_session)
+        && needs_recent_authentication(method, path)
+        && !signed_in_recently(signed_in_at, by_session.clock.now())
+    {
+        return Err(step_up_required());
     }
     Ok(Caller {
         actor: Actor::User(user_id),

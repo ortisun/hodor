@@ -18,14 +18,17 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// When each user of each tenant was given each role.
+type AssignedAt = BTreeMap<(TenantId, UserId, Role), Timestamp>;
+
 /// Role assignments kept in memory.
 #[derive(Debug, Clone, Default)]
 pub struct InMemoryRoleAssignments {
-    rows: Arc<Mutex<BTreeMap<(TenantId, UserId, Role), Timestamp>>>,
+    rows: Arc<Mutex<AssignedAt>>,
 }
 
 impl InMemoryRoleAssignments {
-    fn rows(&self) -> std::sync::MutexGuard<'_, BTreeMap<(TenantId, UserId, Role), Timestamp>> {
+    fn rows(&self) -> std::sync::MutexGuard<'_, AssignedAt> {
         self.rows.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
