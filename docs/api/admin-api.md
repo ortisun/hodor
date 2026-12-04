@@ -907,6 +907,22 @@ A provider of the kind `saml`, a [SAML identity provider](../architecture/contex
 
 For a SAML provider, `issuer` is the identity provider's entity identifier, `client_id` is empty and there is no client secret. `metadata_address` is what to give the identity provider: Hodor's entity identifier and where responses are posted. `callback_address` is `null`.
 
+A provider of the kind `apple`, [Sign in with Apple](../architecture/contexts/federation.md#signing-in-with-apple), also has `apple`; every other kind has it `null`:
+
+```json
+"apple": { "team_id": "A1B2C3D4E5", "key_id": "KEY1234567" }
+```
+
+For Apple, `issuer` is `https://appleid.apple.com`, `client_id` the Services ID, and `client_secret` the private key Apple gave, the `.p8` file in PEM, which is [handed to the key provider](../architecture/contexts/federation.md#apples-private-key) and never answered. `callback_address` is the provider's form post address, `{public address}/t/{slug}/interaction/sign-in/providers/{alias}/form-post`, the return address to register at Apple. [Add Sign in with Apple](../guide/identity-providers/add-sign-in-with-apple.md) has the steps.
+
+A provider of the kind `microsoft`, [Microsoft accounts of any organization](../architecture/contexts/federation.md#microsoft-accounts-of-any-organization), also has `microsoft`; every other kind has it `null`:
+
+```json
+"microsoft": { "allowed_tenants": ["72f988bf-86f1-41af-91ab-2d7cd011db47"], "any_tenant": false }
+```
+
+`allowed_tenants` are the Microsoft tenants whose people may sign in, answered sorted; `any_tenant` is `true`, with no tenant listed, for a provider that lets in any organization. Its `issuer` ends in `/organizations/v2.0` or `/common/v2.0`. [Add Microsoft accounts](../guide/identity-providers/add-microsoft-accounts.md) has the steps.
+
 **The client secret is never part of an answer.** It is given when a provider is added and when the secret is replaced, and after that no operation returns it.
 
 `POST /identity-providers` with:
@@ -923,13 +939,13 @@ For a SAML provider, `issuer` is the identity provider's entity identifier, `cli
 }
 ```
 
-`kind` is `openid_connect` unless given; the others are `github`, for which `issuer` may be left out, `ldap`, which needs `directory` with at least `base` and `filter`, and `saml`, which needs `saml` with at least `single_sign_on_address` and `certificate` and takes neither `client_id` nor `client_secret`. The attribute names are `entryUUID`, `mail` and `cn` for a directory, `email` and `name` for a SAML provider, unless given. `claim_attributes` names which attribute gives which [standard claim](../architecture/contexts/federation.md#claim-attributes) of a person the provider creates, and is `{}` unless given; a `PATCH` that gives it replaces it whole. `custom_attributes`, of a provider of any kind, names which claim or attribute of the provider gives which of the tenant's [custom attributes](../architecture/contexts/federation.md#custom-attributes-from-a-provider), and is `{}` unless given; a `PATCH` that gives it replaces it whole, and one that breaks its rules is refused with `422` and `federation.custom_attributes_invalid`. A certificate that cannot be used is refused with `422` and `federation.saml_invalid`; the problem's `detail` names the reason, such as `key_too_short`. A directory whose host and port are not on the installation's list is refused with `403` and `federation.directory_not_allowed`. `scopes`, `creates_users` and `trusts_email` are optional. The answer is `201` with the provider, enabled.
+`kind` is `openid_connect` unless given; the others are `github`, for which `issuer` may be left out, `ldap`, which needs `directory` with at least `base` and `filter`, `saml`, which needs `saml` with at least `single_sign_on_address` and `certificate` and takes neither `client_id` nor `client_secret`, `apple`, which needs `apple` with `team_id` and `key_id` and the private key as `client_secret`, and for which `issuer` may be left out, and `microsoft`, which needs `microsoft` with `allowed_tenants` or `any_tenant`, and whose `issuer` is `https://login.microsoftonline.com/organizations/v2.0` unless given. Settings of a kind given for another kind are refused with `422`. The attribute names are `entryUUID`, `mail` and `cn` for a directory, `email` and `name` for a SAML provider, unless given. `claim_attributes` names which attribute gives which [standard claim](../architecture/contexts/federation.md#claim-attributes) of a person the provider creates, and is `{}` unless given; a `PATCH` that gives it replaces it whole. `custom_attributes`, of a provider of any kind, names which claim or attribute of the provider gives which of the tenant's [custom attributes](../architecture/contexts/federation.md#custom-attributes-from-a-provider), and is `{}` unless given; a `PATCH` that gives it replaces it whole, and one that breaks its rules is refused with `422` and `federation.custom_attributes_invalid`. A certificate that cannot be used is refused with `422` and `federation.saml_invalid`; the problem's `detail` names the reason, such as `key_too_short`. A directory whose host and port are not on the installation's list is refused with `403` and `federation.directory_not_allowed`. `scopes`, `creates_users` and `trusts_email` are optional. The answer is `201` with the provider, enabled.
 
 `trusts_email` is a statement about the provider that is easy to get wrong; read [what it means](../architecture/contexts/federation.md#when-a-provider-does-not-say-whether-it-vouches) before setting it.
 
-`PATCH /identity-providers/{provider_id}` takes any of `display_name`, `issuer`, `client_id`, `scopes`, `creates_users`, `trusts_email`, `custom_attributes`, for a directory `directory` with any of its fields, and for a SAML provider `saml` with any of its fields, such as a new `certificate` when the identity provider changes its keys; what is left out stays as it is. Neither the alias nor the kind can be changed: the alias is part of the callback address, and another kind is another provider. The answer is `200` with the provider.
+`PATCH /identity-providers/{provider_id}` takes any of `display_name`, `issuer`, `client_id`, `scopes`, `creates_users`, `trusts_email`, `custom_attributes`, for a directory `directory` with any of its fields, for a SAML provider `saml` with any of its fields, such as a new `certificate` when the identity provider changes its keys, for Apple `apple` with `team_id`, and for Microsoft `microsoft`, replaced whole; what is left out stays as it is. Apple's `key_id` changes only with its key. Neither the alias nor the kind can be changed: the alias is part of the callback address, and another kind is another provider. The answer is `200` with the provider.
 
-`PUT /identity-providers/{provider_id}/client-secret` with `{ "client_secret": "…" }` answers `204`. A SAML provider has no secret: `422` with `federation.client_secret_invalid`.
+`PUT /identity-providers/{provider_id}/client-secret` with `{ "client_secret": "…" }` answers `204`. A SAML provider has no secret: `422` with `federation.client_secret_invalid`. For Apple it takes the new key and its identifier together, `{ "client_secret": "<the .p8 file>", "key_id": "NEWKEY7890" }`, and `key_id` is refused, `422` with `federation.apple_invalid`, for any other kind and when missing for Apple.
 
 `POST /identity-providers/{provider_id}:disable` and `:enable` take no body and answer `200` with the provider. A disabled provider is not offered on the sign-in page and signs nobody in; the people it let in keep their accounts and their links.
 

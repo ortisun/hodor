@@ -23,13 +23,13 @@ With the `bao` command line, as an administrator of OpenBao. The names `hodor-tr
     bao secrets enable -path=hodor-transit transit
     ```
 
-2. **Hodor's policy.** `deploy/openbao/hodor-policy.hcl`, shipped with Hodor, allows making signing keys, reading them and signing with them on that mount, and nothing else: it never lets Hodor read, export or back up a key, change a key's settings, rotate or delete one, encrypt, decrypt or reach any other path. If the mount is not `hodor-transit`, replace that name in the file first.
+2. **Hodor's policy.** `deploy/openbao/hodor-policy.hcl`, shipped with Hodor, allows making signing keys, reading them and signing with them on that mount, and importing a key of type `ecdsa-p256` that is not exportable with OpenBao's wrapping key, and nothing else: it never lets Hodor read, export or back up a key, change a key's settings, rotate or delete one, encrypt, decrypt or reach any other path. If the mount is not `hodor-transit`, replace that name in the file first.
 
     ```bash
     bao policy write hodor deploy/openbao/hodor-policy.hcl
     ```
 
-    The policy names the types of key Hodor makes: `ecdsa-p256`, `rsa-2048` and, since EdDSA was added, `ed25519`. An installation that wrote it before must write it again from the file of its new version; until then OpenBao refuses the first EdDSA key a client's tokens need, with `keys.provider_refused`, and nothing else changes.
+    The policy names the types of key Hodor makes: `ecdsa-p256`, `rsa-2048` and, since EdDSA was added, `ed25519`. An installation that wrote it before must write it again from the file of its new version; until then OpenBao refuses the first EdDSA key a client's tokens need, with `keys.provider_refused`, and nothing else changes. The same holds for importing: a policy written before Apple's keys were imported refuses the first Apple provider a tenant adds, with `keys.provider_refused`, until it is written again.
 
 3. **A way for Hodor to sign in**, one of these two.
 
@@ -101,7 +101,9 @@ The authority's key is named in Transit as a version's is, `tenant-<tenant>-vers
 
 Each version of a tenant's key is a Transit key of its own, named `tenant-<tenant>-version-<version>` with both identifiers, of type `ecdsa-p256` for ES256, `rsa-2048` for RS256 and PS256, each with a key of its own, and `ed25519` for EdDSA. It is never rotated in OpenBao: rotating in Hodor makes a new version, and so a new key. Revoking a version in Hodor leaves its key in OpenBao, unused; deleting it is the administrator's, and Hodor's policy cannot.
 
-A key Hodor finds under that name and did not make, one that is exportable, has a plaintext backup, was imported or rotated, is refused. The [keys context](../architecture/contexts/keys.md#the-openbao-provider) has the rest.
+A key Hodor finds under that name and did not make, one that is exportable, has a plaintext backup, was imported or rotated, is refused.
+
+Apple's key for [Sign in with Apple](../guide/identity-providers/add-sign-in-with-apple.md) is the one key Hodor imports rather than makes. It is named as a version's, `tenant-<tenant>-version-<identifier>`, with an identifier made for it, imported not exportable through OpenBao's wrapping key, and kept only if OpenBao says it is of type `ecdsa-p256`, not exportable, without plaintext backup, imported and at its first version. Replacing the key of an Apple provider imports a new one under a new name; the old one stays in OpenBao, unused, for its administrator to delete. The [keys context](../architecture/contexts/keys.md#the-openbao-provider) has the rest.
 
 ## When a tenant is deleted
 
