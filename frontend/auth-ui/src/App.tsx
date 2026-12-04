@@ -8,9 +8,11 @@ import { AcceptInvitationPage } from "./pages/AcceptInvitationPage";
 import { ConfirmEmailPage } from "./pages/ConfirmEmailPage";
 import { ConsentPage } from "./pages/ConsentPage";
 import { FinishPage } from "./pages/FinishPage";
+import { IdentitiesPage } from "./pages/IdentitiesPage";
 import { AttributesPage } from "./pages/AttributesPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { SecurityPage } from "./pages/SecurityPage";
+import { SessionsPage } from "./pages/SessionsPage";
 import { SignInLinkPage } from "./pages/SignInLinkPage";
 import { SignInPage } from "./pages/SignInPage";
 import { SignedOutPage } from "./pages/SignedOutPage";
@@ -39,10 +41,12 @@ export interface AppProps {
   loginHint?: string | null;
   /** Where a completed sign-in goes when nothing else is said. */
   afterSignIn?: PageName;
-  /** Sends the person to sign in again and come back to the security or the profile page. */
+  /** Sends the person to sign in again and come back to the security, the profile or the linked identities page. */
   reauthenticate?: () => void;
   /** The signed-out page goes on to the finish of an application's request to sign out. */
   continuesLogout?: boolean;
+  /** The signed-out page goes back to the sessions page, after one application was signed out. */
+  continuesSessions?: boolean;
 }
 
 /** Shows the page the address names. */
@@ -61,6 +65,7 @@ export function App({
   afterSignIn = "account",
   reauthenticate = () => undefined,
   continuesLogout = false,
+  continuesSessions = false,
 }: AppProps) {
   const { tenant } = place;
   const page = { tenant, client, text, go, leave, path: (name: PageName) => pathOf(tenant, name) };
@@ -89,7 +94,11 @@ export function App({
     case "sign-out":
       return <SignOutPage {...page} />;
     case "signed-out":
-      return <SignedOutPage {...page} continuesLogout={continuesLogout} />;
+      return <SignedOutPage {...page} continuesLogout={continuesLogout} continuesSessions={continuesSessions} />;
+    case "sessions":
+      return <SessionsPage {...page} notice={notice} />;
+    case "identities":
+      return <IdentitiesPage {...page} notice={notice} reauthenticate={reauthenticate} />;
     case "security":
       return <SecurityPage {...page} reauthenticate={reauthenticate} />;
     case "profile":

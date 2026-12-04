@@ -61,12 +61,8 @@ async function signedIn(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { name: en.checkMailboxTitle })).toBeVisible();
   await page.goto((await messageTo(address)).link);
   await page.getByLabel(en.newPasswordLabel, { exact: true }).fill(PASSWORD);
+  // Finishing signs the person in.
   await page.getByRole("button", { name: en.createAccount }).click();
-  await expect(page.getByText(en.noticeRegistered)).toBeVisible();
-  await page.getByLabel(en.identifierLabel, { exact: true }).fill(address);
-  await page.getByRole("button", { name: en.continue, exact: true }).click();
-  await page.getByLabel(en.passwordLabel, { exact: true }).fill(PASSWORD);
-  await page.getByRole("button", { name: en.signIn, exact: true }).click();
   await expect(page.getByRole("heading", { name: en.accountTitle })).toBeVisible();
 }
 
@@ -173,6 +169,16 @@ test("a person is asked once before a third-party application gets in", async ({
   await page.goto(at(""));
   await page.getByRole("button", { name: en.withdrawConsent("Billing") }).click();
   await expect(page.getByText(en.consentWithdrawn("Billing"))).toBeVisible();
+  await expectAccessible(page);
+
+  // The history of the agreements, folded until opened: the withdrawal,
+  // newest first, then the agreement.
+  await page.getByText(en.consentHistoryTitle).click();
+  const history = page.locator("details.auth-history li");
+  await expect(history).toHaveCount(2);
+  await expect(history.nth(0)).toContainText(en.historyWithdrawn("Billing"));
+  await expect(history.nth(1)).toContainText(en.historyGiven("Billing"));
+  await expect(history.nth(1)).toContainText(en.historyScopes("openid, email"));
   await expectAccessible(page);
   await askAsTheApplication(page, client);
   await expect(page).toHaveURL(new RegExp(`${at("consent")}$`));

@@ -6,6 +6,7 @@ import {
   expectAccessible,
   fromBase32,
   type Identity,
+  mailTo,
   newAddress,
   phone,
   PROVIDER_NAME,
@@ -75,6 +76,9 @@ test("a person sets up an authenticator application and is asked for its code fr
   await keptCodes(page);
   await expect(page.getByText(en.applicationInUse)).toBeVisible();
   await expect(page.getByText(en.recoveryRemaining(10))).toBeVisible();
+  // The person is told by email that a second factor was added.
+  const told = await mailTo(identity.email);
+  expect(told.subject).toContain("A second factor was added to your account");
 
   // Signing in again, through the provider, asks for a code of the
   // application after it.

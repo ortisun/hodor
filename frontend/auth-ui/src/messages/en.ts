@@ -348,6 +348,72 @@ export const en = {
   emailSignInAgainLead: "To change your address, sign in again first. Changes are allowed for five minutes after you sign in.",
   confirmEmailTitle: "Your new address",
   emailConfirmed: (email: string) => `${email} is now your account's address.`,
+
+  languageName: "English",
+  languageLabel: "Language",
+  appearanceLabel: "Appearance",
+  appearanceDevice: "Same as this device",
+  appearanceLight: "Light",
+  appearanceDark: "Dark",
+
+  sessionsLink: "Your sessions and their applications",
+  identitiesLink: "Identities you sign in with elsewhere",
+  consentHistoryTitle: "History of your agreements",
+  historyGiven: (application: string) => `You agreed to ${application}`,
+  historyRefused: (application: string) => `You refused ${application}`,
+  historyWithdrawn: (application: string) => `You withdrew ${application}`,
+  historyWithdrawnByAdministrator: (application: string) => `An administrator withdrew ${application}`,
+  historyRemovedApplication: "an application removed since",
+  historyWhen: (when: string) => `On ${when}`,
+  historyScopes: (scopes: string) => `About: ${scopes}`,
+
+  sessionsTitle: "Your sessions",
+  sessionsLead: "Where you are signed in, and the applications you signed in to with each. A session you do not recognize is one to end; then change your password.",
+  thisBrowser: "This browser",
+  deviceWords: (browser: string | null, system: string | null) => {
+    if (browser !== null && system !== null) {
+      return `${browser} on ${system}`;
+    }
+    if (browser !== null) {
+      return browser;
+    }
+    return system !== null ? `A browser on ${system}` : "An unknown device";
+  },
+  sessionFrom: (address: string) => `From ${address}`,
+  sessionStarted: (when: string) => `Started on ${when}`,
+  sessionLastUsed: (when: string) => `Last used on ${when}`,
+  sessionApplications: "Applications signed in with it",
+  sessionNoApplications: "No application is signed in with this session.",
+  signOutOf: (application: string) => `Sign out of ${application}`,
+  endSession: "End this session",
+  endOtherSessions: "End every other session",
+  otherSessionsEnded: (count: number) =>
+    count === 1 ? "One other session ended." : `${count} other sessions ended.`,
+  sessionEnded: "The session ended.",
+  applicationSignedOut: (application: string) =>
+    `${application} was signed out. While your session lasts it may sign you in again without asking; to stop that too, end the session.`,
+  noticeApplicationSignedOut:
+    "The application was signed out. While your session lasts it may sign you in again without asking; to stop that too, end the session.",
+  applicationSignedOutTelling: "Telling the application that you signed out of it. This takes a few seconds at most.",
+  sessionGone: "That session, or that application in it, was no longer there. The list is up to date now.",
+
+  identitiesTitle: "Identities you sign in with elsewhere",
+  identitiesLead:
+    "Link the identity you have at another provider to sign in through it. You prove it at the provider; an email address that matches yours never links anything.",
+  identitiesNone: "No identity of another provider is linked to your account.",
+  linkedIdentity: (provider: string, linkedOn: string, lastUsed: string) =>
+    `${provider}, linked on ${linkedOn}, last used on ${lastUsed}`,
+  linkProvider: (provider: string) => `Link ${provider}`,
+  unlinkProvider: (provider: string) => `Unlink ${provider}`,
+  identitiesNoProviders: "Your organization offers no provider to link.",
+  identitiesSignInAgainLead:
+    "To link or unlink an identity, sign in again first. Changes are allowed for five minutes after you sign in.",
+  noticeIdentityLinked: "The identity is linked. You can sign in through it from now on.",
+  noticeIdentityAlreadyLinked: "That identity is linked to an account already.",
+  noticeLinkRefused: "Linking did not work. Try again.",
+  identityUnlinked: (provider: string) => `The identity of ${provider} is unlinked.`,
+  lastWayIn: "This is the last way to sign in to your account. Set a password or link another identity first.",
+  linkGone: "That link is no longer there. The list is up to date now.",
 };
 
 export type Messages = typeof en;

@@ -204,6 +204,61 @@ export interface GivenConsent {
   signInUri: string | null;
 }
 
+/** An application signed in with one of the person's sessions. */
+export interface SignedInApplication {
+  clientId: string;
+  application: string;
+}
+
+/** One of the person's sessions, as they see it in their own list. */
+export interface ListedSession {
+  sessionId: string;
+  /** The session of this browser. */
+  current: boolean;
+  startedAt: string;
+  lastActivityAt: string;
+  /** The address the session started from, when it was seen. */
+  address: string | null;
+  /** The browser's description seen when it started; the page reads a device from it. */
+  description: string | null;
+  applications: SignedInApplication[];
+}
+
+/** One entry of the history of the person's consents. */
+export interface ConsentHistoryEntry {
+  clientId: string;
+  /** Empty for a client removed since. */
+  application: string;
+  action: "given" | "refused" | "withdrawn";
+  by: "person" | "administrator";
+  scopes: string[];
+  at: string;
+}
+
+/** An identity of another provider linked to the person's account. */
+export interface LinkedIdentity {
+  id: string;
+  provider: string;
+  displayName: string;
+  linkedAt: string;
+  lastUsedAt: string;
+}
+
+/** A provider the person may link an identity of. */
+export interface LinkableProvider {
+  alias: string;
+  displayName: string;
+}
+
+/** The person's links, and the providers they may link. */
+export interface Links {
+  links: LinkedIdentity[];
+  providers: LinkableProvider[];
+}
+
+/** What a provider sent back: a code, or for SAML the receipt Hodor gave the browser. */
+export type ProviderProof = { code: string } | { receipt: string };
+
 /**
  * The standard claims a person keeps, by the names the server gives them:
  * `given_name` and the others, and the parts of the address as
@@ -329,6 +384,80 @@ function profileOf(body: Record<string, unknown>): Profile {
 }
 
 type Fetch = typeof globalThis.fetch;
+
+function fieldsOf(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+function stringsOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((each): each is string => typeof each === "string") : [];
+}
+
+function listedSessionOf(value: unknown): ListedSession[] {
+  const fields = fieldsOf(value);
+  const sessionId = text(fields["session_id"]);
+  const startedAt = text(fields["started_at"]);
+  const lastActivityAt = text(fields["last_activity_at"]);
+  if (sessionId === null || startedAt === null || lastActivityAt === null) {
+    return [];
+  }
+  const listed = Array.isArray(fields["applications"]) ? (fields["applications"] as unknown[]) : [];
+  const applications = listed.flatMap((entry): SignedInApplication[] => {
+    const named = fieldsOf(entry);
+    const clientId = text(named["client_id"]);
+    const application = text(named["application"]);
+    return clientId !== null && application !== null ? [{ clientId, application }] : [];
+  });
+  return [
+    {
+      sessionId,
+      current: fields["current"] === true,
+      startedAt,
+      lastActivityAt,
+      address: text(fields["address"]),
+      description: text(fields["description"]),
+      applications,
+    },
+  ];
+}
+
+function historyEntryOf(value: unknown): ConsentHistoryEntry[] {
+  const fields = fieldsOf(value);
+  const clientId = text(fields["client_id"]);
+  const at = text(fields["at"]);
+  const action = (["given", "refused", "withdrawn"] as const).find((known) => known === fields["action"]);
+  const by = (["person", "administrator"] as const).find((known) => known === fields["by"]);
+  if (clientId === null || at === null || action === undefined || by === undefined) {
+    return [];
+  }
+  return [{ clientId, application: text(fields["application"]) ?? "", action, by, scopes: stringsOf(fields["scopes"]), at }];
+}
+
+function linkOf(value: unknown): LinkedIdentity[] {
+  const fields = fieldsOf(value);
+  const id = text(fields["id"]);
+  const provider = text(fields["provider"]);
+  const linkedAt = text(fields["linked_at"]);
+  if (id === null || provider === null || linkedAt === null) {
+    return [];
+  }
+  return [
+    {
+      id,
+      provider,
+      displayName: text(fields["display_name"]) ?? provider,
+      linkedAt,
+      lastUsedAt: text(fields["last_used_at"]) ?? linkedAt,
+    },
+  ];
+}
+
+function linkableOf(value: unknown): LinkableProvider[] {
+  const fields = fieldsOf(value);
+  const alias = text(fields["alias"]);
+  const displayName = text(fields["display_name"]);
+  return alias !== null && displayName !== null ? [{ alias, displayName }] : [];
+}
 
 function keyOf(value: unknown): Key | null {
   const fields = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
@@ -878,13 +1007,19 @@ export class Client {
     await this.#send("POST", "/registration", { email, locale });
   }
 
-  async completeRegistration(token: string, password: string, displayName: string): Promise<void> {
+  /**
+   * Finishes a registration with the link's token and the chosen password,
+   * which signs the person in through what their sign-in still asks.
+   */
+  async completeRegistration(token: string, password: string, displayName: string): Promise<SignInAnswer> {
     const name = displayName.trim();
-    await this.#send("POST", "/registration/complete", {
-      token,
-      password,
-      ...(name === "" ? {} : { display_name: name }),
-    });
+    return this.#signIn(
+      await this.#send("POST", "/registration/complete", {
+        token,
+        password,
+        ...(name === "" ? {} : { display_name: name }),
+      }),
+    );
   }
 
   /** What an invitation's link is for. */
@@ -938,8 +1073,78 @@ export class Client {
     await this.#send("POST", "/recovery", { email, locale });
   }
 
-  async resetPassword(token: string, password: string): Promise<void> {
-    await this.#send("POST", "/recovery/complete", { token, password });
+  /**
+   * Chooses a new password with the link's token, which ends every session
+   * and signs the person in again through what their sign-in still asks.
+   */
+  async resetPassword(token: string, password: string): Promise<SignInAnswer> {
+    return this.#signIn(await this.#send("POST", "/recovery/complete", { token, password }));
+  }
+
+  /** The person's active sessions, newest first. */
+  async sessions(): Promise<ListedSession[]> {
+    const reply = await this.#send("GET", "/sessions");
+    const listed = Array.isArray(reply.body["sessions"]) ? (reply.body["sessions"] as unknown[]) : [];
+    return listed.flatMap(listedSessionOf);
+  }
+
+  /** Ends one of the person's sessions, not this browser's. Needs `session()` to have answered first. */
+  async endSession(sessionId: string): Promise<void> {
+    await this.#send("DELETE", `/sessions/${encodeURIComponent(sessionId)}`);
+  }
+
+  /** Ends every session of the person but this browser's, and answers how many ended. */
+  async endOtherSessions(): Promise<number> {
+    const reply = await this.#send("DELETE", "/sessions");
+    const ended = reply.body["ended"];
+    return typeof ended === "number" ? ended : 0;
+  }
+
+  /** Signs one application out of one of the person's sessions; the session stays. */
+  async signApplicationOut(sessionId: string, clientId: string): Promise<void> {
+    await this.#send(
+      "DELETE",
+      `/sessions/${encodeURIComponent(sessionId)}/applications/${encodeURIComponent(clientId)}`,
+    );
+  }
+
+  /** The person's latest entries of the history of their consents, newest first. */
+  async consentHistory(): Promise<ConsentHistoryEntry[]> {
+    const reply = await this.#send("GET", "/consents/history");
+    const listed = Array.isArray(reply.body["entries"]) ? (reply.body["entries"] as unknown[]) : [];
+    return listed.flatMap(historyEntryOf);
+  }
+
+  /** The person's linked identities, and the providers they may link. */
+  async links(): Promise<Links> {
+    const reply = await this.#send("GET", "/links");
+    const links = Array.isArray(reply.body["links"]) ? (reply.body["links"] as unknown[]) : [];
+    const providers = Array.isArray(reply.body["providers"]) ? (reply.body["providers"] as unknown[]) : [];
+    return { links: links.flatMap(linkOf), providers: providers.flatMap(linkableOf) };
+  }
+
+  /**
+   * Begins linking an identity of a provider. Answers the address at the
+   * provider to send the browser to.
+   */
+  async beginLink(alias: string): Promise<string> {
+    const reply = await this.#send("POST", `/links/${encodeURIComponent(alias)}`);
+    const redirect = text(reply.body["redirect"]);
+    // Only ever an address of the web: never a script or a file.
+    if (redirect === null || !/^https?:\/\//.test(redirect)) {
+      throw new Failure(null, reply.status);
+    }
+    return redirect;
+  }
+
+  /** Finishes linking with what the provider sent back. Needs `session()` to have answered first. */
+  async finishLink(alias: string, state: string, proof: ProviderProof): Promise<void> {
+    await this.#send("POST", `/links/${encodeURIComponent(alias)}/callback`, { ...proof, state });
+  }
+
+  /** Unlinks one of the person's identities. */
+  async unlink(id: string): Promise<void> {
+    await this.#send("DELETE", `/links/${encodeURIComponent(id)}`);
   }
 
   /** The person's second factors. */

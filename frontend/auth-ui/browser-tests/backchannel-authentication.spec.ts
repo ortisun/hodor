@@ -86,8 +86,11 @@ test("a person approves a backchannel request on the account page only after a s
   const authReqId = String(asked.body["auth_req_id"]);
 
   // The message tells the person to look at the account page, and carries
-  // neither the binding message nor the identifier the client holds.
-  const message = await mailTo(address, 2);
+  // neither the binding message nor the identifier the client holds. It
+  // comes after the registration's and the one that told of the second
+  // factor added.
+  expect((await mailTo(address, 2)).subject).toContain("A second factor was added");
+  const message = await mailTo(address, 3);
   expect(message.text).toContain(`/t/${tenant}/account`);
   expect(message.text).not.toContain(BINDING_MESSAGE);
   expect(message.text).not.toContain(authReqId);

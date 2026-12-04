@@ -17,10 +17,11 @@ interface FinishPageProps extends PageProps {
 }
 
 /**
- * Where the link in a message leads: the person chooses a password, and
- * the registration or the recovery is finished with the link's token.
+ * Where the link in a message leads: the person chooses a password, the
+ * registration or the recovery is finished with the link's token, and the
+ * person is signed in through what their sign-in still asks.
  */
-export function FinishPage({ tenant, client, text, go, path, purpose, token }: FinishPageProps) {
+export function FinishPage({ tenant, client, text, go, leave, path, purpose, token }: FinishPageProps) {
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -38,12 +39,24 @@ export function FinishPage({ tenant, client, text, go, path, purpose, token }: F
     setFailure(null);
     setProblem(null);
     try {
-      if (registering) {
-        await client.completeRegistration(linkToken, password, displayName);
+      const answer = registering
+        ? await client.completeRegistration(linkToken, password, displayName)
+        : await client.resetPassword(linkToken, password);
+      // Finishing signs the person in through what their sign-in still
+      // asks: signed in, a second factor to give on the sign-in page, or,
+      // when no sign-in could start, a plain sign-in as before.
+      if (answer.status === "completed") {
+        const next = answer.continueTo;
+        if (next === undefined) {
+          go("account");
+        } else {
+          leave(next);
+        }
+      } else if (answer.status === "pending") {
+        go("sign-in");
       } else {
-        await client.resetPassword(linkToken, password);
+        go("sign-in", registering ? "registered" : "password-changed");
       }
-      go("sign-in", registering ? "registered" : "password-changed");
     } catch (thrown) {
       const failed = asFailure(thrown);
       const about = fieldProblem(failed, text);

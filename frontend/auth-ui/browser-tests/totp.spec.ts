@@ -6,7 +6,9 @@ import {
   en,
   expectAccessible,
   fromBase32,
+  messageTo,
   newAddress,
+  newTenant,
   operator,
   phone,
   register,
@@ -43,6 +45,33 @@ test("a person with an authenticator application gives a code after the password
   await page.getByRole("button", { name: en.signIn, exact: true }).click();
   await expect(page.getByRole("heading", { name: en.accountTitle })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`${at("")}$`));
+});
+
+test("a recovery ends at the code of the application, never past it", async ({ page }) => {
+  // A tenant of its own: registering and recovering are counted per tenant.
+  const tenant = newTenant();
+  const address = newAddress();
+  await register(page, address, PASSWORD, tenant);
+  const printed = operator("totp", "enroll", "--tenant", tenant, "--login", address);
+  const secret = fromBase32(/^secret (\S+)$/m.exec(printed)?.[1] ?? "");
+  operator("totp", "confirm", "--tenant", tenant, "--login", address, "--code", phone(secret));
+
+  await page.goto(at("recover", tenant));
+  await page.getByLabel(en.emailLabel, { exact: true }).fill(address);
+  await page.getByRole("button", { name: en.sendLink }).click();
+  await expect(page.getByRole("heading", { name: en.checkMailboxTitle })).toBeVisible();
+  await page.goto((await messageTo(address, 2)).link);
+  await page.getByLabel(en.newPasswordLabel, { exact: true }).fill("a brand new password to remember");
+  await page.getByRole("button", { name: en.changePassword }).click();
+
+  // The mailbox and the new password are not enough: the sign-in page asks for the code.
+  await expect(page).toHaveURL(new RegExp(`${at("sign-in", tenant)}$`));
+  const code = page.getByLabel(en.totpLabel);
+  await expect(code).toBeFocused();
+  await expectAccessible(page);
+  await code.fill(phone(secret, 1));
+  await page.getByRole("button", { name: en.signIn, exact: true }).click();
+  await expect(page.getByRole("heading", { name: en.accountTitle })).toBeVisible();
 });
 
 test("the code form works with the keyboard alone", async ({ page }) => {
