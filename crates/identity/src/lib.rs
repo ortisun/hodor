@@ -13,8 +13,10 @@ pub mod testing;
 
 /// What other crates may use from this context.
 pub mod api {
+    pub use crate::application::attributes::{AttributeChange, AttributeService, Defined};
     pub use crate::application::groups::GroupService;
     pub use crate::application::organizations::{InvitationFound, OrganizationService};
+    pub use crate::application::ports::AttributeSchemaRepository;
     pub use crate::application::ports::{GroupPolicy, GroupRepository, UserRepository};
     pub use crate::application::ports::{InvitationRepository, OrganizationRepository};
     pub use crate::application::ports::{PersonAccess, WorkloadAccess, WorkloadRepository};
@@ -23,6 +25,14 @@ pub mod api {
     };
     pub use crate::application::workloads::{
         ChangeWorkload, CreateWorkload, WORKLOAD_DELETED, WORKLOAD_DISABLED, WorkloadService,
+    };
+    pub use crate::domain::attribute::{
+        AttributeDefinition, AttributeDefinitionSnapshot, AttributeEvent, AttributeSchema,
+        AttributeSettings, AttributeType, AttributeValues, CUSTOM_ATTRIBUTES, Editor,
+        LARGEST_ATTRIBUTE_VALUE, LARGEST_SAFE_INTEGER, LONGEST_ATTRIBUTE_DISPLAY_NAME,
+        LONGEST_ATTRIBUTE_NAME, LONGEST_TEXT_ATTRIBUTE, MAX_ALLOWED_VALUES, MAX_ATTRIBUTES,
+        RESERVED_ATTRIBUTE_NAMES, SCIM_ATTRIBUTES, attribute_matches, attribute_named,
+        attribute_value, is_attribute_name,
     };
     pub use crate::domain::claims::{
         ClaimField, LONGEST_ADDRESS_PART, LONGEST_BIRTHDATE, LONGEST_FORMATTED_ADDRESS,

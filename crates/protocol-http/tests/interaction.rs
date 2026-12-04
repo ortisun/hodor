@@ -77,6 +77,8 @@ struct World {
     tenants: TenantService,
     ana: UserId,
     acme: TenantContext,
+    /// The tenants' custom attributes.
+    attributes: hodor_identity::api::AttributeService,
     /// What would be in people's mailboxes.
     messages: InMemoryMessages,
     /// People's passwords, for a test that gives a temporary one.
@@ -122,7 +124,15 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         Arc::new(tenant_rows),
         clock.clone(),
     );
-    let identity = IdentityService::new(units(), Arc::new(InMemoryUsers::default()), clock.clone());
+    let users = Arc::new(InMemoryUsers::default());
+    let identity = IdentityService::new(units(), users.clone(), clock.clone());
+    let attributes = hodor_identity::api::AttributeService::new(
+        units(),
+        Arc::new(hodor_identity::testing::InMemoryAttributeSchema::default()),
+        users,
+        identity.clone(),
+        clock.clone(),
+    );
     let credentials = CredentialService::new(
         units(),
         Arc::new(InMemoryPasswords::default()),
@@ -296,6 +306,7 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         digest,
         clock: clock.clone(),
         front_channel: None,
+        attributes: Some(attributes.clone()),
     };
     let router = public_router_behind(
         Arc::new(Tenants {
@@ -315,6 +326,7 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         tenants,
         ana,
         acme,
+        attributes,
         messages,
         credentials,
     }
@@ -1452,6 +1464,137 @@ async fn a_person_reads_and_replaces_their_own_profile() {
 }
 
 #[tokio::test]
+async fn a_person_changes_only_the_attributes_they_may_edit() {
+    use hodor_identity::api::{AttributeChange, AttributeSettings, AttributeType, Editor};
+    let world = world().await;
+    for (name, kind, editable_by) in [
+        ("department", AttributeType::text(), Editor::Administrators),
+        (
+            "badge_number",
+            AttributeType::Integer {
+                minimum: Some(1),
+                maximum: None,
+            },
+            Editor::Person,
+        ),
+        ("pronouns", AttributeType::text(), Editor::Person),
+    ] {
+        world
+            .attributes
+            .define(
+                &world.acme,
+                name,
+                AttributeSettings {
+                    editable_by,
+                    scim_attribute: (name == "department").then(|| "department".to_owned()),
+                    ..AttributeSettings::of(kind)
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("defined");
+    }
+    world
+        .attributes
+        .change(
+            &world.acme,
+            world.ana,
+            AttributeChange::Administrator(
+                [("department".to_owned(), serde_json::json!("Sales"))]
+                    .into_iter()
+                    .collect(),
+            ),
+            Caller::system(),
+        )
+        .await
+        .expect("set");
+    let mut browser = signed_in_browser(&world).await;
+    let read = browser
+        .send(&world, Method::GET, "/t/acme/interaction/attributes", None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(
+        read.body["attributes"][0],
+        serde_json::json!({
+            "name": "badge_number", "display_name": "badge_number", "type": "integer",
+            "minimum": 1, "required": false, "editable": true, "value": null
+        })
+    );
+    assert_eq!(read.body["attributes"][1]["editable"], false);
+    assert_eq!(read.body["attributes"][1]["value"], "Sales");
+    assert!(
+        !read.body.to_string().contains("scim"),
+        "the SCIM attribute is not shown"
+    );
+
+    let refused = browser
+        .send(
+            &world,
+            Method::PUT,
+            "/t/acme/interaction/attributes",
+            Some(serde_json::json!({ "attributes": { "department": "Support", "pronouns": "she/her" } })),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.code(), "identity.attribute_not_editable");
+    assert!(
+        refused.body["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.starts_with("department ")),
+        "{}",
+        refused.body
+    );
+    let broken = browser
+        .send(
+            &world,
+            Method::PUT,
+            "/t/acme/interaction/attributes",
+            Some(serde_json::json!({ "attributes": { "badge_number": 0 } })),
+        )
+        .await;
+    assert_eq!(broken.code(), "identity.attribute_invalid");
+
+    let changed = browser
+        .send(
+            &world,
+            Method::PUT,
+            "/t/acme/interaction/attributes",
+            Some(
+                serde_json::json!({ "attributes": { "pronouns": "she/her", "badge_number": 12 } }),
+            ),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    let values: Vec<&serde_json::Value> = changed.body["attributes"]
+        .as_array()
+        .expect("attributes")
+        .iter()
+        .map(|attribute| &attribute["value"])
+        .collect();
+    assert_eq!(
+        values,
+        [
+            &serde_json::json!(12),
+            &serde_json::json!("Sales"),
+            &serde_json::json!("she/her")
+        ]
+    );
+
+    // A change needs the session's CSRF token.
+    let mut forged = browser.clone();
+    forged.csrf_token = None;
+    let forged = forged
+        .send(
+            &world,
+            Method::PUT,
+            "/t/acme/interaction/attributes",
+            Some(serde_json::json!({ "attributes": {} })),
+        )
+        .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn the_routes_of_a_signed_in_person_refuse_everyone_else_in_one_way() {
     let world = world().await;
     let mut nobody = Browser::default();
@@ -1462,6 +1605,8 @@ async fn the_routes_of_a_signed_in_person_refuse_everyone_else_in_one_way() {
         (Method::DELETE, "sessions"),
         (Method::GET, "profile"),
         (Method::PUT, "profile"),
+        (Method::GET, "attributes"),
+        (Method::PUT, "attributes"),
         (
             Method::DELETE,
             "sessions/0193f1c9-0000-7000-8000-000000000000",

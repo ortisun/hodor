@@ -8,6 +8,7 @@ import { AcceptInvitationPage } from "./pages/AcceptInvitationPage";
 import { ConfirmEmailPage } from "./pages/ConfirmEmailPage";
 import { ConsentPage } from "./pages/ConsentPage";
 import { FinishPage } from "./pages/FinishPage";
+import { AttributesPage } from "./pages/AttributesPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { SecurityPage } from "./pages/SecurityPage";
 import { SignInLinkPage } from "./pages/SignInLinkPage";
@@ -93,6 +94,8 @@ export function App({
       return <SecurityPage {...page} reauthenticate={reauthenticate} />;
     case "profile":
       return <ProfilePage {...page} reauthenticate={reauthenticate} />;
+    case "attributes":
+      return <AttributesPage {...page} />;
     case "consent":
       return <ConsentPage {...page} />;
     case "accept-invitation":

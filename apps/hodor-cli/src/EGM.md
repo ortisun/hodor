@@ -14,7 +14,8 @@ through a registry of names only, since the tool never evaluates), and
 `webhooks.rs` for `hodor-cli webhook`, `client_certificate_authorities.rs` for
 `hodor-cli client-certificate-authority`, `trust_domains.rs` for
 `hodor-cli trust-domain`, `mesh.rs` for `hodor-cli mesh linkerd-policy`, and
-`users.rs` for `hodor-cli user list` and `user claims`, and `lists.rs` for
+`users.rs` for `hodor-cli user list`, `user claims` and `user attributes`,
+`attributes.rs` for `hodor-cli attribute define|list|remove`, and `lists.rs` for
 the options every list command of the administration interface's lists
 takes. It parses
 the command line with clap (`Cli`, `Command`), connects to PostgreSQL and calls
@@ -59,12 +60,16 @@ Commands, as typed, from the clap enums in `main.rs`:
 | `hodor-cli admin bootstrap` | `--tenant`, `--email`, `--token-minutes` (default 60) | `bootstrap_administrator` (`AdminCommand::Bootstrap`) |
 | `hodor-cli audit verify` | `--tenant <slug>` or `--file <export>`, and `--anchors <file>` | `verify_audit`, which calls `AuditService::verify_against` with the kept hashes of the tenant, or `verify_audit_file`, which calls `hodor_audit::api::verify_export` and needs no database; prints `intact: <n> records`, with `, <first> to <last>` for a cut chain or an export and `; <k> hashes kept outside agree` with `--anchors` (`verdict`, `AuditCommand::Verify`) |
 | `hodor-cli audit export` | `--tenant`, `--from`, `--to` | `export_audit`, which calls `AuditService::export` and writes `AuditExport::to_ndjson` to standard output (`AuditCommand::Export`) |
-| `hodor-cli provider add` | `--tenant`, `--alias`, `--name`, `--kind` (`openid-connect`, `github`, `ldap`, `saml`; default `openid-connect`), `--issuer`, `--client-id`, `--scope` (repeatable), `--no-create-users`, `--base`, `--filter`, `--subject-attribute` (default `entryUUID`), `--email-attribute`, `--name-attribute`, `--sign-on-address`, `--certificate`, `--trust-email`, `--claim-attribute <claim>=<attribute>` (repeatable, such as `given_name=givenName` or `address.locality=l`; the `claim_attributes` of the directory or SAML settings); client secret from `HODOR_PROVIDER_CLIENT_SECRET` | `FederationService::create_provider` (`ProviderCommand::Add`, `run_provider`) |
+| `hodor-cli provider add` | `--tenant`, `--alias`, `--name`, `--kind` (`openid-connect`, `github`, `ldap`, `saml`; default `openid-connect`), `--issuer`, `--client-id`, `--scope` (repeatable), `--no-create-users`, `--base`, `--filter`, `--subject-attribute` (default `entryUUID`), `--email-attribute`, `--name-attribute`, `--sign-on-address`, `--certificate`, `--trust-email`, `--claim-attribute <claim>=<attribute>` (repeatable, such as `given_name=givenName` or `address.locality=l`; the `claim_attributes` of the directory or SAML settings), `--custom-attribute <name>=<claim>` (repeatable, any kind; the provider's `custom_attributes`, `federation.custom_attributes_invalid` without `=`); client secret from `HODOR_PROVIDER_CLIENT_SECRET` | `FederationService::create_provider` (`ProviderCommand::Add`, `run_provider`) |
 | `hodor-cli provider list` | `--tenant`, the list options of `lists.rs` | `FederationService::find_providers`, every page (`ProviderCommand::List`) |
 | `hodor-cli provider disable` / `enable` | `--tenant`, `--alias` | `FederationService::provider_by_alias`, then `FederationService::set_provider_status` with `ProviderStatus::Disabled` or `ProviderStatus::Enabled` |
 | `hodor-cli user list` | `--tenant`, the list options of `lists.rs` | `IdentityService::find`, every page, users of every kind; one line `<id> <kind> <status> <email or -> <display name>` each, the email address the first one the user has, normalized (`users.rs:listed`) |
 | `hodor-cli group list` / `organization list` | `--tenant`, the list options of `lists.rs` | `GroupService::find` and `OrganizationService::find`, every page; one line `<id> <name>` each (`memberships.rs`) |
 | The list options (`lists.rs`) | `--filter <field>=<value>`, repeatable; `--search <text>`; `--sort <field>` or `--sort=-<field>` | `ListOptions::query(shape)` writes them as the parameters of the administration interface, with `limit` 200, and reads them with `ListQuery::read`, so a list refuses here what the interface refuses, with `request.query_invalid`; a filter without `=` is refused the same way. `every(query, read)` reads page after page with `ListQuery::continued` |
+| `hodor-cli user attributes` | `--tenant`, `--user` (as for `user claims`), `--set <name>=<value>` and `--unset <name>`, each repeatable | Without any, only prints. Otherwise `AttributeChange::Operator` with each change in the order given, each value text read by the attribute's type, through `AttributeService::change`. Prints `<name> <value>` per value the person has, in the order of the names, a text as it is (`users.rs:run`, `UserCommand::Attributes`; `attributes.rs:printed`, `operator_change`) |
+| `hodor-cli attribute define` | `--tenant`, `--name`, `--type text\|integer\|boolean\|date`, `--display-name`, `--max-length`, `--allowed-value` (repeatable), `--minimum`, `--maximum`, `--required`, `--editable-by person\|administrators`, `--scim-attribute` | `DefineArgs::settings` refuses a bound the type does not take with `identity.attribute_definition_invalid`, then `AttributeService::define`; prints `defined <name> <type>` (`attributes.rs:run`) |
+| `hodor-cli attribute list` | `--tenant` and the list options | `AttributeService::find` with the shape `CUSTOM_ATTRIBUTES`; one line `<name> <type> <required or optional> <editable by> <display name>` each |
+| `hodor-cli attribute remove` | `--tenant`, `--name` | `AttributeService::remove`; prints `removed <name> <how many people held a value>` |
 | `hodor-cli user claims` | `--tenant`, `--user` (its identifier, or a username or email address it has; `identity.user_not_found` otherwise), and each optional: `--given-name`, `--family-name`, `--middle-name`, `--nickname`, `--profile`, `--picture`, `--website`, `--gender`, `--birthdate`, `--zoneinfo`, `--phone-number`, `--phone-number-verified true\|false`, `--formatted-address`, `--street-address`, `--locality`, `--region`, `--postal-code`, `--country` | Without any of them, only prints. Otherwise the person's claims with each given one set through `StandardClaims::set` (an empty value removes it, the others kept), `phone_number_verified` false for a new number unless given, then `IdentityService::change_claims`. Prints `<claim> <value>` per claim the person has, in the order of `ClaimField::ALL`, the parts of the address as `address.<part>` and a line break as `\n`, then `phone_number_verified <true\|false>` when there is a number (`users.rs:run`, `UserCommand::Claims`) |
 | `hodor-cli application add` | `--tenant`, `--name`, `--first-party` (third party unless given) | `ApplicationService::create_application`; prints `application <id> <name>` (`applications.rs:run_application`) |
 | `hodor-cli application list` | `--tenant`, the list options of `lists.rs` | `ApplicationService::find_applications`, every page; one line `<id> <status> first-party|third-party <name>` each |
@@ -95,7 +100,7 @@ Commands, as typed, from the clap enums in `main.rs`:
 | `hodor-cli client rotate-secret` | `--tenant`, `--id`, `--lifetime-days` (default 365), `--keep-previous-days` (default 7) | `ApplicationService::rotate_client_secret`; prints `secret <value>` and `expires <time>`, once |
 | `hodor-cli client disable` / `enable` | `--tenant`, `--id` | `ApplicationService::set_client_status`; prints `client <id> <status>` |
 | `hodor-cli client mapper add` | `--tenant`, `--client`, `--claim`, `--target` (repeatable, required), `--source`, `--attribute`, `--group`, `--value` (JSON), `--scope` | The group of `group_member` through `GroupService::get` (`memberships::groups`), then `ClaimMapperService::create`; prints `mapper <id>` (`applications.rs:run_mapper`) |
-| `hodor-cli client mapper list` | `--tenant`, `--client` | `ClaimMapperService::mappers`; one line `<id> <claim> <targets, comma-separated> <source> <scope or ->` each, the source as `attribute:<name>`, `groups`, `group_member:<group>`, `organization:<attribute>` or `constant` |
+| `hodor-cli client mapper list` | `--tenant`, `--client` | `ClaimMapperService::mappers`; one line `<id> <claim> <targets, comma-separated> <source> <scope or ->` each, the source as `attribute:<name>`, `groups`, `group_member:<group>`, `organization:<attribute>`, `custom_attribute:<name>` or `constant` |
 | `hodor-cli client mapper remove` | `--tenant`, `--client`, `--id` | `ClaimMapperService::delete`; prints `removed <id>` |
 | `hodor-cli client-registration show` | `--tenant` | `ClientRegistrationService::settings`; one fact a line: `registration on|off`, `application`, `ways`, `most-clients`, `grants`, `response-types`, `scopes`, `methods`, `subject-types`, `hosts` (`any` or comma-separated), `pkce` (`every-client` or `public-clients-only`) (`registration.rs:run`) |
 | `hodor-cli client-registration on` | `--tenant`, `--application`, `--way`, `--most-clients` (100), `--grant`, `--response-type`, `--scope`, `--method`, `--subject-type`, `--host` (each repeatable, left out at its default), `--confidential-clients-without-pkce` (Decision 0089) | The policy read by `RegistrationPolicy::from_json`, then `ClientRegistrationService::replace` with registration on; prints what `show` prints, its last line `pkce every-client` or `pkce public-clients-only` |
@@ -201,6 +206,11 @@ the application commands), `run_tenant`, `run_provider`,
   value the administration interface refuses is refused with the same code,
   `identity.claim_invalid` or, for a service account or an agent,
   `identity.workload_claims_refused` (`users.rs` module documentation).
+- `user attributes` and `attribute` check nothing the identity context
+  checks, so a value or a definition the administration interface refuses
+  is refused with the same code. A `--set` without `=` is refused with
+  `identity.attribute_invalid` and a message that repeats nothing given,
+  since it may be a value (`attributes.rs:operator_change`).
 - The client secret is read from the environment, never from an argument, so
   that it shows neither in the list of processes nor in a shell's history
   (doc comment on `ProviderCommand::Add`).
@@ -232,6 +242,12 @@ the application commands), `run_tenant`, `run_provider`,
   (`run_provider`).
 - `user claims` replaces a person's standard claims when one is given,
   recording `identity.profile_changed` when they changed (`users.rs:run`).
+- `user attributes` changes a person's custom attributes, recording
+  `identity.attributes_changed` when they changed; `attribute define` and
+  `remove` change the tenant's schema, recording
+  `identity.attribute_defined`, `identity.attribute_changed` or
+  `identity.attribute_removed`, a removal removing every person's value of
+  it (`attributes.rs:run`).
 - `totp enroll` stores a sealed secret and prints it once in Base32 with its
   `otpauth://` address; `totp confirm` and `totp remove` change
   `credential.totp` and record `credential.totp_enrolled` or

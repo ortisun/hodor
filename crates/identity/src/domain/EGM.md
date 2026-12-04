@@ -2,7 +2,7 @@
 
 ## Overview
 
-The user aggregate, its login identifiers, a person's standard claims and the events it emits. Every
+The user aggregate, its login identifiers, a person's standard claims, the tenant's schema of custom attributes and the events they emit. Every
 operation that changes a `User` checks its rules and returns the events that
 describe the change (`user.rs: User`); nothing here performs input or output.
 The modules are `pub(crate)` (`mod.rs`); the public types are re-exported
@@ -16,7 +16,7 @@ model are described in [the application layer](../application/EGM.md).
 - `UserKind`: `Human`, `ServiceAccount`, `Agent`. `as_str()` gives `human`, `service_account`, `agent`; `from_stored(&str)` reads them back.
 - `UserStatus`: `Pending`, `Active`, `Suspended`, `Deactivated`, `Deleted`. `as_str()` gives `pending`, `active`, `suspended`, `deactivated`, `deleted`; `from_stored(&str)` reads them back.
 - `Profile { display_name: Option<String>, locale: Option<String> }`, with `Profile::MAX_DISPLAY_NAME_LENGTH = 200`.
-- `UserSnapshot`: the stored state (`id`, `kind`, `status`, `status_reason`, `profile`, `claims` (a `StandardClaims`, empty for a workload), `identifiers` oldest first, `created_at`, `updated_at`, `version` for optimistic locking).
+- `UserSnapshot`: the stored state (`id`, `kind`, `status`, `status_reason`, `profile`, `claims` (a `StandardClaims`, empty for a workload), `attributes` (an `AttributeValues`, empty for a workload), `identifiers` oldest first, `created_at`, `updated_at`, `version` for optimistic locking).
 - `User`, with `User::MAX_IDENTIFIERS = 10`:
   - `create(kind, identifiers: Vec<NormalizedIdentifier>, profile, confirmed, now) -> (User, Vec<UserEvent>)`.
   - `from_snapshot`, `snapshot`, `id`, `kind`, `status`, `identifiers`.
@@ -28,6 +28,7 @@ model are described in [the application layer](../application/EGM.md).
   - `change_profile(profile, now) -> UserEvent`.
   - `change_claims(claims: StandardClaims, now) -> Option<UserEvent>`: replaces the standard claims as a whole, after `StandardClaims::checked`; `None` when they are what the user already has.
   - `change_own_claims(claims, now) -> Option<UserEvent>`: as `change_claims`, for claims the person gives on the account page. Whatever `phone_number_verified` they hold is replaced: the number stays verified only when it is, once normalized, the number already kept and that one was verified.
+  - `change_attributes(values: AttributeValues, now) -> Option<UserEvent>`: replaces the custom attributes with values the schema already checked; `None` when unchanged. A workload is refused with `identity.workload_attributes_refused`. `mark_deleted` erases them with the standard claims.
   - Queries: `identifier_matching(&NormalizedIdentifier)`, `primary_identifier(IdentifierKind)`.
 
 ### `claims.rs`
@@ -62,6 +63,18 @@ A person's standard claims, as OpenID Connect Core, section 5.1, names them. Eve
 - The shapes of the lists the administration interface reads, `docs/api/admin-conventions.md`, "The fields of each list": `USERS` (filters `status`, `kind`, `email`, `username`; orders `created_at`, `updated_at`, `display_name`), `GROUPS` and `ORGANIZATIONS` (filter and order `name`; orders `created_at`, `updated_at`), `SERVICE_ACCOUNTS` and `AGENTS` (filter `status`, `active` or `disabled`; orders `name`, `created_at`, `updated_at`). The words a filter takes are `USER_STATUSES`, `USER_KINDS` and `WORKLOAD_STATUSES`; a test holds them to the domain's.
 - For a repository in memory: `user_value`, `user_matches` (an email address or username by its normalized form), `user_named` (the start of the display name or of an identifier), `workload_matches`, `workload_named`, `group_value`, `group_matches`, `organization_value`, `organization_matches`.
 
+### `attribute.rs`
+
+A tenant's custom attributes (`docs/architecture/contexts/identity.md`, "Custom attributes"; Decision 0113). Every rule of a definition and of a value is checked here.
+
+- Bounds: `MAX_ATTRIBUTES` = 50, `LONGEST_ATTRIBUTE_NAME` = 64, `LONGEST_ATTRIBUTE_DISPLAY_NAME` = 100, `LONGEST_TEXT_ATTRIBUTE` = 200, `MAX_ALLOWED_VALUES` = 50, `LARGEST_SAFE_INTEGER` = 2^53 − 1, and `LARGEST_ATTRIBUTE_VALUE` = 802, the bytes of the largest value as JSON writes it. `RESERVED_ATTRIBUTE_NAMES` are `status`, `kind`, `groups`, `organizations`; `SCIM_ATTRIBUTES` the five attributes of SCIM's enterprise extension a definition may name. `is_attribute_name` holds a name to `^[a-z][a-z0-9_]{0,63}$`.
+- `AttributeValues`: a `BTreeMap<String, serde_json::Value>`, each value checked.
+- `Editor` (`Person`, `Administrators`), `AttributeType` (`Text { max_length, allowed_values }`, `Integer { minimum, maximum }`, `Boolean`, `Date`), `AttributeSettings { display_name, kind, required, editable_by, scim_attribute }` with `of(kind)`, and `AttributeDefinitionSnapshot`.
+- `AttributeDefinition`: `define(name, settings, now) -> (Self, AttributeEvent)`, `change(settings, now) -> Option<AttributeEvent>` (another type is `identity.attribute_type_fixed`), `holds(&Value)`, `value_of_json`, `value_of_text`.
+- `AttributeSchema::new(definitions)`, sorted by creation, then name: `get`, `by_scim_attribute`, `check_with(&definition)` (`identity.too_many_attributes`, `identity.attribute_scim_attribute_taken`), `replaced_by_administrator`, `replaced_by_person(current, given)` (`identity.attribute_not_editable`), `changed_by_text(current, changes)`, `given_by_provider(current, given)` (lenient: what does not hold is left out) and `check_required`. A refused value is `identity.attribute_invalid`, `identity.attribute_unknown` or `identity.attribute_required`, its message starting with the attribute's name, never a value, and its detail the name.
+- `AttributeEvent`: `Defined { name, type }` (`identity.attribute_defined`), `Changed { name }` (`identity.attribute_changed`), `Removed { name, values_removed }` (`identity.attribute_removed`).
+- The list `CUSTOM_ATTRIBUTES` (filters `type`, `editable_by`, `required`; orders `name`, `created_at`, `updated_at`; a search on the name or the display name) with `attribute_value`, `attribute_matches`, `attribute_named`.
+
 ### Domain events (`event.rs`)
 
 `UserEvent` implements `hodor_kernel::DomainEvent` and serializes untagged.
@@ -80,6 +93,7 @@ A person's standard claims, as OpenID Connect Core, section 5.1, names them. Eve
 | `IdentifierRemoved` | `user_id`, `identifier_id`, `identifier_kind` | `identity.identifier_removed` |
 | `PrimaryIdentifierChanged` | `user_id`, `identifier_id`, `identifier_kind` | `identity.primary_identifier_changed` |
 | `ProfileChanged` | `user_id` | `identity.profile_changed` |
+| `AttributesChanged` | `user_id` | `identity.attributes_changed` |
 
 ## Invariants
 

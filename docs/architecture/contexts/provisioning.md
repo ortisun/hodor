@@ -86,7 +86,7 @@ An error is answered with the error schema of RFC 7644, section 3.12:
 |---|---|---|
 | `400` | `invalidFilter` | The filter cannot be read, passes a [bound](#bounds), names an attribute that cannot be filtered on, or compares it in a way its type does not allow. The detail says which |
 | `400` | `invalidSyntax` | The body is not a JSON object, or its `schemas` do not name the resource's core schema, or name a schema this server does not know |
-| `400` | `invalidValue` | A value breaks a rule: a `userName` that is not a username or an email address, a display name too long, a member that is not a user or a group of the tenant, more than 1000 members, a `count` that is not a number, a `sortBy` that cannot be sorted on |
+| `400` | `invalidValue` | A value breaks a rule: a `userName` that is not a username or an email address, a display name too long, a member that is not a user or a group of the tenant, more than 1000 members, a `count` that is not a number, a `sortBy` that cannot be sorted on, an enterprise attribute whose text breaks the [custom attribute](#custom-attributes-through-the-enterprise-extension) it sets |
 | `400` | `mutability` | The body sets a `password`: passwords are not set through SCIM; or a `PATCH` names a read-only attribute: `id`, `meta`, `groups` of a user |
 | `400` | `invalidPath` | A `PATCH` path that cannot be read |
 | `400` | `noTarget` | A `PATCH` `remove` without a path, or a path with a value filter that matches nothing and from which no value can be made ([how operations apply](#how-operations-apply)) |
@@ -123,7 +123,7 @@ A SCIM User is a **human user** of the tenant. Service accounts and agents are u
 | `externalId` | provisioning | Optional. The SCIM client's own identifier for the person. Compared exactly; not required to be unique |
 | `groups` | identity | Read only: the groups the user is directly in, each `{ "value": "<group id>", "display": "<name>", "type": "direct", "$ref": "…" }`. Groups are changed through the Group resource |
 | `meta` | both | Read only: `resourceType` `User`, `created`, `lastModified`, `location`, `version` |
-| `employeeNumber`, `costCenter`, `organization`, `division`, `department` | provisioning | Of the enterprise extension, `urn:ietf:params:scim:schemas:extension:enterprise:2.0:User`. Optional |
+| `employeeNumber`, `costCenter`, `organization`, `division`, `department` | provisioning, and identity for the ones the tenant's schema names | Of the enterprise extension, `urn:ietf:params:scim:schemas:extension:enterprise:2.0:User`. Optional. Each also sets the tenant's [custom attribute](#custom-attributes-through-the-enterprise-extension) that names it |
 | `manager.value` | provisioning | Of the enterprise extension: the SCIM client's identifier of the person's manager, kept as written |
 
 - **Each attribute the provisioning context keeps is text of 1 to 256 characters** without control characters. An empty string is no value. An attribute the identity context keeps has the rule of its [standard claim](identity.md#standard-claims), and one that breaks it is refused with `invalidValue`, whose detail names the claim.
@@ -131,7 +131,7 @@ A SCIM User is a **human user** of the tenant. Service accounts and agents are u
 - **`location`** is `{HODOR_PUBLIC_URL}/t/{slug}/scim/v2/Users/{id}`.
 - **What a request sends that is not an attribute of the schemas is ignored**, and so are the read-only attributes. A `password` is refused with `mutability`.
 - **Booleans may be written as the strings `"true"` and `"false"`**, in any case, as some SCIM clients write `active` and `primary`.
-- **What the user's identity has that SCIM does not name stays as it is**: the locale, the standard claims `picture`, `website`, `gender` and `birthdate`, credentials, sessions, roles, organizations.
+- **What the user's identity has that SCIM does not name stays as it is**: the locale, the standard claims `picture`, `website`, `gender` and `birthdate`, the custom attributes no enterprise attribute sets, credentials, sessions, roles, organizations.
 
 ### `userName`
 
@@ -163,6 +163,16 @@ A person has one telephone number and one postal address ([standard claims](iden
 - **A telephone number's `value`** follows the rule of `phone_number`: E.164, with what separates the digits taken out. `type` and `display` are not kept. A number SCIM sets is verified, for the reason an [email address](#addresses-set-through-scim-are-verified) is.
 - **An address's `formatted`, `streetAddress`, `locality`, `region`, `postalCode` and `country`** become the parts of `address`, with their rules. `type` is not kept.
 - **They are answered as a list of one**, marked `primary`: `"phoneNumbers": [{ "value": "+16045551234", "primary": true }]`, and an address with the parts the person has. A request without them removes them.
+
+### Custom attributes through the enterprise extension
+
+A tenant's [custom attribute](identity.md#custom-attributes) may name an attribute of the enterprise extension, its **SCIM attribute**: `employeeNumber`, `costCenter`, `organization`, `division` or `department`. Then SCIM sets the person's value of that custom attribute through it ([Decision 0113](../../decisions/0113-custom-attributes.md)).
+
+- **Whenever a request sets or removes the enterprise attribute, the custom attribute is set or removed with it**, in the same transaction: a `POST`, a `PUT`, whose leaving it out removes it, and a `PATCH` that changes it.
+- **The text is read by the custom attribute's type**: `"701984"` is the integer 701984 for an attribute of type `integer`, `"true"` a boolean, `"2026-11-24"` a date. A value that is not of the type, or breaks the attribute's bounds, refuses the whole request with `400` and `invalidValue`, whose detail names the custom attribute and the enterprise attribute, never the value.
+- **What SCIM reads back is what it sent**, kept by the provisioning context as before. The person's value of the custom attribute is the same value read by its type; an administrator or the person who changes it later changes the custom attribute only.
+- **SCIM sets the attribute whoever may edit it**, and whether or not it is required: SCIM is the tenant's system of record speaking.
+- **An enterprise attribute no custom attribute names** is kept by the provisioning context only, as before.
 
 ### `active`
 

@@ -1,9 +1,11 @@
-//! The commands for the tenant's users and a person's standard claims.
+//! The commands for the tenant's users, a person's standard claims and a
+//! person's custom attributes.
 //!
 //! Specified in `docs/architecture/contexts/identity.md`, "Command-line
 //! tool". The rules are the identity context's, so a value the
 //! administration interface refuses is refused here with the same code.
 
+use crate::attributes;
 use crate::lists::{ListOptions, every};
 use crate::{caller, existing};
 use clap::Subcommand;
@@ -29,6 +31,26 @@ pub(crate) enum UserCommand {
     /// given are kept; an empty value removes one. Without any, only
     /// prints.
     Claims(Box<ClaimArgs>),
+    /// Set and clear a person's custom attributes, as an administrator, and
+    /// print every value the person has. The attributes not given are kept.
+    /// Without any option, only prints.
+    Attributes {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+        /// The user: its identifier, or a username or an email address it
+        /// has.
+        #[arg(long)]
+        user: String,
+        /// `<name>=<value>`, the value as text, read by the attribute's
+        /// type. Repeat it for several.
+        #[arg(long, value_name = "NAME=VALUE")]
+        set: Vec<String>,
+        /// The name of an attribute whose value is removed. Repeat it for
+        /// several.
+        #[arg(long, value_name = "NAME")]
+        unset: Vec<String>,
+    },
 }
 
 #[derive(clap::Args)]
@@ -123,7 +145,7 @@ impl ClaimArgs {
     }
 }
 
-fn identity(database: &Database) -> IdentityService {
+pub(crate) fn identity(database: &Database) -> IdentityService {
     IdentityService::new(
         Arc::new(database.clone()),
         Arc::new(PgUserRepository),
@@ -131,7 +153,10 @@ fn identity(database: &Database) -> IdentityService {
     )
 }
 
-async fn tenant_of(database: &Database, slug: &str) -> Result<TenantContext, DomainError> {
+pub(crate) async fn tenant_of(
+    database: &Database,
+    slug: &str,
+) -> Result<TenantContext, DomainError> {
     let tenants = TenantService::new(
         Arc::new(database.clone()),
         Arc::new(PgTenantRepository),
@@ -237,6 +262,23 @@ pub(crate) async fn run(database: &Database, command: UserCommand) -> Result<Str
                 .change_claims(&tenant, user.id(), claims, caller())
                 .await?;
             Ok(printed(&user))
+        }
+        UserCommand::Attributes {
+            tenant,
+            user,
+            set,
+            unset,
+        } => {
+            let tenant = tenant_of(database, &tenant).await?;
+            let user = named(&service, &tenant, &user).await?;
+            if set.is_empty() && unset.is_empty() {
+                return Ok(attributes::printed(&user));
+            }
+            let change = attributes::operator_change(&set, &unset)?;
+            let user = attributes::service(database, &service)
+                .change(&tenant, user.id(), change, caller())
+                .await?;
+            Ok(attributes::printed(&user))
         }
     }
 }

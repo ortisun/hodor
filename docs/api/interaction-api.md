@@ -411,6 +411,8 @@ On a host that serves several tenants by path, cookies are separated by `Path`, 
 | `PUT /interaction/profile` | Replace them |
 | `PUT /interaction/password` | Change the person's own password |
 | `POST /interaction/email` | Ask to change the person's email address: a link goes to the new one |
+| `GET /interaction/attributes` | Read the tenant's custom attributes, with the person's values and which they may edit |
+| `PUT /interaction/attributes` | Replace the values of those the person may edit |
 
 Every one of them needs a valid session cookie. Without one the answer is `401` with `session.not_authenticated`, whatever the reason: no cookie, an unknown token, an expired or a revoked session.
 
@@ -695,6 +697,35 @@ answers `202` with `{ "status": "accepted" }`, the same whether the address is f
 | The token is unknown, used, replaced or expired, the person was removed, or another person took the address meanwhile | `404` | `authentication.verification_token_invalid` |
 
 The audit log records `authentication.email_change_requested` when a link is sent, and `authentication.email_changed` with the identity context's events when it is followed, never an address.
+
+### The person's attributes
+
+`GET /interaction/attributes` answers the tenant's [custom attributes](../architecture/contexts/identity.md#custom-attributes), in the order of the schema, each with its definition, whether the person may edit it, and the person's value or `null`:
+
+```json
+{
+  "attributes": [
+    { "name": "department", "display_name": "Department", "type": "text", "max_length": 100, "allowed_values": ["Sales", "Support"], "required": true, "editable": false, "value": "Sales" },
+    { "name": "pronouns", "display_name": "Pronouns", "type": "text", "max_length": 40, "required": false, "editable": true, "value": null },
+    { "name": "badge_number", "display_name": "Badge number", "type": "integer", "minimum": 1, "maximum": 99999, "required": false, "editable": true, "value": 4512 }
+  ]
+}
+```
+
+`max_length` and `allowed_values` are given for a `text`, `minimum` and `maximum` for an `integer` when the definition has them. `editable` is `true` for the attributes editable by `person`. The SCIM attribute of a definition is not shown.
+
+`PUT /interaction/attributes` with `{ "attributes": { "pronouns": "she/her", "badge_number": null } }` replaces the values of the attributes the person may edit: one left out, `null` or an empty text is removed, and the attributes the person may not edit are kept. It needs no recent sign-in. The answer is `200` with the attributes as `GET` answers them.
+
+| Situation | Status | Code |
+|---|---|---|
+| A value breaks its attribute; the message names the attribute, never the value | `422` | `identity.attribute_invalid` |
+| An attribute the person may not edit is named, with any value | `422` | `identity.attribute_not_editable` |
+| A name the schema does not have | `422` | `identity.attribute_unknown` |
+| A required attribute the person may edit is left without a value | `422` | `identity.attribute_required` |
+| A change made at the same moment elsewhere | `409` | `identity.user_modified_concurrently` |
+| A body of another shape | `422` | `request.invalid_body` |
+
+The detail of each refusal of an attribute begins with its name, so that the page marks the field. The audit log records `identity.attributes_changed`, with the person's identifier only.
 
 ### Protection for these requests
 

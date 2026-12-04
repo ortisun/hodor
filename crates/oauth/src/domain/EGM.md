@@ -686,14 +686,18 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   the worst case: `oauth.claim_mappers_too_many`,
   `oauth.claim_mapper_name_taken`, `oauth.claim_mapper_token_too_large`);
   `ClaimMapper` (`create`, `replace`, `deleted`, with their events);
-  `ClaimSource` (`to_json`, `from_json`, each kind's largest value);
+  `ClaimSource` (`to_json`, `from_json`, each kind's largest value;
+  `CustomAttribute(name)`, kind `custom_attribute`, names one of the
+  tenant's custom attributes by a name `is_attribute_name` takes, not
+  checked against the schema, its largest value `LARGEST_ATTRIBUTE_VALUE`);
   `PersonAttribute`, eighteen attributes of a person by their claim names:
   `display_name`, `username`, `email`, `email_verified`, `locale`, and the
   thirteen standard claims, each with its largest value as JSON writes it
   from the bounds `hodor-identity` exports (`LARGEST_ADDRESS` for the
   address, the object of its six parts at their longest);
   `PersonAttributes`, what a mapper reads of a person, the standard claims
-  in `claims` and `updated_at`, which no mapper reads; `needs`, `mapped_claims` (by claim name, a value larger than
+  in `claims`, the custom attributes in `custom` (a person without a value
+  of one gets no claim) and `updated_at`, which no mapper reads; `needs`, `mapped_claims` (by claim name, a value larger than
   its bound or more than 100 groups leaving the claim out, and
   `phone_number_verified` written only with a number) and `add_mapped_claims`,
   the one hook the token endpoint and UserInfo call after Hodor's own

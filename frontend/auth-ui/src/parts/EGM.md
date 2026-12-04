@@ -23,6 +23,14 @@ width, accessible roles). None of them talk to the server.
 - `Field.tsx:PasswordField({ text, ...field })` - a verbatim `Field` plus a
   `CheckboxInput` labelled `text.showPassword` that switches the field
   between `password` and `text`.
+- `NativeField.tsx:ChoiceField({ label, hint, error, name, required, value,
+  onChange, choices })` and `InputField({ ..., type, min, max })` - the
+  fields the design system has no control for, in the browser's own: a
+  `select` of `choices`, the first the empty one, and an `input` of type
+  `number` (whole numbers, `min` and `max`) or `date`. The `label` names
+  the control by `htmlFor`; the hint and the error are tied to it by
+  `aria-describedby`, with `aria-invalid` and `aria-required`. Styled by
+  `.auth-native-field` in `auth-ui.css`.
 - `Submit.tsx:Submit({ label, busy, text })` - the primary submit `Button`;
   while `busy` its label is `text.working` and it shows loading.
 - `Submit.tsx:Action({ label, variant, busy, onClick })` - a non-submit

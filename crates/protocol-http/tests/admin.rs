@@ -484,6 +484,13 @@ async fn world_with_keys(with_keys: bool) -> World {
         tokens: tokens.clone(),
         authorization: authorization.clone(),
         identity: identity.clone(),
+        attributes: hodor_identity::api::AttributeService::new(
+            units(),
+            Arc::new(hodor_identity::testing::InMemoryAttributeSchema::default()),
+            users.clone(),
+            identity.clone(),
+            clock.clone(),
+        ),
         sessions: sessions.clone(),
         audit: audit.clone(),
         federation: Some(federation),
@@ -926,7 +933,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 204);
+    assert_eq!(served.len(), 209);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -1417,6 +1424,320 @@ async fn an_administrator_replaces_a_persons_standard_claims() {
     for value in ["Silva", "5511912345678", "Aninha", "Sao_Paulo"] {
         assert!(!everything.contains(value), "{value} is in the audit log");
     }
+}
+
+#[tokio::test]
+async fn an_administrator_defines_custom_attributes_and_sets_a_persons_values() {
+    let world = world().await;
+    let defined = world
+        .as_administrator(
+            Method::PUT,
+            "/custom-attributes/department",
+            Some(serde_json::json!({
+                "type": "text",
+                "display_name": "Department",
+                "allowed_values": ["Sales", "Support"],
+                "required": true,
+                "scim_attribute": "department"
+            })),
+        )
+        .await;
+    assert_eq!(defined.status, StatusCode::CREATED, "{}", defined.body);
+    assert_eq!(
+        defined.body,
+        serde_json::json!({
+            "name": "department",
+            "display_name": "Department",
+            "type": "text",
+            "max_length": 200,
+            "allowed_values": ["Sales", "Support"],
+            "minimum": null,
+            "maximum": null,
+            "required": true,
+            "editable_by": "administrators",
+            "scim_attribute": "department",
+            "created_at": defined.body["created_at"],
+            "updated_at": defined.body["updated_at"],
+        })
+    );
+    let tag = defined.headers[header::ETAG]
+        .to_str()
+        .expect("a tag")
+        .to_owned();
+    let badge = world
+        .as_administrator(
+            Method::PUT,
+            "/custom-attributes/badge_number",
+            Some(serde_json::json!({ "type": "integer", "minimum": 1, "editable_by": "person" })),
+        )
+        .await;
+    assert_eq!(badge.status, StatusCode::CREATED, "{}", badge.body);
+    for (body, status, code) in [
+        (
+            serde_json::json!({ "type": "boolean", "max_length": 10 }),
+            422,
+            "identity.attribute_definition_invalid",
+        ),
+        (
+            serde_json::json!({ "type": "colour" }),
+            422,
+            "identity.attribute_definition_invalid",
+        ),
+        (
+            serde_json::json!({ "type": "integer" }),
+            409,
+            "identity.attribute_type_fixed",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::PUT, "/custom-attributes/department", Some(body))
+            .await;
+        assert_eq!(refused.status.as_u16(), status, "{}", refused.body);
+        assert_eq!(refused.code(), code);
+    }
+    let reserved = world
+        .as_administrator(
+            Method::PUT,
+            "/custom-attributes/groups",
+            Some(serde_json::json!({ "type": "text" })),
+        )
+        .await;
+    assert_eq!(reserved.code(), "identity.attribute_name_reserved");
+
+    let ana = world
+        .as_administrator(
+            Method::POST,
+            "/users",
+            Some(serde_json::json!({ "email": "ana@example.com" })),
+        )
+        .await;
+    assert_eq!(ana.body["attributes"], serde_json::json!({}));
+    let id = ana.body["id"].as_str().expect("identifier").to_owned();
+    let set = world
+        .as_administrator(
+            Method::PUT,
+            &format!("/users/{id}/attributes"),
+            Some(serde_json::json!({ "department": "Sales", "badge_number": 4512 })),
+        )
+        .await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+    assert_eq!(
+        set.body["attributes"],
+        serde_json::json!({ "department": "Sales", "badge_number": 4512 })
+    );
+    // A value that breaks the schema is refused, naming the attribute and
+    // never the value.
+    for (body, code) in [
+        (
+            serde_json::json!({ "department": "Marketing" }),
+            "identity.attribute_invalid",
+        ),
+        (
+            serde_json::json!({ "department": "Sales", "badge_number": "4512" }),
+            "identity.attribute_invalid",
+        ),
+        (
+            serde_json::json!({ "department": "Sales", "shoe_size": 42 }),
+            "identity.attribute_unknown",
+        ),
+        (
+            serde_json::json!({ "badge_number": 7 }),
+            "identity.attribute_required",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::PUT, &format!("/users/{id}/attributes"), Some(body))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(refused.code(), code);
+    }
+    let marketing = world
+        .as_administrator(
+            Method::PUT,
+            &format!("/users/{id}/attributes"),
+            Some(serde_json::json!({ "department": "Marketing" })),
+        )
+        .await;
+    assert!(
+        marketing.body["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.starts_with("department ")),
+        "{}",
+        marketing.body
+    );
+    assert!(!marketing.body.to_string().contains("Marketing"));
+
+    // A narrowing below what Ana holds is refused; the tag of the read is
+    // needed to replace an attribute that changed since.
+    let narrowed = world
+        .as_administrator_with(
+            Method::PUT,
+            "/custom-attributes/department",
+            &[("if-match", &tag)],
+            Some(serde_json::json!({ "type": "text", "allowed_values": ["Support"], "required": true })),
+        )
+        .await;
+    assert_eq!(narrowed.status, StatusCode::CONFLICT, "{}", narrowed.body);
+    assert_eq!(narrowed.code(), "identity.attribute_values_out_of_bounds");
+    let widened = world
+        .as_administrator_with(
+            Method::PUT,
+            "/custom-attributes/department",
+            &[("if-match", &tag)],
+            Some(serde_json::json!({
+                "type": "text",
+                "display_name": "Department",
+                "allowed_values": ["Sales", "Support", "Engineering"],
+                "required": true,
+                "scim_attribute": "department"
+            })),
+        )
+        .await;
+    assert_eq!(widened.status, StatusCode::OK, "{}", widened.body);
+    let stale = world
+        .as_administrator_with(
+            Method::PUT,
+            "/custom-attributes/department",
+            &[("if-match", &tag)],
+            Some(serde_json::json!({ "type": "text", "required": true })),
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+
+    let listed = world
+        .as_administrator(
+            Method::GET,
+            "/custom-attributes?filter[editable_by]=person",
+            None,
+        )
+        .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    assert_eq!(listed_names(&listed), ["badge_number"]);
+    let searched = world
+        .as_administrator(
+            Method::GET,
+            "/custom-attributes?search=dep&sort=-name",
+            None,
+        )
+        .await;
+    assert_eq!(listed_names(&searched), ["department"]);
+
+    let removed = world
+        .as_administrator(Method::DELETE, "/custom-attributes/badge_number", None)
+        .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+    let read = world
+        .as_administrator(Method::GET, &format!("/users/{id}"), None)
+        .await;
+    assert_eq!(
+        read.body["attributes"],
+        serde_json::json!({ "department": "Sales" })
+    );
+    let gone = world
+        .as_administrator(Method::GET, "/custom-attributes/badge_number", None)
+        .await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    assert_eq!(gone.code(), "identity.attribute_not_found");
+
+    world.record_audit().await;
+    let records = world
+        .as_administrator(Method::GET, "/audit-records?limit=200", None)
+        .await;
+    let everything = records.body.to_string();
+    for event in [
+        "identity.attribute_defined",
+        "identity.attribute_changed",
+        "identity.attribute_removed",
+        "identity.attributes_changed",
+    ] {
+        assert!(everything.contains(event), "{event}");
+    }
+    for value in ["Sales", "4512", "Marketing"] {
+        assert!(!everything.contains(value), "{value} is in the audit log");
+    }
+}
+
+fn listed_names(reply: &Reply) -> Vec<String> {
+    reply.body["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|item| item["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[tokio::test]
+async fn one_tenants_custom_attributes_are_out_of_reach_of_another() {
+    let world = world().await;
+    let defined = world
+        .as_administrator(
+            Method::PUT,
+            "/custom-attributes/clearance",
+            Some(serde_json::json!({ "type": "text" })),
+        )
+        .await;
+    assert_eq!(defined.status, StatusCode::CREATED);
+    let ana = world
+        .as_administrator(
+            Method::POST,
+            "/users",
+            Some(serde_json::json!({ "email": "ana@example.com" })),
+        )
+        .await;
+    let id = ana.body["id"].as_str().expect("identifier").to_owned();
+    let (_, globex) = world
+        .person(
+            &world.globex,
+            "root@globex.example",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let bearer = format!("Bearer {globex}");
+    let as_globex = |method: Method, path: &str, body: Option<serde_json::Value>| {
+        let path = format!("/t/globex/api/v1/admin{path}");
+        let bearer = bearer.clone();
+        let world = &world;
+        async move { world.send(method, &path, Some(&bearer), body).await }
+    };
+    let list = as_globex(Method::GET, "/custom-attributes", None).await;
+    assert_eq!(list.status, StatusCode::OK);
+    assert!(listed_names(&list).is_empty());
+    for (method, path, body, code) in [
+        (
+            Method::GET,
+            "/custom-attributes/clearance".to_owned(),
+            None,
+            "identity.attribute_not_found",
+        ),
+        (
+            Method::DELETE,
+            "/custom-attributes/clearance".to_owned(),
+            None,
+            "identity.attribute_not_found",
+        ),
+        (
+            Method::PUT,
+            format!("/users/{id}/attributes"),
+            Some(serde_json::json!({})),
+            "identity.user_not_found",
+        ),
+    ] {
+        let reply = as_globex(method, &path, body).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(reply.code(), code, "{path}");
+    }
+    // Globex defines the same name for itself; Acme's is untouched.
+    let own = as_globex(
+        Method::PUT,
+        "/custom-attributes/clearance",
+        Some(serde_json::json!({ "type": "integer" })),
+    )
+    .await;
+    assert_eq!(own.status, StatusCode::CREATED);
+    let acme = world
+        .as_administrator(Method::GET, "/custom-attributes/clearance", None)
+        .await;
+    assert_eq!(acme.body["type"], "text");
 }
 
 #[tokio::test]
@@ -9249,7 +9570,7 @@ fn the_document_gives_each_list_the_parameters_its_shape_takes() {
     use hodor_kernel::list::FieldKind;
     use hodor_protocol_http::ADMIN_LISTS;
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
-    assert_eq!(ADMIN_LISTS.len(), 8);
+    assert_eq!(ADMIN_LISTS.len(), 9);
     for (path, shape) in ADMIN_LISTS {
         assert!(
             ADMIN_OPERATIONS

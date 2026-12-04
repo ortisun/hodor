@@ -189,13 +189,18 @@ Adapters implemented here:
   name `database`, calling `Database::ping`.
 - `TenantLockout` implements `hodor_federation::api::LockoutPolicy`, reading
   the tenant's lockout settings into `LockoutRules`.
+- `custom_attributes(database, identity)` builds the `AttributeService` on
+  `PgAttributeSchemaRepository`, given to the interaction and
+  administration states, to `ExternalSignIn::with_attributes` and to
+  `ProvisioningService::with_attributes`.
 - `ServerSubjects` (`subjects.rs`) implements
   `hodor_authorization::api::SubjectAttributeSource`: a user's `status`,
   `kind`, `groups` and `organizations` in one transaction of its
   `units_of_work`, through `IdentityService::get_in`,
   `GroupService::effective_groups_in` and
   `OrganizationService::organizations_of_in`, never kept between
-  decisions; a client's `application`, `client_type` and `enabled` through
+  decisions, then the person's custom attributes by their names, which
+  cannot be any of those four; a client's `application`, `client_type` and `enabled` through
   `ApplicationService::client`, and its
   `principal` only when it is bound to one; an identifier that does not
   parse or is not found has no attributes.

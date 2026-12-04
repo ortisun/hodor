@@ -58,7 +58,7 @@ async fn a_masked_attribute_is_never_stored() {
     let settings = DecisionLogSettings::new(
         DecisionLogMode::Full,
         vec![
-            MaskPath::parse("subject.attributes.email").expect("mask"),
+            MaskPath::parse("subject.attributes.groups").expect("mask"),
             MaskPath::parse("asserted.*").expect("mask"),
             MaskPath::parse("resource.attributes.owner").expect("mask"),
         ],
@@ -83,7 +83,7 @@ async fn a_masked_attribute_is_never_stored() {
         context: EvaluationContext::default(),
     };
     let subject =
-        Attributes::new([("email".to_owned(), json!("ana@example.com"))]).expect("attributes");
+        Attributes::new([("groups".to_owned(), json!(["group-of-ana-5521"]))]).expect("attributes");
     let decided = decision(now);
     let recorded = log
         .record(
@@ -105,10 +105,10 @@ async fn a_masked_attribute_is_never_stored() {
     .await
     .expect("rows");
     assert_eq!(rows.len(), 1);
-    for secret in ["ana@example.com", "badge-7731", "owner@example.com"] {
+    for secret in ["group-of-ana-5521", "badge-7731", "owner@example.com"] {
         assert!(!rows[0].0.contains(secret), "{secret} was stored");
     }
-    assert!(rows[0].0.contains("subject.attributes.email"));
+    assert!(rows[0].0.contains("subject.attributes.groups"));
 }
 
 #[tokio::test]

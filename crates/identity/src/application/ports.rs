@@ -1,5 +1,6 @@
 //! What the identity context needs from storage.
 
+use crate::domain::attribute::AttributeDefinition;
 use crate::domain::group::{Group, GroupMember};
 use crate::domain::identifier::NormalizedIdentifier;
 use crate::domain::organization::{
@@ -80,6 +81,98 @@ pub trait UserRepository: Send + Sync {
     /// `identity.identifier_taken` if a login identifier belongs to another
     /// user, and `NotFound` if the user does not exist in the tenant.
     async fn update(&self, uow: &mut dyn UnitOfWork, user: &User) -> Result<(), DomainError>;
+
+    /// Every value of the custom attribute `name` the tenant's people
+    /// hold.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn attribute_values(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        name: &str,
+    ) -> Result<Vec<serde_json::Value>, DomainError>;
+
+    /// Removes every value of the custom attribute `name` from the
+    /// tenant's people, each person's version moving on. Answers how many
+    /// held one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn remove_attribute(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        name: &str,
+        now: Timestamp,
+    ) -> Result<u64, DomainError>;
+}
+
+/// Stores the tenant's schema of custom attributes. Every method works
+/// inside the tenant the unit of work is bound to.
+#[async_trait::async_trait]
+pub trait AttributeSchemaRepository: Send + Sync {
+    /// Takes the tenant's lock on its schema until the unit of work ends,
+    /// so that changes of the schema are made one at a time, and holds
+    /// every definition of the tenant against a change of values, which
+    /// waits until the unit of work ends.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn lock(&self, uow: &mut dyn UnitOfWork) -> Result<(), DomainError>;
+
+    /// Every attribute of the tenant.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn all(&self, uow: &mut dyn UnitOfWork) -> Result<Vec<AttributeDefinition>, DomainError>;
+
+    /// Every attribute of the tenant, each held under a shared lock until
+    /// the unit of work ends: for a change of values, so that a change of
+    /// the schema waits for it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn all_for_values(
+        &self,
+        uow: &mut dyn UnitOfWork,
+    ) -> Result<Vec<AttributeDefinition>, DomainError>;
+
+    /// Stores a new attribute.
+    ///
+    /// # Errors
+    ///
+    /// `Conflict` with `identity.attribute_modified_concurrently` if the
+    /// tenant already has one of the name.
+    async fn insert(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        definition: &AttributeDefinition,
+    ) -> Result<(), DomainError>;
+
+    /// Stores a change of an attribute loaded earlier, at the version it
+    /// was loaded at. On success the stored version is one higher.
+    ///
+    /// # Errors
+    ///
+    /// `Conflict` with `identity.attribute_modified_concurrently` if the
+    /// stored version differs or the attribute is gone.
+    async fn update(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        definition: &AttributeDefinition,
+    ) -> Result<(), DomainError>;
+
+    /// Removes an attribute. Answers whether there was one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn remove(&self, uow: &mut dyn UnitOfWork, name: &str) -> Result<bool, DomainError>;
 }
 
 /// Stores and loads groups and their members. Every method works inside

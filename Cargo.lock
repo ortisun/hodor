@@ -2192,6 +2192,7 @@ dependencies = [
  "hodor-kernel",
  "proptest",
  "serde",
+ "serde_json",
  "time",
  "tokio",
 ]

@@ -29,6 +29,7 @@ These reads answer `ETag`, and so does every successful change of what they read
 | Resource | Read |
 |---|---|
 | A user | `GET /users/{user_id}` |
+| A custom attribute | `GET /custom-attributes/{name}` |
 | An identity provider | `GET /identity-providers/{provider_id}` |
 | A key set | `GET /keys/{key_set}` |
 | A trust domain | `GET /trust-domains/{trust_domain_id}` |
@@ -82,7 +83,8 @@ Every change of a resource in the table above takes `If-Match`, and its successf
 
 | Change | The tag of |
 |---|---|
-| `PATCH /users/{user_id}`, `DELETE /users/{user_id}`, `POST /users/{user_id}:suspend`, `POST /users/{user_id}:reactivate`, `PUT /users/{user_id}/claims` | The user |
+| `PATCH /users/{user_id}`, `DELETE /users/{user_id}`, `POST /users/{user_id}:suspend`, `POST /users/{user_id}:reactivate`, `PUT /users/{user_id}/claims`, `PUT /users/{user_id}/attributes` | The user |
+| `PUT` and `DELETE /custom-attributes/{name}` | The custom attribute |
 | `PATCH /identity-providers/{provider_id}`, `PUT /identity-providers/{provider_id}/client-secret`, `POST /identity-providers/{provider_id}:disable`, `POST /identity-providers/{provider_id}:enable` | The provider |
 | `POST /keys/{key_set}:rotate`, `POST /keys/{key_set}/versions/{version_id}:revoke` | The key set |
 | `PUT /trust-domains/{trust_domain_id}`, `DELETE /trust-domains/{trust_domain_id}` | The trust domain |
@@ -109,7 +111,7 @@ Every change of a resource in the table above takes `If-Match`, and its successf
 
 **Required** means a change without `If-Match` is refused with `428`. These three documents hold a list of entries and are replaced whole, so a caller builds the new one from what it read; without a tag, it would silently remove an entry another administrator added in between. Every other change is made without `If-Match` when none is sent, as before.
 
-A `PUT` that makes a role or a binding that does not exist yet has no version to match: it is answered as the operation answers, without `If-Match` being compared.
+A `PUT` that makes a role, a binding or a custom attribute that does not exist yet has no version to match: it is answered as the operation answers, without `If-Match` being compared.
 
 These changes add or remove an entry that no read of one resource shows, and take no `If-Match`: sending a link to change a person's email address, `POST /users/{user_id}:change-email`, and giving a temporary password, `PUT /users/{user_id}/password`, neither of which any read shows until the person acts; ending a session; removing a person's factor or withdrawing their consent; answering a backchannel authentication request; declaring or removing a permission; giving or taking away a role; adding or taking out a member of a group; the units, members and invitations of an organization; delivering a webhook again; and the API keys of service accounts and agents. Each is only ever added or removed whole. Scheduling another tenant's deletion, `DELETE /tenants/{slug}` of the system tenant, takes none either: no read of one resource shows that tenant, and its own state refuses a second deletion with `409` and `tenant.invalid_transition`.
 
@@ -158,7 +160,7 @@ A request is checked in this order, so that a request that is refused learns not
 
 ## Lists
 
-Eight lists are read with one grammar: users, groups, organizations, applications, the clients of an application, service accounts, agents and identity providers. A caller narrows a list with filters and a search, orders it, and reads it a page at a time.
+Nine lists are read with one grammar: users, groups, organizations, applications, the clients of an application, service accounts, agents, identity providers and the custom attributes of the tenant's schema. A caller narrows a list with filters and a search, orders it, and reads it a page at a time.
 
 ```
 GET /t/acme/api/v1/admin/users?filter[status]=active&search=ana&sort=-created_at&limit=20
@@ -194,6 +196,7 @@ A list is read in the tenant's unit of work, under row-level security. A filter,
 | Clients | `GET /applications/{application_id}/clients` | `status` (`enabled`, `disabled`), `type` (`confidential`, `public`), `authentication_method` (the methods a client may use) | `created_at`, `updated_at`, `name` | The name |
 | Service accounts | `GET /service-accounts` | `status` (`active`, `disabled`) | `created_at`, `updated_at`, `name` | The name |
 | Agents | `GET /agents` | `status` (`active`, `disabled`) | `created_at`, `updated_at`, `name` | The name |
+| Custom attributes | `GET /custom-attributes` | `type` (`text`, `integer`, `boolean`, `date`), `editable_by` (`person`, `administrators`), `required` | `created_at`, `updated_at`, `name` | The name or the display name |
 | Identity providers | `GET /identity-providers` | `kind` (`openid_connect`, `github`, `ldap`, `saml`), `status` (`enabled`, `disabled`) | `created_at`, `updated_at`, `display_name`, `alias` | The display name or the alias |
 
 `email`, `username` and `name` filter on the whole value, without regard to case: `filter[email]=Ana@Example.com` finds the person whose address is `ana@example.com`. [The audit log](admin-api.md#the-audit-log) takes the same grammar with fields of its own, `actor`, `action`, `target`, `client`, `address`, `since` and `until`, ordered by `sequence` and with no search, since its records have no names. The other lists of the interface, such as sessions, roles or webhook deliveries, are read a page at a time in their own order and take none of these parameters.
@@ -202,7 +205,7 @@ A list is read in the tenant's unit of work, under row-level security. A filter,
 
 `hodor-cli` changes the database through the contexts directly, not through this interface. It sends no tags and no keys, and its changes do not take the lock of a resource: a change it makes between an administrator's read and change is seen by that administrator as a `412`.
 
-Its list commands read the same lists with the same fields, and read every page: `--filter <field>=<value>`, repeated for several, `--search <text>` and `--sort <field>` or `--sort=-<field>`. They are `hodor-cli user list`, `group list`, `organization list`, `application list`, `client list`, `service-account list`, `agent list` and `provider list`.
+Its list commands read the same lists with the same fields, and read every page: `--filter <field>=<value>`, repeated for several, `--search <text>` and `--sort <field>` or `--sort=-<field>`. They are `hodor-cli user list`, `group list`, `organization list`, `application list`, `client list`, `service-account list`, `agent list`, `provider list` and `attribute list`.
 
 ```
 hodor-cli user list --tenant acme --filter status=suspended --search ana --sort=-created_at
@@ -237,7 +240,7 @@ The tests of `crates/protocol-http/tests/admin.rs` fail when a change is in neit
 
 ### How a list is built
 
-The grammar is `ListQuery`, in `crates/kernel/src/list.rs`. A context says what each of its lists is read by with a `ListShape`: its fields, whether each is a filter, an order or both, what each holds (text, one of a few words, `true` or `false`, or a moment), and what its search matches. The shapes are in the contexts' domains: `USERS`, `GROUPS`, `ORGANIZATIONS`, `SERVICE_ACCOUNTS` and `AGENTS` of the identity context, `APPLICATIONS` and `CLIENTS` of the OAuth context, `PROVIDERS` of the federation context.
+The grammar is `ListQuery`, in `crates/kernel/src/list.rs`. A context says what each of its lists is read by with a `ListShape`: its fields, whether each is a filter, an order or both, what each holds (text, one of a few words, `true` or `false`, or a moment), and what its search matches. The shapes are in the contexts' domains: `USERS`, `GROUPS`, `ORGANIZATIONS`, `SERVICE_ACCOUNTS`, `AGENTS` and `CUSTOM_ATTRIBUTES` of the identity context, `APPLICATIONS` and `CLIENTS` of the OAuth context, `PROVIDERS` of the federation context.
 
 | Piece | Where | Does |
 |---|---|---|
@@ -246,6 +249,8 @@ The grammar is `ListQuery`, in `crates/kernel/src/list.rs`. A context says what 
 | `find` | `crates/adapters-postgres/src/listing.rs` | Builds the one query of every list on PostgreSQL from a `Listed`, the column or condition of each field, and answers the identifiers of a page, each with its position |
 | `ListQuery::select` | Kernel | The same on items held in memory, ordered and compared the same way, for the repositories of the tests |
 | `ADMIN_LISTS` | `crates/protocol-http/src/admin.rs` | Each list's read with its shape, for the handlers and for the test that holds the document to the shapes |
+
+The custom attributes are the exception: a tenant has at most 50, so their repository reads the whole schema in the tenant's unit of work and selects the page with `ListQuery::select`, on PostgreSQL as in memory.
 
 To add a list, or a field to one:
 

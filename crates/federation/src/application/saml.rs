@@ -6,7 +6,9 @@
 
 use crate::application::openid::{AuthorizationRequest, VerifiedIdentity};
 use crate::domain::link::Subject;
-use crate::domain::provider::{IdentityProvider, LONGEST_CLAIM_VALUE, SamlSettings, claims_from};
+use crate::domain::provider::{
+    IdentityProvider, LONGEST_CLAIM_VALUE, SamlSettings, claims_from, custom_values_from,
+};
 use hodor_kernel::{RandomSource, Secret, Timestamp};
 use hodor_saml::{AuthenticationRequest, Expected, ServiceProvider};
 use std::sync::Arc;
@@ -163,6 +165,10 @@ impl SamlClient {
             claims: claims_from(&settings.claim_attributes, |attribute| {
                 text(attribute, LONGEST_CLAIM_VALUE)
             }),
+            custom: custom_values_from(
+                &provider.snapshot().settings.custom_attributes,
+                |attribute| text(attribute, LONGEST_CLAIM_VALUE).map(serde_json::Value::String),
+            ),
         })
     }
 }

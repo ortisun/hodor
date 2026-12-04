@@ -6,7 +6,10 @@
 //! before every check there has passed.
 
 use crate::domain::link::Subject;
-use crate::domain::provider::{IdentityProvider, LONGEST_CLAIM_VALUE, is_development_address};
+use crate::domain::provider::{
+    CustomAttributes, IdentityProvider, LONGEST_CLAIM_VALUE, custom_values_from,
+    is_development_address,
+};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use hodor_identity::api::{ClaimField, StandardClaims};
@@ -15,7 +18,7 @@ use hodor_kernel::{
     Secret, SignatureAlgorithm, SignatureVerifier,
 };
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 /// How long a provider's description and keys are kept.
@@ -101,6 +104,10 @@ pub struct VerifiedIdentity {
     /// The person's standard claims, as the provider gave them: checked,
     /// leniently, when the person is created.
     pub claims: StandardClaims,
+    /// The custom attributes the provider's settings name, as the
+    /// provider gave them: checked, leniently, against the tenant's schema
+    /// when the person is created.
+    pub custom: BTreeMap<String, serde_json::Value>,
 }
 
 /// Talks to OpenID Connect providers.
@@ -482,8 +489,15 @@ impl OpenIdClient {
         let token = text(&answer, "id_token")
             .ok_or_else(|| not_verified("the provider's answer carries no ID token"))?;
 
-        self.check(&settings.issuer, &settings.client_id, &known, token, nonce)
-            .await
+        self.check(
+            &settings.issuer,
+            &settings.client_id,
+            &settings.custom_attributes,
+            &known,
+            token,
+            nonce,
+        )
+        .await
     }
 
     /// Every check of an ID token, in the order of the specification's
@@ -492,6 +506,7 @@ impl OpenIdClient {
         &self,
         issuer: &str,
         client_id: &str,
+        custom: &CustomAttributes,
         known: &Kept,
         token: &str,
         nonce: &str,
@@ -628,6 +643,7 @@ impl OpenIdClient {
                 .as_object()
                 .map(standard_claims_of)
                 .unwrap_or_default(),
+            custom: custom_values_from(custom, |claim| claims.get(claim).cloned()),
         })
     }
 }

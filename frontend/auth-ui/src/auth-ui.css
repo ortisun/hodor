@@ -139,3 +139,43 @@ body {
   visibility: hidden;
   pointer-events: none;
 }
+
+/* The fields the design system has no control for: a list to choose from,
+   a number and a date, in the browser's own controls. */
+.auth-native-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.auth-native-field > label {
+  font-weight: 600;
+}
+
+.auth-native-field > select,
+.auth-native-field > input {
+  min-height: 40px;
+  padding: var(--spacing-2) var(--spacing-3);
+  border: 1px solid var(--color-text-secondary);
+  border-radius: 6px;
+  background: var(--color-background-surface);
+  color: var(--color-text-primary);
+  font: inherit;
+}
+
+.auth-native-field > [aria-invalid="true"] {
+  border-color: var(--color-text-error);
+  outline: 2px solid var(--color-text-error);
+  outline-offset: 1px;
+}
+
+.auth-native-hint {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.auth-native-error {
+  color: var(--color-text-error);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}

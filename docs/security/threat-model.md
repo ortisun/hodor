@@ -118,6 +118,7 @@ SAML is the highest-risk protocol in the plan because of XML Signature. See the 
 | Threat-Federation-09 | Provider secret disclosure | Encrypted at rest, write-only in the API, never returned |
 | Threat-Federation-10 | A deactivated provider keeps granting access | Deactivation blocks new logins and, by policy, revokes sessions established through it |
 | Threat-Federation-11 | Identifier recycling at the identity provider (email reassigned) | Link on the immutable `sub`, never on email |
+| Threat-Federation-12 | A provider, or a person who controls what a provider says of them, sets a custom attribute that a condition or a claim mapper trusts | A provider gives only the custom attributes its administrator named, one by one; each value is checked against the tenant's schema and left out when it breaks it; only at the first sign-in, never over a value an administrator set later ([custom attributes from a provider](../architecture/contexts/federation.md#custom-attributes-from-a-provider), Issue-165) |
 
 ## Open Policy Agent
 
@@ -150,6 +151,18 @@ A SCIM client writes a tenant's people and groups: the [provisioning context](..
 | Threat-Provisioning-08 | A bulk request or a `PATCH` as denial of service | A bulk request holds at most 100 operations in at most one mebibyte, refused whole past either; a `PATCH` at most 100 operations; each value filter of a path keeps the bounds of filters |
 | Threat-Provisioning-09 | A person who left keeps access after their directory deprovisioned them | Deprovisioning ends every session and revokes every grant of the person in the same transaction; refresh tokens and sessions also check, at use, that the person may still sign in |
 | Threat-Provisioning-10 | A SCIM client overwrites a change it never saw | Versions with `If-Match`: a change for a stale version is refused with `412`; a user's own optimistic lock refuses the second of two changes made at the same moment |
+| Threat-Provisioning-11 | A SCIM client sets a value that breaks the tenant's schema, or a custom attribute the enterprise extension does not name | SCIM reaches only the custom attributes whose definition names an enterprise attribute; each value is read by the attribute's type and bounds, and one that breaks them refuses the whole request, naming the attribute and never the value ([custom attributes through the enterprise extension](../architecture/contexts/provisioning.md#custom-attributes-through-the-enterprise-extension), Issue-165) |
+
+## People and their attributes
+
+What a tenant keeps of its people beyond their sign-in: [standard claims](../architecture/contexts/identity.md#standard-claims) and [custom attributes](../architecture/contexts/identity.md#custom-attributes).
+
+| Identifier | Threat | Control |
+|---|---|---|
+| Threat-Identity-01 | A person gives themselves a custom attribute that a condition or a claim mapper trusts, such as a clearance level, and with it access | An attribute is editable by administrators only unless its definition says `person`; the server refuses, on the account page's own route, any attribute the person may not edit, whatever the page sends, with `identity.attribute_not_editable` ([the rules of values](../architecture/contexts/identity.md#the-rules-of-values), Issue-165) |
+| Threat-Identity-02 | A custom attribute's value, personal data a tenant chose to keep, leaks into an event, the audit log, a log, an error message or the record of decisions, all kept longer and read by more people than the value | Events carry the person's identifier only; a refusal names the attribute and never the value; the record of decisions keeps only what Hodor resolves of a subject, never a custom attribute, whatever the tenant's masks; values are never written to a log. Tests change values through every route and read the audit log and the record of decisions for them ([where they are read](../architecture/contexts/identity.md#where-they-are-read), Issue-165) |
+| Threat-Identity-03 | A value, or a schema, made large enough to bloat every token or every decision; or a schema narrowed below the values held, so that a token or a condition sees a value its schema says cannot be | At most 50 attributes, a text at most 200 characters, an integer within ±2<sup>53</sup> − 1; a mapper of a custom attribute counts as 802 bytes, the largest any attribute can hold, within a client's bound of 4096; a narrowing that a held value breaks is refused, and a value being set and a narrowing never cross ([changing the schema](../architecture/contexts/identity.md#changing-the-schema), Issue-165) |
+| Threat-Identity-04 | One tenant's schema or people's values are read or changed through another tenant | The schema and the values are tenant tables and a column of a tenant table under row-level security, read in the unit of work of the tenant of the request; the cross-tenant suite reads and changes each through the other tenant's administrator and session |
 
 ## Multi-tenancy
 

@@ -148,6 +148,7 @@ nav:
           - guide/people/change-an-email-address.md
           - guide/people/give-a-temporary-password.md
           - guide/people/set-the-policies-for-people.md
+          - guide/people/give-people-custom-attributes.md
           - guide/people/security.md
           - guide/people/troubleshooting.md
       - The audit log:
@@ -334,6 +335,7 @@ nav:
       - decisions/0110-deleting-a-tenant.md
       - decisions/0111-managing-people.md
       - decisions/0112-the-audit-log-searched-kept-and-exported.md
+      - decisions/0113-custom-attributes.md
       - decisions/0114-the-protected-resource-of-the-fapi-client-credentials-plans.md
   - Contributing:
       - development/conventions.md

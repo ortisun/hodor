@@ -35,7 +35,7 @@ its header); the pages see plain values.
   `reset-password` as `FinishPage`, `account` as `AccountPage`, `sign-out`
   as `SignOutPage`, `signed-out` as `SignedOutPage`, `security` as
   `SecurityPage`, `profile` as
-  `ProfilePage`, `sign-in-link` as
+  `ProfilePage`, `attributes` as `AttributesPage`, `sign-in-link` as
   `SignInLinkPage` and `confirm-email` as `ConfirmEmailPage` (`main.tsx`
   reads the token and takes the fragment out of the address for both),
   `provider-callback` as `ComingBackPage`, and anything else as a "page not
@@ -43,7 +43,7 @@ its header); the pages see plain values.
 - `address.ts`:
   - `PAGES` / `PageName` - `sign-in`, `register`, `complete-registration`,
     `recover`, `reset-password`, `consent`, `account`, `sign-out`,
-    `security`, `profile`, `accept-invitation`, `sign-in-link`,
+    `security`, `profile`, `attributes`, `accept-invitation`, `sign-in-link`,
     `signed-out`, `confirm-email`.
   - `continuationOf(search)` - `"authorization"`, `"security"`,
     `"profile"`, `"account"` (a step-up started by approving a backchannel
@@ -93,6 +93,10 @@ its header); the pages see plain values.
     `address.region`, `address.postal_code`, `address.country`.
   - `Profile` - `displayName`, `claims` (a text for every `ClaimField`, empty
     when the person has no value) and `phoneNumberVerified`.
+  - `CustomAttribute` - one of the tenant's custom attributes: `name`,
+    `displayName`, `type`, `maxLength`, `allowedValues`, `minimum`,
+    `maximum`, `required`, `editable`, and `value` as text, empty when the
+    person has none.
   - `Client(tenant, fetch?)` - base path `/t/{tenant}/interaction`; methods
     and the requests they send:
 
@@ -123,6 +127,8 @@ its header); the pages see plain values.
     | `answerBackchannelRequest(id, "allow" or "deny")` | `POST /backchannel-requests/{id}` (answers `BackchannelAnswer`: `approved`, `denied`, or `step_up` with `continueTo`, refused unless it is `/t/{tenant}/account/sign-in?continue=account`) |
     | `profile()` | `GET /profile` (answers a `Profile`, with the read-only `email`, `null` when there is none) |
     | `saveProfile(displayName, claims)` | `PUT /profile` `{ display_name?, claims }` (answers the `Profile` kept) |
+    | `attributes()` | `GET /attributes` (answers `CustomAttribute`s; an item without a name or of another type is left out) |
+    | `saveAttributes(attributes)` | `PUT /attributes` `{ attributes }` with the editable ones only, each value of its type (`null` for an empty one, a whole number as a number, a boolean as `true` or `false`), the others left for the server to keep (answers the `CustomAttribute`s kept) |
     | `passkeyOptions()` | `POST /sign-in/steps/passkey/options` (answers `public_key`) |
     | `submitPasskey(answer)` | `POST /sign-in/steps/passkey` |
     | `alternatives()` | `GET /sign-in/alternatives` (answers the keys) |

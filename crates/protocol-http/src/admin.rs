@@ -56,6 +56,7 @@ use time::format_description::well_known::Rfc3339;
 
 mod access_lists;
 mod applications;
+mod attributes;
 mod audit;
 mod authorization;
 mod certificate_authority;
@@ -108,6 +109,15 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         Permission::CredentialsWrite,
     ),
     ("PUT", "/users/{user_id}/claims", Permission::UsersWrite),
+    ("PUT", "/users/{user_id}/attributes", Permission::UsersWrite),
+    ("GET", "/custom-attributes", Permission::UsersRead),
+    ("GET", "/custom-attributes/{name}", Permission::UsersRead),
+    ("PUT", "/custom-attributes/{name}", Permission::UsersWrite),
+    (
+        "DELETE",
+        "/custom-attributes/{name}",
+        Permission::UsersWrite,
+    ),
     ("GET", "/users/{user_id}/sessions", Permission::SessionsRead),
     ("GET", "/users/{user_id}/consents", Permission::UsersRead),
     (
@@ -836,6 +846,25 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         IfMatch::Taken,
     ),
     (
+        "PUT",
+        "/users/{user_id}/attributes",
+        "/users/{user_id}",
+        IfMatch::Taken,
+    ),
+    // A `PUT` that adds an attribute has no version to match.
+    (
+        "PUT",
+        "/custom-attributes/{name}",
+        "/custom-attributes/{name}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/custom-attributes/{name}",
+        "/custom-attributes/{name}",
+        IfMatch::Taken,
+    ),
+    (
         "PATCH",
         "/identity-providers/{provider_id}",
         "/identity-providers/{provider_id}",
@@ -1392,6 +1421,8 @@ pub struct AdminState {
     pub authorization: AuthorizationService,
     /// The users.
     pub identity: IdentityService,
+    /// The tenant's schema of custom attributes, and a person's values.
+    pub attributes: hodor_identity::api::AttributeService,
     /// Their sessions.
     pub sessions: SessionService,
     /// The audit log.
@@ -1615,6 +1646,7 @@ fn shared_routes() -> Router<Shared> {
         .merge(authorization::routes())
         .merge(access_lists::routes())
         .merge(groups::routes())
+        .merge(attributes::routes())
         .merge(organizations::routes())
         .merge(people::routes())
         .merge(posture::routes())
@@ -2510,6 +2542,10 @@ pub static ADMIN_LISTS: &[(&str, &hodor_kernel::list::ListShape)] = &[
     ("/service-accounts", &hodor_identity::api::SERVICE_ACCOUNTS),
     ("/agents", &hodor_identity::api::AGENTS),
     ("/identity-providers", &hodor_federation::api::PROVIDERS),
+    (
+        "/custom-attributes",
+        &hodor_identity::api::CUSTOM_ATTRIBUTES,
+    ),
 ];
 
 /// Reads the query of a list against its shape: `filter[<field>]`,
@@ -2600,6 +2636,7 @@ struct UserBody {
     locale: Option<String>,
     identifiers: Vec<IdentifierBody>,
     claims: ClaimsBody,
+    attributes: hodor_identity::api::AttributeValues,
     created_at: String,
     updated_at: String,
 }
@@ -2626,6 +2663,7 @@ impl From<&User> for UserBody {
                 })
                 .collect(),
             claims: ClaimsBody::of(&state.claims, state.kind == UserKind::Human),
+            attributes: state.attributes.clone(),
             created_at: written(state.created_at),
             updated_at: written(state.updated_at),
         }
@@ -3245,6 +3283,7 @@ struct ProviderBody {
     directory: Option<DirectoryBody>,
     saml: Option<SamlBody>,
     metadata_address: Option<String>,
+    custom_attributes: hodor_federation::api::CustomAttributes,
     created_at: String,
     updated_at: String,
 }
@@ -3263,6 +3302,7 @@ fn provider_body(provider: &IdentityProvider, public_url: &str, slug: &str) -> P
         scopes: state.settings.scopes.clone(),
         creates_users: state.settings.creates_users,
         trusts_email: state.settings.trusts_email,
+        custom_attributes: state.settings.custom_attributes.clone(),
         status: state.status.as_str(),
         // Nobody leaves for a directory, so nobody comes back from one. A
         // SAML provider is given Hodor's metadata instead.
@@ -3388,6 +3428,7 @@ struct NewProviderBody {
     trusts_email: Option<bool>,
     directory: Option<DirectoryInput>,
     saml: Option<SamlInput>,
+    custom_attributes: Option<hodor_federation::api::CustomAttributes>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3401,6 +3442,7 @@ struct ProviderChangesBody {
     trusts_email: Option<bool>,
     directory: Option<DirectoryInput>,
     saml: Option<SamlInput>,
+    custom_attributes: Option<hodor_federation::api::CustomAttributes>,
 }
 
 /// No `Debug`: this holds a client secret until it is sealed.
@@ -3509,6 +3551,7 @@ async fn create_provider(
                     directory: new
                         .directory
                         .map(|given| given.over(DirectorySettings::new("", ""))),
+                    custom_attributes: new.custom_attributes.unwrap_or_default(),
                 },
                 client_secret: Secret::from(new.client_secret),
             };
@@ -3582,6 +3625,8 @@ async fn change_provider(
                     (Some(given), None) => Some(given.over(DirectorySettings::new("", ""))),
                     (None, was) => was,
                 },
+                // Replaced whole when given.
+                custom_attributes: changes.custom_attributes.unwrap_or(now.custom_attributes),
             };
             let provider = federation
                 .change_provider(&tenant, ChangeProvider { id, settings }, caller)

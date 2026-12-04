@@ -7,6 +7,7 @@
 
 mod access_list;
 mod api_key;
+mod attribute;
 mod audit;
 mod authentication;
 mod authorization;
@@ -60,6 +61,7 @@ mod webhooks;
 
 pub use access_list::PgAccessListStore;
 pub use api_key::PgApiKeyStore;
+pub use attribute::PgAttributeSchemaRepository;
 pub use audit::{AuditChainHeads, AuditRetention, PgAuditLog, RetentionReport};
 pub use authentication::{
     PgAttemptStore, PgEmailSignInStore, PgTransactionStore, PgVerificationTokenStore,

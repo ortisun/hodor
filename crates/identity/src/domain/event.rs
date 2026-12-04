@@ -94,6 +94,12 @@ pub enum UserEvent {
         /// The user.
         user_id: UserId,
     },
+    /// A person's custom attributes changed. Carries neither a name nor a
+    /// value.
+    AttributesChanged {
+        /// The user.
+        user_id: UserId,
+    },
 }
 
 impl DomainEvent for UserEvent {
@@ -111,6 +117,7 @@ impl DomainEvent for UserEvent {
             Self::IdentifierRemoved { .. } => "identity.identifier_removed",
             Self::PrimaryIdentifierChanged { .. } => "identity.primary_identifier_changed",
             Self::ProfileChanged { .. } => "identity.profile_changed",
+            Self::AttributesChanged { .. } => "identity.attributes_changed",
         }
     }
 }

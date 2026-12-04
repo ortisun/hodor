@@ -9,7 +9,7 @@ modules are private; other crates use the `api` module.
 ## Interface
 
 - `lib.rs: pub mod api` re-exports:
-  - Use cases: `ProvisioningService`, `ProvisioningPorts { units_of_work, identity, groups, users, provisioned_groups, deprovisioning, access, clock }`, `Listed { total, start_index, resources }`.
+  - Use cases: `ProvisioningService` (with `with_attributes(AttributeService)`: the enterprise extension sets the custom attributes whose definition names its attribute, before the identity replacement, a refused value refusing the whole request with `invalid_value`), `ProvisioningPorts { units_of_work, identity, groups, users, provisioned_groups, deprovisioning, access, clock }`, `Listed { total, start_index, resources }`.
   - Ports: `ProvisionedUserRepository`, `ProvisionedGroupRepository`, `DeprovisioningPolicy` (with `Deprovisioning`), `AccessRevoker`.
   - `PATCH`: `read_patch`, `read_path`, `apply_patch`, `PatchRequest`, `PatchOperation`, `PatchOp`, `PatchPath`, `Shape`, `USER_SHAPE`, `GROUP_SHAPE`, `PATCH_SCHEMA`, `MAX_PATCH_OPERATIONS` (100), `MAX_PATH_CHARACTERS` (1000); value filters of paths: `parse_element_filter`, `ElementFilter`.
   - Versions: `version_of`, `Precondition` (`read`, `admits`).

@@ -11,11 +11,12 @@ modules are private; other crates use the `api` module.
 ## Interface
 
 - `lib.rs: pub mod api` re-exports:
-  - Ports: `UserRepository`, `GroupRepository`, `GroupPolicy`, `OrganizationRepository`, `WorkloadRepository`, `WorkloadAccess`, `PersonAccess`.
+  - Ports: `UserRepository`, `AttributeSchemaRepository`, `GroupRepository`, `GroupPolicy`, `OrganizationRepository`, `WorkloadRepository`, `WorkloadAccess`, `PersonAccess`.
   - Use cases: `CreateUser`, `IdentityService` (with `with_groups` and `with_organizations`, which take a user marked Deleted out of every group and organization), `GroupService`, `OrganizationService`, `WorkloadService` with `CreateWorkload` and `ChangeWorkload`, and the revocation reasons `WORKLOAD_DISABLED` and `WORKLOAD_DELETED`.
   - Service accounts and agents: `Workload`, `WorkloadStatus`, `WorkloadEvent`, `MAX_WORKLOAD_OWNERS` and the pure rules `checked_owners` and `workload_profile`.
   - Organizations: `Organization`, `OrganizationName`, `OrganizationSnapshot`, `OrganizationEvent`, `Unit`, `UnitId`, `UnitKind`, `UnitChange`, `Membership`, `Tree`, `MAX_UNIT_LEVELS` and the pure rule `check_placement`.
   - Groups: `Group`, `GroupEvent`, `GroupMember`, `GroupName`, `GroupSnapshot`, `MAX_NAME_CHARACTERS`, `MAX_DESCRIPTION_CHARACTERS`, and the pure rules `check_nesting`, `depth`, `effective_groups`.
+  - Custom attributes: `AttributeService`, `AttributeChange`, `Defined`, `AttributeDefinition`, `AttributeDefinitionSnapshot`, `AttributeEvent`, `AttributeSchema`, `AttributeSettings`, `AttributeType`, `AttributeValues`, `Editor`, the list `CUSTOM_ATTRIBUTES` with `attribute_value`, `attribute_matches` and `attribute_named`, `is_attribute_name`, and the bounds `MAX_ATTRIBUTES`, `LONGEST_ATTRIBUTE_NAME`, `LONGEST_ATTRIBUTE_DISPLAY_NAME`, `LONGEST_TEXT_ATTRIBUTE`, `MAX_ALLOWED_VALUES`, `LARGEST_SAFE_INTEGER`, `LARGEST_ATTRIBUTE_VALUE`, `RESERVED_ATTRIBUTE_NAMES` and `SCIM_ATTRIBUTES`.
   - Events: `UserEvent`.
   - Identifiers: `IdentifierId`, `IdentifierKind`, `LoginIdentifier`, `NormalizedIdentifier`.
   - Users: `Profile`, `User`, `UserKind`, `UserSnapshot`, `UserStatus`.
@@ -25,6 +26,7 @@ modules are private; other crates use the `api` module.
   - `Ports<'a> { units_of_work, users }`: the ports under test.
   - `run_contract(ports)`: the contract suite every `UserRepository` must pass. The module documentation says the in-memory fake and the PostgreSQL adapter both run it.
   - `every_standard_claim()`: a `StandardClaims` with every claim given a value, the longest of a kind where it matters, so that a store that cuts or loses one is caught; other crates' tests use it too.
+  - `InMemoryAttributeSchema`, `AttributePorts<'a> { units_of_work, schema }` and `run_attribute_contract(ports)`: the same for the schema of custom attributes. `every_kind_of_attribute()` gives a value of every type, the longest text included.
   - `InMemoryGroups`, `FixedGroupPolicy(depth)`, `GroupPorts<'a> { units_of_work, users, groups }` and `run_group_contract(ports)`: the same for groups.
   - `InMemoryOrganizations`, `OrganizationPorts<'a> { units_of_work, users, organizations }` and `run_organization_contract(ports)`: the same for organizations.
   - `InMemoryWorkloads::over(users)`, `WorkloadPorts<'a> { units_of_work, users, workloads }` and `run_workload_contract(ports)`: the same for the owners of service accounts and agents; the in-memory store lists from the `InMemoryUsers` it is given. `RecordingWorkloadAccess` remembers each `(tenant, workload, reason)` it was asked to end, for use case tests.
@@ -49,6 +51,7 @@ modules are private; other crates use the `api` module.
   - frees the identifiers of an erased user while keeping its row;
   - lists users in creation order with `after` and `limit` paging.
   - stores every standard claim, stores a replacement that keeps fewer, and keeps none once the user is marked Deleted.
+  - stores a value of every type of custom attribute, reads and removes one attribute's values within the tenant only, and keeps none once the user is marked Deleted.
 - Each case of the contract uses tenants of its own, so runs can share one database (`run_contract` doc comment).
 
 ## Side Effects

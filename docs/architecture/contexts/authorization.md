@@ -273,14 +273,14 @@ The binaries resolve a subject's attributes through the identity and OAuth conte
 
 | Subject | Attributes |
 |---|---|
-| A user | `status` (`active`, `suspended`, …), `kind` (`human`, `service_account` or `agent`), `groups`, the identifiers of every group the user is in, directly or through other groups, and `organizations`, the identifiers of the organizations the user is a member of |
+| A user | `status` (`active`, `suspended`, …), `kind` (`human`, `service_account` or `agent`), `groups`, the identifiers of every group the user is in, directly or through other groups, and `organizations`, the identifiers of the organizations the user is a member of. And each [custom attribute](identity.md#custom-attributes) the person has a value of, by its name: a text or a date as a string, an integer as a number, a boolean as itself. No custom attribute can take one of the four names before it |
 | A client | `application` (its application's identifier), `client_type` (`confidential` or `public`) and `enabled`; and `principal`, the identifier of the service account or agent it acts as, only when it is [bound to one](oauth.md#clients-that-act-as-a-workload) |
 
 A token made by [token exchange](oauth.md#token-exchange) names the person in `sub` and the agent in `act`: an application that asks about the token's subject asks about the person, and may pass the agent as an asserted attribute when its policy cares. A [service account or an agent](identity.md#service-accounts-and-agents) is a user. The token of a client that acts as one names it in `sub`, so an application that asks about the token's subject asks about the workload, with the subject kind `user`, and the roles assigned to the workload decide.
 
 A subject Hodor does not know, including an identifier that is not one of its own, has no attributes, as for any engine. The attributes are given to the engine and never written back to the caller.
 
-A user's attributes, their groups and their organizations are read together, in one transaction, at every decision; nothing of them is kept from one decision to the next.
+A user's attributes, their custom attributes, their groups and their organizations are read together, in one transaction, at every decision; nothing of them is kept from one decision to the next. A person whose `department` changed is decided by the new one on the next decision.
 
 ### The cost of a decision
 
@@ -338,7 +338,7 @@ Every decision an application asks for is recorded, whichever engine made it, in
 | Effect and reason | `allow`, `deny` or `indeterminate`, and the stable reason code |
 | Engine and policy version | The engine that decided, and the revision or version it decided with |
 | Time and duration | When it was decided, and how long it took in microseconds |
-| Input | What the engine was given, with the tenant's masks applied: the subject's resolved attributes, the asserted attributes when the binding trusts them, the resource's attributes, the context's attributes and the application |
+| Input | What the engine was given, with the tenant's masks applied: the subject's resolved attributes, the asserted attributes when the binding trusts them, the resource's attributes, the context's attributes and the application. Of the subject, only what Hodor resolves of its own, the attributes of the table [above](#what-hodor-knows-about-a-subject) before a person's custom attributes: **a custom attribute's value is never recorded**, whatever the masks say ([Decision 0113](../../decisions/0113-custom-attributes.md)) |
 | Masked | The paths that were masked, never what they held |
 
 ### The tenant's settings
@@ -419,6 +419,8 @@ A condition reads four variables:
 subject.attributes.department == resource.attributes.department
   && context.time < "2027-01-01T00:00:00Z"
 ```
+
+`subject.attributes.department` here is a [custom attribute](identity.md#custom-attributes) of the tenant's schema. A person without a value of it has no such member: a condition that reads it **fails**, as below, and never allows; `has(subject.attributes.department)` asks first. A date is text, `YYYY-MM-DD`, so comparing two compares the days.
 
 **When a role is defined, every condition is checked**, and the role is refused if one fails:
 

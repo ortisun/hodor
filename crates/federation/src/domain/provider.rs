@@ -1,7 +1,8 @@
 //! Identity providers: who a tenant trusts to vouch for people.
 
-use hodor_identity::api::{ClaimField, StandardClaims};
+use hodor_identity::api::{ClaimField, StandardClaims, is_attribute_name};
 use hodor_kernel::{DomainError, SealedSecret, Timestamp};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 hodor_kernel::define_id!(
@@ -173,6 +174,91 @@ pub fn claims_from(
 /// characters: past it, no rule of a claim could hold.
 pub const LONGEST_CLAIM_VALUE: usize = 1024;
 
+/// Which of the provider's claims or attributes gives which of the
+/// tenant's custom attributes to a person it creates: a custom attribute's
+/// name to the provider's own name. See
+/// `docs/architecture/contexts/federation.md`, "Custom attributes from a
+/// provider".
+pub type CustomAttributes = BTreeMap<String, String>;
+
+/// The most custom attributes a provider gives, as many as a schema holds.
+pub const MAX_CUSTOM_ATTRIBUTES: usize = 50;
+
+/// The custom attributes of a provider of `kind`, checked: each name an
+/// attribute's, each of the provider's names by the rule of its others.
+fn check_custom_attributes(
+    kind: ProviderKind,
+    custom: &CustomAttributes,
+) -> Result<(), DomainError> {
+    let invalid = |message: &'static str| {
+        DomainError::invalid("federation.custom_attributes_invalid", message)
+    };
+    if custom.len() > MAX_CUSTOM_ATTRIBUTES {
+        return Err(invalid("a provider gives at most 50 custom attributes"));
+    }
+    if !custom.keys().all(|name| is_attribute_name(name)) {
+        return Err(invalid(
+            "a custom attribute's name is a lowercase letter, then at most 63 lowercase \
+             letters, digits and underscores",
+        ));
+    }
+    for given in custom.values() {
+        let named = if kind == ProviderKind::Ldap {
+            is_directory_attribute(given)
+        } else {
+            (1..=255).contains(&given.chars().count())
+                && !given.chars().any(|c| c.is_control() || c.is_whitespace())
+        };
+        if !named {
+            return Err(invalid(if kind == ProviderKind::Ldap {
+                "a directory's attribute name is a letter followed by letters, digits and \
+                 hyphens"
+            } else {
+                "a provider's claim or attribute name is 1 to 255 characters without spaces"
+            }));
+        }
+    }
+    Ok(())
+}
+
+fn is_directory_attribute(attribute: &str) -> bool {
+    let bytes = attribute.as_bytes();
+    (1..=64).contains(&bytes.len())
+        && bytes[0].is_ascii_alphabetic()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+}
+
+/// The custom attributes of what a provider said, by their names: each
+/// read by `read` from the provider's name, as given. A string is kept
+/// trimmed, unless it is empty or longer than [`LONGEST_CLAIM_VALUE`]; a
+/// number or a boolean is kept; anything else is left out. The tenant's
+/// schema checks them, leniently, when the person is created.
+#[must_use]
+pub fn custom_values_from(
+    custom: &CustomAttributes,
+    read: impl Fn(&str) -> Option<Value>,
+) -> BTreeMap<String, Value> {
+    custom
+        .iter()
+        .filter_map(|(name, given)| {
+            let value = match read(given)? {
+                Value::String(text) => {
+                    let text = text.trim();
+                    if text.is_empty() || text.chars().count() > LONGEST_CLAIM_VALUE {
+                        return None;
+                    }
+                    Value::String(text.to_owned())
+                }
+                value @ (Value::Number(_) | Value::Bool(_)) => value,
+                _ => return None,
+            };
+            Some((name.clone(), value))
+        })
+        .collect()
+}
+
 /// What only a directory has: where its people are and how one is found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectorySettings {
@@ -246,13 +332,7 @@ impl DirectorySettings {
         .into_iter()
         .chain(self.claim_attributes.values())
         {
-            let bytes = attribute.as_bytes();
-            let named = (1..=64).contains(&bytes.len())
-                && bytes[0].is_ascii_alphabetic()
-                && bytes
-                    .iter()
-                    .all(|b| b.is_ascii_alphanumeric() || *b == b'-');
-            if !named {
+            if !is_directory_attribute(attribute) {
                 return Err(invalid(
                     "an attribute name is a letter followed by letters, digits and hyphens",
                 ));
@@ -424,6 +504,9 @@ pub struct ProviderSettings {
     /// What only a SAML identity provider has. There for the kind `saml`
     /// and for no other.
     pub saml: Option<SamlSettings>,
+    /// Which of the provider's claims or attributes gives which of the
+    /// tenant's custom attributes, for a provider of any kind.
+    pub custom_attributes: CustomAttributes,
 }
 
 impl ProviderSettings {
@@ -585,6 +668,7 @@ impl ProviderSettings {
                 ));
             }
         };
+        check_custom_attributes(kind, &self.custom_attributes)?;
         Ok(self)
     }
 }
@@ -786,6 +870,93 @@ impl IdentityProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_provider_s_custom_attributes_keep_to_their_rules() {
+        let named = |pairs: &[(&str, &str)]| -> CustomAttributes {
+            pairs
+                .iter()
+                .map(|(name, given)| ((*name).to_owned(), (*given).to_owned()))
+                .collect()
+        };
+        let check = |kind: ProviderKind, custom: CustomAttributes| {
+            check_custom_attributes(kind, &custom).map_err(|error| error.code().to_owned())
+        };
+        assert_eq!(
+            check(
+                ProviderKind::OpenIdConnect,
+                named(&[
+                    ("department", "https://example.com/claims/dept"),
+                    ("badge", "dept")
+                ])
+            ),
+            Ok(())
+        );
+        let many: CustomAttributes = (0..=MAX_CUSTOM_ATTRIBUTES)
+            .map(|index| (format!("a{index}"), "claim".to_owned()))
+            .collect();
+        for (kind, custom) in [
+            (ProviderKind::OpenIdConnect, many),
+            (
+                ProviderKind::OpenIdConnect,
+                named(&[("Department", "dept")]),
+            ),
+            (ProviderKind::GitHub, named(&[("department", "")])),
+            (
+                ProviderKind::Saml,
+                named(&[("department", "department number")]),
+            ),
+            (
+                ProviderKind::Ldap,
+                named(&[("department", "https://example.com/x")]),
+            ),
+        ] {
+            assert_eq!(
+                check(kind, custom),
+                Err("federation.custom_attributes_invalid".to_owned())
+            );
+        }
+        assert_eq!(
+            check(
+                ProviderKind::Ldap,
+                named(&[("department", "departmentNumber")])
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn what_a_provider_says_is_read_as_text_numbers_and_booleans_only() {
+        let custom: CustomAttributes = [
+            ("a", "text"),
+            ("b", "number"),
+            ("c", "flag"),
+            ("d", "empty"),
+            ("e", "list"),
+            ("f", "object"),
+            ("g", "missing"),
+            ("h", "long"),
+        ]
+        .iter()
+        .map(|(name, given)| ((*name).to_owned(), (*given).to_owned()))
+        .collect();
+        let said = json!({
+            "text": "  Sales ",
+            "number": 7,
+            "flag": false,
+            "empty": "  ",
+            "list": ["Sales"],
+            "object": {"name": "Sales"},
+            "long": "x".repeat(LONGEST_CLAIM_VALUE + 1),
+        });
+        assert_eq!(
+            json!(custom_values_from(&custom, |claim| said
+                .get(claim)
+                .cloned())),
+            json!({"a": "Sales", "b": 7, "c": false})
+        );
+    }
 
     fn settings() -> ProviderSettings {
         ProviderSettings {
@@ -797,6 +968,7 @@ mod tests {
             trusts_email: false,
             directory: None,
             saml: None,
+            custom_attributes: Default::default(),
         }
     }
 
@@ -989,6 +1161,7 @@ mod tests {
             trusts_email: false,
             directory: Some(directory),
             saml: None,
+            custom_attributes: Default::default(),
         }
         .checked_for(ProviderKind::Ldap, &["ldap.dev:389".to_owned()])
     }
@@ -1079,6 +1252,7 @@ mod tests {
                 "https://idp.example.com/sso",
                 certificate,
             )),
+            custom_attributes: Default::default(),
         }
         .checked_for(ProviderKind::Saml, &[])
     }

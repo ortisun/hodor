@@ -3,6 +3,7 @@
 //! applications, recovery codes and checking the audit log.
 
 mod applications;
+mod attributes;
 mod authority;
 mod client_certificate_authorities;
 mod decisions;
@@ -203,7 +204,7 @@ enum Command {
         command: memberships::GroupCommand,
     },
 
-    /// Manage a person's standard claims.
+    /// Manage a person's standard claims and custom attributes.
     User {
         /// Connection URL of the application role.
         #[arg(
@@ -215,6 +216,21 @@ enum Command {
         database_url: Option<String>,
         #[command(subcommand)]
         command: users::UserCommand,
+    },
+
+    /// Manage a tenant's custom attributes, the schema of what it keeps of
+    /// its people.
+    Attribute {
+        /// Connection URL of the application role.
+        #[arg(
+            long,
+            env = "HODOR_DATABASE_URL",
+            hide_env_values = true,
+            global = true
+        )]
+        database_url: Option<String>,
+        #[command(subcommand)]
+        command: attributes::AttributeCommand,
     },
 
     /// Manage a tenant's organizations, their units and members, and invite
@@ -749,6 +765,12 @@ enum ProviderCommand {
         /// given once per claim.
         #[arg(long = "claim-attribute")]
         claim_attributes: Vec<String>,
+        /// The claim or attribute of the provider that gives one of the
+        /// tenant's custom attributes to a person it creates, as
+        /// `name=claim`, such as `department=departmentNumber`. May be
+        /// given once per custom attribute.
+        #[arg(long = "custom-attribute")]
+        custom_attributes: Vec<String>,
     },
     /// List a tenant's providers that the options read.
     List {
@@ -2180,8 +2202,19 @@ async fn run_provider(
             sign_on_address,
             certificate,
             claim_attributes,
+            custom_attributes,
             ..
         } => {
+            let mut custom = hodor_federation::api::CustomAttributes::new();
+            for pair in custom_attributes {
+                let Some((name, claim)) = pair.split_once('=') else {
+                    return Err(DomainError::invalid(
+                        "federation.custom_attributes_invalid",
+                        "a custom attribute is written name=claim",
+                    ));
+                };
+                custom.insert(name.trim().to_owned(), claim.trim().to_owned());
+            }
             let mut claims = hodor_federation::api::ClaimAttributes::new();
             for pair in claim_attributes {
                 let Some((claim, attribute)) = pair.split_once('=') else {
@@ -2269,6 +2302,7 @@ async fn run_provider(
                             creates_users: !no_create_users,
                             trusts_email: trust_email,
                             directory,
+                            custom_attributes: custom,
                         },
                         client_secret: Secret::from(client_secret),
                     },
@@ -3129,6 +3163,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
         } => {
             let database = connect(database_url).await?;
             print(users::run(&database, command).await)?;
+        }
+        Command::Attribute {
+            database_url,
+            command,
+        } => {
+            let database = connect(database_url).await?;
+            print(attributes::run(&database, command).await)?;
         }
         Command::ServiceAccount {
             database_url,

@@ -25,8 +25,11 @@ use hodor_federation::api::{
     SamlAnswer, SamlClient, SamlSettings, saml_service_provider,
 };
 use hodor_federation::testing::InMemoryFederation;
-use hodor_identity::api::{CreateUser, IdentifierKind, IdentityService, Profile, UserKind};
-use hodor_identity::testing::InMemoryUsers;
+use hodor_identity::api::{
+    AttributeService, AttributeSettings, AttributeType, CreateUser, IdentifierKind,
+    IdentityService, Profile, UserKind,
+};
+use hodor_identity::testing::{InMemoryAttributeSchema, InMemoryUsers};
 use hodor_kernel::clock::testing::FixedClock;
 use hodor_kernel::sealing::testing::FakeSecretBox;
 use hodor_kernel::uow::testing::InMemoryUnitOfWorkFactory;
@@ -149,6 +152,7 @@ struct World {
     key: SigningKey,
     federation: FederationService,
     identity: IdentityService,
+    attributes: AttributeService,
     credentials: CredentialService,
     acme: TenantContext,
     /// The provider `example` of the tenant acme.
@@ -167,6 +171,15 @@ fn settings(creates_users: bool) -> ProviderSettings {
         creates_users,
         trusts_email: false,
         directory: None,
+        // Given only where the tenant's schema has the attribute.
+        custom_attributes: [
+            ("department", "dept"),
+            ("badge_number", "badge"),
+            ("start_date", "start"),
+        ]
+        .into_iter()
+        .map(|(name, claim)| (name.to_owned(), claim.to_owned()))
+        .collect(),
     }
 }
 
@@ -191,7 +204,15 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         Arc::new(tenant_rows),
         clock.clone(),
     );
-    let identity = IdentityService::new(units(), Arc::new(InMemoryUsers::default()), clock.clone());
+    let users = Arc::new(InMemoryUsers::default());
+    let identity = IdentityService::new(units(), users.clone(), clock.clone());
+    let attributes = AttributeService::new(
+        units(),
+        Arc::new(InMemoryAttributeSchema::default()),
+        users,
+        identity.clone(),
+        clock.clone(),
+    );
     let credentials = CredentialService::new(
         units(),
         Arc::new(InMemoryPasswords::default()),
@@ -250,7 +271,8 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         digest.clone(),
         clock.clone(),
         PUBLIC,
-    );
+    )
+    .with_attributes(attributes.clone());
     let external = match directory {
         Some((_, client)) => {
             external.with_directories(client, guard.clone(), Arc::new(FiveAttempts))
@@ -352,6 +374,7 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         digest,
         clock: clock.clone(),
         front_channel: None,
+        attributes: None,
     };
     let router = public_router(
         Arc::new(Tenants {
@@ -371,6 +394,7 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         key,
         federation,
         identity,
+        attributes,
         credentials,
         acme,
         example,
@@ -564,6 +588,9 @@ impl World {
             "address": { "locality": "Recife", "country": "BR", "region": 26 },
             "birthdate": "the twelfth of April",
             "website": 7,
+            "dept": " Sales ",
+            "badge": "4512",
+            "start": "yesterday",
         });
         if let Some((address, verified)) = email {
             claims["email"] = json!(address);
@@ -742,6 +769,58 @@ async fn a_person_nobody_knows_is_created_and_signed_in_on_their_first_visit() {
         assert_eq!(world.count(event), 1, "{event}");
     }
     assert!(world.refusals().is_empty());
+}
+
+impl World {
+    /// Gives acme a department, a badge number and a start date.
+    async fn with_schema(&self) {
+        for (name, kind) in [
+            ("department", AttributeType::text()),
+            (
+                "badge_number",
+                AttributeType::Integer {
+                    minimum: Some(1),
+                    maximum: None,
+                },
+            ),
+            ("start_date", AttributeType::Date),
+        ] {
+            self.attributes
+                .define(
+                    &self.acme,
+                    name,
+                    AttributeSettings::of(kind),
+                    Caller::system(),
+                )
+                .await
+                .expect("defined");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_person_created_by_a_provider_gets_the_custom_attributes_it_maps_that_hold() {
+    let world = world().await;
+    world.with_schema().await;
+    let (_, reply) = world
+        .sign_in("subject-of-bia", Some(("bia@example.com", true)))
+        .await;
+    assert_eq!(reply.sign_in_status(), "completed", "{:?}", reply.body);
+    let user = world
+        .identity
+        .find_by_login(&world.acme, "bia@example.com")
+        .await
+        .expect("find")
+        .expect("created");
+    // The text trimmed, the number read by the attribute's type, and the
+    // date that is not one left out.
+    assert_eq!(
+        json!(user.snapshot().attributes),
+        json!({"department": "Sales", "badge_number": 4512})
+    );
+    assert_eq!(world.count("identity.attributes_changed"), 1);
+    let published = format!("{:?}", world.units_of_work.committed_events());
+    assert!(!published.contains("Sales") && !published.contains("4512"));
 }
 
 #[tokio::test]
@@ -1337,6 +1416,7 @@ impl World {
                         creates_users: true,
                         trusts_email: false,
                         directory: None,
+                        custom_attributes: Default::default(),
                     },
                     client_secret: Secret::from(CLIENT_SECRET.to_owned()),
                 },
@@ -1684,6 +1764,7 @@ async fn directory_world(trusts_email: bool) -> DirectoryWorld {
                         .collect(),
                         ..DirectorySettings::new(BASE, "(uid={identifier})")
                     }),
+                    custom_attributes: Default::default(),
                 },
                 client_secret: Secret::from(BIND_PASSWORD.to_owned()),
             },
@@ -1947,6 +2028,7 @@ async fn a_directory_that_is_not_on_the_list_cannot_be_added() {
                     creates_users: true,
                     trusts_email: false,
                     directory: Some(DirectorySettings::new(BASE, "(uid={identifier})")),
+                    custom_attributes: Default::default(),
                 },
                 client_secret: Secret::from(BIND_PASSWORD.to_owned()),
             },
@@ -1993,6 +2075,10 @@ async fn saml_world() -> (World, TestIdentityProvider) {
                         .collect(),
                         ..SamlSettings::new(SAML_SIGN_ON, identity_provider.certificate_pem())
                     }),
+                    custom_attributes: [("department", "departmentNumber")]
+                        .into_iter()
+                        .map(|(name, attribute)| (name.to_owned(), attribute.to_owned()))
+                        .collect(),
                 },
                 client_secret: Secret::from(String::new()),
             },
@@ -2144,6 +2230,7 @@ impl World {
                 ("firstName".to_owned(), vec!["Bia".to_owned()]),
                 ("phone".to_owned(), vec!["+55 81 3333-4444".to_owned()]),
                 ("country".to_owned(), vec!["BR".to_owned()]),
+                ("departmentNumber".to_owned(), vec!["Support".to_owned()]),
             ],
             ..ResponseDraft::good(&service_provider, identity_provider, request_id, now)
         };
@@ -2202,7 +2289,41 @@ async fn a_person_signs_in_through_a_saml_identity_provider_and_is_the_same_user
         claims.address.as_ref().and_then(|a| a.country.as_deref()),
         Some("BR")
     );
+    // The tenant has no schema, so its custom attribute gave nothing.
+    assert!(user.snapshot().attributes.is_empty());
     assert!(world.refusals().is_empty(), "{:?}", world.refusals());
+}
+
+#[tokio::test]
+async fn a_saml_response_s_custom_attributes_are_kept_with_its_answer_and_given_at_the_end() {
+    let (world, identity_provider) = saml_world().await;
+    world.with_schema().await;
+    let mut browser = Browser::default();
+    let leaving = browser.leave_for_saml(&world).await;
+    let response = world.saml_response(
+        &identity_provider,
+        &leaving.request_id,
+        "corp-0042",
+        "bia@corp.example",
+    );
+    let posted = world.post_saml(&response, &leaving.relay_state).await;
+    let finished = browser.finish_saml(&world, &posted).await;
+    assert_eq!(
+        finished.sign_in_status(),
+        "completed",
+        "{:?}",
+        finished.body
+    );
+    let user = world
+        .identity
+        .find_by_login(&world.acme, "bia@corp.example")
+        .await
+        .expect("find")
+        .expect("created");
+    assert_eq!(
+        json!(user.snapshot().attributes),
+        json!({"department": "Support"})
+    );
 }
 
 #[tokio::test]

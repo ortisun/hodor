@@ -16,17 +16,17 @@ use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_ldap::LdapDirectoryClient;
 use hodor_adapters_postgres::{
     Database, KeyReportSigner, PgAccessListStore, PgAccessTokenRecordStore, PgAccessTokenStore,
-    PgApiKeyStore, PgApplicationStore, PgAttemptStore, PgAuditLog, PgAuthorityStore,
-    PgAuthorizationCodeStore, PgAuthorizationRequestStore, PgBackchannelRequestStore,
-    PgBundleStore, PgClaimMapperStore, PgClientAssertionStore, PgClientCertificateAuthorityStore,
-    PgClientRegistrationStore, PgClientStore, PgConsentStore, PgDecisionLogStore, PgDeliveryStore,
-    PgDeprovisioningPolicy, PgDpopProofStore, PgEmailSignInStore, PgEndpointStore,
-    PgEngineBindingStore, PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy,
-    PgGroupRepository, PgIdempotencyStore, PgInitialAccessTokenStore, PgInstanceStatusStore,
-    PgInstanceStore, PgIntermediateStore, PgInvitationRepository, PgKeyStore, PgLinkStore,
-    PgMessageQueue, PgNativeRoleStore, PgOrganizationRepository, PgPairwiseSecretStore,
-    PgPasswordStore, PgPendingAuthorizationStore, PgPolicyVersionStore, PgProviderStore,
-    PgProvisionedGroupRepository, PgProvisionedUserRepository, PgPublicationStore,
+    PgApiKeyStore, PgApplicationStore, PgAttemptStore, PgAttributeSchemaRepository, PgAuditLog,
+    PgAuthorityStore, PgAuthorizationCodeStore, PgAuthorizationRequestStore,
+    PgBackchannelRequestStore, PgBundleStore, PgClaimMapperStore, PgClientAssertionStore,
+    PgClientCertificateAuthorityStore, PgClientRegistrationStore, PgClientStore, PgConsentStore,
+    PgDecisionLogStore, PgDeliveryStore, PgDeprovisioningPolicy, PgDpopProofStore,
+    PgEmailSignInStore, PgEndpointStore, PgEngineBindingStore, PgFrontChannelLogoutStore,
+    PgGrantStore, PgGroupPolicy, PgGroupRepository, PgIdempotencyStore, PgInitialAccessTokenStore,
+    PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore, PgInvitationRepository,
+    PgKeyStore, PgLinkStore, PgMessageQueue, PgNativeRoleStore, PgOrganizationRepository,
+    PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore, PgPolicyVersionStore,
+    PgProviderStore, PgProvisionedGroupRepository, PgProvisionedUserRepository, PgPublicationStore,
     PgRecoveryCodeStore, PgRefreshTokenStore, PgRequestLimiter, PgResourceLocks,
     PgResourceServerStore, PgRoleAssignmentStore, PgSealingStateStore, PgSessionClients,
     PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore, PgTenantDirectory,
@@ -58,7 +58,9 @@ use hodor_federation::api::{
     EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn, FederationService, GitHubClient,
     LockoutPolicy, OpenIdClient, SamlClient,
 };
-use hodor_identity::api::{GroupService, IdentityService, OrganizationService, WorkloadService};
+use hodor_identity::api::{
+    AttributeService, GroupService, IdentityService, OrganizationService, WorkloadService,
+};
 use hodor_kernel::{DomainError, HttpClient, Secret, SecretBox, SystemClock, TenantContext};
 use hodor_keys::api::{
     AuthorityPorts, AuthorityService, AuthoritySetting, KeyProviders, KeyService, RotationPolicy,
@@ -874,6 +876,7 @@ fn interaction(
         clock.clone(),
         &config.public_url,
     );
+    let attributes = custom_attributes(database, &identity);
     let authentication = AuthenticationService::new(
         units(),
         Arc::new(PgTransactionStore),
@@ -896,6 +899,7 @@ fn interaction(
             digest,
             clock,
             front_channel: None,
+            attributes: Some(attributes),
         },
         invitations,
     ))
@@ -1403,6 +1407,18 @@ fn resource_access(
 
 /// Builds everything the SCIM server needs. Like the Authorization API, it
 /// checks access tokens against the tenants' keys.
+/// The use cases of the tenants' custom attributes, whose values are kept
+/// through `identity`.
+fn custom_attributes(database: &Database, identity: &IdentityService) -> AttributeService {
+    AttributeService::new(
+        Arc::new(database.clone()),
+        Arc::new(PgAttributeSchemaRepository),
+        Arc::new(PgUserRepository),
+        identity.clone(),
+        Arc::new(SystemClock),
+    )
+}
+
 fn scim(
     config: &Config,
     database: &Database,
@@ -1438,8 +1454,14 @@ fn scim(
             provisioned_groups: Arc::new(PgProvisionedGroupRepository),
             deprovisioning: Arc::new(PgDeprovisioningPolicy),
             access: Arc::new(revoker),
-            clock,
-        }),
+            clock: clock.clone(),
+        })
+        .with_attributes(custom_attributes(
+            database,
+            &IdentityService::new(units(), Arc::new(PgUserRepository), clock)
+                .with_groups(Arc::new(PgGroupRepository))
+                .with_organizations(Arc::new(PgOrganizationRepository)),
+        )),
         public_url: config.public_url.clone(),
     }
 }
@@ -1785,7 +1807,8 @@ fn external_sign_in(
         Arc::new(LdapDirectoryClient::new(&directory_hosts(config))),
         guard.clone(),
         Arc::new(TenantLockout(tenants.clone())),
-    );
+    )
+    .with_attributes(custom_attributes(database, identity));
     Ok(Some(sign_in))
 }
 
@@ -2108,6 +2131,12 @@ fn administration(
             .with_organizations(Arc::new(PgOrganizationRepository))
             .with_person_access(Arc::new(access_revoker(database))),
         accounts,
+        attributes: custom_attributes(
+            database,
+            &IdentityService::new(units(), Arc::new(PgUserRepository), clock.clone())
+                .with_groups(Arc::new(PgGroupRepository))
+                .with_organizations(Arc::new(PgOrganizationRepository)),
+        ),
         workloads: WorkloadService::new(
             units(),
             IdentityService::new(units(), Arc::new(PgUserRepository), clock.clone())

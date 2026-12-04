@@ -95,6 +95,15 @@ parameters of each list to its shape.
 findings of the security posture computed from
 `ApplicationService::marked_clients`, one per client marked for access
 tokens through the browser, `audit:read`),
+`attributes: AttributeService` (`hodor_identity`; the tenant's custom
+attributes and a person's values of them, `admin/attributes.rs`:
+`PUT /users/{user_id}/attributes`, the whole set of values,
+`AttributeChange::Administrator`; `GET /custom-attributes`, a list of the
+conventions with the shape `CUSTOM_ATTRIBUTES`; `GET`, `PUT` and `DELETE
+/custom-attributes/{name}`, the `PUT` answering `201` for a new attribute
+and `200` for a replaced one, every bound the type does not take refused
+with `identity.attribute_definition_invalid` by `DefinitionBody::settings`
+before the identity context checks the rest),
 `factors: FactorService` (`hodor_authentication`; what an administrator sees
 and removes of a user's factors, `admin/factors.rs`),
 `accounts: AccountService` (`hodor_authentication`; a link to a person's new
@@ -199,6 +208,7 @@ routes and the whole router.
 | POST | `/email` | `account::request_email_change` (body `{ "email", "locale"? }`, a recent sign-in as the factor routes need; `AccountService::request_own_email_change`, `202` `{ "status": "accepted" }` whatever the address) |
 | POST | `/email/confirm` | `account::confirm_email_change` (body `{ "token" }`, no session needed; `AccountService::confirm_email_change`, `200` `{ "email" }`) |
 | POST | `/sign-in/steps/new_password` | `account::submit_new_password` (body `{ "password" }`, the sign-in's CSRF token; `AuthenticationService::awaiting_new_password`, `AccountService::replace_temporary_password`, then `complete_with_new_password`; the answer of a sign-in) |
+| GET, PUT | `/attributes` | `attributes::read_attributes`, `attributes::replace_attributes` (`interaction/attributes.rs`; answer `{ "attributes": [...] }`, every attribute of the schema with its bounds, `required`, `editable` and the person's `value` or `null`, never the SCIM attribute; body `{ "attributes": { … } }`, the PUT with the session's CSRF token, `AttributeChange::Person`; `404 route.not_found` when `InteractionState.attributes` is `None`) |
 | GET | `/sign-in/providers` | `offered_providers` |
 | POST | `/sign-in/providers/{alias}` | `choose_provider` |
 | POST | `/sign-in/providers/{alias}/callback` | `finish_with_provider` |
@@ -603,6 +613,11 @@ root, outside any tenant.
   read. The rules of the claims are the identity context's
   (`identity.claim_invalid`), and the person cannot vouch for a telephone
   number.
+- `/attributes` answers only a signed-in person, as `/profile` does. The
+  rules are the identity context's: an attribute the person may not edit is
+  refused with `identity.attribute_not_editable` whatever the page sends,
+  and each refusal's detail begins with the attribute's name, never its
+  value.
 - `refuse_other_origins` refuses any request other than GET, HEAD or OPTIONS
   whose `Origin` host differs from `Host`, with `403 request.cross_origin`.
   It is layered over every interaction route except the two SAML routes,
@@ -704,7 +719,8 @@ root, outside any tenant.
   sign-in steps, sessions revoked (`sign_out`, `ended_by_user`,
   `revoked_by_administrator`), the frames of a sign-out kept,
   registration, recovery, a person's own
-  profile, user creation, suspension and standard claims, and identity provider creation, change, secret change and
+  profile and custom attributes, user creation, suspension, standard claims and custom attributes, the tenant's
+  schema of custom attributes, and identity provider creation, change, secret change and
   status change. Each authenticated or anonymous `Caller` carries a freshly
   generated `CorrelationId`.
 

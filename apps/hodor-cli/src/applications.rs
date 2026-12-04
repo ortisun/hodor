@@ -388,10 +388,12 @@ pub(crate) enum MapperCommand {
         #[arg(long = "target", required = true)]
         targets: Vec<String>,
         /// Where the value comes from: `attribute`, `groups`,
-        /// `group_member`, `organization` or `constant`.
+        /// `group_member`, `organization`, `constant` or
+        /// `custom_attribute`.
         #[arg(long)]
         source: String,
-        /// The attribute of an `attribute` or `organization` source.
+        /// The attribute of an `attribute`, `organization` or
+        /// `custom_attribute` source.
         #[arg(long)]
         attribute: Option<String>,
         /// The group of a `group_member` source.
@@ -951,7 +953,9 @@ fn source_of(
 fn source_line(source: &ClaimSource) -> String {
     let written = source.to_json();
     match source {
-        ClaimSource::Attribute(_) | ClaimSource::Organization(_) => format!(
+        ClaimSource::Attribute(_)
+        | ClaimSource::Organization(_)
+        | ClaimSource::CustomAttribute(_) => format!(
             "{}:{}",
             source.kind(),
             written["attribute"].as_str().unwrap_or_default()

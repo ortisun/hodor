@@ -13,9 +13,10 @@ use crate::domain::openid::address_claim;
 use crate::domain::text;
 use crate::domain::token::MOST_GROUPS_IN_A_TOKEN;
 use hodor_identity::api::{
-    LONGEST_ADDRESS_PART, LONGEST_BIRTHDATE, LONGEST_FORMATTED_ADDRESS, LONGEST_GENDER,
-    LONGEST_NAME, LONGEST_PAGE_ADDRESS, LONGEST_PHONE_NUMBER, LONGEST_POSTAL_CODE,
-    LONGEST_STREET_ADDRESS, LONGEST_ZONEINFO, StandardClaims,
+    AttributeValues, LARGEST_ATTRIBUTE_VALUE, LONGEST_ADDRESS_PART, LONGEST_BIRTHDATE,
+    LONGEST_FORMATTED_ADDRESS, LONGEST_GENDER, LONGEST_NAME, LONGEST_PAGE_ADDRESS,
+    LONGEST_PHONE_NUMBER, LONGEST_POSTAL_CODE, LONGEST_STREET_ADDRESS, LONGEST_ZONEINFO,
+    StandardClaims, is_attribute_name,
 };
 use hodor_kernel::{DomainError, GroupId, OrganizationId, Timestamp};
 use serde_json::{Map, Value, json};
@@ -350,6 +351,9 @@ pub enum ClaimSource {
     Organization(OrganizationAttribute),
     /// A constant: any JSON value but `null`.
     Constant(Value),
+    /// One of the person's custom attributes, by its name. Not checked
+    /// against the tenant's schema, which may change after.
+    CustomAttribute(String),
 }
 
 impl ClaimSource {
@@ -362,6 +366,7 @@ impl ClaimSource {
             Self::GroupMember(_) => "group_member",
             Self::Organization(_) => "organization",
             Self::Constant(_) => "constant",
+            Self::CustomAttribute(_) => "custom_attribute",
         }
     }
 
@@ -380,6 +385,7 @@ impl ClaimSource {
                 json!({"kind": self.kind(), "attribute": attribute.as_str()})
             }
             Self::Constant(value) => json!({"kind": self.kind(), "value": value}),
+            Self::CustomAttribute(name) => json!({"kind": self.kind(), "attribute": name}),
         }
     }
 
@@ -398,13 +404,14 @@ impl ClaimSource {
             .and_then(Value::as_str)
             .unwrap_or_default();
         let allowed: &[&str] = match kind {
-            "attribute" | "organization" => &["kind", "attribute"],
+            "attribute" | "organization" | "custom_attribute" => &["kind", "attribute"],
             "groups" => &["kind"],
             "group_member" => &["kind", "group_id"],
             "constant" => &["kind", "value"],
             _ => {
                 return Err(source_invalid(
-                    "a source is attribute, groups, group_member, organization or constant",
+                    "a source is attribute, groups, group_member, organization, constant or \
+                     custom_attribute",
                 ));
             }
         };
@@ -423,6 +430,15 @@ impl ClaimSource {
             "attribute" => Self::Attribute(PersonAttribute::parse(attribute())?),
             "organization" => Self::Organization(OrganizationAttribute::parse(attribute())?),
             "groups" => Self::Groups,
+            "custom_attribute" if is_attribute_name(attribute()) => {
+                Self::CustomAttribute(attribute().to_owned())
+            }
+            "custom_attribute" => {
+                return Err(source_invalid(
+                    "custom_attribute names an attribute: a lowercase letter, then at most 63 \
+                     lowercase letters, digits and underscores",
+                ));
+            }
             "group_member" => Self::GroupMember(
                 object
                     .get("group_id")
@@ -450,11 +466,13 @@ impl ClaimSource {
                 text_bound(LONGEST_ORGANIZATION_NAME)
             }
             Self::Constant(value) => value.to_string().len(),
+            // Whatever the schema says, now or later.
+            Self::CustomAttribute(_) => LARGEST_ATTRIBUTE_VALUE,
         }
     }
 
     const fn reads_attributes(&self) -> bool {
-        matches!(self, Self::Attribute(_))
+        matches!(self, Self::Attribute(_) | Self::CustomAttribute(_))
     }
 
     const fn reads_groups(&self) -> bool {
@@ -752,6 +770,9 @@ pub struct PersonAttributes {
     /// When the person was last changed, for the `updated_at` the `claims`
     /// parameter may ask for. No mapper reads it.
     pub updated_at: Option<Timestamp>,
+    /// The person's custom attributes, each already checked against the
+    /// tenant's schema.
+    pub custom: AttributeValues,
 }
 
 /// What must be read for the mappers that apply to a token.
@@ -871,6 +892,11 @@ fn value_of(source: &ClaimSource, facts: &PersonFacts) -> Option<Value> {
             bounded_text(facts.organization_name.as_ref(), LONGEST_ORGANIZATION_NAME),
         ),
         ClaimSource::Constant(value) => Some(value.clone()),
+        ClaimSource::CustomAttribute(name) => attributes
+            .custom
+            .get(name)
+            .filter(|value| value.to_string().len() <= LARGEST_ATTRIBUTE_VALUE)
+            .cloned(),
     }
 }
 
