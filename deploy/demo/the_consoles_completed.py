@@ -416,6 +416,7 @@ def the_account_pages(tenant, address, bia, travel, payroll, suffix):
     second_id = second.call("GET", f"/t/{tenant}/interaction/session").json()["session_id"]
     listed = first.call("GET", f"/t/{tenant}/interaction/sessions").json()["sessions"]
     applications = {one["session_id"]: sorted(app["application"] for app in one["applications"]) for one in listed}
+    shown(f"her sessions and their applications: {applications}; the first {first_id}, the second {second_id}")
     check(applications == {first_id: ["Payroll", "Travel"], second_id: []},
           "she sees her two sessions: Travel and Payroll signed in with the first, none with the second")
 
