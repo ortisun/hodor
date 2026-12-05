@@ -1109,6 +1109,7 @@ fn domains(config: &Config, database: &Database) -> Result<DomainService, Domain
         units_of_work: Arc::new(database.clone()),
         store: Arc::new(PgDomainStore),
         holders: Arc::new(PgDomainHolders::new(database.clone())),
+        hosts: Arc::new(hodor_adapters_postgres::PgHostStore),
         resolver: Arc::new(resolver),
         random: Arc::new(OsRandom),
         clock: Arc::new(SystemClock),

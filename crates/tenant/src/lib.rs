@@ -85,6 +85,16 @@ pub mod api {
         domain_name_invalid, domain_not_found, domain_taken, too_many_domains,
     };
 
+    /// A tenant's host: `docs/architecture/contexts/tenant.md`, "A
+    /// tenant's host".
+    pub use crate::application::host::{HostPorts, HostRead, HostService};
+    pub use crate::application::ports::{HostDirectory, HostStore, ListedHost};
+    pub use crate::domain::host::{
+        HTTPS_PORT, HostOffer, HostRemoval, TenantHost, TenantHostEvent, TenantHostId,
+        TenantHostSnapshot, host_changed, host_domain_not_verified, host_not_found, host_reserved,
+        hosts_not_offered, origin_of,
+    };
+
     /// Deleting a tenant: `docs/architecture/contexts/tenant.md`,
     /// "Deletion and the purge".
     pub use crate::application::purge::{

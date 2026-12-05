@@ -36,6 +36,9 @@ pub use domains::{
     run_domain_contract,
 };
 
+mod hosts;
+pub use hosts::{HostStorePorts, InMemoryHostDirectory, in_memory_hosts, run_host_contract};
+
 /// Tenants kept in memory, implementing both ports. A tenant whose row is
 /// purged stays in the directory as deleted, as the directory of
 /// PostgreSQL keeps it.

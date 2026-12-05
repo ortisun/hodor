@@ -60,6 +60,7 @@ mod session;
 mod support_grant;
 mod tenant;
 mod tenant_domain;
+mod tenant_host;
 mod tenant_logo;
 mod tenant_purge;
 #[cfg(feature = "testing")]
@@ -148,6 +149,7 @@ pub use sqlx::{Error, PgPool};
 pub use support_grant::PgSupportGrantStore;
 pub use tenant::{PgTenantDirectory, PgTenantRepository};
 pub use tenant_domain::{PgDomainHolders, PgDomainStore, PgDueDomainChecks};
+pub use tenant_host::{PgHostDirectory, PgHostStore};
 pub use tenant_logo::PgLogoStore;
 pub use tenant_purge::{
     KeyReportSigner, PgTenantPurgeStore, PurgePass, TENANTS_PER_PASS, TenantPurgeJob,
