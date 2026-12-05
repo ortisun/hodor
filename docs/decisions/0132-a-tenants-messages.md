@@ -1,6 +1,6 @@
 # Decision 0132: A tenant writes its messages per template and language in a small part of Markdown with placeholders, from which Hodor writes the HTML and its text alternative; a link goes only where Hodor's own value points; a preview shows a message before it is saved; and a tenant sends from an address on a domain it verified, once the operator allows it, falling back to Hodor's templates and address
 
-Status: Proposed. It builds Issue-188 of [Milestone 25](../product/epics.md#milestone-25-tenants-of-their-own), the second part of 0.8.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)), on the verified domains of [Decision 0123](0123-verified-domains.md) and the brand of [Decision 0129](0129-a-tenants-brand.md).
+Status: Accepted (by the project owner's coordinator on 2026-12-05: only the console asks for a preview before saving; previewing needs `messages:write`; no logo in messages, no check of the domain's SPF, DKIM and DMARC records, no Reply-To and no fallback to the installation's address when the relay refuses a tenant's sender, in this issue). It builds Issue-188 of [Milestone 25](../product/epics.md#milestone-25-tenants-of-their-own), the second part of 0.8.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)), on the verified domains of [Decision 0123](0123-verified-domains.md) and the brand of [Decision 0129](0129-a-tenants-brand.md).
 
 ## Context
 
