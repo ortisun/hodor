@@ -105,7 +105,10 @@ watched page and the steps a person repeats.
   - `providers.spec.ts` (the OpenID Connect development provider) - a person
     signs in through an identity provider and is created on the first visit;
     a provider does not open an account that already exists with the same
-    address; an address the provider does not vouch for creates nobody; a
+    address, the sign-in page asks the person to sign in to it
+    (`linkWaiting`, a `status`, no alert), and once they do with its password
+    in the same sign-in the provider is linked and later signs them straight
+    in (Decision 0127); an address the provider does not vouch for creates nobody; a
     person who cancels at the provider is told so and can sign in another
     way; the code a provider sent does not stay in the address or work a
     second time; a person reaches the provider and comes back with the

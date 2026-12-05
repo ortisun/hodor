@@ -9,7 +9,6 @@ import {
   PROVIDER,
   PROVIDER_NAME,
   register,
-  signIn,
   signInThroughProvider,
   test,
 } from "./support";
@@ -41,23 +40,49 @@ test("a person signs in through an identity provider and is created on the first
   await expect(page.getByRole("heading", { name: en.accountTitle })).toBeVisible();
 });
 
-test("an identity provider does not open an account that already exists with the same address", async ({ page }) => {
+test("an identity provider does not open an account that already exists, and is linked once the person proves it", async ({
+  page,
+}) => {
   // Ana registers with a password.
   const address = newAddress();
+  const identity = { subject: newSubject(), email: address };
   await register(page, address);
 
-  // Somebody arrives from the provider with her address, vouched for.
-  await signInThroughProvider(page, { subject: newSubject(), email: address });
-
-  await expect(page.getByRole("alert")).toHaveText(en.noticeProviderRefused);
+  // She arrives from the provider with her address, vouched for. Nobody is
+  // signed in by the address alone: the sign-in page asks her to sign in to
+  // the account that has it, and calls nothing a wrong answer.
+  await signInThroughProvider(page, identity);
+  const waiting = page.getByRole("status").filter({ hasText: en.linkWaiting(PROVIDER_NAME) });
+  await expect(waiting).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`${at("sign-in")}$`));
+  await expect(page.getByLabel(en.identifierLabel, { exact: true })).toBeVisible();
   await expectAccessible(page);
-  await page.goto(at(""));
-  await expect(page).toHaveURL(new RegExp(`${at("sign-in")}$`), { timeout: 10_000 });
 
-  // Her own way in still works.
-  await signIn(page, address, PASSWORD);
+  // In the same sign-in, she signs in to her account with its password; the
+  // page still says why while she does.
+  await page.getByLabel(en.identifierLabel, { exact: true }).fill(address);
+  await page.getByRole("button", { name: en.continue, exact: true }).click();
+  await expect(page.getByLabel(en.passwordLabel, { exact: true })).toBeVisible();
+  await expect(waiting).toBeVisible();
+  await page.getByLabel(en.passwordLabel, { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: en.signIn, exact: true }).click();
   await expect(page.getByRole("heading", { name: en.accountTitle })).toBeVisible();
+
+  // Her account now holds the provider.
+  await page.getByRole("link", { name: en.identitiesLink }).click();
+  await expect(page.getByRole("button", { name: en.unlinkProvider(PROVIDER_NAME), exact: true })).toHaveCount(1);
+  await page.goto(at(""));
+  await page.getByRole("button", { name: en.signOut }).click();
+  await expect(page.getByText(en.noticeSignedOut)).toBeVisible();
+
+  // From then on the provider signs her in to her own account, straight in:
+  // the link was made. Her account is the one that holds it.
+  await signInThroughProvider(page, identity);
+  await expect(page.getByRole("heading", { name: en.accountTitle })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`${at("")}$`));
+  await page.getByRole("link", { name: en.identitiesLink }).click();
+  await expect(page.getByRole("button", { name: en.unlinkProvider(PROVIDER_NAME), exact: true })).toHaveCount(1);
 });
 
 test("an address the provider does not vouch for creates nobody", async ({ page }) => {
