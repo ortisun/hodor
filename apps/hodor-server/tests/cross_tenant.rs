@@ -13984,3 +13984,465 @@ async fn a_facebook_or_linkedin_provider_of_one_tenant_serves_no_other() {
         );
     }
 }
+
+/// An OpenID provider on this machine, reached through the development
+/// exception: its description, its keys, and a token endpoint that answers
+/// the ID token it was last told to. Both tenants name it as `corporate`.
+struct CorporateProvider {
+    issuer: String,
+    host: String,
+    authority: SvidAuthority,
+    id_token: Arc<std::sync::Mutex<String>>,
+}
+
+impl CorporateProvider {
+    const ALIAS: &'static str = "corporate";
+    const CLIENT_ID: &'static str = "hodor";
+
+    async fn start() -> Self {
+        use axum::routing::{get, post};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
+        let host = listener.local_addr().expect("address").to_string();
+        let issuer = format!("http://{host}");
+        let authority = SvidAuthority::new();
+        let description = serde_json::json!({
+            "issuer": issuer,
+            "authorization_endpoint": format!("{issuer}/authorize"),
+            "token_endpoint": format!("{issuer}/token"),
+            "jwks_uri": format!("{issuer}/keys"),
+        });
+        let mut keys = authority.bundle();
+        keys["keys"][0]["use"] = serde_json::json!("sig");
+        let id_token: Arc<std::sync::Mutex<String>> = Arc::default();
+        let answered = id_token.clone();
+        let app = axum::Router::new()
+            .route(
+                "/.well-known/openid-configuration",
+                get(move || {
+                    let description = description.clone();
+                    async move { axum::Json(description) }
+                }),
+            )
+            .route(
+                "/keys",
+                get(move || {
+                    let keys = keys.clone();
+                    async move { axum::Json(keys) }
+                }),
+            )
+            .route(
+                "/token",
+                post(move || {
+                    let id_token = answered.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    async move {
+                        axum::Json(serde_json::json!({
+                            "access_token": "an-access-token", "token_type": "Bearer",
+                            "expires_in": 300, "id_token": id_token,
+                        }))
+                    }
+                }),
+            );
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        Self {
+            issuer,
+            host,
+            authority,
+            id_token,
+        }
+    }
+
+    /// The token endpoint's next ID token: of `subject`, vouching for the
+    /// shared address, for the sign-in that sent `nonce`.
+    fn will_answer(&self, subject: &str, nonce: &str) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_secs();
+        let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::ES256);
+        header.kid = Some(SvidAuthority::KID.to_owned());
+        let token = jsonwebtoken::encode(
+            &header,
+            &serde_json::json!({
+                "iss": self.issuer, "sub": subject, "aud": Self::CLIENT_ID,
+                "iat": now, "exp": now + 300, "nonce": nonce,
+                "email": EMAIL, "email_verified": true, "name": "Ana",
+            }),
+            &jsonwebtoken::EncodingKey::from_ec_der(&self.authority.pkcs8),
+        )
+        .expect("an ID token");
+        *self.id_token.lock().unwrap_or_else(|e| e.into_inner()) = token;
+    }
+
+    /// Adds the provider to `tenant`, linking by itself under `domains`.
+    /// Answers its identifier.
+    async fn add_to(&self, world: &World, tenant: &Tenant, domains: &[&str]) -> String {
+        created(
+            world,
+            tenant,
+            "/identity-providers",
+            serde_json::json!({
+                "alias": Self::ALIAS, "display_name": "Corporate",
+                "issuer": self.issuer, "client_id": Self::CLIENT_ID,
+                "client_secret": "a secret of the provider",
+                "automatic_linking_domains": domains,
+            }),
+        )
+        .await
+    }
+
+    /// A whole sign-in of `tenant` through the provider, as the person it
+    /// knows as `subject`. Answers the browser, still in its sign-in, and
+    /// what the provider's callback answered.
+    async fn sign_in(
+        &self,
+        world: &World,
+        tenant: &Tenant,
+        subject: &str,
+    ) -> (Browser, serde_json::Value) {
+        let mut browser = Browser::new(&world.server);
+        let base = format!("/t/{}/interaction/sign-in", tenant.slug);
+        let (status, _) = browser.send(Method::POST, &base, None).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (status, chosen) = browser
+            .send(
+                Method::POST,
+                &format!("{base}/providers/{}", Self::ALIAS),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{chosen}");
+        let redirect = chosen["redirect"].as_str().expect("an address");
+        let query = redirect.split_once('?').expect("a query").1;
+        let sent: std::collections::HashMap<String, String> =
+            form_urlencoded::parse(query.as_bytes())
+                .into_owned()
+                .collect();
+        self.will_answer(subject, &sent["nonce"]);
+        let (status, answer) = browser
+            .send(
+                Method::POST,
+                &format!("{base}/providers/{}/callback", Self::ALIAS),
+                Some(serde_json::json!({ "code": "a-code", "state": sent["state"] })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        (browser, answer)
+    }
+}
+
+/// Who the browser is signed in to `tenant` as, if anyone.
+async fn signed_in_as(browser: &mut Browser, tenant: &Tenant) -> Option<String> {
+    if !browser.cookies.contains_key(SESSION_COOKIE) {
+        return None;
+    }
+    let (status, body) = browser
+        .send(
+            Method::GET,
+            &format!("/t/{}/interaction/session", tenant.slug),
+            None,
+        )
+        .await;
+    (status == StatusCode::OK).then(|| body["user_id"].as_str().unwrap_or_default().to_owned())
+}
+
+/// The links of `tenant`'s providers: each its subject and its user.
+async fn links_of(world: &World, tenant: &Tenant) -> Vec<(String, String)> {
+    sqlx::query_as(
+        "SELECT subject, user_id::text FROM federation.external_identity
+         WHERE tenant_id = $1 ORDER BY subject",
+    )
+    .bind(tenant.context.tenant_id().as_uuid())
+    .fetch_all(world.database.owner())
+    .await
+    .expect("links")
+}
+
+/// The pending links of every tenant: each its tenant, its sign-in and
+/// the account it waits for.
+async fn pending_links(world: &World) -> Vec<(String, String, String)> {
+    sqlx::query_as(
+        "SELECT tenant_id::text, transaction_id::text, user_id::text
+         FROM federation.pending_link ORDER BY tenant_id, transaction_id",
+    )
+    .fetch_all(world.database.owner())
+    .await
+    .expect("pending links")
+}
+
+#[tokio::test]
+async fn a_pending_link_of_one_tenant_is_never_seen_used_or_completed_in_another() {
+    use hodor_adapters_postgres::PgPendingLinkStore;
+    use hodor_authentication::api::TransactionId;
+    use hodor_federation::api::{
+        PENDING_LINK_LIFETIME, PendingLink, PendingLinkStore as _, Subject,
+    };
+    const SUBJECT: &str = "the-same-person-at-the-provider";
+    let provider = CorporateProvider::start().await;
+    let world = world_with(&[
+        ("HODOR_SECRET_KEYS", ROOT_KEY),
+        ("HODOR_OUTBOUND_DEVELOPMENT_HOSTS", provider.host.as_str()),
+    ])
+    .await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let acme_provider = provider.add_to(&world, acme, &[]).await;
+    provider.add_to(&world, globex, &[]).await;
+
+    // At Acme, the provider vouches for the address of Acme's Ana: refused,
+    // and a link waits for her to prove her account.
+    let (mut browser, answer) = provider.sign_in(&world, acme, SUBJECT).await;
+    assert_eq!(answer["status"], "rejected", "{answer}");
+    assert_eq!(
+        answer["link"],
+        serde_json::json!({ "provider": "corporate", "display_name": "Corporate" })
+    );
+    let waiting = pending_links(&world).await;
+    assert_eq!(waiting.len(), 1);
+    let (tenant, transaction, user) = waiting[0].clone();
+    assert_eq!(tenant, acme.context.tenant_id().to_string());
+    assert_eq!(user, acme.ana.to_string());
+    let transaction: TransactionId = transaction.parse().expect("a sign-in");
+
+    // Seen: Globex's sign-ins name no link waiting, and its unit of work
+    // reads none of Acme's rows.
+    let mut theirs = Browser::new(&world.server);
+    let (status, _) = theirs
+        .send(Method::POST, "/t/globex/interaction/sign-in", None)
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, described) = theirs
+        .send(Method::GET, "/t/globex/interaction/sign-in", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(described["link"].is_null(), "{described}");
+    let (status, answer) = browser
+        .send(Method::GET, "/t/globex/interaction/sign-in", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    let store = PgPendingLinkStore;
+    let mut uow = hodor_kernel::UnitOfWorkFactory::begin(world.database.app(), &globex.context)
+        .await
+        .expect("begin");
+    assert!(
+        store
+            .find(uow.as_mut(), transaction)
+            .await
+            .expect("find")
+            .is_none()
+    );
+    let seen: i64 = sqlx::query_scalar("SELECT count(*) FROM federation.pending_link")
+        .fetch_one(hodor_adapters_postgres::connection(uow.as_mut()).expect("connection"))
+        .await
+        .expect("count");
+    assert_eq!(seen, 0, "Globex reads Acme's pending link");
+
+    // Used: Globex can neither take Acme's pending link nor keep one that
+    // names Acme's provider.
+    assert!(
+        store
+            .take(uow.as_mut(), transaction)
+            .await
+            .expect("take")
+            .is_none()
+    );
+    let refused = store
+        .put(
+            uow.as_mut(),
+            &PendingLink {
+                transaction_id: TransactionId::generate(),
+                provider_id: acme_provider.parse().expect("a provider"),
+                subject: Subject::parse("someone").expect("a subject"),
+                user_id: globex.ana,
+                expires_at: SystemClock.now() + PENDING_LINK_LIFETIME,
+            },
+        )
+        .await
+        .expect_err("Acme's provider, from Globex");
+    assert_eq!(refused.code(), "federation.provider_not_found");
+    drop(uow);
+    assert_eq!(pending_links(&world).await.len(), 1, "still Acme's");
+
+    // Completed: the browser that waits proves Globex's Ana on Globex's
+    // paths, with the password that is right in Globex too. Nothing is
+    // linked anywhere, and the link still waits in Acme.
+    let (status, answer) = browser
+        .send(
+            Method::POST,
+            "/t/globex/interaction/sign-in/steps/password",
+            Some(serde_json::json!({ "password": PASSWORD })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    let mut globex_ana = Browser::new(&world.server);
+    let (_, done) = globex_ana.sign_in(globex.slug, EMAIL, PASSWORD).await;
+    assert_eq!(done["status"], "completed", "{done}");
+    assert!(links_of(&world, globex).await.is_empty());
+    assert!(links_of(&world, acme).await.is_empty());
+    assert_eq!(pending_links(&world).await, waiting);
+
+    // In Acme, where it belongs, the same sign-in proves Acme's Ana and
+    // makes the link: Acme's, to Acme's Ana.
+    let (_, identified) = browser
+        .send(
+            Method::POST,
+            "/t/acme/interaction/sign-in/steps/identifier",
+            Some(serde_json::json!({ "identifier": EMAIL })),
+        )
+        .await;
+    assert_eq!(identified["step"], "password", "{identified}");
+    let (_, done) = browser
+        .send(
+            Method::POST,
+            "/t/acme/interaction/sign-in/steps/password",
+            Some(serde_json::json!({ "password": PASSWORD })),
+        )
+        .await;
+    assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(
+        links_of(&world, acme).await,
+        [(SUBJECT.to_owned(), acme.ana.to_string())]
+    );
+    assert!(pending_links(&world).await.is_empty());
+    let (mut again, answer) = provider.sign_in(&world, acme, SUBJECT).await;
+    assert_eq!(answer["status"], "completed", "{answer}");
+    assert_eq!(
+        signed_in_as(&mut again, acme).await,
+        Some(acme.ana.to_string())
+    );
+
+    // Acme's link means nothing in Globex: the same person at the same
+    // provider is refused there, and waits to prove Globex's account.
+    let (mut theirs, answer) = provider.sign_in(&world, globex, SUBJECT).await;
+    assert_eq!(answer["status"], "rejected", "{answer}");
+    assert_eq!(answer["link"]["provider"], "corporate");
+    assert_eq!(signed_in_as(&mut theirs, globex).await, None);
+    assert!(links_of(&world, globex).await.is_empty());
+    let waiting = pending_links(&world).await;
+    assert_eq!(
+        waiting
+            .iter()
+            .map(|(tenant, _, user)| (tenant.clone(), user.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            globex.context.tenant_id().to_string(),
+            globex.ana.to_string()
+        )]
+    );
+}
+
+#[tokio::test]
+async fn automatic_linking_needs_the_tenants_own_provider_and_its_own_verified_domain() {
+    const SUBJECT: &str = "the-same-person-at-the-provider";
+    let provider = CorporateProvider::start().await;
+    let world = world_with(&[
+        ("HODOR_SECRET_KEYS", ROOT_KEY),
+        ("HODOR_OUTBOUND_DEVELOPMENT_HOSTS", provider.host.as_str()),
+    ])
+    .await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let acme_provider = provider.add_to(&world, acme, &["example.com"]).await;
+    let globex_provider = provider.add_to(&world, globex, &[]).await;
+    // Both Anas proved their address, as automatic linking needs: what
+    // differs is the tenant's provider and the tenant's domain.
+    sqlx::query(
+        "UPDATE identity.user_identifier SET verified_at = now()
+         WHERE kind = 'email' AND value_normalized = $1",
+    )
+    .bind(EMAIL)
+    .execute(world.database.owner())
+    .await
+    .expect("verified addresses");
+
+    // Globex neither reads nor changes the domains of Acme's provider by
+    // naming it.
+    for (method, body) in [
+        (Method::GET, None),
+        (
+            Method::PATCH,
+            Some(serde_json::json!({ "automatic_linking_domains": [] })),
+        ),
+    ] {
+        let (status, answer) = call(
+            &world,
+            globex,
+            method.clone(),
+            format!("/identity-providers/{acme_provider}"),
+            body,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method}: {answer}");
+    }
+    let (_, read) = call(
+        &world,
+        acme,
+        Method::GET,
+        format!("/identity-providers/{acme_provider}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        read["automatic_linking_domains"],
+        serde_json::json!(["example.com"])
+    );
+    let (_, read) = call(
+        &world,
+        globex,
+        Method::GET,
+        format!("/identity-providers/{globex_provider}"),
+        None,
+    )
+    .await;
+    assert_eq!(read["automatic_linking_domains"], serde_json::json!([]));
+
+    // A domain Globex holds verified links nobody in Acme: Acme's provider
+    // names it, but Acme does not hold it.
+    let globex_domain = verified_example_com(&world, globex).await;
+    let (mut browser, answer) = provider.sign_in(&world, acme, SUBJECT).await;
+    assert_eq!(answer["status"], "rejected", "{answer}");
+    assert_eq!(answer["link"]["provider"], "corporate");
+    assert_eq!(signed_in_as(&mut browser, acme).await, None);
+    assert!(links_of(&world, acme).await.is_empty());
+
+    // Nor does Globex's provider naming the domain Globex holds link
+    // anyone of Acme, or anyone of Globex's through Acme's settings.
+    let (status, answer) = call(
+        &world,
+        globex,
+        Method::PATCH,
+        format!("/identity-providers/{globex_provider}"),
+        Some(serde_json::json!({ "automatic_linking_domains": ["example.com"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, answer) = call(
+        &world,
+        globex,
+        Method::DELETE,
+        format!("/domains/{globex_domain}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    verified_example_com(&world, acme).await;
+    let (mut theirs, answer) = provider.sign_in(&world, globex, SUBJECT).await;
+    assert_eq!(answer["status"], "rejected", "{answer}");
+    assert_eq!(signed_in_as(&mut theirs, globex).await, None);
+    assert!(links_of(&world, globex).await.is_empty());
+
+    // Once Acme holds the domain, Acme's provider links Acme's Ana by
+    // itself, and only in Acme.
+    let (mut ours, answer) = provider.sign_in(&world, acme, SUBJECT).await;
+    assert_eq!(answer["status"], "completed", "{answer}");
+    assert_eq!(
+        signed_in_as(&mut ours, acme).await,
+        Some(acme.ana.to_string())
+    );
+    assert_eq!(
+        links_of(&world, acme).await,
+        [(SUBJECT.to_owned(), acme.ana.to_string())]
+    );
+    assert!(links_of(&world, globex).await.is_empty());
+}
