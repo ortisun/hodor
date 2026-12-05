@@ -1,6 +1,6 @@
 # Decision 0125: A tenant's routing rules, of the tenant or of one application, choose by a verified domain, an application and the network a sign-in comes from which providers the sign-in page offers and whether Hodor's own ways are allowed; the first rule that matches decides, the server holds every way in to it, and the answer depends on nothing about accounts
 
-Status: Proposed (requested by the project owner's coordinator on 2026-12-04). It builds Issue-182 of [Milestone 24](../product/epics.md#milestone-24-every-provider-and-the-way-to-the-right-one), the first part of 0.8.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)), on the verified domains of [Decision 0123](0123-verified-domains.md).
+Status: Accepted (requested by the project owner's coordinator on 2026-12-04, with the trade-off that the sign-in page still shows the links to recover a password and to register when a rule leaves out Hodor's own ways, which the server then refuses). It builds Issue-182 of [Milestone 24](../product/epics.md#milestone-24-every-provider-and-the-way-to-the-right-one), the first part of 0.8.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)), on the verified domains of [Decision 0123](0123-verified-domains.md).
 
 ## Context
 
