@@ -13890,3 +13890,97 @@ async fn one_tenants_routing_rules_are_out_of_reach_of_another_and_route_its_own
     assert_eq!(status, StatusCode::OK);
     assert_eq!(identified["step"], "password");
 }
+
+#[tokio::test]
+async fn a_facebook_or_linkedin_provider_of_one_tenant_serves_no_other() {
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let mut of_acme = Vec::new();
+    for (alias, client_id) in [
+        ("facebook", "1234567890123456"),
+        ("linkedin", "86abcdefghij12"),
+    ] {
+        let body = |secret: &str| {
+            serde_json::json!({
+                "alias": alias, "kind": alias, "display_name": alias,
+                "client_id": client_id, "client_secret": secret,
+            })
+        };
+        of_acme.push(
+            created(
+                &world,
+                acme,
+                "/identity-providers",
+                body("a secret of acme"),
+            )
+            .await,
+        );
+        created(
+            &world,
+            globex,
+            "/identity-providers",
+            body("a secret of globex"),
+        )
+        .await;
+    }
+
+    // Neither tenant reaches the other's providers by their identifiers.
+    for id in &of_acme {
+        for (method, suffix, body) in [
+            (Method::GET, "", None),
+            (
+                Method::PATCH,
+                "",
+                Some(serde_json::json!({ "display_name": "Taken" })),
+            ),
+            (
+                Method::PUT,
+                "/client-secret",
+                Some(serde_json::json!({ "client_secret": "a secret of globex" })),
+            ),
+            (Method::POST, ":disable", None),
+        ] {
+            let path = format!("/identity-providers/{id}{suffix}");
+            let (status, answer) = call(&world, globex, method, path.clone(), body).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {answer}");
+        }
+        let (_, read) = call(
+            &world,
+            acme,
+            Method::GET,
+            format!("/identity-providers/{id}"),
+            None,
+        )
+        .await;
+        assert_ne!(read["display_name"], "Taken", "{read}");
+        assert_eq!(read["status"], "enabled", "{read}");
+        assert!(
+            read["callback_address"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("/t/acme/account/providers/"),
+            "{read}"
+        );
+    }
+
+    // Each tenant lists its own two, under its own callback addresses.
+    for (tenant, slug) in [(acme, "acme"), (globex, "globex")] {
+        let (_, listed) = call(
+            &world,
+            tenant,
+            Method::GET,
+            "/identity-providers?filter[kind]=facebook".to_owned(),
+            None,
+        )
+        .await;
+        let items = listed["items"].as_array().expect("items");
+        assert_eq!(items.len(), 1, "{listed}");
+        assert!(
+            items[0]["callback_address"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(&format!("/t/{slug}/")),
+            "{listed}"
+        );
+    }
+}

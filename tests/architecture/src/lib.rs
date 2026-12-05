@@ -157,6 +157,7 @@ const RULES: &[Rule] = &[
             "hodor-oauth",
             "hodor-authorization-opa",
             "hodor-webhooks",
+            "hodor-federation",
         ],
     ),
     adapter("hodor-adapters-kms", &["hodor-kernel", "hodor-keys"]),

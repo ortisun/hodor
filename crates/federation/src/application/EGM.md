@@ -2,7 +2,7 @@
 
 ## Overview
 
-The use cases of the federation context. `FederationService` (`service.rs`) manages a tenant's identity providers and the links from external identities to users. `ExternalSignIn` (`sign_in.rs`) signs a person in through a provider. Its `sign_in/link.rs` module lets a person who is signed in link an identity of a provider, or remove one, from the account page. It uses one client per kind of provider: OpenID Connect (`openid.rs`), GitHub (`github.rs`), SAML (`saml.rs`), and LDAP directories through the `DirectoryClient` port. The port traits in `ports.rs` are implemented by adapter crates. Every module is `pub(crate)` (`mod.rs`), and the public items are re-exported in `hodor_federation::api` (`crates/federation/src/lib.rs`). The domain types used here are described in [domain](../domain/EGM.md).
+The use cases of the federation context. `FederationService` (`service.rs`) manages a tenant's identity providers and the links from external identities to users. `ExternalSignIn` (`sign_in.rs`) signs a person in through a provider. Its `sign_in/link.rs` module lets a person who is signed in link an identity of a provider, or remove one, from the account page. It uses one client per kind of provider: OpenID Connect (`openid.rs`), which also serves Apple, Microsoft and LinkedIn, GitHub (`github.rs`), Facebook (`facebook.rs`), SAML (`saml.rs`), and LDAP directories through the `DirectoryClient` port. The port traits in `ports.rs` are implemented by adapter crates. Every module is `pub(crate)` (`mod.rs`), and the public items are re-exported in `hodor_federation::api` (`crates/federation/src/lib.rs`). The domain types used here are described in [domain](../domain/EGM.md).
 
 ## Interface
 
@@ -19,6 +19,7 @@ All ports are `async_trait` traits that are `Send + Sync`. Each store method tak
 | `LockoutPolicy` | `rules(tenant) -> LockoutRules` | `TenantLockout` in `apps/hodor-server/src/main.rs` |
 | `RoutingRuleStore` | `insert`, `update` (version checked), `remove -> bool`, `get`, `list` (by priority, then oldest) | `PgRoutingRuleStore` in `crates/adapters-postgres/src/routing.rs`; `InMemoryRoutingRules` in `crates/federation/src/testing/routing.rs` |
 | `VerifiedDomains` | `holds(name) -> bool`: whether the tenant of the unit of work holds the name verified | `PgVerifiedDomains` in `crates/adapters-postgres/src/routing.rs`; `InMemoryVerifiedDomains` |
+| `HmacSha256` (not `async`) | `mac(key, message) -> [u8; 32]` | `AwsLcHmacSha256` in `crates/adapters-crypto/src/hmac.rs` |
 
 The value types that go with them:
 
@@ -103,6 +104,11 @@ These are more public methods of `ExternalSignIn`:
   - `begin(provider, redirect_uri) -> AuthorizationRequest`.
   - `begin_marked(provider, redirect_uri, mark) -> AuthorizationRequest`: as `begin`, with a state that starts with `mark`.
   - `finish(provider, client_secret, redirect_uri, code) -> VerifiedIdentity`.
+- `FacebookClient` (`facebook.rs`):
+  - `new(http, random, hmac)` sets it up.
+  - `begin_marked(provider, redirect_uri, mark) -> AuthorizationRequest`: the address of Facebook's login dialog, with a state that starts with `mark`, and an empty nonce and code verifier.
+  - `finish(provider, client_secret, redirect_uri, code) -> VerifiedIdentity`.
+  - `FACEBOOK_GRAPH_VERSION` = `"v27.0"` is the version of the Graph interface every address names.
 - `SamlClient` (`saml.rs`):
   - `new(random)` sets it up. Its `receipt`, `begin` and `finish` methods are crate-private. `begin` takes a `mark` that the relay state starts with.
   - The public address helpers are `saml_assertion_consumer_address(public_url, tenant_slug, alias)`, which returns `{public_url}/t/{tenant_slug}/interaction/sign-in/providers/{alias}/saml`, and `saml_metadata_address(...)`, which returns that address followed by `/metadata`. The metadata address is also Hodor's entity identifier.
@@ -233,6 +239,7 @@ Adapters must keep these rules:
 - `OpenIdClient`, `begin` and the token exchange:
   - `begin` makes a random hexadecimal state and nonce, and a proof key for code exchange (PKCE) with `code_challenge_method=S256`.
   - `finish` sends the `code_verifier` with the code.
+  - For a provider of the kind `linkedin`, `begin` makes no PKCE, and `finish` sends no `code_verifier` and puts the client secret in the request body, whatever the description says. The nonce is still sent: a token without one is accepted, and a token with another one is refused.
 - `OpenIdClient`, the checks on the ID token, in order (`OpenIdClient::check`):
   - The token is at most `MAX_TOKEN_BYTES` = 16 KiB and has three parts.
   - The algorithm is accepted by `SignatureAlgorithm::from_name`.
@@ -252,6 +259,12 @@ Adapters must keep these rules:
   - The interface is `https://api.github.com` for an issuer equal to `https://github.com`. For any other issuer it is `{issuer}/api/v3` (`interface_of`).
   - The access token is used once and never stored.
   - `avatar_url` becomes the claim `picture` and `blog` the claim `website`, each when it is text of at most `LONGEST_CLAIM_VALUE` characters. GitHub gives no other claim, and no telephone number.
+- `FacebookClient`:
+  - The code is exchanged by a form posted to `{graph}/{FACEBOOK_GRAPH_VERSION}/oauth/access_token`, so the client secret is never in an address.
+  - The person is asked of `{graph}/{FACEBOOK_GRAPH_VERSION}/me` with the fields `id`, `name`, `email` and those the custom attributes name, the access token in the `Authorization` header and `appsecret_proof`, the hexadecimal HMAC-SHA256 of the token keyed with the client secret.
+  - The Graph interface is `https://graph.facebook.com` for the issuer `https://www.facebook.com`, and the issuer itself for any other (`graph_of`).
+  - The subject is `id`, digits only and at most 64 (`is_scoped_identifier`). `email_verified` is always `false`.
+  - The access token is used once and never stored. An error is reduced to its `type` or `code` (`error_word`).
 - `SamlClient::finish`:
   - It reads the certificate again; if it can no longer be used, the reason is `certificate_unusable`.
   - It calls `hodor_saml::check_response`, with the stored nonce as the request id.
@@ -264,7 +277,7 @@ Adapters must keep these rules:
 
 ## Side Effects
 
-- Network: `OpenIdClient` and `GitHubClient` send HTTP requests only through the `hodor_kernel::HttpClient` port. `DirectoryClient::verify` reaches LDAP through its adapter. `SamlClient` makes no network calls.
+- Network: `OpenIdClient`, `GitHubClient` and `FacebookClient` send HTTP requests only through the `hodor_kernel::HttpClient` port. `DirectoryClient::verify` reaches LDAP through its adapter. `SamlClient` makes no network calls.
 - Storage: writes go through `ProviderStore`, `LinkStore`, `PendingAuthorizationStore` and `RoutingRuleStore`, inside `hodor_kernel::UnitOfWork`s begun from `UnitOfWorkFactory`. The new user created on first sign-in, with their standard claims, is written through `hodor_identity::api::IdentityService::create_with_claims_in`, in the same unit of work as the link.
 - Events: `FederationEvent`s are recorded on the unit of work with `record_event`. They become durable when the unit of work commits. A refused link is recorded in a unit of work of its own, so the refusal is kept even though nothing else is written.
 - Secrets: the `hodor_kernel::SecretBox` port seals and opens client secrets (purpose `federation.client_secret`) and code verifiers (purpose `federation.code_verifier`).

@@ -12,6 +12,8 @@ export const ptBRProviders: typeof enProviders = {
     microsoft: "Microsoft",
     ldap: "Diretório",
     saml: "SAML",
+    facebook: "Facebook",
+    linkedin: "LinkedIn",
   },
   providerKindHints: {
     openid_connect: "Um provedor que faz a entrada com OpenID Connect, como Google, Microsoft Entra ID ou Okta.",
@@ -21,6 +23,9 @@ export const ptBRProviders: typeof enProviders = {
       "Contas Microsoft de trabalho e escola das organizações que você escolher, ou de qualquer organização, e contas pessoais se você quiser.",
     ldap: "O diretório da sua organização, acessado por LDAP: as pessoas digitam o nome de usuário e a senha na página do Hodor.",
     saml: "Um provedor de identidade que faz a entrada com SAML 2.0, como o Active Directory Federation Services.",
+    facebook:
+      "O Login do Facebook, por meio de um aplicativo seu no Meta for Developers. Ele não cria ninguém: as pessoas vinculam o Facebook na página da conta e depois entram com ele.",
+    linkedin: "Entrar com o LinkedIn usando OpenID Connect, por meio de um aplicativo seu no Developer Portal do LinkedIn.",
   },
   providerKindLabel: "Tipo de provedor",
   githubIssuerLabel: "Endereço do GitHub Enterprise Server",
@@ -55,6 +60,14 @@ export const ptBRProviders: typeof enProviders = {
   microsoftAnyTenant: "Qualquer organização",
   microsoftAnyTenantWarning:
     "Qualquer pessoa pode criar uma organização na Microsoft e entrar por este provedor. Os endereços que ele dá não são confiáveis, então tomá-los como verificados fica desligado.",
+  facebookIssuerHint: "Deixe vazio: https://www.facebook.com.",
+  facebookClientIdHint: "O App ID do seu aplicativo no Meta for Developers. O App Secret dele é o segredo do cliente.",
+  facebookScopesHint: "Separados por espaços: public_profile email, a menos que você mude.",
+  facebookCreatesNobody:
+    "O Facebook não diz se verificou um endereço, então este provedor não cria ninguém e não confia em nenhum endereço. As pessoas vinculam o Facebook na página da conta.",
+  linkedinIssuerHint: "Deixe vazio: https://www.linkedin.com/oauth.",
+  linkedinClientIdHint: "O Client ID do seu aplicativo no Developer Portal do LinkedIn. O Primary Client Secret dele é o segredo do cliente.",
+  linkedinTrustsNoAddress: "Qualquer pessoa cadastra qualquer endereço no LinkedIn: só a palavra do próprio LinkedIn garante um.",
   directoryAddressLabel: "Endereço do diretório",
   directoryAddressHint:
     "ldaps://host ou ldaps://host:porta, nada depois do host. O host e a porta precisam estar na lista de diretórios da instalação.",
@@ -140,6 +153,9 @@ export const ptBRProvidersInvalid: Record<string, string> = {
   "federation.apple_invalid": "O identificador da equipe e o identificador da chave da Apple têm cada um 10 letras maiúsculas e dígitos.",
   "federation.microsoft_invalid":
     "As organizações quebram a regra delas: de 1 a 100 identificadores de tenant ou qualquer organização, nunca os dois; qualquer organização nunca com endereços tomados como verificados; e o emissor de organizações nunca com o tenant de contas pessoais.",
+  "federation.facebook_invalid":
+    "Um provedor do Facebook não cria ninguém nem confia em nenhum endereço, e cada atributo personalizado dele nomeia um campo da interface Graph do Facebook.",
+  "federation.linkedin_invalid": "Um provedor do LinkedIn não confia em nenhum endereço que o LinkedIn não garanta.",
   "credential.api_key_overlap_invalid": "Os dias em que a chave atual continua funcionando vão de 0 a 30.",
   "webhooks.overlap_invalid": "As horas em que o segredo atual continua assinando vão de 0 a 168.",
 };

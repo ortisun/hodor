@@ -10,7 +10,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use hodor_adapters_crypto::testing::{CLIENT_ID, CLIENT_SECRET, SigningKey, TestProvider};
-use hodor_adapters_crypto::{AwsLcVerifier, Sha256Digest};
+use hodor_adapters_crypto::{AwsLcHmacSha256, AwsLcVerifier, Sha256Digest};
 use hodor_adapters_ldap::LdapDirectoryClient;
 use hodor_adapters_ldap::testing::{BASE, BIND_NAME, BIND_PASSWORD, Person, TestDirectory};
 use hodor_authentication::api::{
@@ -25,9 +25,9 @@ use hodor_credential::testing::{FakeHasher, InMemoryPasswords};
 use hodor_federation::api::{
     AppleSettings, CreateProvider, DirectoryAnswer, DirectoryClient, DirectoryQuery,
     DirectorySettings, EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn,
-    FederationService, GitHubClient, KeptAnswer, LockoutPolicy, MicrosoftSettings, OpenIdClient,
-    ProviderId, ProviderKind, ProviderSettings, ProviderStatus, SamlClient, SamlSettings,
-    saml_service_provider,
+    FACEBOOK_GRAPH_VERSION, FacebookClient, FederationService, GitHubClient, KeptAnswer,
+    LockoutPolicy, MicrosoftSettings, OpenIdClient, ProviderId, ProviderKind, ProviderSettings,
+    ProviderStatus, SamlClient, SamlSettings, saml_service_provider,
 };
 use hodor_federation::testing::InMemoryFederation;
 use hodor_identity::api::{
@@ -148,6 +148,73 @@ impl HttpClient for FakeGitHub {
     }
 }
 
+/// Facebook, as far as Hodor talks to it: it answers a code with a token,
+/// and a token with the person. Every request is kept.
+#[derive(Clone, Default)]
+struct FakeFacebook {
+    /// What the Graph interface's `/me` answers.
+    person: Arc<Mutex<Value>>,
+    requests: Arc<Mutex<Vec<HttpRequest>>>,
+}
+
+impl FakeFacebook {
+    fn is(&self, person: Value) {
+        *self.person.lock().expect("person") = person;
+    }
+
+    fn requests(&self) -> Vec<HttpRequest> {
+        self.requests.lock().expect("requests").clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl HttpClient for FakeFacebook {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, DomainError> {
+        self.requests
+            .lock()
+            .expect("requests")
+            .push(request.clone());
+        let person = self.person.lock().expect("person").clone();
+        let answer = |status: u16, body: Value| HttpResponse {
+            status,
+            headers: Vec::new(),
+            body: body.to_string().into_bytes(),
+        };
+        let graph = format!("https://graph.facebook.com/{FACEBOOK_GRAPH_VERSION}");
+        let path = request.url.split('?').next().unwrap_or_default();
+        let authorized = request
+            .headers
+            .iter()
+            .any(|(name, value)| name == "authorization" && value == "Bearer token-of-facebook");
+        Ok(if path == format!("{graph}/oauth/access_token") {
+            let form: HashMap<String, String> =
+                form_urlencoded::parse(request.body.as_deref().unwrap_or_default())
+                    .into_owned()
+                    .collect();
+            if form.get("code").map(String::as_str) == Some("facebook-code")
+                && form.get("client_secret").map(String::as_str) == Some(CLIENT_SECRET)
+            {
+                answer(
+                    200,
+                    json!({ "access_token": "token-of-facebook", "token_type": "bearer", "expires_in": 5_183_944 }),
+                )
+            } else {
+                answer(
+                    400,
+                    json!({ "error": { "message": "Invalid verification code format.", "type": "OAuthException", "code": 100 } }),
+                )
+            }
+        } else if path == format!("{graph}/me") && authorized {
+            answer(200, person)
+        } else {
+            answer(
+                400,
+                json!({ "error": { "message": "An active access token must be used.", "type": "OAuthException", "code": 2500 } }),
+            )
+        })
+    }
+}
+
 struct World {
     router: Router,
     clock: Arc<FixedClock>,
@@ -162,6 +229,9 @@ struct World {
     /// both sign.
     platform_key: SigningKey,
     github: FakeGitHub,
+    facebook: FakeFacebook,
+    /// A provider acting as LinkedIn, at its addresses.
+    linkedin: TestProvider,
     key: SigningKey,
     federation: FederationService,
     identity: IdentityService,
@@ -263,6 +333,12 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         microsoft_description(),
         &[("microsoft-key", &platform_key)],
     );
+    let linkedin = TestProvider::at(
+        LINKEDIN,
+        LINKEDIN_ISSUER,
+        linkedin_description(),
+        &[("linkedin-key", &platform_key)],
+    );
     let stores = InMemoryFederation::default();
     // A directory in a container is reached in the clear at a private
     // address: both lists name it, as they would on a development stack.
@@ -282,6 +358,7 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
             elsewhere: provider.clone(),
             apple: apple.clone(),
             microsoft: microsoft.clone(),
+            linkedin: linkedin.clone(),
         }),
         Arc::new(AwsLcVerifier),
         digest.clone(),
@@ -289,12 +366,18 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         clock.clone(),
     );
     let github = FakeGitHub::default();
+    let facebook = FakeFacebook::default();
     let external = ExternalSignIn::new(
         federation.clone(),
         openid,
         GitHubClient::new(
             Arc::new(github.clone()),
             Arc::new(SequentialRandom::default()),
+        ),
+        FacebookClient::new(
+            Arc::new(facebook.clone()),
+            Arc::new(SequentialRandom::default()),
+            Arc::new(AwsLcHmacSha256),
         ),
         SamlClient::new(Arc::new(SequentialRandom::default())),
         identity.clone(),
@@ -439,6 +522,8 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         microsoft,
         platform_key,
         github,
+        facebook,
+        linkedin,
         key,
         federation,
         identity,
@@ -3059,6 +3144,7 @@ struct Providers {
     elsewhere: TestProvider,
     apple: TestProvider,
     microsoft: TestProvider,
+    linkedin: TestProvider,
 }
 
 #[async_trait::async_trait]
@@ -3068,6 +3154,8 @@ impl HttpClient for Providers {
             self.apple.send(request).await
         } else if request.url.starts_with(MICROSOFT) {
             self.microsoft.send(request).await
+        } else if request.url.starts_with(LINKEDIN) {
+            self.linkedin.send(request).await
         } else {
             self.elsewhere.send(request).await
         }
@@ -3723,4 +3811,317 @@ async fn an_address_microsoft_does_not_vouch_for_creates_nobody() {
         .await;
     rejected(&reply);
     assert_eq!(world.user_with("ana@contoso.example").await, None);
+}
+
+const LINKEDIN: &str = "https://www.linkedin.com";
+const LINKEDIN_ISSUER: &str = "https://www.linkedin.com/oauth";
+
+/// LinkedIn's description, as it serves it: no way of presenting a secret
+/// named, its keys at `jwks`, its token endpoint `accessToken`.
+fn linkedin_description() -> Value {
+    json!({
+        "issuer": LINKEDIN_ISSUER,
+        "authorization_endpoint": format!("{LINKEDIN}/oauth/v2/authorization"),
+        "token_endpoint": format!("{LINKEDIN}/oauth/v2/accessToken"),
+        "userinfo_endpoint": "https://api.linkedin.com/v2/userinfo",
+        "jwks_uri": format!("{LINKEDIN}/oauth/openid/jwks"),
+        "response_types_supported": ["code"],
+        "subject_types_supported": ["pairwise"],
+        "id_token_signing_alg_values_supported": ["RS256"],
+        "scopes_supported": ["openid", "profile", "email"],
+    })
+}
+
+impl World {
+    /// Adds a provider of this kind to acme, with what the kind creates by
+    /// default.
+    async fn with_kind(&self, alias: &str, kind: ProviderKind, issuer: &str, client_id: &str) {
+        self.federation
+            .create_provider(
+                &self.acme,
+                CreateProvider {
+                    alias: alias.to_owned(),
+                    kind,
+                    settings: ProviderSettings {
+                        saml: None,
+                        display_name: alias.to_owned(),
+                        issuer: issuer.to_owned(),
+                        client_id: client_id.to_owned(),
+                        scopes: ProviderSettings::default_scopes_for(kind),
+                        creates_users: ProviderSettings::creates_users_by_default(kind),
+                        trusts_email: false,
+                        directory: None,
+                        apple: None,
+                        microsoft: None,
+                        custom_attributes: Default::default(),
+                    },
+                    client_secret: Secret::from(CLIENT_SECRET.to_owned()),
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("provider");
+    }
+
+    /// One whole sign-in through Facebook with this code, checking what
+    /// is sent to Facebook's login dialog.
+    async fn sign_in_with_facebook(&self, code: &str) -> (Browser, Reply) {
+        let mut browser = Browser::default();
+        browser
+            .send(self, Method::POST, "/t/acme/interaction/sign-in", None)
+            .await;
+        let chosen = browser
+            .send(
+                self,
+                Method::POST,
+                "/t/acme/interaction/sign-in/providers/facebook",
+                None,
+            )
+            .await;
+        assert_eq!(chosen.status, StatusCode::OK, "{:?}", chosen.body);
+        let redirect = chosen.body["redirect"].as_str().expect("an address");
+        let (address, query) = redirect.split_once('?').expect("a query");
+        assert_eq!(
+            address,
+            format!("https://www.facebook.com/{FACEBOOK_GRAPH_VERSION}/dialog/oauth")
+        );
+        let sent: HashMap<String, String> = form_urlencoded::parse(query.as_bytes())
+            .into_owned()
+            .collect();
+        assert_eq!(sent["client_id"], "1234567890123456");
+        assert_eq!(sent["scope"], "public_profile,email");
+        assert_eq!(sent["response_type"], "code");
+        assert_eq!(
+            sent["redirect_uri"],
+            format!("{PUBLIC}/t/acme/account/providers/facebook/callback")
+        );
+        let reply = browser
+            .come_back(self, "acme", "facebook", code, &sent["state"])
+            .await;
+        (browser, reply)
+    }
+
+    /// One whole sign-in through LinkedIn, whose token is made from the
+    /// nonce Hodor sent.
+    async fn sign_in_with_linkedin(&self, token: impl FnOnce(&str) -> Value) -> (Browser, Reply) {
+        let mut browser = Browser::default();
+        browser
+            .send(self, Method::POST, "/t/acme/interaction/sign-in", None)
+            .await;
+        let chosen = browser
+            .send(
+                self,
+                Method::POST,
+                "/t/acme/interaction/sign-in/providers/linkedin",
+                None,
+            )
+            .await;
+        assert_eq!(chosen.status, StatusCode::OK, "{:?}", chosen.body);
+        let redirect = chosen.body["redirect"].as_str().expect("an address");
+        let (address, query) = redirect.split_once('?').expect("a query");
+        assert_eq!(address, format!("{LINKEDIN}/oauth/v2/authorization"));
+        let sent: HashMap<String, String> = form_urlencoded::parse(query.as_bytes())
+            .into_owned()
+            .collect();
+        assert!(!sent.contains_key("code_challenge"), "no PKCE for LinkedIn");
+        let claims = token(&sent["nonce"]);
+        self.linkedin.answer_code(
+            "linkedin-code",
+            &self
+                .platform_key
+                .token(&json!({ "alg": "RS256", "kid": "linkedin-key" }), &claims),
+        );
+        let reply = browser
+            .come_back(self, "acme", "linkedin", "linkedin-code", &sent["state"])
+            .await;
+        (browser, reply)
+    }
+}
+
+/// An ID token of LinkedIn's for this person: no nonce, as LinkedIn sends
+/// none.
+fn linkedin_claims(subject: &str, email: &str, verified: bool) -> Value {
+    json!({
+        "iss": LINKEDIN_ISSUER,
+        "aud": "86abcdefghij12",
+        "iat": NOW - 5,
+        "exp": NOW + 3600,
+        "sub": subject,
+        "name": "Bia Example",
+        "given_name": "Bia",
+        "family_name": "Example",
+        "locale": "pt-BR",
+        "email": email,
+        "email_verified": verified,
+    })
+}
+
+#[tokio::test]
+async fn facebook_signs_in_nobody_it_was_not_linked_to_and_creates_nobody() {
+    let world = world().await;
+    world
+        .with_kind(
+            "facebook",
+            ProviderKind::Facebook,
+            "https://www.facebook.com",
+            "1234567890123456",
+        )
+        .await;
+    let ana = world.ana_with_a_password().await;
+
+    // A person nobody knows, and one whose address is Ana's: Facebook
+    // vouches for neither address, and an address is never a link.
+    for email in ["bia@example.com", "ana@example.com"] {
+        world.facebook.is(json!({
+            "id": "10158392012345678", "name": "Someone", "email": email,
+        }));
+        let (_, reply) = world.sign_in_with_facebook("facebook-code").await;
+        rejected(&reply);
+    }
+    assert_eq!(world.refusals(), ["not_linked", "not_linked"]);
+    assert_eq!(world.count("identity.user_created"), 1, "only Ana exists");
+    assert_eq!(world.user_with("bia@example.com").await, None);
+    assert!(
+        world
+            .federation
+            .links_of(&world.acme, ana)
+            .await
+            .expect("links")
+            .is_empty()
+    );
+
+    // Every call to the Graph interface is proven, and the secret is
+    // posted to the token address and written nowhere else.
+    for request in world.facebook.requests() {
+        let body =
+            String::from_utf8_lossy(request.body.as_deref().unwrap_or_default()).into_owned();
+        assert!(!request.url.contains(CLIENT_SECRET), "{}", request.url);
+        assert_eq!(
+            body.contains("client_secret"),
+            request.url.ends_with("/oauth/access_token"),
+            "{}",
+            request.url
+        );
+        if request.url.contains("/me?") {
+            assert!(request.url.contains("appsecret_proof="), "{}", request.url);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_person_links_facebook_from_the_account_page_and_signs_in_with_it() {
+    let world = world().await;
+    world
+        .with_kind(
+            "facebook",
+            ProviderKind::Facebook,
+            "https://www.facebook.com",
+            "1234567890123456",
+        )
+        .await;
+    let ana = world.ana_with_a_password().await;
+    world.facebook.is(json!({
+        "id": "10158392012345678", "name": "Ana on Facebook", "email": "someone-else@example.com",
+    }));
+
+    let mut browser = Browser::default();
+    browser.ana_signs_in(&world).await;
+    let begun = browser
+        .send(
+            &world,
+            Method::POST,
+            "/t/acme/interaction/links/facebook",
+            None,
+        )
+        .await;
+    assert_eq!(begun.status, StatusCode::OK, "{:?}", begun.body);
+    let redirect = begun.body["redirect"].as_str().expect("an address");
+    let (_, query) = redirect.split_once('?').expect("a query");
+    let sent: HashMap<String, String> = form_urlencoded::parse(query.as_bytes())
+        .into_owned()
+        .collect();
+    assert!(sent["state"].starts_with("link-"), "{}", sent["state"]);
+    let linked = browser
+        .send(
+            &world,
+            Method::POST,
+            "/t/acme/interaction/links/facebook/callback",
+            Some(json!({ "code": "facebook-code", "state": sent["state"] })),
+        )
+        .await;
+    assert_eq!(linked.status, StatusCode::OK, "{:?}", linked.body);
+
+    // Known by the application-scoped identifier, whatever the address.
+    let (mut theirs, reply) = world.sign_in_with_facebook("facebook-code").await;
+    assert_eq!(reply.sign_in_status(), "completed", "{:?}", reply.body);
+    assert_eq!(
+        theirs.who(&world, "acme").await.body["user_id"],
+        ana.to_string()
+    );
+    let links = world
+        .federation
+        .links_of(&world.acme, ana)
+        .await
+        .expect("links");
+    assert_eq!(links[0].subject.expose(), "10158392012345678");
+
+    // A code Facebook refuses signs nobody in.
+    let (_, reply) = world.sign_in_with_facebook("a-code-of-someone-else").await;
+    rejected(&reply);
+    assert_eq!(world.count("identity.user_created"), 1, "only Ana exists");
+}
+
+#[tokio::test]
+async fn linkedin_creates_a_person_only_with_an_address_linkedin_vouches_for() {
+    let world = world().await;
+    world
+        .with_kind(
+            "linkedin",
+            ProviderKind::LinkedIn,
+            LINKEDIN_ISSUER,
+            "86abcdefghij12",
+        )
+        .await;
+
+    // A token without the nonce, as LinkedIn sends: accepted.
+    let (mut browser, reply) = world
+        .sign_in_with_linkedin(|_| linkedin_claims("782bbtaQ", "bia@example.com", true))
+        .await;
+    assert_eq!(reply.sign_in_status(), "completed", "{:?}", reply.body);
+    let bia = world.user_with("bia@example.com").await.expect("created");
+    assert_eq!(
+        browser.who(&world, "acme").await.body["user_id"],
+        bia.to_string()
+    );
+    // The secret went in the body, and no verifier with it.
+    let exchanged = world
+        .linkedin
+        .requests()
+        .into_iter()
+        .find(|request| request.url.ends_with("/oauth/v2/accessToken"))
+        .expect("the code was exchanged");
+    let form: HashMap<String, String> =
+        form_urlencoded::parse(exchanged.body.as_deref().unwrap_or_default())
+            .into_owned()
+            .collect();
+    assert_eq!(form["client_secret"], CLIENT_SECRET);
+    assert!(!form.contains_key("code_verifier"));
+
+    // An address LinkedIn does not vouch for creates nobody.
+    let (_, reply) = world
+        .sign_in_with_linkedin(|_| linkedin_claims("9aZ3kLmN", "carla@example.com", false))
+        .await;
+    rejected(&reply);
+    // A token carrying another request's nonce is refused.
+    let (_, reply) = world
+        .sign_in_with_linkedin(|_| {
+            let mut claims = linkedin_claims("782bbtaQ", "bia@example.com", true);
+            claims["nonce"] = json!("another-request");
+            claims
+        })
+        .await;
+    rejected(&reply);
+    assert_eq!(world.user_with("carla@example.com").await, None);
+    assert_eq!(world.count("identity.user_created"), 1);
+    assert_eq!(world.refusals(), ["no_vouched_email", "answer_refused"]);
 }

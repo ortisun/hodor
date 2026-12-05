@@ -123,6 +123,9 @@ struct Expected<'a> {
     /// Whether the provider is Apple, which writes `email_verified` as
     /// text as well.
     apple: bool,
+    /// Whether the provider is LinkedIn, which takes its secret in the
+    /// body, no PKCE, and does not put the nonce in its token.
+    linkedin: bool,
 }
 
 impl<'a> Expected<'a> {
@@ -145,6 +148,7 @@ impl<'a> Expected<'a> {
                     described,
                     microsoft: Some(settings),
                     apple: false,
+                    linkedin: false,
                 })
             }
             kind => Ok(Self {
@@ -152,6 +156,7 @@ impl<'a> Expected<'a> {
                 described: issuer.to_owned(),
                 microsoft: None,
                 apple: kind == ProviderKind::Apple,
+                linkedin: kind == ProviderKind::LinkedIn,
             }),
         }
     }
@@ -471,9 +476,12 @@ impl OpenIdClient {
             .append_pair("nonce", &nonce);
         // Apple answers by a form, the only way it sends the name, and
         // names no PKCE: its code is redeemed only with a client secret the
-        // key provider signs.
+        // key provider signs. LinkedIn takes PKCE only from the native
+        // applications it enabled for it.
         let code_verifier = if expected.apple {
             query.append_pair("response_mode", "form_post");
+            String::new()
+        } else if expected.linkedin {
             String::new()
         } else {
             let mut verifier_bytes = [0_u8; 32];
@@ -525,13 +533,15 @@ impl OpenIdClient {
             form.append_pair("grant_type", "authorization_code")
                 .append_pair("code", code)
                 .append_pair("redirect_uri", redirect_uri);
-            // Apple was sent no challenge, and takes its secret in the
-            // body.
-            if !expected.apple {
+            // Apple and LinkedIn were sent no challenge, and take their
+            // secret in the body: LinkedIn's description names no method,
+            // and its guide sends the secret in the body.
+            let quirky = expected.apple || expected.linkedin;
+            if !quirky {
                 form.append_pair("code_verifier", code_verifier.expose());
             }
             let mut request_headers = Vec::new();
-            if known.description.secret_in_body || expected.apple {
+            if known.description.secret_in_body || quirky {
                 form.append_pair("client_id", &settings.client_id)
                     .append_pair("client_secret", client_secret.expose());
             } else {
@@ -728,8 +738,12 @@ impl OpenIdClient {
             return Err(not_verified("the ID token is not valid yet"));
         }
 
-        // Nonce.
-        if nonce.is_empty() || text(&claims, "nonce") != Some(nonce) {
+        // Nonce. LinkedIn does not put it in its token, which comes straight
+        // from its token endpoint; one that it does put must be this
+        // request's.
+        let carried = text(&claims, "nonce");
+        let missing_allowed = expected.linkedin && claims.get("nonce").is_none();
+        if !missing_allowed && (nonce.is_empty() || carried != Some(nonce)) {
             return Err(not_verified("the ID token was not issued for this request"));
         }
 

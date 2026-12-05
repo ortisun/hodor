@@ -7,6 +7,7 @@
 //! address.
 
 use crate::application::apple::{self, PostedName};
+use crate::application::facebook::FacebookClient;
 use crate::application::github::GitHubClient;
 use crate::application::openid::{OpenIdClient, VerifiedIdentity};
 use crate::application::ports::{
@@ -96,6 +97,7 @@ pub struct ExternalSignIn {
     federation: FederationService,
     openid: OpenIdClient,
     github: GitHubClient,
+    facebook: FacebookClient,
     saml: SamlClient,
     identity: IdentityService,
     pending: Arc<dyn PendingAuthorizationStore>,
@@ -139,6 +141,7 @@ impl ExternalSignIn {
         federation: FederationService,
         openid: OpenIdClient,
         github: GitHubClient,
+        facebook: FacebookClient,
         saml: SamlClient,
         identity: IdentityService,
         pending: Arc<dyn PendingAuthorizationStore>,
@@ -152,6 +155,7 @@ impl ExternalSignIn {
             federation,
             openid,
             github,
+            facebook,
             saml,
             identity,
             pending,
@@ -273,7 +277,7 @@ impl ExternalSignIn {
         let mark = if link_user.is_some() { LINK_MARK } else { "" };
         let mut redirect_uri = self.callback_address(tenant_slug, provider.alias().as_str());
         let request = match provider.snapshot().kind {
-            ProviderKind::OpenIdConnect | ProviderKind::Microsoft => {
+            ProviderKind::OpenIdConnect | ProviderKind::Microsoft | ProviderKind::LinkedIn => {
                 self.openid
                     .begin_marked(&provider, &redirect_uri, mark)
                     .await?
@@ -292,6 +296,7 @@ impl ExternalSignIn {
                     .await?
             }
             ProviderKind::GitHub => self.github.begin_marked(&provider, &redirect_uri, mark),
+            ProviderKind::Facebook => self.facebook.begin_marked(&provider, &redirect_uri, mark),
             ProviderKind::Saml => {
                 let settings = saml::settings_of(&provider).ok_or_else(|| {
                     DomainError::internal(
@@ -670,7 +675,7 @@ impl ExternalSignIn {
             .map_err(|_| hodor_kernel::sealing::unreadable("the code verifier is not text"))?;
         let client_secret = self.federation.client_secret(tenant, &provider).await?;
         let answered = match provider.snapshot().kind {
-            ProviderKind::OpenIdConnect | ProviderKind::Microsoft => {
+            ProviderKind::OpenIdConnect | ProviderKind::Microsoft | ProviderKind::LinkedIn => {
                 self.openid
                     .finish(
                         &provider,
@@ -689,6 +694,16 @@ impl ExternalSignIn {
             }
             ProviderKind::GitHub => {
                 self.github
+                    .finish(
+                        &provider,
+                        &client_secret,
+                        &pending.redirect_uri,
+                        code.expose(),
+                    )
+                    .await
+            }
+            ProviderKind::Facebook => {
+                self.facebook
                     .finish(
                         &provider,
                         &client_secret,

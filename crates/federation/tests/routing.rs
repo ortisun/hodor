@@ -89,6 +89,36 @@ impl World {
             .expect("provider");
     }
 
+    /// Adds a provider of a kind with no settings of its own, such as
+    /// Facebook or LinkedIn, with what the kind is given by default.
+    async fn provider_of(&self, alias: &str, kind: ProviderKind, issuer: &str) {
+        self.federation
+            .create_provider(
+                &self.tenant,
+                CreateProvider {
+                    alias: alias.to_owned(),
+                    kind,
+                    settings: ProviderSettings {
+                        saml: None,
+                        display_name: format!("The {alias} provider"),
+                        issuer: issuer.to_owned(),
+                        client_id: "1234567890123456".to_owned(),
+                        scopes: ProviderSettings::default_scopes_for(kind),
+                        creates_users: ProviderSettings::creates_users_by_default(kind),
+                        trusts_email: false,
+                        directory: None,
+                        apple: None,
+                        microsoft: None,
+                        custom_attributes: Default::default(),
+                    },
+                    client_secret: Secret::from("secret".to_owned()),
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("provider");
+    }
+
     async fn add(&self, input: RoutingRuleInput) -> String {
         self.routing
             .create(&self.tenant, &input, Caller::system())
@@ -568,4 +598,56 @@ async fn the_authentication_context_is_answered_whether_hodors_own_ways_are_allo
     assert!(!allowed(None, Some(application), Some("198.51.100.4")).await);
     assert!(allowed(None, Some(application), Some("192.0.2.4")).await);
     assert!(allowed(None, Some(application), Some("not an address")).await);
+}
+
+#[tokio::test]
+async fn a_rule_offers_facebook_and_linkedin_by_their_kind_and_never_an_address_of_apples_relay() {
+    let world = world().await;
+    world
+        .provider_of(
+            "facebook",
+            ProviderKind::Facebook,
+            "https://www.facebook.com",
+        )
+        .await;
+    world
+        .provider_of(
+            "linkedin",
+            ProviderKind::LinkedIn,
+            "https://www.linkedin.com/oauth",
+        )
+        .await;
+    world
+        .add(RoutingRuleInput {
+            domains: vec!["example.com".to_owned()],
+            providers: vec!["linkedin".to_owned(), "facebook".to_owned()],
+            ..rule("Example's people, by their social accounts")
+        })
+        .await;
+    world
+        .verified
+        .verify(world.tenant.tenant_id(), "example.com");
+
+    // Offered in the rule's order, each with its kind, so that the page
+    // sends the person to each the way its kind signs in.
+    let routed = world.route_of("ana@example.com").await;
+    assert!(routed.routed && !routed.own_ways, "{routed:?}");
+    let offered: Vec<(&str, ProviderKind)> = routed
+        .providers
+        .iter()
+        .map(|provider| (provider.alias.as_str(), provider.kind))
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            ("linkedin", ProviderKind::LinkedIn),
+            ("facebook", ProviderKind::Facebook)
+        ]
+    );
+
+    // An address of Apple's private relay has no domain a rule matches,
+    // whatever the rules offer.
+    let relayed = world.route_of("abc123@privaterelay.appleid.com").await;
+    assert!(!relayed.routed, "{relayed:?}");
+    assert!(relayed.own_ways);
 }

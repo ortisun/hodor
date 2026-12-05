@@ -15,11 +15,13 @@ pub mod testing;
 /// What other crates may use from this context.
 pub mod api {
     pub use crate::application::apple::{MAX_POSTED_USER_BYTES, form_post_address};
+    pub use crate::application::facebook::{FACEBOOK_GRAPH_VERSION, FacebookClient};
     pub use crate::application::github::GitHubClient;
     pub use crate::application::openid::{AuthorizationRequest, OpenIdClient, VerifiedIdentity};
     pub use crate::application::ports::{
-        DirectoryAnswer, DirectoryClient, DirectoryEntry, DirectoryQuery, HeldKeys, LinkStore,
-        LockoutPolicy, PendingAuthorizationStore, ProviderStore, RoutingRuleStore, VerifiedDomains,
+        DirectoryAnswer, DirectoryClient, DirectoryEntry, DirectoryQuery, HeldKeys, HmacSha256,
+        LinkStore, LockoutPolicy, PendingAuthorizationStore, ProviderStore, RoutingRuleStore,
+        VerifiedDomains,
     };
     pub use crate::application::routing::{
         Given, NamedRoutingRule, Route, RouteQuestion, RoutingPorts, RoutingService,

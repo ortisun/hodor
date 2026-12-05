@@ -238,7 +238,7 @@ impl TestProvider {
     /// A provider whose issuer is `issuer` and whose endpoints are anywhere
     /// at `origin`, such as `https://login.microsoftonline.com`: a path
     /// that ends in `/.well-known/openid-configuration`, `/keys` or
-    /// `/token` is that endpoint. It describes itself with `description`.
+    /// `/jwks`, or `/token` or `/accessToken` is that endpoint. It describes itself with `description`.
     #[must_use]
     pub fn at(
         origin: &str,
@@ -341,8 +341,10 @@ impl HttpClient for TestProvider {
             Some(path) if path.ends_with("/.well-known/openid-configuration") => {
                 "/.well-known/openid-configuration"
             }
-            Some(path) if path.ends_with("/keys") => "/keys",
-            Some(path) if path.ends_with("/token") => "/token",
+            // LinkedIn names its keys `jwks` and its token endpoint
+            // `accessToken`.
+            Some(path) if path.ends_with("/keys") || path.ends_with("/jwks") => "/keys",
+            Some(path) if path.ends_with("/token") || path.ends_with("/accessToken") => "/token",
             _ => request
                 .url
                 .strip_prefix(&self.issuer)
