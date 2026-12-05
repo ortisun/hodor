@@ -139,6 +139,7 @@ nav:
           - guide/applications/configure-a-client.md
           - guide/applications/add-claims-to-tokens.md
           - guide/applications/sign-in-on-a-device.md
+          - guide/applications/trade-an-assertion-for-a-token.md
           - guide/applications/let-clients-register-themselves.md
           - guide/applications/set-the-oauth-settings.md
           - guide/applications/trust-authorities-for-client-certificates.md
@@ -397,6 +398,7 @@ nav:
       - decisions/0129-a-tenants-brand.md
       - decisions/0130-providers-lifecycle-and-what-they-say.md
       - decisions/0131-a-tenants-own-host.md
+      - decisions/0133-the-jwt-bearer-grant.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

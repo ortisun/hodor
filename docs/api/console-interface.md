@@ -90,6 +90,7 @@ These operations are refused with `console.step_up_required` unless the person p
 | `POST /applications/{application_id}:disable`, `POST /clients/{client_id}:disable`, `POST /clients/{client_id}/secrets`, `DELETE /clients/{client_id}/secrets/{secret_id}`, `DELETE /client-certificate-authorities/{authority_id}` | Cut an application or a client off |
 | `POST /role-assignments`, `POST /role-assignments:revoke`, `DELETE /resource-servers/{resource_server_id}/binding`, `DELETE /resource-servers/{resource_server_id}/roles/{role}`, `DELETE /resource-servers/{resource_server_id}/permissions/{permission}` | Give or take a role, remove a role or a permission people hold, or deny every decision about a resource server |
 | `PUT /client-registration`, `PUT /pushed-authorization-requests`, `PUT /dpop`, `PUT /backchannel-authentication` | Let clients register themselves, or weaken what the tenant asks of its clients' requests |
+| `POST /assertion-issuers`, `PUT /assertion-issuers/{issuer_id}` | Let an issuer outside Hodor speak for the tenant's people and workloads, with [the JWT bearer grant](../architecture/contexts/oauth.md#the-jwt-bearer-grant) (Issue-196, not built yet) |
 | `PUT /decision-log` | Change what the record of decisions keeps |
 | `DELETE /groups/{group_id}`, `DELETE /organizations/{organization_id}`, `DELETE /organizations/{organization_id}/units/{unit_id}` | Delete a group, an organization or a unit |
 | `POST /service-accounts/{service_account_id}:disable`, `DELETE /service-accounts/{service_account_id}`, `DELETE /service-accounts/{service_account_id}/api-keys/{api_key_id}`, and the same three of `/agents/{agent_id}` | Stop a workload or one of its keys |
@@ -361,6 +362,11 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `POST /client-certificate-authorities` | `applications:write` |
 | `GET /client-certificate-authorities/{authority_id}` | `applications:read` |
 | `DELETE /client-certificate-authorities/{authority_id}` | `applications:write` |
+| `GET /assertion-issuers` | `applications:read` |
+| `POST /assertion-issuers` | `applications:write` |
+| `GET /assertion-issuers/{issuer_id}` | `applications:read` |
+| `PUT /assertion-issuers/{issuer_id}` | `applications:write` |
+| `DELETE /assertion-issuers/{issuer_id}` | `applications:write` |
 
 The two interfaces are answered by the same handlers and the same table of permissions; a route added to one is added to the other. The one difference is [reading through a support grant](admin-api.md#reading-through-a-support-grant): the console interface recognizes only the sessions of its own tenant, and ignores `Hodor-Support-Grant`. The OpenAPI document is not served here: this interface has one client, which ships with the server.
 

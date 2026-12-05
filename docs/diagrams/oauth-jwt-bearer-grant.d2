@@ -1,0 +1,23 @@
+# How a client trades an assertion of an issuer the tenant trusts for an
+# access token (RFC 7523, section 2.1), message by message. Shown in
+# docs/architecture/contexts/oauth.md, section "The JWT bearer grant", and
+# docs/guide/applications/trade-an-assertion-for-a-token.md.
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+issuer: Trusted issuer {class: [actor; participant]; icon: ../../site/diagrams/icons/identity-provider.svg}
+client: Client {class: [actor; participant]; icon: ../../site/diagrams/icons/backend-service.svg}
+hodor: Token endpoint {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+keys: Issuer's key set address {class: [actor; participant]; icon: ../../site/diagrams/icons/key.svg}
+
+client -> issuer: "① ask for an assertion" {class: flow}
+issuer -> client: "② a signed assertion:\niss, sub, aud, iat, exp, jti" {class: reply}
+client -> hodor: "③ grant_type jwt-bearer,\nassertion, proof of the client" {class: flow}
+hodor."④ the client has the grant;\nthe tenant names the issuer;\nthe issuer lists the client" {class: note}
+hodor -> keys: "⑤ fetch it,\nwhen none is kept" {class: flow}
+keys -> hodor: "⑥ the issuer's\nkey set" {class: reply}
+hodor."⑦ check the algorithm, the\nsignature, aud and the times" {class: note}
+hodor."⑧ remember jti until exp;\nrefuse one seen before" {class: note}
+hodor."⑨ map sub by the issuer's rule;\ncheck the scopes" {class: note}
+hodor -> client: "⑩ an access token,\nno refresh token" {class: reply}
