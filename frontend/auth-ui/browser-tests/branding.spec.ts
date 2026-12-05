@@ -5,7 +5,7 @@
 
 import { expect, type Page } from "@playwright/test";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
@@ -41,8 +41,13 @@ function png(width: number, height: number, [red, green, blue]: [number, number,
 function operatorWithFiles(files: Record<string, Buffer | string>, ...arguments_: string[]): string {
   const directory = mkdtempSync(join(tmpdir(), "hodor-brand-"));
   try {
+    // The tool runs as a user of its own in the container: the directory a
+    // temporary one is made with only its owner may open.
+    chmodSync(directory, 0o755);
     for (const [name, content] of Object.entries(files)) {
-      writeFileSync(join(directory, name), content, { mode: 0o644 });
+      const path = join(directory, name);
+      writeFileSync(path, content);
+      chmodSync(path, 0o644);
     }
     return compose(
       "run",
