@@ -224,6 +224,13 @@ export async function registerSignedIn(page: Page, address: string, password = P
   await page.getByLabel(en.newPasswordLabel, { exact: true }).fill(password);
   await page.getByRole("button", { name: en.createAccount }).click();
   await expect(page).toHaveURL(new RegExp(`${at("", tenant)}(/sign-in)?$`));
+  // The account page reads the tenant's description, then the session,
+  // and sends a browser without one to the sign-in page. Once it shows the
+  // account it sends the browser nowhere else, so clearing the cookies
+  // after cannot race a navigation of the test's own.
+  if (new URL(page.url()).pathname === at("", tenant)) {
+    await expect(page.getByRole("heading", { name: en.accountTitle })).toBeVisible();
+  }
 }
 
 /**

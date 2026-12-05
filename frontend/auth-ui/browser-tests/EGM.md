@@ -51,7 +51,9 @@ watched page and the steps a person repeats.
     TENANT)` - registers through `register`, the message link and
     `complete-registration`, up to where finishing leads: the account page,
     signed in, or the sign-in page when the sign-in still asks for
-    something, such as a second factor to set up.
+    something, such as a second factor to set up. On the account page it
+    waits for `accountTitle`, so that the page's own check of the session
+    is over before a caller clears the cookies.
   - `register(page, address, password = PASSWORD, tenant = TENANT)` -
     `registerSignedIn`, then clears the context's cookies and opens the
     sign-in page, so that the person is signed out, for the tests that sign
