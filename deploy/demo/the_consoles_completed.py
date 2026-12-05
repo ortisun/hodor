@@ -548,9 +548,10 @@ def the_deletion(console, tenant, address, bia):
     def recorded():
         records, _ = console.read("/audit-records?" + urllib.parse.urlencode(newest))
         actions = {record["action"] for record in records["items"]}
-        return actions if about_her <= actions else None
+        return records if about_her <= actions else None
 
-    actions = until("the audit records about her", recorded)
+    records = until("the audit records about her", recorded)
+    actions = {record["action"] for record in records["items"]}
     check(about_her <= actions, "the audit log keeps the records about her: requested, cancelled, deleted")
     check(address not in json.dumps(records), "and names her by her identifier alone, never her address")
 
