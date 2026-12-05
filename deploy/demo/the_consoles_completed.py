@@ -534,10 +534,14 @@ def the_deletion(console, tenant, address, bia):
         return found if found["status"] == "deleted" else None
 
     person = until("the worker's deletion", deleted, seconds=150)
-    check(not person.get("identifiers") and not person.get("claims") and not person.get("display_name"),
-          "the worker deleted her: no identifier, no name, no claim is left")
+    # A person's claims always say whether the phone number is verified:
+    # false, once nothing is left.
+    kept = {name: value for name, value in person.get("claims", {}).items() if value}
+    kept.update({name: person[name] for name in ("identifiers", "display_name") if person.get(name)})
+    check(not kept, "the worker deleted her: no identifier, no name, no claim is left" + (f": {kept}" if kept else ""))
     check(not completed(Browser().sign_in(tenant, address, PASSWORD)), "her password signs nobody in")
-    records, _ = console.read("/audit-records?" + urllib.parse.urlencode({"filter[target]": bia, "limit": 200}))
+    newest = {"filter[target]": bia, "sort": "-sequence", "limit": 200}
+    records, _ = console.read("/audit-records?" + urllib.parse.urlencode(newest))
     actions = {record["action"] for record in records["items"]}
     check({"identity.deletion_requested", "identity.deletion_cancelled", "identity.user_deleted"} <= actions,
           "the audit log keeps the records about her: requested, cancelled, deleted")
