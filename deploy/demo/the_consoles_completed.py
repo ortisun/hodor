@@ -541,10 +541,17 @@ def the_deletion(console, tenant, address, bia):
     check(not kept, "the worker deleted her: no identifier, no name, no claim is left" + (f": {kept}" if kept else ""))
     check(not completed(Browser().sign_in(tenant, address, PASSWORD)), "her password signs nobody in")
     newest = {"filter[target]": bia, "sort": "-sequence", "limit": 200}
-    records, _ = console.read("/audit-records?" + urllib.parse.urlencode(newest))
-    actions = {record["action"] for record in records["items"]}
-    check({"identity.deletion_requested", "identity.deletion_cancelled", "identity.user_deleted"} <= actions,
-          "the audit log keeps the records about her: requested, cancelled, deleted")
+    about_her = {"identity.deletion_requested", "identity.deletion_cancelled", "identity.user_deleted"}
+
+    # The audit log is written from the outbox, a moment after the worker's
+    # deletion: the record of the deletion may follow the person's state.
+    def recorded():
+        records, _ = console.read("/audit-records?" + urllib.parse.urlencode(newest))
+        actions = {record["action"] for record in records["items"]}
+        return actions if about_her <= actions else None
+
+    actions = until("the audit records about her", recorded)
+    check(about_her <= actions, "the audit log keeps the records about her: requested, cancelled, deleted")
     check(address not in json.dumps(records), "and names her by her identifier alone, never her address")
 
 
