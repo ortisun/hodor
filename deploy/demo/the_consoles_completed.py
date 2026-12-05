@@ -44,12 +44,21 @@ from external_identities import completed, post_form, query_of, rejected, throug
 from requests_and_claims import Key
 from the_console_protects_itself import Console, in_tenant, sign_in_moved_back
 from what_was_left_out import (
-    PASSWORD, RECEIVER_INSIDE, SectorApplication, a_person, received, refused, signed_in,
+    PASSWORD, RECEIVER_INSIDE, SectorApplication, a_person, received, refused,
 )
 
 REPOSITORY = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # Strings that would be a secret, or a subject at a provider, in an export.
 SECRET_NAMES = ("password", "client_secret", "secret_hash", "totp_secret", "public_key", "credential_id")
+
+
+def signed_in(tenant, address):
+    """A browser signed in with the password, holding its session's CSRF
+    token, which the account pages' changes carry."""
+    browser = Browser()
+    check(completed(browser.sign_in(tenant, address, PASSWORD)), f"{address} signed in with the password")
+    browser.call("GET", f"/t/{tenant}/interaction/session")
+    return browser
 
 
 class TaggedConsole(Console):
@@ -100,8 +109,13 @@ class ThirdPartyApplication(SectorApplication):
         answer = browser.call("GET", f"/t/{self.tenant}/oauth2/authorize?" + urllib.parse.urlencode(parameters))
         check(answer.headers.get("Location") == f"/t/{self.tenant}/account/consent",
               f"{self.name} is not the tenant's own: the browser is sent to the consent page")
+        # The consent page names the application, and gives the session's CSRF
+        # token the answer carries.
+        question = browser.call("GET", f"/t/{self.tenant}/interaction/consent")
+        check(question.status == 200 and question.json().get("application") == self.name,
+              f"the consent page asks about {self.name}")
         allowed = browser.call("POST", f"/t/{self.tenant}/interaction/consent", {"decision": "allow"})
-        check(allowed.status == 200, f"the person allows {self.name}")
+        check(allowed.status == 200, f"the person allows {self.name} (answered {allowed.status})")
         resumed = browser.call("GET", allowed.json()["continue"])
         back = query_of(resumed.headers.get("Location", ""))
         check(back.get("state") == parameters["state"] and "code" in back, f"{self.name} gets a code")
