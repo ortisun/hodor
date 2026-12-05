@@ -157,6 +157,7 @@ nav:
           - guide/tenants/verify-a-domain.md
           - guide/tenants/route-people-to-their-provider.md
           - guide/tenants/brand-a-tenant.md
+          - guide/tenants/serve-a-tenant-on-its-own-host.md
           - guide/tenants/delete-a-tenant.md
       - People:
           - guide/people/README.md
@@ -395,6 +396,7 @@ nav:
       - decisions/0128-the-device-authorization-grant.md
       - decisions/0129-a-tenants-brand.md
       - decisions/0130-providers-lifecycle-and-what-they-say.md
+      - decisions/0131-a-tenants-own-host.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

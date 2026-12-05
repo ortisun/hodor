@@ -1,6 +1,6 @@
 # Verify a domain
 
-A tenant proves that it controls a domain, such as `example.com`, by publishing a DNS `TXT` record that Hodor gives it. Once the domain is verified, Hodor can send the people of `example.com` to their organization's identity provider, as [route people to their provider](route-people-to-their-provider.md) says, and, later, answer the tenant on a host of that domain (Issue-186). Hodor looks the record up again every day, and takes the domain away if the record is gone for three days ([verified domains](../../architecture/contexts/tenant.md#verified-domains), [Decision 0123](../../decisions/0123-verified-domains.md)).
+A tenant proves that it controls a domain, such as `example.com`, by publishing a DNS `TXT` record that Hodor gives it. Once the domain is verified, Hodor can send the people of `example.com` to their organization's identity provider, as [route people to their provider](route-people-to-their-provider.md) says, and answer the tenant on a host of that domain, as [serve a tenant on its own host](serve-a-tenant-on-its-own-host.md) says (Issue-186). Hodor looks the record up again every day, and takes the domain away if the record is gone for three days ([verified domains](../../architecture/contexts/tenant.md#verified-domains), [Decision 0123](../../decisions/0123-verified-domains.md)).
 
 ![How a tenant proves a domain: the administrator claims it at the administration interface, publishes the TXT record at the DNS provider, asks Hodor to verify it, Hodor looks the record up through the operator's resolver, and the worker looks it up again every day](../../images/diagrams/domain-verification.svg)
 
@@ -92,7 +92,7 @@ curl -s -X DELETE http://localhost:8080/t/acme/api/v1/admin/domains/<domain id> 
   -H "Authorization: Bearer <the token>"
 ```
 
-The answer is `204`. Routing on the domain stops at once, and another tenant can prove it. Remove the `TXT` record afterwards. Through the console, releasing needs a sign-in of the last five minutes. `hodor-cli tenant release-domain --slug acme --domain example.com` does the same.
+The answer is `204`. Routing on the domain stops at once, a [host](serve-a-tenant-on-its-own-host.md) on it is removed, and another tenant can prove it. Remove the `TXT` record afterwards. Through the console, releasing needs a sign-in of the last five minutes. `hodor-cli tenant release-domain --slug acme --domain example.com` does the same.
 
 ## Troubleshooting
 
@@ -111,5 +111,6 @@ The answer is `204`. Routing on the domain stops at once, and another tenant can
 - [The tenant context: verified domains](../../architecture/contexts/tenant.md#verified-domains)
 - [The administration interface: domains](../../api/admin-api.md#domains)
 - [Route people to their organization's provider](route-people-to-their-provider.md)
+- [Serve a tenant on its own host](serve-a-tenant-on-its-own-host.md)
 - [Read the security posture](../administration/read-the-security-posture.md)
 - [Decision 0123](../../decisions/0123-verified-domains.md)

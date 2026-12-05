@@ -6,7 +6,7 @@ The pages decide nothing. They ask the server which step comes next, show the fo
 
 ## The pages
 
-All paths are relative to the tenant: `https://{host}/t/{slug}`.
+All paths are relative to the tenant: `https://{host}/t/{slug}` on the installation's address, and, once Issue-186 is built, `https://{host}` on the tenant's [own host](contexts/tenant.md#a-tenants-host), where every path is the same without `/t/{slug}`. The pages call that prefix their **base**, and write every address they call or go to after it.
 
 | Path | What the person does there | Requests it makes |
 |---|---|---|
@@ -33,7 +33,7 @@ All paths are relative to the tenant: `https://{host}/t/{slug}`.
 
 `/account`, `/account/sessions`, `/account/identities`, `/account/profile`, `/account/attributes`, `/account/data` and `/account/security` send a person who is not signed in to `/account/sign-in`, and `/account/device` to `/account/sign-in?continue=device`, and `/account/sign-in` sends a person who is already signed in to `/account`.
 
-**Signing in for an application.** When an application sends a person to Hodor's [authorization endpoint](contexts/oauth.md#signing-in-and-coming-back) and they must sign in, the server sends them to `/account/sign-in?continue=authorization`. With `continue=authorization` in its address the sign-in page does not stop at the session it finds: it goes on with the sign-in in progress, or starts one, even when someone is signed in already, since the application asked for one. A [step-up](contexts/authentication.md#step-up) that the authorization endpoint started is such a sign-in in progress: the page shows the step it names, the second factor or the password, without asking for the identifier. When a sign-in completes, by any way, the identity providers' page that the person comes back to included, and the answer carries `continue`, the page goes there instead of to the account page. The page goes only to an address that starts with `/t/{slug}/oauth2/` of its own tenant; anything else is ignored and the account page is shown. When the application sent `login_hint`, the address carries it too and the sign-in page starts with that identifier filled in; when it sent `domain_hint`, the address carries it, and the page [follows its route](#being-sent-to-ones-organizations-provider); when it sent `ui_locales`, the address carries them and the pages use the first of those languages they have ([the OpenID Provider](contexts/oauth.md#what-a-request-may-ask-of-the-sign-in)).
+**Signing in for an application.** When an application sends a person to Hodor's [authorization endpoint](contexts/oauth.md#signing-in-and-coming-back) and they must sign in, the server sends them to `/account/sign-in?continue=authorization`. With `continue=authorization` in its address the sign-in page does not stop at the session it finds: it goes on with the sign-in in progress, or starts one, even when someone is signed in already, since the application asked for one. A [step-up](contexts/authentication.md#step-up) that the authorization endpoint started is such a sign-in in progress: the page shows the step it names, the second factor or the password, without asking for the identifier. When a sign-in completes, by any way, the identity providers' page that the person comes back to included, and the answer carries `continue`, the page goes there instead of to the account page. The page goes only to an address that starts with its base followed by `/oauth2/`, `/t/{slug}/oauth2/` of its own tenant or `/oauth2/` on the tenant's host; anything else is ignored and the account page is shown. When the application sent `login_hint`, the address carries it too and the sign-in page starts with that identifier filled in; when it sent `domain_hint`, the address carries it, and the page [follows its route](#being-sent-to-ones-organizations-provider); when it sent `ui_locales`, the address carries them and the pages use the first of those languages they have ([the OpenID Provider](contexts/oauth.md#what-a-request-may-ask-of-the-sign-in)).
 
 **Registering for an application.** When an application sends `prompt=create` to a tenant open to registration, the [authorization endpoint](contexts/oauth.md#registering-for-an-application) keeps the request as for a sign-in and sends the browser to `/account/register?continue=authorization`, with `ui_locales` when the application sent them. With `continue=authorization` in its address the registration page says, under its lead, that once the person has chosen a password and signed in, they go back to the application, and its link to sign in carries `continue=authorization`, so that a person who has an account signs in for the application from there. The message and the page that finishes are those of every registration, and the sign-in that follows them goes back to the application as every sign-in does while the request's cookie lives, ten minutes from the request. Without `continue=authorization` the page is the registration page as it was.
 
@@ -376,12 +376,13 @@ The application is built into a directory of static files: one `index.html` and 
 
 | Request | Answer |
 |---|---|
-| `GET /t/{slug}/account` and the pages listed above, the one a provider sends people back to included, whatever its alias | `index.html`, the same for every tenant and every page. The application reads the tenant and the page from the address |
+| `GET /t/{slug}/account` and the pages listed above, the one a provider sends people back to included, whatever its alias; on a tenant's host, `GET /account` and the same pages without `/t/{slug}` | `index.html`, the same for every tenant and every page. The application reads its base and the page from the address: a path that starts with `/t/{slug}/` names the tenant, and any other is on a tenant's host, whose tenant the server resolved from the host |
 | `GET /auth-ui/assets/{file}` | A file of the application: a script, a style sheet, a font or an image |
 | `GET /t/{slug}/branding/logos/{sha256}.png` | A [logo](contexts/tenant.md#logos) of the tenant or of one of its organizations, as Hodor wrote it |
 | `GET /t/{slug}/branding/theme/{tag}.css` | The style sheet Hodor wrote from the tenant's [theme](contexts/tenant.md#the-theme), while the tag is the current theme's |
 
-- The tenant is resolved as for every route under `/t/{slug}`: a tenant that does not exist or is suspended gets the same answer as on any other route, not a page.
+- The tenant is resolved as for every route under `/t/{slug}`, or by the host on a tenant's host ([how a request finds its tenant](contexts/tenant.md#how-a-request-finds-its-tenant)): a tenant that does not exist or is suspended gets the same answer as on any other route, not a page.
+- On a tenant's host, the files of the application are answered at the same addresses, `/auth-ui/assets/{file}`, and the logo and the theme at `/branding/…`. The [tenant's description](../api/interaction-api.md#the-tenants-description) answers the addresses of the logo and the theme under the base of the address it was asked at.
 - `index.html` is read once, when the server starts. A directory without it stops the server at startup with a message naming the directory.
 - `index.html` is sent with `Cache-Control: no-cache`, so a browser always asks whether it changed. The other files are sent with `Cache-Control: public, max-age=31536000, immutable`: a changed file has another name.
 - Without `HODOR_PAGES_DIRECTORY` the server serves no pages and both kinds of request are answered with `404`. The container image sets it; a server run from source serves pages only when the application was built and the setting points at the result.
@@ -466,6 +467,7 @@ The browser tests read the messages from the development mail server of the Comp
 
 | Item | Planned in |
 |---|---|
+| The pages on a tenant's own host, with their base read from the address | Issue-186 |
 | Browsers other than Chromium in the browser tests | Hardening pass |
 | Enrolling a second factor during a sign-in in the browser tests. Today the pages are checked by their unit tests, and the whole sign-in against the real server by the tests of the server binary | Issue-104 |
 | The approximate place of a session, recognizing a device again, and the history of sign-ins | Issue-193 |

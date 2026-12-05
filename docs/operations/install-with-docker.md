@@ -159,6 +159,42 @@ Clients that prove who they are with a certificate, `tls_client_auth` or `self_s
 
 Caddy writes the certificate as `Client-Cert` wants it with `{http.request.tls.client.certificate_der_base64}`, which is why the certification deployment uses it. nginx has no variable that holds the certificate's DER encoding in base64, only the certificate in PEM (`$ssl_client_escaped_cert`), so it needs a script of its own, `njs` for example, to write the header. Envoy writes `X-Forwarded-Client-Cert` instead, which Hodor reads with `HODOR_CLIENT_IDENTITY_HEADER=x-forwarded-client-cert` when Envoy is set to forward the certificate itself, `Cert`, and not only its names.
 
+### Tenants' own hosts
+
+A tenant can be answered on a host of its own, such as `login.example.com`, one of its verified domains, besides the installation's address ([a tenant's host](../architecture/contexts/tenant.md#a-tenants-host), [Decision 0131](../decisions/0131-a-tenants-own-host.md)). Hodor never ends TLS and never obtains a certificate itself: the web server in front does both for every host, as it does for `HODOR_PUBLIC_URL`, and Hodor tells it which names are hosts.
+
+> [!NOTE]
+> Specified, not built yet: Issue-186 builds the settings and the files this section describes.
+
+1. **Choose the name tenants point their host at**, such as `tenants.hodor.example.net`, and make it resolve to this machine. Set `HODOR_TENANT_HOST_TARGET` in `.env` to it. Until it is set, no tenant can make a host.
+2. **Let the web server obtain a certificate for each host when it is first asked for one**, and only for a host. With the profile `https`, Caddy does it with the configuration below, `deploy/install/docker/Caddyfile`: before it asks an authority for a certificate of a name it has none for, it asks Hodor's operations port, `GET http://server:9090/tenant-hosts?domain=<name>`, which answers `200` only for the host of an active tenant whose domain is verified. A name anyone points at the machine gets no certificate and no answer.
+
+   ```text
+   {
+   	on_demand_tls {
+   		ask http://server:9090/tenant-hosts
+   	}
+   }
+
+   {$HODOR_PUBLIC_URL} {
+   	reverse_proxy server:8080
+   }
+
+   https:// {
+   	tls {
+   		on_demand
+   	}
+   	reverse_proxy server:8080
+   }
+   ```
+
+3. **Pass the host on unchanged.** Hodor finds the tenant from the `Host` header and never from `X-Forwarded-Host`. Caddy passes it as it received it; nginx needs `proxy_set_header Host $host;`.
+4. **Keep ports 80 and 443 open**: the authority checks each name over one of them before it gives a certificate. A web server that answers hosts at another port says so in `HODOR_TENANT_HOST_PORT`, which is written into the hosts' issuers.
+
+With a web server of your own, do the same: a certificate for each host, obtained on demand behind the question above or for the names `hodor-cli tenant hosts` prints, and the host passed on. The operations port is reached on the Compose network only, never published.
+
+A tenant's administrator then does the rest: [serve a tenant on its own host](../guide/tenants/serve-a-tenant-on-its-own-host.md).
+
 ## Day to day
 
 | Task | How |

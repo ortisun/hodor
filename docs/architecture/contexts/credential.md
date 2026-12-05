@@ -232,6 +232,18 @@ The **relying party** is who a credential is made for. A browser lets a page use
 
 Every tenant is served under the same public address, at `/t/{slug}`, so every tenant has the same relying party. What keeps tenants apart is where a credential is stored: in the tenant it was registered in, under row-level security. A credential registered in one tenant is unknown in every other, and a challenge belongs to one sign-in of one tenant.
 
+**On a tenant's own host** (Issue-186, not built yet, [Decision 0131](../../decisions/0131-a-tenants-own-host.md)) the relying party is the host, and the tenant's alone:
+
+| Part | On a [tenant's host](tenant.md#a-tenants-host) |
+|---|---|
+| Identifier | The host's name: `login.example.com` |
+| Origin | `https://` and the host, followed by `:{HODOR_TENANT_HOST_PORT}` when that port is not 443 |
+| Name | The tenant's display name |
+
+- **A credential is made for one relying party and used only there.** Each credential, and each pending registration, records the host it was made on, or none for the installation's address (migration 0193). A challenge lists only the person's credentials of the request's relying party, and the hash of the relying party identifier is checked against that relying party's. A credential of the other relying party is answered like an unknown one.
+- **The display name given to an authenticator on a host** is the person's name alone, without the tenant's name in brackets: the relying party names one tenant already.
+- **Making a host moves no credential.** A security key or a passkey registered at the installation's address keeps working there and is not offered on the host; the person registers it again on the host.
+
 ### What is stored
 
 | What | Why |
@@ -339,6 +351,8 @@ Every tenant of an installation is served under one public address, so every ten
 - a challenge belongs to one sign-in of one tenant.
 
 The tenant's name in the display name is what lets the person pick the right one.
+
+On a [tenant's own host](tenant.md#a-tenants-host) the relying party is the host, so a browser offers there only the passkeys made for that host, which only the tenant that holds its domain made: the passkeys of other tenants are never offered. A passkey made for the host while another tenant held its domain, before the domain changed hands, may still be shown by a browser and is rejected (Threat-Tenancy-26).
 
 ## Recovery codes
 

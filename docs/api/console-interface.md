@@ -100,6 +100,7 @@ These operations are refused with `console.step_up_required` unless the person p
 | `GET /audit-records/export` | Export the audit log |
 | `GET /users/{user_id}/export` | Export everything Hodor keeps about a person ([a person's data](../architecture/contexts/identity.md#a-persons-data)) |
 | `DELETE /domains/{domain_id}` | Release a [domain](admin-api.md#domains), which stops routing and a host on it at once |
+| `PUT /host`, `DELETE /host` | Make, replace or remove the tenant's [host](admin-api.md#the-host), which changes the issuer of every application that uses it (Issue-186) |
 | `DELETE /routing-rules/{rule_id}` | Remove a [routing rule](admin-api.md#routing-rules), which may let the people it kept to their organization's provider sign in with a password |
 | `DELETE /tenants/{slug}` | Delete a tenant, from the system tenant |
 
@@ -245,6 +246,9 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `GET /domains/{domain_id}` | `domains:read` |
 | `POST /domains/{domain_id}:verify` | `domains:write` |
 | `DELETE /domains/{domain_id}` | `domains:write` |
+| `GET /host` | `domains:read` |
+| `PUT /host` | `domains:write` |
+| `DELETE /host` | `domains:write` |
 | `GET /branding` | `branding:read` |
 | `PUT /branding` | `branding:write` |
 | `PUT /branding/logo` | `branding:write` |

@@ -22,6 +22,9 @@ What to know about these steps:
 - **The ID token says who signed in.** It names the person by `sub`, the session by `sid`, when they signed in by `auth_time`, and how by `amr` and `acr`. The person's email address, name and other claims are read at UserInfo, `https://<host>/t/<slug>/oauth2/userinfo`, with the access token.
 - **Every endpoint is in the discovery document**, at `https://<host>/t/<slug>/.well-known/openid-configuration`, and every token is checked against the keys at `https://<host>/t/<slug>/oauth2/jwks`.
 
+> [!NOTE]
+> A tenant may also be answered on [a host of its own](../tenants/serve-a-tenant-on-its-own-host.md), such as `login.example.com`, where every address above is the same without `/t/<slug>` and the issuer is `https://login.example.com` (Issue-186, not built yet). An application uses one issuer: what it is given at one address, codes, refresh tokens and sessions, is refused at the other.
+
 The order of every check, each parameter a request may carry and each answer are in [the authorization endpoint](../../architecture/contexts/oauth.md#authorization-endpoint) and [the token endpoint](../../architecture/contexts/oauth.md#token-endpoint-and-client-authentication).
 
 ### Keeping a person signed in

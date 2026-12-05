@@ -748,6 +748,14 @@ Issue-55. The authorization endpoint is where a client sends a person's browser 
 
 The **issuer** of the tenant is `{HODOR_PUBLIC_URL}/t/{slug}`, without a slash at the end. Every successful answer and every error sent back to a client carries it as `iss` ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), so that a client talking to several servers knows which one answered. Discovery (Issue-59) advertises the same value.
 
+**A tenant with a host has a second issuer** (Issue-186, not built yet, [Decision 0131](../../decisions/0131-a-tenants-own-host.md)). On its [host](tenant.md#a-tenants-host), every address of the tenant is answered without the path prefix and the issuer is `https://{host}`, with `:{HODOR_TENANT_HOST_PORT}` when that port is not 443; the installation's address keeps `{HODOR_PUBLIC_URL}/t/{slug}`. Throughout this page, "the issuer" and "the tenant's issuer" are **the issuer of the address the request reached**, and an address written `{issuer}/oauth2/…` is under it:
+
+- every `iss` written for a request, in a token, a redirect, a signed or encrypted answer, a logout token or a notification, is that issuer;
+- every `aud` checked, of a client assertion, a request object or a hint, must hold that issuer, and a DPoP proof's `htu` must be the address the request reached;
+- a pending or pushed authorization request, a code, a family of refresh tokens, a device request, a backchannel authentication request and its notification, and a back-channel logout delivery record the host they were made on, or none for the installation's address (migration 0193), and at the other address are unknown, answered as an unknown one is: `invalid_grant`, or `invalid_request_uri` for a pushed request;
+- an access token is taken by UserInfo, introspection, the Authorization API, the SCIM server and the signing of intermediates only when its `iss` is that issuer, and introspection answers `{"active": false}` for a token of the other;
+- clients, their secrets and keys, consents, the published key set, registration access tokens and initial access tokens are the tenant's, good at both addresses; a registration made on the host answers its `registration_client_uri` on the host.
+
 ### Checking the request
 
 Nothing is shown and nothing is stored until the request has been checked. The checks are made in this order, and the first that fails decides the answer.
@@ -1434,7 +1442,7 @@ Issue-144. A client may bind its tokens to a key it holds by sending a proof of 
 | Where | A proof is |
 |---|---|
 | [UserInfo](#userinfo) | Checked, with `htu` the address of UserInfo and the method of the request |
-| The Authorization API, the SCIM server and the signing of an intermediate, through the resource access use case | Checked as at UserInfo, with `htu` the address the request reached, built from `HODOR_PUBLIC_URL` and the request's path, and the method of the request. An API key of the Authorization API is not an access token and is presented only as `Bearer` |
+| The Authorization API, the SCIM server and the signing of an intermediate, through the resource access use case | Checked as at UserInfo, with `htu` the address the request reached, built from `HODOR_PUBLIC_URL` and the request's path, or from the tenant's [host](tenant.md#a-tenants-host) on the host, and the method of the request. An API key of the Authorization API is not an access token and is presented only as `Bearer` |
 | [`hodor-ext-authz`](../../operations/hodor-ext-authz.md) | Not read: a token whose `cnf` holds `jkt` is denied, since the service checks no proof ([Decision 0090](../../decisions/0090-dpop-nonces-and-proofs-at-hodor-s-own-resource-servers.md)) |
 | The subject token and the actor token of a [token exchange](#token-exchange) | Not read: a token bound to a key is refused, since the request presenting it proves no key for it |
 | [Introspection](#introspection) | Not needed: it answers `cnf`, as it does for a certificate, for the resource server to check the proof its own caller sent |
@@ -1444,7 +1452,7 @@ Issue-144. A client may bind its tokens to a key it holds by sending a proof of 
 
 Issue-146. A browser that is asked for a client certificate may show a person a choice they cannot make sense of, so the web server in front of Hodor should ask for one only where clients of mutual TLS call. RFC 8705, section 5, lets a server name such addresses in `mtls_endpoint_aliases` ([Decision 0087](../../decisions/0087-certificates-of-clients-that-are-not-workloads.md)).
 
-- **`HODOR_MTLS_PUBLIC_URL`**, empty by default, is the second address, written as `HODOR_PUBLIC_URL` is: a scheme, a host and a port, no path. When it is set, [discovery](#discovery) names, in `mtls_endpoint_aliases`, the token, pushed request, revocation, introspection, UserInfo and device authorization endpoints, and the backchannel authentication endpoint when the tenant's discovery names it ([Decision 0103](../../decisions/0103-what-the-fapi-plans-asked-of-hodor.md)), under `{HODOR_MTLS_PUBLIC_URL}/t/{slug}/oauth2`. The issuer, and every other address, stays under `HODOR_PUBLIC_URL`.
+- **`HODOR_MTLS_PUBLIC_URL`**, empty by default, is the second address, written as `HODOR_PUBLIC_URL` is: a scheme, a host and a port, no path. When it is set, [discovery](#discovery) names, in `mtls_endpoint_aliases`, the token, pushed request, revocation, introspection, UserInfo and device authorization endpoints, and the backchannel authentication endpoint when the tenant's discovery names it ([Decision 0103](../../decisions/0103-what-the-fapi-plans-asked-of-hodor.md)), under `{HODOR_MTLS_PUBLIC_URL}/t/{slug}/oauth2`. The issuer, and every other address, stays under `HODOR_PUBLIC_URL`. On a [tenant's host](tenant.md#a-tenants-host) discovery names no aliases: the host's regular endpoints take a certificate the trusted proxy forwards, as the first address does, when the operator's web server asks for one there (Issue-186, not built yet).
 - **Hodor does not tell the two addresses apart.** Both reach the same server, which reads a certificate only from the header a trusted proxy writes. The web server asks for a certificate at the second address and forwards it, and at the first asks for none and removes the header a client could send: [the web server in front](../../operations/install-with-docker.md#clients-of-mutual-tls) says how.
 - **A request without a certificate** is answered as at any address: a client of mutual TLS is `invalid_client`, and a client that asked for [certificate-bound access tokens](#certificate-bound-access-tokens) is refused with `invalid_request`.
 - **A client assertion** may name the token endpoint at the second address, or the endpoint it was sent to there, in its `aud` ([checking a client assertion](#checking-a-client-assertion)).
@@ -2062,7 +2070,7 @@ The authorization endpoint already checks and keeps these parameters ([checking 
 
 ### Discovery
 
-The tenant describes itself at two addresses, with the same document:
+The tenant describes itself at two addresses, with the same document, under each of its addresses: `/t/{slug}` on the installation's, and nothing on its [host](tenant.md#a-tenants-host), where the document names the host's issuer and the host's endpoints (Issue-186, not built yet):
 
 - `/t/{slug}/.well-known/openid-configuration`, where [OpenID Connect Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html) looks for it, the issuer followed by the well-known path;
 - `/t/{slug}/.well-known/oauth-authorization-server`, for OAuth clients that look for [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414) metadata after the issuer the same way.
@@ -2301,7 +2309,7 @@ Sending follows the webhooks context, rule for rule ([leases, and one slow endpo
 - **At least once, not in order.** If a worker stops after the client took a token and before that was recorded, the delivery is sent again when its lease ends, with a new token.
 - **Without `HODOR_SECRET_KEYS` or `HODOR_PUBLIC_URL`**, a worker sends nothing: it cannot sign, or cannot name the issuer. Deliveries are still made, and wait.
 
-The issuer of a token is `{HODOR_PUBLIC_URL}/t/{slug}`, as the server names it: the worker is given the same public address as the server, and reads the tenant's slug through the tenant context.
+The issuer of a token is `{HODOR_PUBLIC_URL}/t/{slug}`, as the server names it: the worker is given the same public address as the server, and reads the tenant's slug through the tenant context. A delivery made for a session on the tenant's [host](tenant.md#a-tenants-host) records the host, and its token's issuer is `https://{host}` (Issue-186, not built yet).
 
 ### Bounds
 
@@ -2334,7 +2342,7 @@ It goes to the audit log. It carries no address and no token, and it is not in [
 | `SessionClients` | The clients issued a code with `openid` in a session, from the tenant's grants |
 | `LogoutDeliveryStore` | Store a tenant's deliveries, unique per event and client; hold a client while its leases are counted; take a delivery for a lease, skipping one another worker holds; count a client's leased deliveries; record what an attempt did |
 | `DueLogoutDeliveries` | Find the deliveries that are due, across tenants. Not bound to a tenant; only the worker is given it |
-| `TenantIssuer` | The issuer of a tenant, for the worker, which has no request to read it from |
+| `TenantIssuer` | The issuer of a tenant at the address a delivery records, for the worker, which has no request to read it from: `{HODOR_PUBLIC_URL}/t/{slug}`, or `https://{host}` for a delivery made on the tenant's [host](tenant.md#a-tenants-host) (Issue-186) |
 | `ClientStore`, `ApplicationStore` | Whether a client has an address, and whether it and its application are enabled |
 | `KeyService` | Signs the logout token with the tenant's key, making the first key of an algorithm when there is none, as the token endpoint does |
 | `HttpClient` (kernel) | Sends the token; the guarded client |
@@ -2367,6 +2375,7 @@ Settings of `hodor-worker`; see [local setup](../../development/local-setup.md#h
 | Setting | Default | Meaning |
 |---|---|---|
 | `HODOR_PUBLIC_URL` | — | The address people reach the installation at, as the server has it: the issuer of a logout token starts with it. Without it nothing is sent and deliveries wait |
+| `HODOR_TENANT_HOST_PORT` | `443` | The port the operator's web server answers tenants' hosts at, as the server has it: written in the issuer of a delivery made on a host when it is not 443 (Issue-186) |
 | `HODOR_SECRET_KEYS` | — | The same root keys as the server's, to sign with the tenant's keys. Without them nothing is sent |
 | `HODOR_BACKCHANNEL_LOGOUT_MAX_ATTEMPTS` | 8 | Attempts before a delivery is set aside, 1 to 20 |
 | `HODOR_BACKCHANNEL_LOGOUT_FIRST_RETRY_MS` | 30000 | The wait after the first failed attempt, in milliseconds; each next wait is twice as long, up to one hour |
@@ -2401,7 +2410,7 @@ The client's front-channel logout address, with two parameters added to its quer
 
 | Parameter | Value |
 |---|---|
-| `iss` | The tenant's issuer, `{HODOR_PUBLIC_URL}/t/{slug}`, as in the client's ID tokens |
+| `iss` | The tenant's issuer at the address the session is at, `{HODOR_PUBLIC_URL}/t/{slug}` or `https://{host}`, as in the client's ID tokens |
 | `sid` | The session as that client knows it: the session's identifier, or for a [pairwise client](#pairwise-subject-identifiers) the pairwise identifier of the session, the `sid` of the client's ID tokens |
 
 Both are always there, whether or not the client set front-channel logout session required. A frame never carries the `sid` another client knows the session by.
