@@ -20,6 +20,7 @@ All ports are `async_trait` traits that are `Send + Sync`. Each store method tak
 | `RoutingRuleStore` | `insert`, `update` (version checked), `remove -> bool`, `get`, `list` (by priority, then oldest) | `PgRoutingRuleStore` in `crates/adapters-postgres/src/routing.rs`; `InMemoryRoutingRules` in `crates/federation/src/testing/routing.rs` |
 | `VerifiedDomains` | `holds(name) -> bool`: whether the tenant of the unit of work holds the name verified | `PgVerifiedDomains` in `crates/adapters-postgres/src/routing.rs`; `InMemoryVerifiedDomains` |
 | `HmacSha256` (not `async`) | `mac(key, message) -> [u8; 32]` | `AwsLcHmacSha256` in `crates/adapters-crypto/src/hmac.rs` |
+| `PendingLinkStore` | `put` (replaces the sign-in's previous one), `find` (leaves it in place), `take` (once) | `PgPendingLinkStore` in `crates/adapters-postgres/src/federation.rs`; `InMemoryFederation` |
 
 The value types that go with them:
 
@@ -41,8 +42,7 @@ The value types that go with them:
   - `change_provider`
   - `change_provider_secret`
   - `set_provider_status`
-  - `unlink`
-  - `unlink_own(tenant, user_id, link_id, signs_in_otherwise, caller)`: removes one of the person's own links, by its identifier, as the account page asks. `signs_in_otherwise` says whether the person has a password or a passkey.
+  - `unlink_own(tenant, user_id, link_id, signs_in_otherwise, caller)`: removes one of the person's own links, by its identifier, as the account page asks. `signs_in_otherwise` says whether the person has a password or a passkey. It is the only use case that removes a link (Decision 0127).
 - Read methods, each of which opens a unit of work and never commits:
   - `provider(id)`
   - `provider_by_alias(alias)`
@@ -51,14 +51,15 @@ The value types that go with them:
   - `links_of(user_id)`
 - Methods that run in the caller's unit of work and do not commit:
   - `find_user(uow, provider_id, subject)`
-  - `link(uow, provider_id, subject, user_id, caller)`: a link made when a provider created the person, recorded as `LINKED_AT_SIGN_IN`.
-  - `link_through(uow, provider_id, subject, user_id, through, caller)`: the same, recording `through`, which is `LINKED_AT_SIGN_IN` or `THROUGH_ACCOUNT_PAGE`. Each link gets a new `LinkId`.
+  - `link(uow, provider_id, subject, user_id, caller)`: a link made when a provider created the person, recorded as `LINKED_AT_SIGN_IN` with the proof `PROOF_NEW_PERSON`.
+  - `link_through(uow, provider_id, subject, user_id, (through, proof), caller)`: the same, recording `through`, which is `LINKED_AT_SIGN_IN` or `THROUGH_ACCOUNT_PAGE`, and `proof`, one of `PROOF_NEW_PERSON`, `PROOF_PASSWORD`, `PROOF_PASSKEY`, `PROOF_ANOTHER_PROVIDER`, `PROOF_TRUSTED_DOMAIN` and `PROOF_RECENT_SIGN_IN`. Each link gets a new `LinkId`.
+  - `links_all_trusted_for(uow, user_id, domain) -> bool`: whether every link the user has is to a provider whose automatic linking domains name `domain`.
   - `mark_used(uow, provider_id, subject)`
 - `client_secret(tenant, provider) -> Secret<String>` (asynchronous) opens the sealed client secret. Its doc comment says it is only for code that talks to the provider, and that the secret is never returned through an interface.
 
 ### Signing in (`sign_in.rs`)
 
-- `ExternalSignIn` is set up with `new(federation, openid, github, saml, identity, pending, units_of_work, secrets, digest, clock, public_url)`. `with_directories(client, guard: AttemptGuard, policy)` adds directory sign-in. Its public methods are:
+- `ExternalSignIn` is set up with `new(federation, openid, github, saml, identity, pending, units_of_work, secrets, digest, clock, public_url)`. `with_directories(client, guard: AttemptGuard, policy)` adds directory sign-in. `with_linking(pending_links, verified_domains)` adds linking at a sign-in: without it, a collision keeps no pending link and nothing is linked by itself. Its public methods are:
   - `offered(tenant) -> Vec<OfferedProvider>`: the enabled providers, by alias.
   - `callback_address(tenant_slug, alias)`.
   - `begin(tenant, tenant_slug, transaction_id, alias) -> String`: the address at the provider to send the person to.
@@ -70,6 +71,13 @@ The value types that go with them:
   - `traits()` sets `identifies: true`, `factor: Some(Factor::Knowledge)` and `method: Some("external")`.
   - `perform` returns `StepOutcome::Authenticated { user }` or `StepOutcome::Rejected`.
 - `OfferedProvider` has the fields `alias`, `display_name` and `kind`.
+
+### Linking at a sign-in (`sign_in/collision.rs`)
+
+- A collision is an identity that is not linked, whose provider vouches for its address, and whose address is a login identifier of a user of the tenant (`account_with`, through `IdentityService::find_by_login_in`). It is looked for before `creates_users`.
+- `collide` links the identity by itself, with the proof `trusted_domain`, when all six conditions of `links_automatically` hold: the provider names the address's domain, the tenant holds it verified (`VerifiedDomains`), the address is a verified login identifier of the account, the account may sign in, and `links_all_trusted_for`. Otherwise it keeps a `PendingLink` for the sign-in, for `PENDING_LINK_LIFETIME` (ten minutes), and the step is refused with `email_belongs_to_a_user`.
+- `link_waiting(tenant, transaction) -> Option<OfferedProvider>`: the provider whose identity waits, unexpired, for the sign-in.
+- `impl SignInCompletion for ExternalSignIn`: when a sign-in completes, takes its pending link and links it only for the same user, unexpired, with `proof_of_account(methods)` (`password`, `passkey`, or `another_provider` for `external`); otherwise records `LinkRefused` with `expired`, `another_person`, `not_proved` or `already_linked`.
 - `callback_address(public_url, tenant_slug, alias)` returns `{public_url}/t/{tenant_slug}/account/providers/{alias}/callback`.
 
 ### Linking from the account page (`sign_in/link.rs`)
@@ -129,7 +137,7 @@ These are more public methods of `ExternalSignIn`:
 - A tenant may have at most `MAX_PROVIDERS` = 20 providers. `create_provider` counts them with `ProviderStore::list` in the same unit of work, and fails with `Conflict` `federation.too_many_providers` when the limit is reached.
 - Missing records return `NotFound` errors:
   - A missing provider is `federation.provider_not_found`. `provider_by_alias` returns the same error for an alias that does not parse.
-  - A missing link in `mark_used` or `unlink` is `federation.link_not_found`. `unlink_own` answers the same for a link that belongs to someone else, so the two cannot be told apart.
+  - A missing link in `mark_used` is `federation.link_not_found`. `unlink_own` answers the same for a link that belongs to someone else, so the two cannot be told apart.
   - A subject that is already linked is `Conflict` `federation.identity_already_linked`, raised by `link` and `link_through`.
 - `unlink_own` fails with `Conflict` `federation.last_way_in` when the person would be left with no way to sign in: no password, no passkey and no other link.
 - `change_with` stores and commits only when the change produces an event. `change_provider` and `set_provider_status` therefore store nothing and announce nothing when nothing changed.
@@ -138,8 +146,8 @@ These are more public methods of `ExternalSignIn`:
   - `ProviderChanged`: `change_provider`.
   - `ProviderSecretChanged`: `change_provider_secret`.
   - `ProviderEnabled` and `ProviderDisabled`: `set_provider_status`.
-  - `IdentityLinked`: `link`, with `through` = `sign_in`, and `link_through`, with the `through` it is given.
-  - `IdentityUnlinked`: `unlink`, with no `through`, and `unlink_own`, with `through` = `account_page`.
+  - `IdentityLinked`: `link`, with `through` = `sign_in` and `proof` = `new_person`, and `link_through`, with the `through` and the `proof` it is given.
+  - `IdentityUnlinked`: `unlink_own`, with `through` = `account_page` and `proof` = `recent_sign_in`.
   - `SignInRefused`: `ExternalSignIn::record_refusal`.
   - `LinkRefused` (`federation.link_refused`): `ExternalSignIn::record_link_refusal`, in a unit of work of its own.
   - `mark_used` records no event.
@@ -171,6 +179,9 @@ Adapters must keep these rules:
 - `RoutingRuleStore`:
   - `update` succeeds only if the stored version is the version that was read, then increments it; otherwise, another tenant's rule included, `federation.routing_rule_modified_concurrently`.
   - `list` answers the tenant's rules by priority, then oldest first, then by identifier.
+- `PendingLinkStore`:
+  - `put` replaces the sign-in's previous pending link, and refuses a provider the tenant does not have with `federation.provider_not_found`.
+  - `take` is atomic: of several callers at the same moment, one gets it.
 - `VerifiedDomains::holds` answers `true` only for a name the tenant of the unit of work holds, `verified` or `failing`; another tenant's name is answered as one nobody holds.
 - `DirectoryClient::verify` must refuse an empty password, and returns `federation.provider_unavailable` when the directory cannot be reached or refuses Hodor's bind.
 
@@ -203,7 +214,7 @@ Adapters must keep these rules:
 - `resolve` finds the user by provider and subject only. An external identity is never let into an existing account because of an email address (module doc comment):
   - If the identity is linked, the user must be able to sign in (`may_sign_in`), and the link is marked as used.
   - If it is not linked, a user is created only when `creates_users` is set, and only with an email address the provider vouched for (`email_verified`) or one the administrator trusts (`trusts_email`).
-  - If the email address belongs to an existing user, the sign-in is refused with `email_belongs_to_a_user`, and the existing account is left unchanged.
+  - If the email address belongs to an existing user, whether or not the provider creates users, it is a collision: linked by itself under the provider's automatic linking domains, or refused with `email_belongs_to_a_user` with a pending link kept for the person to prove the account in the same sign-in (Decision 0127). The account is never entered on the address alone.
   - The new user and the link are committed in one unit of work.
   - The new user is given the provider's standard claims in that same unit of work, through `IdentityService::create_with_claims_in`, after `StandardClaims::lenient(now)` has left out each claim that breaks its rule and kept the rest, since the person cannot correct them before they are in. A later sign-in changes no claim.
 - Refusals are recorded as `SignInRefused` and never shown to the person. The authenticator returns only `Rejected`. The reason names are:

@@ -27,13 +27,14 @@ use hodor_adapters_postgres::{
     PgGrantStore, PgGroupPolicy, PgGroupRepository, PgIdempotencyStore, PgInitialAccessTokenStore,
     PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore, PgInvitationRepository,
     PgKeyStore, PgLinkStore, PgMessageQueue, PgNativeRoleStore, PgOrganizationRepository,
-    PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore, PgPersonalDataEraser,
-    PgPolicyVersionStore, PgPostureStore, PgProviderStore, PgProvisionedGroupRepository,
-    PgProvisionedUserRepository, PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore,
-    PgRequestLimiter, PgResourceLocks, PgResourceServerStore, PgRoleAssignmentStore,
-    PgRoutingRuleStore, PgSealingStateStore, PgSessionClients, PgSessionStore, PgSimulationStore,
-    PgSoftwareStatementIssuerStore, PgStreamRecords, PgSupportGrantStore, PgTenantDirectory,
-    PgTenantPurgeStore, PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
+    PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore, PgPendingLinkStore,
+    PgPersonalDataEraser, PgPolicyVersionStore, PgPostureStore, PgProviderStore,
+    PgProvisionedGroupRepository, PgProvisionedUserRepository, PgPublicationStore,
+    PgRecoveryCodeStore, PgRefreshTokenStore, PgRequestLimiter, PgResourceLocks,
+    PgResourceServerStore, PgRoleAssignmentStore, PgRoutingRuleStore, PgSealingStateStore,
+    PgSessionClients, PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore,
+    PgStreamRecords, PgSupportGrantStore, PgTenantDirectory, PgTenantPurgeStore,
+    PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
     PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgVerifiedDomains,
     PgWebAuthnStore, PgWorkloadRepository,
 };
@@ -939,6 +940,11 @@ fn interaction(
     // fails.
     .with_break_glass(break_glass(database))
     .with_routing(held);
+    // A link that waited for a sign-in is made when it completes.
+    let authentication = match &external {
+        Some(external) => authentication.with_completion(Arc::new(external.clone())),
+        None => authentication,
+    };
     Ok((
         InteractionState {
             authentication,
@@ -2029,7 +2035,10 @@ fn external_sign_in(
         guard.clone(),
         Arc::new(TenantLockout(tenants.clone())),
     )
-    .with_attributes(custom_attributes(database, identity));
+    .with_attributes(custom_attributes(database, identity))
+    // An identity whose address an account has waits for the person to
+    // prove that account, or is linked under the provider's policy.
+    .with_linking(Arc::new(PgPendingLinkStore), Arc::new(PgVerifiedDomains));
     Ok(Some(sign_in))
 }
 

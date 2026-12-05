@@ -40,6 +40,7 @@ fn provider(alias: &str, kind: ProviderKind, issuer: &str, client_id: &str) -> I
             scopes: ProviderSettings::default_scopes_for(kind),
             creates_users: ProviderSettings::creates_users_by_default(kind),
             trusts_email: false,
+            automatic_linking_domains: Vec::new(),
             directory: None,
             saml: None,
             apple: None,

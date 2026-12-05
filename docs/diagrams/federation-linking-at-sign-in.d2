@@ -1,0 +1,21 @@
+# How an identity of an outside identity provider is linked to an account
+# the person already has, when its address is that account's: the person
+# proves the account in the same sign-in, message by message. Shown in
+# docs/architecture/contexts/federation.md, section "Linking at a
+# sign-in", and docs/guide/identity-providers/link-existing-accounts.md.
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+browser: Browser {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+hodor: Hodor {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+provider: Identity provider {class: [actor; participant]; icon: ../../site/diagrams/icons/identity-provider.svg}
+
+provider -> browser: "① back to Hodor's page,\nwith a code and the state" {class: reply}
+browser -> hodor: "① finish with the provider" {class: flow}
+hodor."② no link for the subject;\nan account has the address\nthe provider vouched for" {class: note}
+hodor."③ keep a pending link for this\nsign-in: provider, subject, account" {class: note}
+hodor -> browser: "④ rejected, a link waits" {class: reply}
+browser -> hodor: "⑤ sign in to the account: its password\nor passkey, then its second factor" {class: flow}
+hodor."⑥ the sign-in completes as that\naccount: take the pending link,\nlink the identity, proof password" {class: note}
+hodor -> browser: "⑦ signed in" {class: reply}

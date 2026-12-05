@@ -3,8 +3,8 @@
 use crate::api::{
     Alias, AppleSettings, ExternalIdentity, HeldKey, HeldKeyId, IdentityProvider, KeptAnswer,
     LinkId, LinkStore, MicrosoftSettings, PendingAuthorization, PendingAuthorizationStore,
-    ProviderId, ProviderKind, ProviderSettings, ProviderSnapshot, ProviderStatus, ProviderStore,
-    Subject,
+    PendingLink, PendingLinkStore, ProviderId, ProviderKind, ProviderSettings, ProviderSnapshot,
+    ProviderStatus, ProviderStore, Subject,
 };
 use hodor_authentication::api::TransactionId;
 use hodor_kernel::{
@@ -24,6 +24,7 @@ pub use routing::{
 type ProviderRows = BTreeMap<(TenantId, ProviderId), ProviderSnapshot>;
 type LinkRows = BTreeMap<(TenantId, ProviderId, Subject), ExternalIdentity>;
 type PendingRows = BTreeMap<(TenantId, TransactionId), PendingAuthorization>;
+type PendingLinkRows = BTreeMap<(TenantId, TransactionId), PendingLink>;
 
 /// Providers and links kept in memory. One value serves as both stores,
 /// since a link must name a provider that exists.
@@ -32,9 +33,21 @@ pub struct InMemoryFederation {
     providers: Arc<Mutex<ProviderRows>>,
     links: Arc<Mutex<LinkRows>>,
     pending: Arc<Mutex<PendingRows>>,
+    pending_links: Arc<Mutex<PendingLinkRows>>,
 }
 
 impl InMemoryFederation {
+    fn pending_links(&self) -> std::sync::MutexGuard<'_, PendingLinkRows> {
+        self.pending_links.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Every pending link stored, of every tenant, for a test to look at
+    /// what is kept.
+    #[must_use]
+    pub fn stored_pending_links(&self) -> Vec<PendingLink> {
+        self.pending_links().values().cloned().collect()
+    }
+
     fn pending(&self) -> std::sync::MutexGuard<'_, PendingRows> {
         self.pending.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -358,6 +371,50 @@ impl PendingAuthorizationStore for InMemoryFederation {
     }
 }
 
+#[async_trait::async_trait]
+impl PendingLinkStore for InMemoryFederation {
+    async fn put(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        pending: &PendingLink,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        if !self
+            .providers()
+            .contains_key(&(tenant, pending.provider_id))
+        {
+            return Err(DomainError::not_found(
+                "federation.provider_not_found",
+                "there is no such identity provider",
+            ));
+        }
+        self.pending_links()
+            .insert((tenant, pending.transaction_id), pending.clone());
+        Ok(())
+    }
+
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        transaction_id: TransactionId,
+    ) -> Result<Option<PendingLink>, DomainError> {
+        Ok(self
+            .pending_links()
+            .get(&(uow.tenant().tenant_id(), transaction_id))
+            .cloned())
+    }
+
+    async fn take(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        transaction_id: TransactionId,
+    ) -> Result<Option<PendingLink>, DomainError> {
+        Ok(self
+            .pending_links()
+            .remove(&(uow.tenant().tenant_id(), transaction_id)))
+    }
+}
+
 /// Whether a pending authorization is the one of this tenant, provider and
 /// state, has not expired and was not claimed by a response yet.
 fn unclaimed(
@@ -405,6 +462,7 @@ fn provider(alias: &str, issuer: &str) -> IdentityProvider {
             scopes: vec!["openid".to_owned(), "email".to_owned()],
             creates_users: true,
             trusts_email: false,
+            automatic_linking_domains: Vec::new(),
             directory: None,
             saml: None,
             apple: None,
@@ -446,6 +504,7 @@ fn apple_provider(alias: &str, key_id: &str) -> IdentityProvider {
             scopes: vec!["name".to_owned(), "email".to_owned()],
             creates_users: true,
             trusts_email: false,
+            automatic_linking_domains: Vec::new(),
             directory: None,
             saml: None,
             apple: Some(AppleSettings {
@@ -491,6 +550,7 @@ fn microsoft_provider(alias: &str, allowed: &[&str], any_tenant: bool) -> Identi
             scopes: ProviderSettings::default_scopes(),
             creates_users: true,
             trusts_email: false,
+            automatic_linking_domains: Vec::new(),
             directory: None,
             saml: None,
             apple: None,
@@ -520,6 +580,7 @@ fn plain_provider(alias: &str, kind: ProviderKind, issuer: &str) -> IdentityProv
             scopes: ProviderSettings::default_scopes_for(kind),
             creates_users: ProviderSettings::creates_users_by_default(kind),
             trusts_email: false,
+            automatic_linking_domains: Vec::new(),
             directory: None,
             saml: None,
             apple: None,
@@ -1191,6 +1252,109 @@ pub async fn run_contract(ports: Ports<'_>) {
     assert!(
         within!(ports, &tenant, |uow| ports
             .pending
+            .take(uow, sign_in)
+            .await
+            .expect("take"))
+        .is_none()
+    );
+}
+
+/// Runs every rule a store of pending links must obey, with `providers`
+/// to make the providers they name. Each run uses tenants of its own, so
+/// runs can share one database.
+///
+/// # Panics
+///
+/// Panics if an implementation breaks a rule.
+pub async fn run_pending_link_contract(
+    units_of_work: &dyn UnitOfWorkFactory,
+    providers: &dyn ProviderStore,
+    links: &dyn PendingLinkStore,
+) {
+    struct Within<'a> {
+        units_of_work: &'a dyn UnitOfWorkFactory,
+    }
+    let ports = Within { units_of_work };
+    let tenant = TenantContext::assume(TenantId::generate());
+    let elsewhere = TenantContext::assume(TenantId::generate());
+    let later = Timestamp::UNIX_EPOCH + std::time::Duration::from_secs(600);
+    let google = provider("google", "https://accounts.google.example");
+    let entra = provider("entra", "https://login.entra.example/tenant/v2.0");
+    within!(ports, &tenant, |uow| {
+        providers.insert(uow, &google).await.expect("insert");
+        providers.insert(uow, &entra).await.expect("insert");
+    });
+    let sign_in = TransactionId::generate();
+    let ana = UserId::generate();
+    let pending = |provider: &IdentityProvider, subject: &str| PendingLink {
+        transaction_id: sign_in,
+        provider_id: provider.id(),
+        subject: Subject::parse(subject).expect("subject"),
+        user_id: ana,
+        expires_at: later,
+    };
+
+    // None to begin with.
+    assert!(
+        within!(ports, &tenant, |uow| links
+            .find(uow, sign_in)
+            .await
+            .expect("find"))
+        .is_none()
+    );
+    // Kept again for the same sign-in, the second replaces the first, and
+    // comes back exactly as it was stored.
+    within!(ports, &tenant, |uow| links
+        .put(uow, &pending(&google, "first"))
+        .await
+        .expect("put"));
+    within!(ports, &tenant, |uow| links
+        .put(uow, &pending(&entra, "Second | Subject"))
+        .await
+        .expect("put"));
+    assert_eq!(
+        within!(ports, &tenant, |uow| links
+            .find(uow, sign_in)
+            .await
+            .expect("find")),
+        Some(pending(&entra, "Second | Subject")),
+        "finding leaves it in place"
+    );
+
+    // Another tenant neither finds nor takes it, and cannot keep one for a
+    // provider it does not have.
+    assert!(
+        within!(ports, &elsewhere, |uow| links
+            .find(uow, sign_in)
+            .await
+            .expect("find"))
+        .is_none()
+    );
+    assert!(
+        within!(ports, &elsewhere, |uow| links
+            .take(uow, sign_in)
+            .await
+            .expect("take"))
+        .is_none()
+    );
+    let mut unit = ports.units_of_work.begin(&elsewhere).await.expect("begin");
+    let error = links
+        .put(unit.as_mut(), &pending(&google, "foreign"))
+        .await
+        .expect_err("a provider of another tenant");
+    assert_eq!(error.code(), "federation.provider_not_found");
+    drop(unit);
+
+    // Taken once.
+    assert_eq!(
+        within!(ports, &tenant, |uow| links
+            .take(uow, sign_in)
+            .await
+            .expect("take")),
+        Some(pending(&entra, "Second | Subject"))
+    );
+    assert!(
+        within!(ports, &tenant, |uow| links
             .take(uow, sign_in)
             .await
             .expect("take"))

@@ -2214,6 +2214,93 @@ async fn an_administrator_adds_changes_and_disables_an_identity_provider() {
 }
 
 #[tokio::test]
+async fn a_provider_names_the_domains_it_links_by_itself_and_a_change_replaces_them() {
+    let world = world().await;
+    let created = world
+        .as_administrator(
+            Method::POST,
+            "/identity-providers",
+            Some(new_provider("example")),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    assert_eq!(
+        created.body["automatic_linking_domains"],
+        serde_json::json!([]),
+        "none unless named"
+    );
+    let path = format!(
+        "/identity-providers/{}",
+        created.body["id"].as_str().expect("id")
+    );
+
+    let named = world
+        .as_administrator(
+            Method::PATCH,
+            &path,
+            Some(serde_json::json!({ "automatic_linking_domains": ["Example.COM.", "staff.example.org"] })),
+        )
+        .await;
+    assert_eq!(named.status, StatusCode::OK, "{:?}", named.body);
+    assert_eq!(
+        named.body["automatic_linking_domains"],
+        serde_json::json!(["example.com", "staff.example.org"])
+    );
+    // Left out, it stays; given, it replaces the list whole.
+    let kept = world
+        .as_administrator(
+            Method::PATCH,
+            &path,
+            Some(serde_json::json!({ "display_name": "Example staff" })),
+        )
+        .await;
+    assert_eq!(
+        kept.body["automatic_linking_domains"],
+        serde_json::json!(["example.com", "staff.example.org"])
+    );
+    let emptied = world
+        .as_administrator(
+            Method::PATCH,
+            &path,
+            Some(serde_json::json!({ "automatic_linking_domains": [] })),
+        )
+        .await;
+    assert_eq!(
+        emptied.body["automatic_linking_domains"],
+        serde_json::json!([])
+    );
+
+    for broken in [
+        serde_json::json!(["example.com", "EXAMPLE.com"]),
+        serde_json::json!(["not a domain"]),
+        serde_json::json!(["localhost"]),
+    ] {
+        let refused = world
+            .as_administrator(
+                Method::PATCH,
+                &path,
+                Some(serde_json::json!({ "automatic_linking_domains": broken })),
+            )
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{broken}");
+        assert_eq!(
+            refused.body["code"], "federation.automatic_linking_invalid",
+            "{broken}"
+        );
+    }
+    let mut body = new_provider("other");
+    body["automatic_linking_domains"] = serde_json::json!(["example.com"]);
+    let added = world
+        .as_administrator(Method::POST, "/identity-providers", Some(body))
+        .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{:?}", added.body);
+    assert_eq!(
+        added.body["automatic_linking_domains"],
+        serde_json::json!(["example.com"])
+    );
+}
+
+#[tokio::test]
 async fn a_client_secret_is_never_part_of_an_answer() {
     let world = world().await;
     let created = world
@@ -14794,6 +14881,7 @@ async fn an_administrator_adds_facebook_and_linkedin_and_neither_vouches_beyond_
         serde_json::json!({ "creates_users": true }),
         serde_json::json!({ "trusts_email": true }),
         serde_json::json!({ "custom_attributes": { "birthday": "user.birthday" } }),
+        serde_json::json!({ "automatic_linking_domains": ["example.com"] }),
     ] {
         let reply = world
             .as_administrator(Method::PATCH, &path, Some(refused.clone()))
@@ -14845,6 +14933,14 @@ async fn an_administrator_adds_facebook_and_linkedin_and_neither_vouches_beyond_
         )
         .await;
     assert_eq!(trusting.code(), "federation.linkedin_invalid");
+    let linking = world
+        .as_administrator(
+            Method::PATCH,
+            &path,
+            Some(serde_json::json!({ "automatic_linking_domains": ["example.com"] })),
+        )
+        .await;
+    assert_eq!(linking.code(), "federation.linkedin_invalid");
     // LinkedIn issues an ID token only when asked for `openid`.
     let without_openid = world
         .as_administrator(

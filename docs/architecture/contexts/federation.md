@@ -32,6 +32,7 @@ A tenant has its own identity providers. Nothing about a provider is shared betw
 | Scopes | What Hodor asks the provider for. At most 16. For `openid_connect`, `microsoft` and `linkedin`: always includes `openid`; `openid email profile` unless said otherwise. For `github`: `read:user user:email` unless said otherwise. For `apple`: only `name` and `email`, each at most once, possibly neither; `name email` unless said otherwise. For `facebook`: `public_profile email` unless said otherwise |
 | Creates users | Whether a person nobody knows yet is created on their first sign-in through this provider. Yes unless said otherwise. Never for `facebook`, which [vouches for no address](#what-hodor-takes-from-facebook) |
 | Trusts email | Whether every email address this provider gives is taken as vouched for, even when the provider does not say so. No unless said otherwise. Never for `facebook` and `linkedin`, where anybody registers any address. See [below](#when-a-provider-does-not-say-whether-it-vouches) |
+| Automatic linking domains | The domains for which this provider links an identity to an existing account by itself, without asking the person to prove it. At most 20 domain names, each once, written as [the names of verified domains](tenant.md#names-of-domains) are. None unless said. Refused for a Microsoft provider that lets in any organization, and for `facebook` and `linkedin`, where anybody registers any address. See [automatic linking](#automatic-linking) |
 | Custom attributes | Which claim or attribute of the provider gives which of the tenant's [custom attributes](identity.md#custom-attributes) to a person it creates. None unless said. See [custom attributes from a provider](#custom-attributes-from-a-provider) |
 | Status | Enabled or disabled. A disabled provider is not offered and signs nobody in; its links are kept |
 
@@ -48,7 +49,7 @@ Every provider gets its own address for answers, built from its alias. An answer
 | Operation | What it does |
 |---|---|
 | Create | Adds a provider, enabled. The secret is sealed before anything is stored |
-| Change | Changes the display name, the issuer, the client identifier, the scopes, whether users are created, the custom attributes, and the settings of its kind. Not the alias, not the kind, and not Apple's key identifier, which changes with its key |
+| Change | Changes the display name, the issuer, the client identifier, the scopes, whether users are created, whether it trusts email, its automatic linking domains, the custom attributes, and the settings of its kind. Not the alias, not the kind, and not Apple's key identifier, which changes with its key |
 | Change the secret | Replaces the client secret. For Apple, replaces its key and the key's identifier together |
 | Disable, enable | Changes the status |
 | Get, find by alias, list | Read providers, without their secrets |
@@ -79,17 +80,16 @@ A link says that one external identity belongs to one user.
 | Operation | What it does |
 |---|---|
 | Find the user | Answers whose a provider's subject is, if anyone's |
-| Link | Records that an external identity belongs to a user. Refused if it already belongs to anyone (`federation.identity_already_linked`), the same user included |
+| Link | Records that an external identity belongs to a user, with how it was proved. Refused if it already belongs to anyone (`federation.identity_already_linked`), the same user included |
 | Mark as used | Records that the link just signed its user in |
 | List | The external identities of a user, oldest first |
-| Unlink | Removes a link |
-| Unlink one's own | For the person: removes their link by its identifier, unless it is their last way in, as [the next section](#linking-from-the-account-page) says. A link of someone else, or none, is `federation.link_not_found` |
+| Unlink one's own | For the person: removes their link by its identifier, unless it is their last way in, as [the next section](#linking-from-the-account-page) says. A link of someone else, or none, is `federation.link_not_found`. The only way a link is removed, besides [erasing the person](identity.md#erasure) |
 
 The federation context does not check that the user exists: users belong to the identity context, and whoever asks for a link has just read or created the user in the same unit of work.
 
 ### Linking from the account page
 
-A person who is signed in links an identity of a provider to their account, on [the linked identities page](../hosted-pages.md#a-persons-linked-identities) of the account pages, after proving both: the account, by a recent sign-in, and the external identity, at the provider (Issue-176, [Decision 0119](../../decisions/0119-the-account-pages-completed.md)). Linking at a sign-in, when an identity arrives whose address an account of the tenant has, is [Issue-183](../../product/epics.md#milestone-24-every-provider-and-the-way-to-the-right-one).
+A person who is signed in links an identity of a provider to their account, on [the linked identities page](../hosted-pages.md#a-persons-linked-identities) of the account pages, after proving both: the account, by a recent sign-in, and the external identity, at the provider (Issue-176, [Decision 0119](../../decisions/0119-the-account-pages-completed.md)). Linking at a sign-in, when an identity arrives whose address an account of the tenant has, is [the section after it](#linking-at-a-sign-in).
 
 ![Linking an identity from the account page, between the person's browser, Hodor and the identity provider: the browser, signed in within five minutes, asks to link a provider; Hodor keeps a pending authorization for the session and the person, with a state that starts with link-, and answers the address at the provider; the browser goes there and the person signs in; the provider sends the browser back to Hodor's callback page with a code and the state; the page sees a link by the state and finishes it with the session's token; Hodor takes the pending authorization, once, checks the provider's answer as for a sign-in, finds the identity by its provider and subject, and links it to the person of the session; Hodor answers linked, or why not](../../images/diagrams/federation-linking.svg)
 
@@ -181,7 +181,7 @@ Some providers give an email address and never say whether they checked it. Micr
 
 **Trusts email** is the administrator's own statement that every address this provider gives belongs to the person. It is right for a provider whose addresses the organization itself hands out and takes away: its own Entra ID tenant, its own directory. It is wrong for any provider where a person can type in an address of their choice, and for a provider shared by many organizations.
 
-It changes one thing: an address from this provider counts as vouched for when a person nobody knows is created. It never lets an external identity into an account that already exists; that rule has no exception.
+It changes one thing: an address from this provider counts as vouched for. A person nobody knows is created with it; at a collision with an account that already exists, the person is still asked to [prove that account](#linking-at-a-sign-in), and the provider links by itself only for the domains an administrator named for [automatic linking](#automatic-linking).
 
 It cannot be set for a provider of the kind `facebook` or `linkedin` (`federation.facebook_invalid`, `federation.linkedin_invalid`), nor for a `microsoft` provider that lets in any organization. On Facebook and LinkedIn anybody registers with any address, so no administrator can make that statement for them: an address either of them does not say it verified is never taken as the person's (Threat-Federation-19).
 
@@ -680,18 +680,65 @@ The link is looked up by the provider and the token's subject, and by nothing el
 |---|---|
 | The external identity is linked to a user who may sign in | That user is signed in |
 | It is linked to a user who may not sign in: suspended, deactivated, pending | Refused |
-| It is not linked, and the provider does not create users | Refused |
+| It is not linked, the provider vouches for an email address (or gives one and is set to trust email), and a user of the tenant has that address | **A collision.** The provider links the identity by itself only under [automatic linking](#automatic-linking); otherwise the step is refused and the person is asked to prove the account in the same sign-in, as [linking at a sign-in](#linking-at-a-sign-in) says. Whether or not the provider creates users |
 | It is not linked, the provider creates users, and the provider vouches for an email address that no user of the tenant has (or gives one and the provider is set to trust email) | A user is created with that address, already verified, and the name, language, [standard claims](identity.md#standard-claims) and [custom attributes](#custom-attributes-from-a-provider) the provider gave; the external identity is linked to it. Both in one unit of work: a user without its link, or a link without its user, is never stored. A later sign-in changes none of them |
+| It is not linked, and the provider does not create users | Refused, unless it is a collision |
 | It is not linked, and the provider gives no email address or does not vouch for it | Refused. A user needs a login identifier, and an address nobody vouches for is not one |
-| It is not linked, and a user of the tenant already has the email address | **Refused. The external identity is never let into an existing account because of an email address** (Threat-Federation-01). The existing account stays exactly as it was |
 
-The last row is the rule that matters most. An email address at a provider proves control of a mailbox at best, at some time, according to that provider. Letting it into an account that already exists would make every provider a tenant adds a way into every account of the tenant. Connecting an external identity to an existing account needs proof of both: the person, signed in, links it [from the account page](#linking-from-the-account-page).
+**The external identity is never let into an existing account because of an email address** (Threat-Federation-01). An email address at a provider proves control of a mailbox at best, at some time, according to that provider. Letting it into an account that already exists would make every provider a tenant adds a way into every account of the tenant. Connecting an external identity to an existing account needs proof of both: the person proves the account [at the sign-in](#linking-at-a-sign-in) or by being signed in [on the account page](#linking-from-the-account-page), or the tenant has named the provider authoritative for a domain it verified ([automatic linking](#automatic-linking)).
 
-It has a cost that is accepted for now: a person who registered with a password and later tries a social login with the same address is refused, and is told only that it did not work.
+### Linking at a sign-in
+
+When an identity arrives whose address an account of the tenant has, and the provider does not link it by itself, the person proves the account in the same sign-in, and the identity is linked when that sign-in completes (Issue-183, [Decision 0127](../../decisions/0127-linking-with-proof-of-control.md)).
+
+![Linking at a sign-in, between the person's browser, Hodor and the identity provider: the browser comes back from the provider and finishes; Hodor finds no link, finds an account with the address the provider vouched for, keeps a pending link for the sign-in and refuses the step; the answer says a link waits; the person signs in to the account with its password or passkey, and its second factor; when the sign-in completes as that account, Hodor takes the pending link and links the identity, then answers signed in](../../images/diagrams/federation-linking-at-sign-in.svg)
+
+1. The browser comes back from the provider and [finishes](#finishing): the provider's answer passes every check.
+2. Hodor finds no link for the provider and the subject, and finds a user of the tenant with the address the provider vouched for.
+3. Hodor keeps a **pending link** for this sign-in: the provider, the subject and that user, for ten minutes. The step is refused as any refusal is, counted against the sign-in, and recorded as `federation.sign_in_refused` with the reason `email_belongs_to_a_user`.
+4. The answer says that a link waits, with the provider's alias and display name and nothing else: not the address, not the account. The sign-in page asks the person to sign in to their account.
+5. The person signs in in the same sign-in, with the account's password or one of its passkeys, or through a provider already linked to it, and gives every step the account asks after it, its second factor included.
+6. When the sign-in completes, before the session is answered, Hodor takes the pending link away and links the identity to the account, recording `federation.identity_linked` with `through` `sign_in` and `proof` `password`, `passkey` or `another_provider`.
+7. The person is signed in. From then on the provider signs them in to that account.
+
+| Rule | Why |
+|---|---|
+| The account is proved by its own way in: its password, a passkey, or a provider already linked to it. A code or a link by email does not count; a sign-in completed with it alone completes, and links nothing (`not_proved`) | The provider vouched for the mailbox already: a proof by email would be a link on the address alone (Threat-Federation-01) |
+| The proof is the sign-in itself, with every step it asks | The account's second factor, its limits on guessing, its lockout and its [routing](#how-the-server-holds-the-route) hold as at any sign-in |
+| The link is made only for the account of the pending link. A sign-in that completes as anyone else links nothing (`another_person`) | Nobody links an identity into an account other than the one whose address the provider vouched for |
+| A pending link is taken once, when the sign-in completes; an expired one links nothing (`expired`), and the worker removes those never finished | The same answer of a provider cannot be linked twice |
+| An identity linked to anyone meanwhile is not linked again (`already_linked`) | It belongs to one user |
+| Every refusal of a link at a sign-in is recorded in `federation.link_refused`, with its reason, and the sign-in completes as it would have without it | The person signed in; only the link did not happen |
+
+**A routing rule still holds.** A person whose domain a rule keeps from Hodor's own ways cannot prove the account with its password or passkey. They prove it through a provider already linked to it, or the tenant names its domain on the organization's provider for [automatic linking](#automatic-linking).
+
+**What the answer tells.** A person who comes back from a provider with an address an account has learns that the tenant has an account with that address, which the provider vouched is theirs. A provider set to trust every address it gives, when anyone can type an address there, would tell anyone; the [security posture](tenant.md#the-security-posture) reports such a provider as `identity_provider_trusts_email`.
+
+### Automatic linking
+
+A provider links an identity to an existing account by itself, at a collision, only when an administrator named the domain of the address among the provider's **automatic linking domains**. Naming a domain is the tenant's statement that the provider is authoritative for that domain's addresses: its own Entra ID tenant for its own domain, for example. It is linked by itself when all of these hold, and the person is asked to [prove the account](#linking-at-a-sign-in) otherwise:
+
+1. The domain of the address, after its last `@`, lowercased and without a final dot, is one of the provider's automatic linking domains.
+2. The tenant holds that domain verified, `verified` or `failing` ([the states of a domain](tenant.md#the-states-of-a-domain)). A domain only claimed, or held by another tenant, links nothing.
+3. The provider vouches for the address: `email_verified` exactly `true`, or the provider is set to trust email.
+4. The account's address is verified: its owner proved the mailbox, by registering, recovering a password or confirming a change of address, or the provisioning client or the provider that gave the account vouched for it. An address an administrator typed when creating a person is not verified until its owner recovers a password.
+5. The account may sign in.
+6. Every link the account already has is to a provider whose automatic linking domains name the same domain.
+
+The identity is then linked in the unit of work that signs the person in, and `federation.identity_linked` records `through` `sign_in` and `proof` `trusted_domain`. A Microsoft provider that lets in any organization cannot name automatic linking domains, since any organization at Microsoft gives its people any address, and neither can a provider of the kind `facebook` or `linkedin` (`federation.facebook_invalid`, `federation.linkedin_invalid`), where anybody registers with any address and which no tenant can call authoritative for its domain; an address of Apple's [private relay](#the-private-relay) never matches a domain the tenant verified.
+
+### Accounts made in advance
+
+Threat-Federation-02 is an account made with someone else's address before they arrive through a provider, so that their identity lands in an account its maker still holds. In Hodor nobody registers with an address they do not read: [registration](authentication.md#registration) creates the account only from the link in the mailbox, and a changed address is a login identifier only once it is confirmed. An account can still hold someone else's address when an administrator or a provisioning client typed it, or when a provider set to trust every address it gives created it.
+
+- **Automatic linking never enters such an account.** An address an administrator typed is not verified (condition 4), and an account a provider created holds that provider's link, which is not trusted for the domain (condition 6).
+- **Linking by proof needs the account's own way in.** The person the provider vouched for is asked to sign in to the account. Its maker holds its password or its link; the person does not, and nothing is linked. Proving the mailbox is never enough.
+
+The person whose address it is can still recover the account's password through their mailbox, as for any account, and then link: the account's links and passkeys stay, and the account page lists every link, so the person sees and unlinks one they do not know.
 
 ### What is recorded
 
-A sign-in through a provider is recorded in the session with the method `external`, and counts as one factor: Hodor does not know how the provider convinced itself. The audit log holds `authentication.succeeded` with that method, and for a first sign-in `identity.user_created` and `federation.identity_linked`.
+A sign-in through a provider is recorded in the session with the method `external`, and counts as one factor: Hodor does not know how the provider convinced itself. The audit log holds `authentication.succeeded` with that method, for a first sign-in `identity.user_created` and `federation.identity_linked` with the proof `new_person`, and for an [automatic link](#automatic-linking) `federation.identity_linked` with the proof `trusted_domain`.
 
 ## Routing and home realm discovery
 
@@ -810,9 +857,9 @@ The commands act as Hodor itself and record the same events as the administratio
 | `federation.provider_changed` | Its settings were changed | Its identifier and alias |
 | `federation.provider_secret_changed` | Its secret was replaced | Its identifier and alias |
 | `federation.provider_disabled`, `federation.provider_enabled` | Its status changed | Its identifier and alias |
-| `federation.identity_linked` | A link was made | The provider, the user, and `through`: `sign_in` when a provider created the person, `account_page` when the person linked it. Not the subject |
-| `federation.identity_unlinked` | A link was removed | The provider, the user, and `through`: `account_page` |
-| `federation.link_refused` | Linking from the account page was refused | The provider, the user, and the reason as a fixed name such as `state_mismatch`, `another_person` or `already_linked` |
+| `federation.identity_linked` | A link was made | The provider, the user, `through`, where: `sign_in` or `account_page`, and `proof`, how the account was proved: `new_person` when the sign-in created the person, `password`, `passkey` or `another_provider` when the person proved it [at a sign-in](#linking-at-a-sign-in), `trusted_domain` for [automatic linking](#automatic-linking), `recent_sign_in` on the account page. Not the subject |
+| `federation.identity_unlinked` | A link was removed | The provider, the user, `through`: `account_page`, and `proof`: `recent_sign_in` |
+| `federation.link_refused` | Linking from the account page, or a link waiting at a sign-in, was refused | The provider, the user who tried, and the reason as a fixed name such as `state_mismatch`, `another_person`, `already_linked`, `not_proved` or `expired` |
 | `federation.sign_in_refused` | A sign-in through a provider was refused | The provider, the reason as a fixed name such as `state_mismatch` or `email_belongs_to_a_user`, and what the check of the provider's answer said when that is the reason |
 | `federation.routing_rule_created`, `federation.routing_rule_changed`, `federation.routing_rule_removed` | A [routing rule](#a-routing-rule) was added, replaced or removed | Its identifier and name |
 
@@ -829,6 +876,7 @@ No event carries a secret. No event carries a subject either: it identifies a pe
 | `federation.provider_modified_concurrently` | Conflict | Someone else changed the provider first |
 | `federation.identity_already_linked` | Conflict | The external identity already belongs to a user |
 | `federation.link_not_found` | Not found | There is no such link, or not one of this person |
+| `federation.automatic_linking_invalid` | Invalid | A provider's automatic linking domains break their rule, or are given for a Microsoft provider that lets in any organization |
 | `federation.link_refused` | Invalid | Linking from the account page was refused: the pending authorization was missing, expired or another's, or the provider's answer did not pass a check. The reason is recorded, never answered |
 | `federation.last_way_in` | Conflict | Unlinking would leave the person no way in |
 | `federation.provider_unavailable` | Unavailable | The provider did not answer, or answered something that cannot be used: no description, a description for another issuer, no keys |
@@ -853,6 +901,7 @@ No event carries a secret. No event carries a subject either: it identifies a pe
 | `ProviderStore` | Stores identity providers, and finds a page of a list's query |
 | `LinkStore` | Stores links |
 | `PendingAuthorizationStore` | Stores the pending authorization of a sign-in in progress |
+| `PendingLinkStore` | Stores the [pending link](#linking-at-a-sign-in) of a sign-in in progress, and takes it once |
 | `SecretBox`, from the kernel | Seals and opens client secrets and PKCE verifiers |
 | `HttpClient`, from the kernel | Every request to a provider |
 | `HeldKeys` | Hands Apple's private key to the key provider, and has the key provider sign with it. Filled by the composition roots with the keys context's `ImportedKeys`; the federation context does not depend on the keys context |
@@ -862,7 +911,7 @@ No event carries a secret. No event carries a subject either: it identifies a pe
 | `RoutingRuleStore` | Stores routing rules |
 | `VerifiedDomains` | Whether this tenant holds a domain verified, which belongs to the tenant context: read from `platform.verified_domain` under the tenant's own identifier |
 
-The federation context answers the authentication context's port `SignInRouting`, through which every way in that reads an address [asks the route](#how-the-server-holds-the-route).
+The federation context answers the authentication context's port `SignInRouting`, through which every way in that reads an address [asks the route](#how-the-server-holds-the-route), and its port `SignInCompletion`, through which a sign-in that completes [makes the link](#linking-at-a-sign-in) that waited for it.
 
 The checks of a SAML response are not behind a port: they are computation on text, with no input or output, in the crate `hodor-saml`, the only crate allowed to depend on an XML library.
 
@@ -882,7 +931,8 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | `display_name`, `issuer`, `client_id` | `text` | The client identifier is empty for `saml` |
 | `client_secret` | `bytea` | The sealed secret |
 | `scopes` | `text[]` | |
-| `creates_users` | `boolean` | |
+| `creates_users`, `trusts_email` | `boolean` | |
+| `automatic_linking_domains` | `text[]` | At most 20 domain names, lowercased; empty when none. Added by migration 0184 |
 | `status` | `text` | `enabled` or `disabled` |
 | `created_at`, `updated_at` | `timestamptz` | |
 | `version` | `integer` | For optimistic locking |
@@ -919,6 +969,18 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | `answer_claims` | `jsonb` | The standard claims the answer gave: for SAML through the provider's claim attributes, and the custom attributes through its custom attributes, each under `custom_attributes.<name>`; for Apple the posted `given_name` and `family_name`. An object of members of text. Set with the subject, absent otherwise. Added by migration 0099 |
 | `answer_refusal` | `text` | Or the reason the answer was refused, such as `signature`. Set once, in place of the five above |
 | `receipt_hash` | `bytea` | SHA-256 of the receipt given to the browser that posted the response or the answer. Set when it claims the pending authorization; the answer follows once it is checked |
+
+### `federation.pending_link`
+
+Added by migration 0185.
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `transaction_id` | `uuid` | Primary key: one pending link per sign-in in progress. The sign-in belongs to the authentication context; deliberately not a foreign key |
+| `provider_id` | `uuid` | Foreign key within the tenant |
+| `subject` | `text` | The provider's subject for the person |
+| `user_id` | `uuid` | The account the person is to prove. A user of the identity context; deliberately not a foreign key |
+| `expires_at` | `timestamptz` | Ten minutes after it was kept. The worker's cleanup job `pending_links` removes it once passed |
 
 ### `federation.routing_rule`
 
@@ -961,6 +1023,5 @@ A check holds that a rule offers a provider or Hodor's own ways.
 | Routing conditions on the flow itself, such as the assurance an application asks for, beside the network | Flow editing, Milestone 26 |
 | Limiting the providers a person may choose to those a rule offers | When it is asked for |
 | Linking through a directory from the account page | When it is asked for |
-| Linking at a sign-in whose address an account of the tenant has, after the person proves that account | Issue-183 |
+| Automatic linking domains on the console's screen of a provider. They are set through the administration interface and the command-line tool | With the provider's other settings, Issue-184 |
 | Bringing the name, the language, the standard claims and the custom attributes up to date on later sign-ins, as a setting of the provider | Milestone 24 ([Decision 0065](../../decisions/0065-where-the-standard-claims-come-from.md), [Decision 0113](../../decisions/0113-custom-attributes.md)) |
-| Protection against a local account made in advance with someone else's address (Threat-Federation-02). Such an account keeps the person's external identity out; it is not taken over | With linking at a sign-in, Issue-183 |

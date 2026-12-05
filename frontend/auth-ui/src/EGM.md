@@ -116,8 +116,10 @@ its header); the pages see plain values.
     English `detail`, which names what was wrong and never a typed value);
     getter `unreachable`.
   - Types `SignInStatus` (`pending | rejected | failed | completed`),
-    `SignInAnswer` (`status`, `step`, `attemptsLeft`, `continueTo?`, and
-    `recoveryCodes?` when the answer holds a non-empty `recovery_codes`),
+    `SignInAnswer` (`status`, `step`, `attemptsLeft`, `continueTo?`,
+    `recoveryCodes?` when the answer holds a non-empty `recovery_codes`, and
+    `link?`, a `WaitingLink` (`provider`, `displayName`), when a pending or
+    rejected answer holds a whole `link`),
     `EnrollmentKind` (`authenticator_application | security_key | passkey`), `OfferedProvider`
     (`alias`, `displayName`, `isDirectory` when `kind === "ldap"`), `Route`
     (`routed`, `providers`, `ownWays` unless `own_ways` is `false`, and

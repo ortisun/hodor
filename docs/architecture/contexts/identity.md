@@ -110,7 +110,7 @@ Marking a person Deleted, by any of the ways a person is removed, asks the port 
 | Context | What is removed |
 |---|---|
 | [Credential](credential.md) | The password with its history; the authenticator application; every security key and passkey, and registrations not finished; recovery codes; access tokens of the administration interface |
-| [Federation](federation.md) | Every link to an identity provider, with the subject; a link waiting for the provider's answer; a sign-in at a SAML identity provider whose kept answer names one of the person's linked subjects at that provider, or one of their addresses |
+| [Federation](federation.md) | Every link to an identity provider, with the subject; a link waiting for the provider's answer; a [pending link](federation.md#linking-at-a-sign-in) waiting for the person to prove their account; a sign-in at a SAML identity provider whose kept answer names one of the person's linked subjects at that provider, or one of their addresses |
 | [Session](session.md) | Every session, active or ended, with its address and browser's description; the administrator session within it |
 | [Authentication](authentication.md) | Sign-ins in progress for the person; codes and links to sign in by email for the person or their addresses; the counts of failed attempts at their identifiers; links of registration, recovery and change of address for the person or their addresses |
 | [OAuth](oauth.md) | Consents; the history of consents, through the function `oauth.erase_consent_history`; backchannel authentication requests for the person |

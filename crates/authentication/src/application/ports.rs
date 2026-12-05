@@ -251,3 +251,24 @@ pub trait SignInRouting: Send + Sync {
         question: RoutingQuestion<'_>,
     ) -> Result<bool, DomainError>;
 }
+
+/// What another context does when a sign-in completes, before its session
+/// starts. The federation context answers it, and makes there the link
+/// that waited for the sign-in: see `docs/architecture/contexts/
+/// federation.md`, "Linking at a sign-in".
+#[async_trait::async_trait]
+pub trait SignInCompletion: Send + Sync {
+    /// The sign-in `transaction` completed as `user`, with `methods`
+    /// satisfied, such as `password` and `totp`.
+    ///
+    /// # Errors
+    ///
+    /// An error fails the sign-in: no session starts.
+    async fn completed(
+        &self,
+        tenant: &TenantContext,
+        transaction: TransactionId,
+        user: UserId,
+        methods: &[String],
+    ) -> Result<(), DomainError>;
+}

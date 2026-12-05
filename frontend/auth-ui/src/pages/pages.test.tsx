@@ -1796,6 +1796,32 @@ describe("identity providers on the sign-in page", () => {
     expect(screen.getByLabelText(en.identifierLabel)).toBeTruthy();
   });
 
+  it("asks a person whose address has an account to sign in to it, and does not call that a wrong answer", async () => {
+    const link = { provider: "google", display_name: "Google" };
+    const { props, sent, go, user } = page({
+      "GET /sign-in/providers": [offered],
+      "GET /session": [nobody],
+      "GET /sign-in": [() => json(200, { status: "pending", step: "identifier", csrf_token: "token", link })],
+      "POST /sign-in/steps/identifier": [pending("password")],
+      "POST /sign-in/steps/password": [json(200, { status: "completed" })],
+    });
+    render(<SignInPage {...props} notice={null} />);
+
+    expect((await screen.findByText(en.linkWaiting("Google"))).textContent).toBe(
+      "You already have an account with the address you use at Google. Sign in to it to link Google.",
+    );
+    expect(screen.queryByText(en.rejected, { exact: false })).toBeNull();
+    await user.type(screen.getByLabelText(en.identifierLabel), "ana@example.com");
+    await user.click(screen.getByRole("button", { name: en.continue }));
+    await user.click(await screen.findByLabelText(en.passwordLabel));
+    await user.paste("correct horse battery staple");
+    // Still said while the person signs in to the account.
+    expect(screen.getByText(en.linkWaiting("Google"))).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: en.signIn }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith("account"));
+    expect(sent.map((request) => request.path)).toContain("/sign-in/steps/password");
+  });
+
   it("tells a person who came back refused, as bad news", async () => {
     const { props } = page({ "GET /session": [nobody], "GET /sign-in": [pending("identifier")] });
     render(<SignInPage {...props} notice="provider-refused" />);
@@ -1888,6 +1914,24 @@ describe("the page a provider sends people back to", () => {
     render(<ComingBackPage {...props} provider="google" answer={answer} />);
     await waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/oauth2/authorize/resume"));
     expect(go).not.toHaveBeenCalled();
+  });
+
+  it("goes back to sign in, saying nothing against the provider, when a link waits for the person's account", async () => {
+    const { props, go } = page({
+      "GET /sign-in": [pending("identifier")],
+      "POST /sign-in/providers/google/callback": [
+        json(200, {
+          status: "rejected",
+          step: "identifier",
+          attempts_left: 4,
+          csrf_token: "token",
+          link: { provider: "google", display_name: "Google" },
+        }),
+      ],
+    });
+    render(<ComingBackPage {...props} provider="google" answer={answer} />);
+    await waitFor(() => expect(go).toHaveBeenCalledWith("sign-in"));
+    expect(go).not.toHaveBeenCalledWith("sign-in", "provider-refused");
   });
 
   it("goes back to sign in, saying it did not work, when the server refuses", async () => {

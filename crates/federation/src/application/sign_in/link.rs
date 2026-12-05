@@ -4,7 +4,7 @@
 //! account page", and Decision 0119.
 
 use super::{ExternalSignIn, LINK_MARK, OfferedProvider, Refusal};
-use crate::application::service::THROUGH_ACCOUNT_PAGE;
+use crate::application::service::{PROOF_RECENT_SIGN_IN, THROUGH_ACCOUNT_PAGE};
 use crate::domain::event::FederationEvent;
 use crate::domain::link::{ExternalIdentity, LinkId, LinkingSession};
 use crate::domain::provider::ProviderKind;
@@ -219,7 +219,7 @@ impl ExternalSignIn {
                     provider.id(),
                     identity.subject,
                     user,
-                    THROUGH_ACCOUNT_PAGE,
+                    (THROUGH_ACCOUNT_PAGE, PROOF_RECENT_SIGN_IN),
                     caller,
                 )
                 .await

@@ -307,6 +307,8 @@ export const ptBR: Messages = {
   comingBackTitle: "Entrando",
   directoryIdentifierLabel: (directory) => `Usuário em ${directory}`,
   otherWays: "Outras formas de entrar",
+  linkWaiting: (provider) =>
+    `Você já tem uma conta com o endereço que usa em ${provider}. Entre nela para vincular ${provider}.`,
   takingYouTo: (provider) => `Levando você para ${provider}`,
   organizationSignsYouInWith: "A sua organização faz você entrar com:",
   continueWithPassword: "Continuar com uma senha",

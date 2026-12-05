@@ -38,6 +38,7 @@ fn settings(issuer: &str, client_id: &str, kind: ProviderKind) -> ProviderSettin
         scopes: ProviderSettings::default_scopes_for(kind),
         creates_users: true,
         trusts_email: false,
+        automatic_linking_domains: Vec::new(),
         directory: None,
         saml: None,
         apple: None,

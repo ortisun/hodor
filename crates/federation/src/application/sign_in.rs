@@ -12,6 +12,7 @@ use crate::application::github::GitHubClient;
 use crate::application::openid::{OpenIdClient, VerifiedIdentity};
 use crate::application::ports::{
     DirectoryAnswer, DirectoryClient, DirectoryQuery, LockoutPolicy, PendingAuthorizationStore,
+    PendingLinkStore, VerifiedDomains,
 };
 use crate::application::saml::{self, SamlClient};
 use crate::application::service::FederationService;
@@ -48,6 +49,7 @@ const PENDING_LIFETIME: Duration = Duration::minutes(10);
 /// that the provider's one callback page tells it from a sign-in's.
 pub const LINK_MARK: &str = "link-";
 
+mod collision;
 mod link;
 pub use link::{LinkAnswer, ListedLink};
 
@@ -112,6 +114,12 @@ pub struct ExternalSignIn {
     /// The tenant's custom attributes, given to a person a provider
     /// creates; `None` when they are not wired, and nothing is given.
     attributes: Option<AttributeService>,
+    /// Where a link waiting at a sign-in is kept; `None` when it is not
+    /// wired, and nothing waits: a collision is refused alone.
+    pending_links: Option<Arc<dyn PendingLinkStore>>,
+    /// Whether the tenant holds a domain verified, for automatic linking;
+    /// `None` when it is not wired, and no provider links by itself.
+    verified_domains: Option<Arc<dyn VerifiedDomains>>,
 }
 
 /// The prefix of a custom attribute's name among the claims a SAML
@@ -166,7 +174,25 @@ impl ExternalSignIn {
             public_url: public_url.trim_end_matches('/').to_owned(),
             directories: None,
             attributes: None,
+            pending_links: None,
+            verified_domains: None,
         }
+    }
+
+    /// The same use cases, linking at a sign-in: a collision keeps a
+    /// pending link in `pending_links`, made when the person proves the
+    /// account, and a provider links by itself for its automatic linking
+    /// domains that `verified_domains` says the tenant holds. See
+    /// `docs/architecture/contexts/federation.md`, "Linking at a sign-in".
+    #[must_use]
+    pub fn with_linking(
+        mut self,
+        pending_links: Arc<dyn PendingLinkStore>,
+        verified_domains: Arc<dyn VerifiedDomains>,
+    ) -> Self {
+        self.pending_links = Some(pending_links);
+        self.verified_domains = Some(verified_domains);
+        self
     }
 
     /// The same use cases, giving a person a provider creates the custom
@@ -617,7 +643,10 @@ impl ExternalSignIn {
             return Ok(Err(Refusal::new(Some(pending.provider_id), "a_link")));
         }
         match self.verify(tenant, &pending, input).await? {
-            Ok((provider, identity)) => self.resolve(tenant, &provider, identity).await,
+            Ok((provider, identity)) => {
+                self.resolve(tenant, &provider, identity, Some(transaction_id))
+                    .await
+            }
             Err(refusal) => Ok(Err(refusal)),
         }
     }
@@ -902,7 +931,9 @@ impl ExternalSignIn {
             ),
         };
 
-        let resolved = self.resolve(tenant, &provider, identity).await?;
+        let resolved = self
+            .resolve(tenant, &provider, identity, Some(transaction.id()))
+            .await?;
         if resolved.is_ok() {
             directories.guard.succeeded(tenant, key).await?;
         }
@@ -910,13 +941,16 @@ impl ExternalSignIn {
     }
 
     /// Who an external identity is in this tenant: the user it is linked
-    /// to, or a user created for it. Never an existing user it is not
-    /// linked to.
+    /// to, a user created for it, or the user whose address it vouches for
+    /// when the provider links it by itself. Never an existing user on its
+    /// address alone: at such a collision the person proves the account in
+    /// the sign-in `transaction`, and the link waits for it.
     async fn resolve(
         &self,
         tenant: &TenantContext,
         provider: &IdentityProvider,
         identity: VerifiedIdentity,
+        transaction: Option<TransactionId>,
     ) -> Result<Result<UserId, Refusal>, DomainError> {
         let refuse = |reason| Ok(Err(Refusal::new(Some(provider.id()), reason)));
         let mut uow = self.units_of_work.begin(tenant).await?;
@@ -942,15 +976,30 @@ impl ExternalSignIn {
             return Ok(Ok(user_id));
         }
 
+        // An address counts as vouched for when the provider says so, or
+        // when an administrator said that this provider's addresses are.
+        let vouched = identity.email_verified || provider.snapshot().settings.trusts_email;
+        let vouched_email = identity.email.clone().filter(|_| vouched);
+        // A collision: the address is an account's. The identity joins it
+        // only by the provider's automatic linking, or once the person
+        // proves it; never on the address alone.
+        if let Some(email) = &vouched_email
+            && let Some(user) = self.account_with(uow.as_mut(), email).await?
+        {
+            return match self
+                .collide(tenant, uow, provider, identity, (email, &user), transaction)
+                .await?
+            {
+                collision::Collision::Linked(user_id) => Ok(Ok(user_id)),
+                collision::Collision::Refused => refuse("email_belongs_to_a_user"),
+            };
+        }
         if !provider.snapshot().settings.creates_users {
             return refuse("not_linked");
         }
         // A user needs a login identifier, and an address nobody vouches
         // for is not one.
-        // An address counts as vouched for when the provider says so, or
-        // when an administrator said that this provider's addresses are.
-        let vouched = identity.email_verified || provider.snapshot().settings.trusts_email;
-        let Some(email) = identity.email.filter(|_| vouched) else {
+        let Some(email) = vouched_email else {
             return refuse("no_vouched_email");
         };
         let command = CreateUser {

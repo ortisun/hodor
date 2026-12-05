@@ -3,7 +3,16 @@ import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type { NoticeName, PageName } from "../address";
-import type { Client, Enrollment, EnrollmentKind, Failure, OfferedProvider, Route, SignInAnswer } from "../client";
+import type {
+  Client,
+  Enrollment,
+  EnrollmentKind,
+  Failure,
+  OfferedProvider,
+  Route,
+  SignInAnswer,
+  WaitingLink,
+} from "../client";
 import { describe, fieldProblem, type Messages } from "../messages";
 import { Field, PasswordField } from "../parts/Field";
 import { Form } from "../parts/Form";
@@ -17,8 +26,11 @@ import { asFailure, grouped, type PageProps } from "./shared";
 
 type View =
   | { kind: "loading" }
-  /** The sign-in waits for a step. `shown` counts answers, so that each one gets a fresh form. */
-  | { kind: "step"; step: string; rejected: boolean; attemptsLeft: number | null; shown: number }
+  /**
+   * The sign-in waits for a step. `shown` counts answers, so that each one gets a fresh form. `linked` says the
+   * answer was a provider's identity that waits for the person to prove their account, not a wrong answer.
+   */
+  | { kind: "step"; step: string; rejected: boolean; linked: boolean; attemptsLeft: number | null; shown: number }
   | { kind: "ended" }
   /** Nothing could be shown at all. */
   | { kind: "stopped"; failure: Failure };
@@ -267,6 +279,8 @@ export function SignInPage({
   const [keyNoAnswer, setKeyNoAnswer] = useState(false);
   /** Recovery codes made with a factor just set up, to keep before the page goes on, and the answer to go on with. */
   const [keeping, setKeeping] = useState<{ codes: string[]; then: SignInAnswer } | null>(null);
+  /** The provider whose identity waits for the person to sign in to their account, in this sign-in. */
+  const [linking, setLinking] = useState<WaitingLink | null>(null);
 
   const show = useCallback(
     (answer: SignInAnswer) => {
@@ -288,6 +302,11 @@ export function SignInPage({
         setView({ kind: "ended" });
         return;
       }
+      if (answer.link !== undefined) {
+        // The person proves the account with its own way in: the identifier form, not a directory's.
+        setLinking(answer.link);
+        setDirectory(null);
+      }
       setView((before) => {
         // A choice made for one step does not carry over to the next.
         if (before.kind !== "step" || before.step !== (answer.step ?? "")) {
@@ -299,6 +318,7 @@ export function SignInPage({
           kind: "step",
           step: answer.step ?? "",
           rejected: answer.status === "rejected",
+          linked: answer.link !== undefined,
           attemptsLeft: answer.attemptsLeft,
           shown: before.kind === "step" ? before.shown + 1 : 0,
         };
@@ -469,6 +489,7 @@ export function SignInPage({
     setCode("");
     setRecovering(false);
     setByEmail(null);
+    setLinking(null);
     setNeedAddress(false);
     setAddressed(null);
     setTaking(null);
@@ -842,7 +863,11 @@ export function SignInPage({
         </>
       ) : null}
 
-      {view.kind === "step" && view.rejected ? (
+      {linking !== null && view.kind === "step" ? (
+        <Notice kind="info">{text.linkWaiting(linking.displayName)}</Notice>
+      ) : null}
+
+      {view.kind === "step" && view.rejected && !view.linked ? (
         <Notice kind="danger">
           {view.attemptsLeft !== null ? `${text.rejected} ${text.attemptsLeft(view.attemptsLeft)}` : text.rejected}
         </Notice>

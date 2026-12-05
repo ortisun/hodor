@@ -2,6 +2,7 @@
 
 use crate::domain::link::{ExternalIdentity, LinkId, Subject};
 use crate::domain::pending_authorization::{KeptAnswer, PendingAuthorization};
+use crate::domain::pending_link::PendingLink;
 use crate::domain::provider::{Alias, HeldKey, IdentityProvider, ProviderId};
 use crate::domain::routing::{RoutingRule, RoutingRuleId};
 use hodor_authentication::api::{LockoutRules, TransactionId};
@@ -235,6 +236,44 @@ pub trait PendingAuthorizationStore: Send + Sync {
         now: Timestamp,
         limit: u32,
     ) -> Result<u64, DomainError>;
+}
+
+/// Stores the link waiting at a sign-in for the person to prove the
+/// account it is for. Every method works inside the tenant the unit of
+/// work is bound to.
+#[async_trait::async_trait]
+pub trait PendingLinkStore: Send + Sync {
+    /// Stores the pending link of a sign-in, replacing the one it had.
+    ///
+    /// # Errors
+    ///
+    /// Returns `federation.provider_not_found` if the tenant has no such
+    /// provider.
+    async fn put(&self, uow: &mut dyn UnitOfWork, pending: &PendingLink)
+    -> Result<(), DomainError>;
+
+    /// The pending link of a sign-in, if it has one, left in place.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        transaction_id: TransactionId,
+    ) -> Result<Option<PendingLink>, DomainError>;
+
+    /// Takes the pending link of a sign-in away and returns it, if it had
+    /// one. Of several callers at the same moment, one gets it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn take(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        transaction_id: TransactionId,
+    ) -> Result<Option<PendingLink>, DomainError>;
 }
 
 /// What to ask a directory about one person.

@@ -56,17 +56,21 @@ pub enum FederationEvent {
         provider_id: ProviderId,
         /// The user.
         user_id: UserId,
-        /// How: `sign_in` when a provider created the person,
-        /// `account_page` when the person linked it.
+        /// Where: `sign_in`, or `account_page` when the person linked it
+        /// there.
         through: &'static str,
+        /// How the account was proved: `new_person`, `password`,
+        /// `passkey`, `another_provider`, `trusted_domain` or
+        /// `recent_sign_in`.
+        proof: &'static str,
     },
-    /// Linking from the account page was refused. The person is told only
-    /// that it did not work, or that the identity is linked already; this
-    /// is where the reason is kept.
+    /// Linking from the account page, or a link waiting at a sign-in, was
+    /// refused. The person is told only that it did not work, or that the
+    /// identity is linked already; this is where the reason is kept.
     LinkRefused {
         /// The provider, if the tenant has it.
         provider_id: Option<ProviderId>,
-        /// The person of the session that tried.
+        /// The person of the session, or of the sign-in, that tried.
         user_id: UserId,
         /// Why, as a fixed name.
         reason: &'static str,
@@ -91,10 +95,10 @@ pub enum FederationEvent {
         provider_id: ProviderId,
         /// The user.
         user_id: UserId,
-        /// How: `account_page` when the person unlinked it; absent when
-        /// the operator's use case did.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        through: Option<&'static str>,
+        /// Where: `account_page`, the only place a link is removed.
+        through: &'static str,
+        /// How the person was proved: `recent_sign_in`.
+        proof: &'static str,
     },
     /// A routing rule was added.
     RoutingRuleCreated {

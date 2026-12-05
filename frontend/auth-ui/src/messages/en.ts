@@ -304,6 +304,8 @@ export const en = {
   comingBackTitle: "Signing you in",
   directoryIdentifierLabel: (directory: string) => `Username at ${directory}`,
   otherWays: "Other ways to sign in",
+  linkWaiting: (provider: string) =>
+    `You already have an account with the address you use at ${provider}. Sign in to it to link ${provider}.`,
   takingYouTo: (provider: string) => `Taking you to ${provider}`,
   organizationSignsYouInWith: "Your organization signs you in with:",
   continueWithPassword: "Continue with a password",

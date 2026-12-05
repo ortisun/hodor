@@ -18,10 +18,29 @@ use std::sync::Arc;
 /// The purpose a provider's client secret is sealed for.
 pub const CLIENT_SECRET: &str = "federation.client_secret";
 
-/// How a link made when a provider created the person is recorded.
+/// Where a link made at a sign-in is recorded as made.
 pub const LINKED_AT_SIGN_IN: &str = "sign_in";
-/// How a link the person made or removed on the account page is recorded.
+/// Where a link the person made or removed on the account page is recorded
+/// as made or removed.
 pub const THROUGH_ACCOUNT_PAGE: &str = "account_page";
+
+/// How the account of a link was proved: the sign-in created the person,
+/// so there was no account to prove.
+pub const PROOF_NEW_PERSON: &str = "new_person";
+/// How the account of a link was proved: by a sign-in of the last five
+/// minutes, on the account page.
+pub const PROOF_RECENT_SIGN_IN: &str = "recent_sign_in";
+/// How the account of a link was proved: by its password, at the sign-in
+/// that collided.
+pub const PROOF_PASSWORD: &str = "password";
+/// How the account of a link was proved: by one of its passkeys.
+pub const PROOF_PASSKEY: &str = "passkey";
+/// How the account of a link was proved: by a provider already linked to
+/// it.
+pub const PROOF_ANOTHER_PROVIDER: &str = "another_provider";
+/// How the account of a link was proved: not by the person, but by the
+/// provider's automatic linking domains, verified by the tenant.
+pub const PROOF_TRUSTED_DOMAIN: &str = "trusted_domain";
 const MAX_SECRET_BYTES: usize = 4096;
 
 /// What is needed to add a provider.
@@ -554,9 +573,9 @@ impl FederationService {
             .map(|link| link.user_id))
     }
 
-    /// Records that an external identity belongs to a user, in the
-    /// caller's unit of work, so that it is stored together with whatever
-    /// else the caller is doing, such as creating the user.
+    /// Records that an external identity belongs to a user the sign-in
+    /// just created, in the caller's unit of work, so that it is stored
+    /// together with the user.
     ///
     /// # Errors
     ///
@@ -575,14 +594,16 @@ impl FederationService {
             provider_id,
             subject,
             user_id,
-            LINKED_AT_SIGN_IN,
+            (LINKED_AT_SIGN_IN, PROOF_NEW_PERSON),
             caller,
         )
         .await
     }
 
-    /// As [`Self::link`], recording how the link was made: `through` is
-    /// [`LINKED_AT_SIGN_IN`] or [`THROUGH_ACCOUNT_PAGE`].
+    /// As [`Self::link`], recording where the link was made and how its
+    /// account was proved: `how` is [`LINKED_AT_SIGN_IN`] or
+    /// [`THROUGH_ACCOUNT_PAGE`], and one of the proofs, such as
+    /// [`PROOF_PASSWORD`].
     ///
     /// # Errors
     ///
@@ -594,9 +615,10 @@ impl FederationService {
         provider_id: ProviderId,
         subject: Subject,
         user_id: UserId,
-        through: &'static str,
+        how: (&'static str, &'static str),
         caller: Caller,
     ) -> Result<(), DomainError> {
+        let (through, proof) = how;
         let now = self.clock.now();
         let link = ExternalIdentity {
             id: LinkId::generate(),
@@ -619,6 +641,7 @@ impl FederationService {
                 provider_id,
                 user_id,
                 through,
+                proof,
             },
         )
     }
@@ -659,34 +682,33 @@ impl FederationService {
         self.links.list_for_user(uow.as_mut(), user_id).await
     }
 
-    /// Removes a link.
+    /// Whether every link `user` has is to a provider that links the
+    /// accounts of `domain` by itself: an account a provider not trusted for
+    /// the domain created, or was linked to, is never joined automatically.
+    /// In the caller's unit of work.
     ///
     /// # Errors
     ///
-    /// Returns `federation.link_not_found` if there is no such link.
-    pub async fn unlink(
+    /// Returns an error if storage fails.
+    pub async fn links_all_trusted_for(
         &self,
-        tenant: &TenantContext,
-        provider_id: ProviderId,
-        subject: &Subject,
-        caller: Caller,
-    ) -> Result<(), DomainError> {
-        let mut uow = self.units_of_work.begin(tenant).await?;
-        let user_id = self
-            .links
-            .remove(uow.as_mut(), provider_id, subject)
-            .await?
-            .ok_or_else(link_not_found)?;
-        self.record(
-            uow.as_mut(),
-            caller,
-            &FederationEvent::IdentityUnlinked {
-                provider_id,
-                user_id,
-                through: None,
-            },
-        )?;
-        uow.commit().await
+        uow: &mut dyn UnitOfWork,
+        user_id: UserId,
+        domain: &str,
+    ) -> Result<bool, DomainError> {
+        for link in self.links.list_for_user(uow, user_id).await? {
+            let trusted = self
+                .providers
+                .get(uow, link.provider_id)
+                .await?
+                .is_some_and(|provider| {
+                    provider.snapshot().settings.links_automatically_for(domain)
+                });
+            if !trusted {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Removes one of the person's own links, by its identifier, as the
@@ -737,7 +759,8 @@ impl FederationService {
             &FederationEvent::IdentityUnlinked {
                 provider_id: link.provider_id,
                 user_id,
-                through: Some(THROUGH_ACCOUNT_PAGE),
+                through: THROUGH_ACCOUNT_PAGE,
+                proof: PROOF_RECENT_SIGN_IN,
             },
         )?;
         uow.commit().await
