@@ -14881,6 +14881,7 @@ async fn an_administrator_adds_facebook_and_linkedin_and_neither_vouches_beyond_
         serde_json::json!({ "creates_users": true }),
         serde_json::json!({ "trusts_email": true }),
         serde_json::json!({ "custom_attributes": { "birthday": "user.birthday" } }),
+        serde_json::json!({ "automatic_linking_domains": ["example.com"] }),
     ] {
         let reply = world
             .as_administrator(Method::PATCH, &path, Some(refused.clone()))
@@ -14932,6 +14933,14 @@ async fn an_administrator_adds_facebook_and_linkedin_and_neither_vouches_beyond_
         )
         .await;
     assert_eq!(trusting.code(), "federation.linkedin_invalid");
+    let linking = world
+        .as_administrator(
+            Method::PATCH,
+            &path,
+            Some(serde_json::json!({ "automatic_linking_domains": ["example.com"] })),
+        )
+        .await;
+    assert_eq!(linking.code(), "federation.linkedin_invalid");
     // LinkedIn issues an ID token only when asked for `openid`.
     let without_openid = world
         .as_administrator(
