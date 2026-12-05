@@ -271,8 +271,10 @@ def a_published_policy(console, ana, travel, machine, suffix, directory, started
     public = keys[keys.index("-----BEGIN PUBLIC KEY-----"):]
     with open(os.path.join(directory, "signing.pem"), "w", encoding="utf-8") as file:
         file.write(private)
-    name = f"shared-{suffix}"
-    credential = cli("policy-agent", "instance", "add", "--name", name).splitlines()[-1].strip()
+    # The policy is the tenant's own, written in the console: it runs only in
+    # an instance of the tenant's own, never a shared one (Decision 0010).
+    name = f"acme-{suffix}"
+    credential = cli("policy-agent", "instance", "add", "--name", name, "--tenant", tenant).splitlines()[-1].strip()
     bundle = cli("policy-agent", "bundle-name", "--tenant", tenant)
     package = cli("policy-agent", "bundle-name", "--tenant", tenant, "--namespace", audience)
     with open(os.path.join(directory, "config.yaml"), "w", encoding="utf-8") as file:
